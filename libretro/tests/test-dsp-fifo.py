@@ -14,7 +14,7 @@ dma = "\n".join(x for x in dma.splitlines() if not x.startswith("#include"))
 
 def function(source, name):
     m = re.search(
-        r"^(?:static )?(?:void|bool|uint32_t) " + name + r"\([^;{]*\)\s*\{",
+        r"^(?:static )?(?:void|bool|uint32_t|uint64_t) " + name + r"\([^;{]*\)\s*\{",
         source,
         re.M,
     )
@@ -45,7 +45,8 @@ fifo = (
         )
     )
 )
-peripheral = dsp[
+timer = function(dsp, "dsp_timer_cycles") + "\n"
+peripheral = timer + dsp[
     dsp.index("uint32_t read_peripheral(") : dsp.index("void dsp_start_frame_impl(")
 ]
 fixture = Path(__file__).with_suffix(".c").read_text()

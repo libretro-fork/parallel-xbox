@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "hw/xbox/mcpx/apu/dsp/dsp_dma.h"
+#include "hw/xbox/mcpx/apu/dsp/dsp.h"
 #include "hw/xbox/mcpx/apu/dsp/dsp_dma_regs.h"
 #include "hw/xbox/mcpx/apu/dsp/interp/dsp_cpu_regs.h"
 #include "hw/xbox/mcpx/apu/apu_regs.h"
@@ -24,10 +24,6 @@ static unsigned checks, cases;
 #define TARGET_PAGE_SIZE 4096
 #define INTERRUPT_DMA_EOL (1 << 7)
 typedef uint64_t hwaddr;
-typedef struct {
-    DSPDMAState dma;
-    uint32_t interrupts;
-} DSPState;
 enum {
     MCPX_APU_DEBUG_MON_AC97,
     MCPX_APU_DEBUG_MON_VP,
@@ -44,13 +40,24 @@ typedef struct {
     } monitor;
     struct {
         int16_t ep_spare[256][2];
-        int16_t (*ep_dst)[2];
-        bool ep_written;
+        unsigned ep_monitor_drops;
     } dsp_state;
     struct {
         DSPState *dsp;
     } gp, ep;
 } MCPXAPUState;
+/* These FIFO vectors select the AC97 monitor and must bypass the EP sink. */
+static int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)
+{
+    (void)frames;
+    abort();
+}
+static void mcpx_apu_monitor_end_stream(int16_t *samples, size_t frames)
+{
+    (void)samples;
+    (void)frames;
+    abort();
+}
 static MCPXAPUState d;
 static DSPState core;
 static uint8_t ram[0x10000], gold[0x10000];
@@ -116,7 +123,11 @@ static void write_word(void *opaque, int space, uint32_t addr, uint32_t value)
     writes++;
     memory[space][addr] = value;
 }
-static void dsp_set_halt_requested(DSPState *s, bool halted)
+uint32_t dsp_get_cycle_count(DSPState *s)
+{
+    return s->core.cycle_count;
+}
+void dsp_set_halt_requested(DSPState *s, bool halted)
 {
     (void)s;
     (void)halted;
@@ -154,7 +165,6 @@ static void init(bool ep)
     d.ram = d.ram_ptr = ram;
     d.gp.dsp = d.ep.dsp = &core;
     d.monitor.point = MCPX_APU_DEBUG_MON_AC97;
-    d.dsp_state.ep_dst = d.dsp_state.ep_spare;
     d.regs[NV_PAPU_GPFADDR] = d.regs[NV_PAPU_EPFADDR] = 0x1000;
     d.regs[NV_PAPU_GPFMAXSGE] = d.regs[NV_PAPU_EPFMAXSGE] = 2;
     core.dma = (DSPDMAState){ .mem_opaque = &core,

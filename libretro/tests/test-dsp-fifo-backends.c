@@ -28,10 +28,21 @@ typedef struct {
     } monitor;
     struct {
         int16_t ep_spare[256][2];
-        int16_t (*ep_dst)[2];
-        bool ep_written;
+        unsigned ep_monitor_drops;
     } dsp_state;
 } MCPXAPUState;
+/* These FIFO vectors select the AC97 monitor and must bypass the EP sink. */
+static int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)
+{
+    (void)frames;
+    abort();
+}
+static void mcpx_apu_monitor_end_stream(int16_t *samples, size_t frames)
+{
+    (void)samples;
+    (void)frames;
+    abort();
+}
 static MCPXAPUState d;
 static uint8_t ram[0x10000], gold[0x10000];
 static unsigned checks, cases, dirty, read_guards, write_guards, p_writes;
@@ -126,7 +137,6 @@ int main(void)
                             memcpy(ram + 0x1000, pages, sizeof(pages));
                             d.ram = d.ram_ptr = ram;
                             d.monitor.point = MCPX_APU_DEBUG_MON_AC97;
-                            d.dsp_state.ep_dst = d.dsp_state.ep_spare;
                             d.regs[NV_PAPU_GPFADDR] = d.regs[NV_PAPU_EPFADDR] =
                                 0x1000;
                             d.regs[NV_PAPU_GPFMAXSGE] =
