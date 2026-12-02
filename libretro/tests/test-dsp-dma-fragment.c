@@ -105,6 +105,30 @@ static void recycled_lends(unsigned format,bool output,unsigned partition,unsign
  if(output)CHECK(!memcmp(result,gold,total));
  cases++;
 }
+static void final_ram_lend(unsigned format,bool output,bool worker)
+{
+ unsigned width=width_for(format),items=8/width;
+ uint32_t words[32],expected[32];uint8_t payload[8];
+ for(unsigned i=0;i<32;i++)words[i]=expected[i]=0xa5123456u+i*0x10307;
+ for(unsigned i=0;i<8;i++)payload[i]=(i*19+37)%256;
+ memset(guest,0xa5,sizeof(guest));uint32_t page=0x7000;
+ memcpy(guest+0x100,&page,4);memcpy(guest+sizeof(guest)-8,payload,8);
+ memcpy(guest_gold,guest,sizeof(guest));
+ for(unsigned i=0;i<items;i++) {
+  if(output)pack_reference(format,words+i*(format==3?2:1),payload+i*width);
+  else unpack_reference(format,payload+i*width,expected+i*(format==3?2:1));
+ }
+ if(output)memcpy(guest_gold+sizeof(guest_gold)-8,payload,8);
+ DmaTransfer t={.mem=words,.borrow_words=32,.item_size=width,.item_mask=0xffffff,
+  .step=1,.to_host=output,.convert=converter(format,true)};
+ MCPXAPUState state={.ram_ptr=guest,.ram=guest};
+ ownership_is_worker=worker;ownership_gp_dma_guard=true;dirty_pages=read_guards=write_guards=0;
+ scatter_gather_walk(&state,0x100,0,4096-8,8,output,width==1?t.convert:dma_fragment_run,&t);
+ CHECK(!t.fragment_used && t.n==items && dirty_pages==(output?1u:0u));
+ CHECK(read_guards==(!worker&&!output?1u:0u) && write_guards==(!worker&&output?1u:0u));
+ CHECK(!memcmp(words,expected,sizeof(words)) && !memcmp(guest,guest_gold,sizeof(guest)));
+ cases++;
+}
 static void alias_lends(unsigned format,bool output,int step,unsigned offset)
 {
  unsigned width=width_for(format);uint32_t actual[64],expected[64];
@@ -129,11 +153,21 @@ static void alias_lends(unsigned format,bool output,int step,unsigned offset)
  CHECK(!t.fragment_used && t.n==16/width);
  CHECK(!memcmp(actual,expected,sizeof(actual)));cases++;
 }
-int main(void)
+static void invalid_host(void *user,uint8_t *host,size_t bytes)
+{(void)user;(void)host;(void)bytes;CHECK(!"invalid RAM reached consumer");}
+int main(int argc,char **argv)
 {
+ (void)argv;
+ if(argc>1) {
+  memset(guest,0,sizeof(guest));uint32_t page=sizeof(guest);
+  memcpy(guest+0x100,&page,4);MCPXAPUState state={.ram_ptr=guest,.ram=guest};
+  scatter_gather_walk(&state,0x100,0,0,4,argc>2,invalid_host,NULL);
+  return 0;
+ }
  static const unsigned formats[]={0,1,2,3,6};
  for(unsigned f=0;f<5;f++)for(unsigned output=0;output<2;output++) {
   for(unsigned tail=1;tail<=3;tail++)for(unsigned worker=0;worker<2;worker++)sge_lends(formats[f],output,tail,worker);
+  for(unsigned worker=0;worker<2;worker++)final_ram_lend(formats[f],output,worker);
   for(unsigned split=0;split<128;split++)recycled_lends(formats[f],output,split,8);
   const unsigned partitions[]={0,1,2,4,0x4000,0x3fff,0x5555,0x7fff,0x4041};
   for(unsigned i=0;i<sizeof(partitions)/sizeof(*partitions);i++)recycled_lends(formats[f],output,partitions[i],16);

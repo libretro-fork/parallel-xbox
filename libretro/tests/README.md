@@ -5743,8 +5743,7 @@ policy, frontend cadence and renderer runtime are unchanged. Independent silicon
 captures, performance, full-game audio and savestate qualification remain open.
 The donor explicitly describes unsigned-byte input expansion as a natural
 inverse that was not hardware-probed; our synthetic coverage establishes
-implementation consistency, not additional silicon evidence. The separate
-end-of-RAM walker bound and short-EP-FIFO sink fixes remain pending.
+implementation consistency, not additional silicon evidence. The separate short-EP-FIFO sink fix remains pending; final-RAM-page coverage is described below.
 
 Renderer qualification remains BAD/open. Council review corrected the CI
 interpretation for shader run 46829782498 job 143287078050: its actual parent
@@ -5754,3 +5753,19 @@ regressions/noisy comparisons and no word/instruction growth). The later
 intentional candidate-delay negative control, not a pinned-reference result.
 That injected result must be rejected; the real inconclusive result remains
 unqualified. No DSP-to-shader causality, relaxed gate or recovery is inferred.
+
+The scatter/gather walker now admits a half-open span whose end equals guest
+RAM size; the former strict comparison rejected that valid final-page lend.
+The fragment fixture adds twenty final-RAM-page cases across all formats,
+directions and CPU/worker owners, retaining exact data/guards/dirty checks.
+All 1,930 schedules and 60,901 checks pass Windows UBSan-trap, Linux ASan/UBSan
+and static emulated ARM64 UBSan-trap. A seventh required fault reinstates the
+old strict bound and must fail; separate input/output attempts beyond RAM must
+fail the production bound before the consumer is called. The original cases
+and six carry faults remain. The 20,000-tick guest-RAM fixture also passes.
+
+Runtime change is only the boundary comparison; DMA converters, lends,
+ownership, saved state and renderer are unchanged. No performance or gameplay
+qualification is inferred. Native gp_ep.o compiles with its existing ARRAY_SIZE
+macro warning. Independent silicon captures, full-game audio and savestate
+qualification remain open; physical-GPU cold-play remains BAD/open.

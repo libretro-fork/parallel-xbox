@@ -448,7 +448,7 @@ static void scatter_gather_walk(MCPXAPUState *d, hwaddr sge_base,
             bytes_to_copy = len;
         }
 
-        assert(paddr + bytes_to_copy < memory_region_size(d->ram));
+        assert(paddr + bytes_to_copy <= memory_region_size(d->ram));
 
         /* the page's run of the guest's RAM, in place */
         /* A CPU-owned GP may overlap an EP job. Guard its actual DMA

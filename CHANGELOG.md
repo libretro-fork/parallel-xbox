@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- APU scatter/gather DMA accepts valid spans ending exactly at the end of guest RAM. Spans beyond RAM are still rejected before lending a pointer; ownership guards and dirty tracking are retained.
+
 - DSP DMA samples can cross arbitrary scatter/gather page boundaries without asserting. Whole samples still convert directly; split samples use a node-local carry of at most four bytes, with no retained host pointer. Overlapping transfer order and program-memory invalidation are preserved.
 
 - Host writes through the GP mixbuffer MMIO aperture are discarded, matching hardware observations. Reads and internal DSP/VP access remain available. Ignored writes no longer quiesce the EP owner or enter DSP write dispatch; already-admitted aperture writes are also discarded.
