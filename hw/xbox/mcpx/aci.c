@@ -1028,6 +1028,22 @@ static const MemoryRegionOps nabm_ops = {
 
 /* --- Device -------------------------------------------------------------- */
 
+static void mcpx_aci_reset_hold(Object *obj, ResetType type)
+{
+    MCPXACIState *s = MCPX_ACI_DEVICE(obj);
+
+    s->glob_cnt = 0;
+    s->glob_sta = 0;
+    s->cas = 0;
+    /* A machine reset also clears the enables preserved by stream reset. */
+    memset(s->bm_regs, 0, sizeof(s->bm_regs));
+    reset_bus_masters(s);
+    s->po_left_pending = false;
+    s->po_left_word = 0;
+    s->po_left_loaded = false;
+    mixer_reset(s);
+}
+
 static void mcpx_aci_realize(PCIDevice *dev, Error **errp)
 {
     MCPXACIState *d = MCPX_ACI_DEVICE(dev);
@@ -1051,8 +1067,7 @@ static void mcpx_aci_realize(PCIDevice *dev, Error **errp)
     lr_dsp_register_guarded_timer(so_tick);
     d->so_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, so_tick, d);
 
-    reset_bus_masters(d);
-    mixer_reset(d);
+    mcpx_aci_reset_hold(OBJECT(dev), RESET_TYPE_COLD);
 }
 
 static void mcpx_aci_exit(PCIDevice *dev)
@@ -1197,6 +1212,7 @@ static void mcpx_aci_class_init(ObjectClass *klass, const void *data)
     k->realize = mcpx_aci_realize;
     k->exit = mcpx_aci_exit;
 
+    RESETTABLE_CLASS(klass)->phases.hold = mcpx_aci_reset_hold;
     dc->desc = "MCPX Audio Codec Interface";
     dc->vmsd = &vmstate_mcpx_aci;
 }
