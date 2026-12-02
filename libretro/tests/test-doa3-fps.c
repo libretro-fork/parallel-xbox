@@ -46,6 +46,7 @@ static void set_tuple(unsigned rate, uint32_t step)
     store_u32(0x30a420, step);
     memory[0x48e613] = rate != 60;
     memory[0x85ceae] = 0;
+    memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(rate);
 }
 static bool apply(unsigned fps)
 {
@@ -144,6 +145,8 @@ int main(int argc, char **argv)
                                 fps == 90 ? 0x3f2aaaab : 0x3f000000;
                 assert(memory[0x2fd55c] == fps && memory[0x480d5e] == fps);
                 assert(memory[0x48e613] == (fps != 60));
+                assert(memory[0x3393bf] == doa3_dash_window(fps));
+                assert(memory[0x3393cb] == doa3_dash_window(fps));
                 assert(doa3_fps_u32(memory + 0x2fd558) == step);
                 assert(doa3_fps_u32(memory + 0x30a420) == step);
                 unsigned before = writes;
@@ -158,8 +161,9 @@ int main(int argc, char **argv)
             }
         }
     }
-    const uint32_t data[] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae};
-    for (unsigned i = 0; i < 6; i++) {
+    const uint32_t data[] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae,
+                             0x3393bf, 0x3393cb};
+    for (unsigned i = 0; i < 8; i++) {
         set_tuple(60, 0x3f800000);
         failed_read = data[i];
         unsigned before = writes;
@@ -182,7 +186,7 @@ int main(int argc, char **argv)
         set_tuple(rate, rate == 90 ? 0x3f2aaaab : 0x3f000000);
         store_u32(0x30a420, 0x3e800001);
         before = writes;
-        assert(!apply(rate) && writes == before + 5);
+        assert(!apply(rate) && writes == before + 7);
         assert(memory[0x2fd55c] == 60 && memory[0x480d5e] == 60);
         assert(memory[0x48e613] == 0);
         assert(doa3_fps_u32(memory + 0x2fd558) == 0x3f800000);
@@ -293,12 +297,38 @@ int main(int argc, char **argv)
         assert(memory[0x2fd55c] == 60 && memory[0x480d5e] == 60);
         assert(memory[0x85ceae] == 59 && memory[0x48e613] == 0);
     }
+    /* Exact two data operands only; native/PAL frames themselves are not
+     * aged differently and ordinary input edges remain one-poll events. */
+    assert(doa3_dash_window(0) == 16 && doa3_dash_window(60) == 16);
+    assert((5 * doa3_dash_window(90) + 3) / 6 == 24);
+    assert((5 * doa3_dash_window(120) + 3) / 6 == 32);
+    set_tuple(120, 0x3f000000);
+    memory[0x3393bf] = memory[0x3393cb] = 16;
+    before = writes;
+    assert(apply(120) && writes == before + 2);
+    assert(memory[0x3393bf] == 38 && memory[0x3393cb] == 38);
+    for (unsigned field = 0; field < 2; field++) {
+        set_tuple(60, 0x3f800000);
+        memory[field ? 0x3393cb : 0x3393bf] = 17;
+        before = writes;
+        assert(!apply(120) && writes == before);
+    }
+    set_tuple(60, 0x3f800000);
+    memory[0x3393bf] = 29;
+    before = writes;
+    assert(!apply(120) && writes == before);
+    printf("PASS exact dash operand inverse-PAL windows, old-save normalization and malformed refusals\n");
     printf("PASS %u exact normal-speed requests including userOFF and special-speed preservation\n", normal_requests);
     printf("PASS %u exact elapsed-phase conversions plus observed119/120 repair and malformed refusals\n", phases);
     printf("PASS %u mode/read controls plus fingerprint, special-state and unwind checks\n", checks);
     if (argc == 2) {
         load_private_xbe(argv[1]);
         assert(doa3_fps_supported(read_memory, NULL));
+        for (unsigned rate = 60; rate <= 120; rate += 30) {
+            memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(rate);
+            assert(doa3_fps_supported(read_memory, NULL));
+        }
+        memory[0x3393bf] = memory[0x3393cb] = 16;
         set_tuple(60, 0x3f800000);
         assert(doa3_fps_apply(read_memory, write_memory, NULL, 120));
         assert(doa3_fps_apply(read_memory, write_memory, NULL, 0));
@@ -306,6 +336,7 @@ int main(int argc, char **argv)
             {0x10000, 4}, {0x10104, 32}, {0x10178, 12},
             {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75}, {0x9dda0, 6}, {0x9dd5f, 35},
             {0x9e1a7, 59}, {0x9e24e, 49}, {0x9e340, 59},
+            {0x339c6c, 4}, {0x339c90, 4}, {0x3393b8, 23},
         };
         unsigned mutations = 0;
         for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {

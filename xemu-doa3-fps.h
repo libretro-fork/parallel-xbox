@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 typedef bool (*Doa3Read)(void *, uint32_t, void *, unsigned);
-/* write is infallible after all six writable RAM ranges were reserved by caller. */
+/* write is infallible after all eight writable RAM ranges were reserved by caller. */
 typedef void (*Doa3Write)(void *, uint32_t, const void *, unsigned);
 /* FNV-1a is a compact build discriminator, not a cryptographic signature.
  * No copyrighted executable bytes are distributed in this helper. */
@@ -25,6 +25,30 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
            (uint32_t)bytes[3] << 24;
 }
 
+/* Common forward/back dash recipes return actions3/4. Opcode0 loads a
+ * 16-tick timeout through1B6A0. Existing PAL conversion isfloor((5*n+3)/6),
+ * so29/38 encode24/32 high-rate ticks: the same16/60-second interval. */
+static uint8_t doa3_dash_window(unsigned fps)
+{
+    return fps == 90 ? 29 : fps == 120 ? 38 : 16;
+}
+
+static bool doa3_dash_window_owned(unsigned value)
+{
+    return value == 16 || value == 29 || value == 38;
+}
+
+static bool doa3_dash_recipes_supported(Doa3Read read, void *opaque)
+{
+    uint8_t bytes[23];
+    if (!read(opaque, 0x3393b8, bytes, sizeof(bytes)) ||
+        !doa3_dash_window_owned(bytes[7]) || bytes[7] != bytes[19]) return false;
+    /* Canonicalize only the two exact owned timeout operands. All opcodes,
+     * direction masks and result IDs remain part of the guarded fingerprint. */
+    bytes[7] = bytes[19] = 16;
+    return doa3_fps_fingerprint(bytes, sizeof(bytes)) == UINT64_C(0x89140d159b9d7866);
+}
+
 static bool doa3_fps_supported(Doa3Read read, void *opaque)
 {
     static const struct {
@@ -34,6 +58,7 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
         {0x1010c, 0x00c21500}, {0x10110, 0x00000178}, {0x10114, 0x3bd9b3c1},
         {0x10118, 0x00010178}, {0x1011c, 0x0000000e}, {0x10120, 0x00010348},
         {0x10178, 0x000001d0}, {0x1017c, 0x3bdae28a}, {0x10180, 0x54430001},
+        {0x339c6c, 0x003393c2}, {0x339c90, 0x003393ce},
     };
     static const struct {
         uint32_t address, size;
@@ -61,7 +86,7 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
             doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash)
             return false;
     }
-    return true;
+    return doa3_dash_recipes_supported(read, opaque);
 }
 
 /* The actual game getter9DDA0 returns this movie-session flag. It is set
@@ -81,13 +106,14 @@ static bool doa3_fmv_active_verified(Doa3Read read, void *opaque, bool *active)
 static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque,
                                     unsigned fps)
 {
-    const uint32_t address[6] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae};
-    const unsigned size[6] = {1, 1, 4, 4, 1, 1};
-    uint8_t current[6][4] = {{0}};
+    const uint32_t address[8] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae,
+                                 0x3393bf, 0x3393cb};
+    const unsigned size[8] = {1, 1, 4, 4, 1, 1, 1, 1};
+    uint8_t current[8][4] = {{0}};
     uint32_t step, desired;
     if (fps != 0 && fps != 60 && fps != 90 && fps != 120)
         return false;
-    for (unsigned i = 0; i < 6; i++)
+    for (unsigned i = 0; i < 8; i++)
         if (!read(opaque, address[i], current[i], size[i]))
             return false;
     /* Explicit little endian: shared CPU fixture also runs on AArch64. */
@@ -95,6 +121,8 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
            (uint32_t)current[2][2] << 16 | (uint32_t)current[2][3] << 24;
     desired = (uint32_t)current[3][0] | (uint32_t)current[3][1] << 8 |
               (uint32_t)current[3][2] << 16 | (uint32_t)current[3][3] << 24;
+    if (!doa3_dash_window_owned(current[6][0]) || current[6][0] != current[7][0])
+        return false;
     unsigned old = current[0][0];
     uint32_t old_step = old == 60    ? 0x3f800000
                         : old == 90  ? 0x3f2aaaab
@@ -130,6 +158,11 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
             write(opaque, address[4], &fractional, 1);
             uint8_t scaled_phase = phase * 60 / timer_rate;
             write(opaque, address[5], &scaled_phase, 1);
+            uint8_t native_window = 16;
+            if (current[6][0] != native_window) {
+                write(opaque, address[6], &native_window, 1);
+                write(opaque, address[7], &native_window, 1);
+            }
         }
         return false;
     }
@@ -139,6 +172,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
     uint8_t encoded[4] = {next, next >> 8, next >> 16, next >> 24};
     uint8_t rate = fps;
     uint8_t fractional = fps != 60;
+    uint8_t dash_window = doa3_dash_window(fps);
     if (old == fps && timer_rate == fps) {
         if (normal_request)
             write(opaque, address[3], encoded, 4);
@@ -146,6 +180,10 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
          * without enabling the ordinary fractional pose evaluator. */
         if (current[4][0] != fractional)
             write(opaque, address[4], &fractional, 1);
+        if (current[6][0] != dash_window) {
+            write(opaque, address[6], &dash_window, 1);
+            write(opaque, address[7], &dash_window, 1);
+        }
         return true;
     }
     write(opaque, address[0], &rate, 1);
@@ -160,6 +198,10 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
      * an out-of-range phase or changes the displayed whole-second counter. */
     uint8_t scaled_phase = phase * fps / timer_rate;
     write(opaque, address[5], &scaled_phase, 1);
+    if (current[6][0] != dash_window) {
+        write(opaque, address[6], &dash_window, 1);
+        write(opaque, address[7], &dash_window, 1);
+    }
     return true;
 }
 static void doa3_fps_discard_write(void *opaque, uint32_t address, const void *data,

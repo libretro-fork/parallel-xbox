@@ -179,9 +179,9 @@ bool xemu_get_xbe_title_id(uint32_t *title_id)
 #include "xemu-doa3-fps.h"
 
 typedef struct Doa3FpsMemory {
-    uint8_t *ram[6];
-    MemoryRegion *region[6];
-    hwaddr offset[6];
+    uint8_t *ram[8];
+    MemoryRegion *region[8];
+    hwaddr offset[8];
 } Doa3FpsMemory;
 
 static bool doa3_guest_read(void *opaque, uint32_t address, void *data, unsigned size)
@@ -239,7 +239,7 @@ static bool doa3_fps_quick_guard(void)
 static void doa3_guest_write(void *opaque, uint32_t address, const void *data, unsigned size)
 {
     static const uint32_t addresses[] = {0x2fd55c, 0x480d5e, 0x2fd558,
-                                         0x30a420, 0x48e613, 0x85ceae};
+                                         0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb};
     Doa3FpsMemory *memory = opaque;
     for (unsigned i = 0; i < ARRAY_SIZE(addresses); i++) {
         if (address != addresses[i])
@@ -254,12 +254,12 @@ static void doa3_guest_write(void *opaque, uint32_t address, const void *data, u
 bool xemu_doa3_apply_fps(unsigned accepted_fps)
 {
     static const uint32_t address[] = {0x2fd55c, 0x480d5e, 0x2fd558,
-                                       0x30a420, 0x48e613, 0x85ceae};
-    static const unsigned size[] = {1, 1, 4, 4, 1, 1};
+                                       0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb};
+    static const unsigned size[] = {1, 1, 4, 4, 1, 1, 1, 1};
     Doa3FpsMemory memory;
     if ((!doa3_fps_validated && !xemu_doa3_fps_supported()) || !doa3_fps_quick_guard())
         return false;
-    /* Reserve all six writable RAM ranges first. No partial tuple on map failure,
+    /* Reserve all eight writable RAM ranges first. No partial tuple on map failure,
      * no MMIO writes, no allocation; mappings are lent only while CPU is stopped. */
     for (unsigned i = 0; i < ARRAY_SIZE(address); i++) {
         hwaddr physical, length = size[i], offset;

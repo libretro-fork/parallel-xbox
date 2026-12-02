@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dead or Alive 3 now gives players the stock amount of time to double-tap forward or back at 90 and 120 FPS, including when holding the second press to run forward.
+
 - Dead or Alive 3 now keeps the selected frontend refresh rate between scenes. Encoded movies use native Xbox vblank timing and gameplay resumes at the selected rate after the movie.
 
 - Added **Patch Manager > Unlocked FPS** for Dead or Alive 3 (original USA release). Choose OFF for stock timing or request 60, 90 or 120 Hz. The core checks the running executable before enabling the option.
