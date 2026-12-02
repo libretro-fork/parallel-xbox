@@ -19,6 +19,11 @@ def test_source(r):
  types+='\n'+'\n'.join(re.search(r'typedef struct (?:\w+ )?\{[^{}]*\} '+n+r';',h)[0] for n in ['GeomState','GenGeomGlslOptions'])
  g=(r/'hw/xbox/nv2a/pgraph/glsl/geom.c').read_text();c=(r/'hw/xbox/nv2a/pgraph/glsl/common.c').read_text()
  source=Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',types)
+ renderer=(r/'hw/xbox/nv2a/pgraph/vk/renderer.h').read_text()
+ key=re.search(r'struct\s*\{\s*GeomState state;\s*GenGeomGlslOptions glsl_opts;[^{}]*\}\s*geom;',renderer)
+ assert key,'missing production geometry key member'
+ source=source.replace('/* GEOMETRY KEY */',key[0])
+ source='#define GEOM_READY_KEY %d\n' % ('ready_kind' in key[0])+source
  ui_helpers=(function(g,'static void append_ui_prepare_impl(')+'\n'+function(g,'static void append_ui_prepare(')+'\n'+function(g,'static void append_ui_prepare_dynamic(')) if 'static void append_ui_prepare_impl(' in g else function(g,'static void append_ui_prepare(')
  helper=(function(g,'static void geom_rewrite_inputs(')+'\n'+function(g,'static MString *pgraph_glsl_gen_geom_impl(')+'\n') if 'static MString *pgraph_glsl_gen_geom_impl(' in g else ''
  source=source.replace('/* GENERATORS */',function(c,'MString *pgraph_glsl_get_vtx_header(')+'\n'+function(g,'static const char *get_vertex_order(')+'\n'+ui_helpers+'\n'+helper+function(g,'MString *pgraph_glsl_gen_geom('))
@@ -41,7 +46,8 @@ def run(r,cc,folder,gpu):
   command+=['-DTEST_VULKAN'];sources.extend([str(vk_loader_root/'libretro/vk_dispatch.c'),str(vk_loader_root/'libretro/tests/vk-test-loader.c')])
  command+=sources+['-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc','-lm']
  if gpu and os.name!='nt':command+=['-ldl']
- subprocess.run(command+['-o',str(exe)],check=True,env=env)
+ build_command=command+['-o',str(exe)]
+ subprocess.run(build_command,check=True,env=env)
  # Software Vulkan compiles and executes hundreds of pipeline pairs.
  # Keep the shorter bound for the CPU-only generator checks.
  if gpu and not env.get('GEOM_UI_ONLY'):
@@ -63,6 +69,18 @@ def run(r,cc,folder,gpu):
     if child.poll() is None:child.kill()
    for command,child in children:child.wait()
  else:subprocess.run([str(exe),str(folder)],check=True,timeout=600 if gpu else 120,env=env)
+ code=test_source(r)
+ if 'key->geom.ready_kind' in code:
+  for selector in ('vk_module_line_options','vk_module_triangle_options','vk_module_quad_options'):
+   body=function(code,'static bool '+selector+'(')
+   old='|| key->geom.ready_kind ||';assert body.count(old)==1
+   fault_source=folder/(selector+'-fault.c');fault_exe=folder/(selector+('-fault.exe' if os.name=='nt' else '-fault'))
+   fault_source.write_text(code.replace(body,body.replace(old,'|| false ||',1),1))
+   fault_build=list(build_command);fault_build[fault_build.index(str(folder/'test.c'))]=str(fault_source);fault_build[-1]=str(fault_exe)
+   subprocess.run(fault_build,check=True,env=env)
+   result=subprocess.run([str(fault_exe),str(folder)],env=env,capture_output=True,timeout=30)
+   assert result.returncode and b'assert' in result.stderr.lower(),(selector,result.stderr)
+   print('Required negative control rejected: prepared key accepted by',selector,flush=True)
  validator=shutil.which('spirv-val',path=env['PATH'])
  if validator:
   files=list(folder.rglob('*.spv'))

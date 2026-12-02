@@ -43,7 +43,7 @@ static inline size_t mstring_get_length(MString*s){return s->len;}
 #define VK_SHADER_STAGE_GEOMETRY_BIT 8
 #endif
 static bool pgraph_vk_spirv_1_6;
-typedef struct {unsigned kind;struct {GeomState state;GenGeomGlslOptions glsl_opts;}geom;} ShaderModuleCacheKey;
+typedef struct {unsigned kind;/* GEOMETRY KEY */} ShaderModuleCacheKey;
 /* SELECTOR */
 static double now(void){
 #ifdef _WIN32
@@ -179,6 +179,21 @@ int line_tests(int argc,char **argv){
 #include "spv-modes-tests.h"
 #include "spv-ui-geom-tests.h"
 int main(int argc,char **argv){
+ quiet_test_errors();
+#if GEOM_READY_KEY
+ ShaderModuleCacheKey key={.kind=VK_SHADER_STAGE_GEOMETRY_BIT,.geom={.glsl_opts={.vulkan=true}}};
+ key.geom.state.polygon_front_mode=key.geom.state.polygon_back_mode=POLY_MODE_FILL;
+ SpvLineGeomOptions line;SpvTriangleGeomOptions triangle;SpvQuadGeomOptions quad;
+ key.geom.state.primitive_mode=PRIM_TYPE_LINES;
+ assert(vk_module_line_options(&key,&line));key.geom.ready_kind=1;
+ assert(!vk_module_line_options(&key,&line));key.geom.ready_kind=0;
+ key.geom.state.primitive_mode=PRIM_TYPE_TRIANGLES;
+ assert(vk_module_triangle_options(&key,&triangle));key.geom.ready_kind=1;
+ assert(!vk_module_triangle_options(&key,&triangle));key.geom.ready_kind=0;
+ key.geom.state.primitive_mode=PRIM_TYPE_QUADS;
+ assert(vk_module_quad_options(&key,&quad));key.geom.ready_kind=1;
+ assert(!vk_module_quad_options(&key,&quad));
+#endif
 #ifdef TEST_VULKAN
  if(getenv("GEOM_UI_ONLY")){assert(argc==2);quiet_test_errors();ui_geometry_gpu_tests(argv[1]);return 0;}
 #endif

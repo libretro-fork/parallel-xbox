@@ -10,6 +10,8 @@ def function(name):
     while depth:depth+=(s[end]=='{')-(s[end]=='}');end+=1
     return s[m.start():end]
 code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */','\n'.join(function(n) for n in ('clear_needs_color_draw','begin_pre_draw','begin_draw','end_draw')))
+objects='r->shader_objects.draw' in function('begin_pre_draw')
+code='#define CLEAR_OBJECT_ROUTE %d\n' % objects+code
 with tempfile.TemporaryDirectory(prefix='clear-no-pso-') as d:
     p=Path(d);src=p/'test.c';exe=p/('test.exe' if os.name=='nt' else 'test')
     cmd=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=undefined','-fsanitize-undefined-trap-on-error','-I'+str(r),'-I'+str(r/'deps/vulkan-headers'),str(src),'-o',str(exe)]
@@ -21,6 +23,9 @@ with tempfile.TemporaryDirectory(prefix='clear-no-pso-') as d:
         ('partial color clear loses draw',code.replace('return r->color_binding && color && color != NV097_CLEAR_SURFACE_COLOR;','(void)color; return false;',1)),
         ('lost clear draw scope',code.replace('        r->in_draw = true;','        r->in_draw = false;',1)),
     ]
+    if objects:
+        old='if (pg->clearing) r->shader_objects.draw = false;';assert code.count(old)==1
+        mutants.append(('stale object draw route',code.replace(old,'(void)pg;',1)))
     for name,mutant in mutants:
         assert mutant!=code,name;src.write_text(mutant);subprocess.run(cmd,check=True)
         bad=subprocess.run([str(exe)],capture_output=True);assert bad.returncode!=0 and b'FAIL clear-pipeline' in bad.stderr,name

@@ -5494,3 +5494,21 @@ payload crossing does not yet generalize cross-window descriptor snapshots or
 change GP/EP RAM/ROM sizes. Fragmented host spans must still end on sample
 boundaries. Full savestate/gameplay and independent silicon-corpus qualification
 were not run.
+
+The direct-geometry fixture imports the selected renderer's complete geometry
+key member, preserving ordinary line/triangle/quad and UI numerical corpora.
+On prepared-capable sources, three required fault controls prove that an
+otherwise valid prepared key is rejected by each ordinary selector. Original
+positive source, binaries and SPIR-V files remain intact; fault sources and
+binaries have separate names. Existing shared positive GPU watchdogs and
+compiler/sanitizer flags are unchanged. Historical sources without ready keys
+retain the original geometry checks.
+
+The pipeline-free-clear fixture models the shader-object draw/rendering flags
+needed by current setup code. Its 1,572,864 original masks/attachments/query/
+slot/transition cases and five fault controls remain. A sixth fault control
+checks that stale object-draw state is cleared before a utility clear. Actual
+object-draw execution deliberately fails this classic-path fixture instead of
+being simulated as a successful GPU draw; dedicated object-state and query
+fixtures cover that path. These fixture changes do not qualify physical-GPU
+cold-play performance or change shader generation, cache schemas or runtime.
