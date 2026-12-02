@@ -311,7 +311,7 @@ static void paused_dispatch_tests(void)
         mix_t mix[32][32]={0};
         d->monitor.point=frame&1?MCPX_APU_DEBUG_MON_VP:0;
         retro_atomic_store_relaxed_int(&test_completion_rmws,0);
-        mcpx_apu_vp_frame(d,mix);
+        assert(mcpx_apu_vp_frame(d,mix)==0);
         assert(d->vp.voice_work_dispatch.gen==gen);
         assert(!d->vp.voice_work_dispatch.queue_len);
         assert(!retro_atomic_load_acquire_int(&test_completion_rmws));
@@ -321,7 +321,8 @@ static void paused_dispatch_tests(void)
         assert(d->regs[NV_PAPU_CVL2D]==0xffff);
     }
     for(int v=64;v<66;v++)vset(d,v,NV_PAVS_VOICE_PAR_STATE,NV_PAVS_VOICE_PAR_STATE_PAUSED,0);
-    mix_t mix[32][32]={0};mcpx_apu_vp_frame(d,mix);
+    mix_t mix[32][32]={0};
+    assert(mcpx_apu_vp_frame(d,mix)==2);
     assert(d->vp.voice_work_dispatch.gen!=gen);
     assert(d->vp.voice_work_dispatch.num_units==2);
     assert(d->vp.filters[64].gains&&d->vp.filters[64].pitched);
