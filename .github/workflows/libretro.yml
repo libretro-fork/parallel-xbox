@@ -67,6 +67,11 @@ jobs:
           TAIL_TEST_CFLAGS: -fsanitize=address,undefined
           TAIL_PENDING_NEGATIVE: 1
         run: python3 libretro/tests/test-voice-tail.py . cc pending
+      - name: GP DMA to VP S24 PCM loopback under sanitizers
+        env:
+          TAIL_TEST_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          TAIL_S24_NEGATIVE: 1
+        run: python3 libretro/tests/test-voice-tail.py . cc s24
       - name: MMX MOVD preserves values with one full-width store
         run: python3 libretro/tests/test-mmx-movd.py . cc
       - name: MMX entry preserves x87 publication and state transitions
@@ -443,6 +448,12 @@ jobs:
           DSP_X_HOLES_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           DSP_X_HOLES_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-dsp-x-holes.py . aarch64-linux-gnu-gcc
+      - name: GP DMA to VP S24 PCM loopback on ARM64
+        env:
+          TAIL_TEST_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          TAIL_TEST_RUNNER: qemu-aarch64
+          TAIL_S24_NEGATIVE: 1
+        run: python3 libretro/tests/test-voice-tail.py . aarch64-linux-gnu-gcc s24
       - name: DSP node completion interrupts on AArch64
         env:
           DSP_NODE_INTERRUPTS_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error

@@ -89,6 +89,7 @@ static bool allow_multipass;
 static void get_multipass_samples(MCPXAPUState*d,int64_t mix[][32],uint16_t v,int32_t out[][2])
 {assert(allow_multipass);memset(out,0,sizeof(int32_t[32][2]));}
 static inline void vp_ram_guard(MCPXAPUState *d,hwaddr addr,size_t len){assert(d && addr<=RAM_SIZE && len<=RAM_SIZE-addr);}
+/* INSERT PRODUCTION DMA */
 /* INSERT PRODUCTION FUNCTIONS */
 
 static const struct {hwaddr top,current,next;}voice_list_regs[]={
@@ -125,7 +126,7 @@ static void fill(MCPXAPUState*d,unsigned address,unsigned n,unsigned format,bool
         unsigned size=format==0?1:format==1?2:4;
         int32_t x=pcm_value(i,ch,format);
         uint32_t value=format==0?x/65536+128:format==1?(uint16_t)(int16_t)(x/256):
-            format==2?(uint32_t)x:(uint32_t)x*256u;
+            (uint32_t)x*256u;
         hwaddr a=address+(i*channels+ch)*size;
         for(unsigned b=0;b<size;b++)d->ram_ptr[a+b]=value>>(8*b);
     }
@@ -397,7 +398,7 @@ static void pcm_pages(void)
             for(unsigned ch=0;ch<2;ch++){
                 unsigned at=i*stride+(stereo?ch:0)*container;uint32_t value=0;
                 for(unsigned b=0;b<width;b++)value|=(uint32_t)bytes[at+b]<<(8*b);
-                int32_t expected=source_format==0?vp_sample_u8(value):source_format==1?vp_sample_s16(value):source_format==2?vp_sample_s24(value):vp_sample_s32(value);
+                int32_t expected=source_format==0?vp_sample_u8(value):source_format==1?vp_sample_s16(value):(int32_t)value/256-((int32_t)value<0 && (value&255)?1:0);
                 assert(out[i+1][ch]==expected);
             }
         }
@@ -668,12 +669,149 @@ static void lock_boundaries(void)
     dispose(d);
     puts("PASS: all 256 voice locks, 1024 transitions, idempotence and frame gating");
 }
+typedef struct {
+    MCPXAPUState *apu;
+    uint32_t mem[512];
+    bool stream;
+} S24DMA;
+static uint32_t s24_read(void *opaque, int space, uint32_t addr)
+{
+    S24DMA *s = opaque;
+    assert(space == DSP_SPACE_X && addr < 512);
+    return s->mem[addr];
+}
+static void s24_write(void *opaque, int space, uint32_t addr, uint32_t value)
+{
+    S24DMA *s = opaque;
+    assert(space == DSP_SPACE_X && addr < 512);
+    s->mem[addr] = value;
+}
+static void s24_walk(void *opaque, uint32_t addr, size_t len, bool dir,
+                     dsp_dma_run_func fn, void *user)
+{
+    S24DMA *s = opaque;
+    assert(dir);
+    while (len) {
+        size_t n = MIN(len, 4096 - addr % 4096);
+        hwaddr physical = s->stream ?
+                              0x70000 + addr :
+                              get_data_ptr(s->apu, 0x4000, 0xffffffff, addr);
+        /* Split even individual 32-bit slots as a host lend may do. */
+        n = MIN(n, 3);
+        assert(physical + n <= RAM_SIZE);
+        fn(user, s->apu->ram_ptr + physical, n);
+        addr += n;
+        len -= n;
+    }
+}
+static int32_t signed_word(uint32_t x)
+{
+    return x & 0x800000 ? (int32_t)(x & 0x7fffff) - 0x800000 : (int32_t)x;
+}
+static void s24_loopback(void)
+{
+    static const uint32_t values[] = { 0,        1,        0x7f,     0x80,
+                                       0x1234,   0x4000,   0x7fff,   0x8000,
+                                       0x123456, 0x400000, 0x7ffffe, 0x7fffff,
+                                       0x800000, 0x800001, 0xabcdef, 0xff0000,
+                                       0xffff80, 0xfffffe, 0xffffff };
+    static const unsigned offsets[] = { 0,    1,    4089, 4090, 4091,
+                                        4092, 4093, 4094, 4095 };
+    for (uint32_t word = 0; word < 0x1000000; word += 127) {
+        uint32_t packed = word * 256u;
+        assert(vp_sample_s24(packed) == signed_word(word));
+        assert(vp_sample_s24(packed | 255) == signed_word(word));
+        assert(vp_sample_s32(packed | 73) == signed_word(word));
+    }
+    assert(vp_sample_u8(0) == -8388608 && vp_sample_u8(255) == 8323072);
+    assert(vp_sample_s16(INT16_MIN) == -8388608 &&
+           vp_sample_s16(INT16_MAX) == 8388352);
+    unsigned cases = 0;
+    for (unsigned stereo = 0; stereo < 2; stereo++)
+        for (unsigned stream = 0; stream < 2; stream++)
+            for (unsigned adjacent = 0; adjacent < (stream ? 1u : 2u);
+                 adjacent++)
+                for (unsigned o = 0; o < ARRAY_SIZE(offsets); o++)
+                    for (unsigned padding = 0; padding < 3; padding++) {
+                        unsigned offset = offsets[o], channels = 1 + stereo;
+                        MCPXAPUState *d = setup(64, 2, stereo, 0);
+                        store(d, 0x4008, adjacent ? 0x21000 : 0x60000);
+                        put(d, NV_PAVS_VOICE_CUR_PSL_START,
+                            NV_PAVS_VOICE_CUR_PSL_START_BA, offset);
+                        if (stream) {
+                            put(d, NV_PAVS_VOICE_CFG_FMT,
+                                NV_PAVS_VOICE_CFG_FMT_DATA_TYPE, 1);
+                            put(d, NV_PAVS_VOICE_CFG_FMT,
+                                NV_PAVS_VOICE_CFG_FMT_PERSIST, 1);
+                            d->vp.ssl[64].count[0] = 1;
+                            store(d, 0x8000, 0x70000 + offset);
+                            store(d, 0x8004,
+                                  64 | (3u << 16) | (stereo << 18) |
+                                      (stereo << 23));
+                        }
+                        S24DMA source = { .apu = d, .stream = stream };
+                        uint32_t desc[] = { NODE_POINTER_EOL,
+                                            (2 << 10) | (15 << 5) | (1 << 14) |
+                                                2,
+                                            32 * channels,
+                                            128,
+                                            offset,
+                                            0,
+                                            0 };
+                        memcpy(source.mem + 16, desc, sizeof(desc));
+                        for (unsigned n = 0; n < 32 * channels; n++)
+                            source.mem[128 + n] =
+                                values[n % ARRAY_SIZE(values)];
+                        DSPDMAState dma = { .mem_opaque = &source,
+                                            .mem_read = s24_read,
+                                            .mem_write = s24_write,
+                                            .rw_opaque = &source,
+                                            .scratch_walk = s24_walk,
+                                            .next_block = 16 };
+                        dsp_dma_write(&dma, DMA_CONTROL,
+                                      DMA_CONTROL_ACTION_START);
+                        assert(dma.eol && !dma.error);
+                        for (unsigned n = 0; n < 32 * channels; n++) {
+                            unsigned logical = offset + n * 4;
+                            hwaddr physical =
+                                stream ? 0x70000 + logical :
+                                         get_data_ptr(d, 0x4000, 0xffffffff,
+                                                      logical);
+                            assert(d->ram_ptr[physical] == 0);
+                            d->ram_ptr[physical] =
+                                padding == 0 ? 0 :
+                                padding == 1 ? 255 :
+                                               (n * 73 + 19) & 255;
+                        }
+                        int32_t out[34][2];
+                        memset(out, 0x35, sizeof(out));
+                        assert(voice_get_samples(d, 64, out + 1, 32) == 32);
+                        for (unsigned n = 0; n < 32; n++)
+                            for (unsigned ch = 0; ch < 2; ch++)
+                                assert(out[n + 1][ch] ==
+                                       signed_word(values[(n * channels +
+                                                           (stereo ? ch : 0)) %
+                                                          ARRAY_SIZE(values)]));
+                        assert(out[0][0] == 0x35353535 &&
+                               out[33][1] == 0x35353535);
+                        dispose(d);
+                        cases++;
+                    }
+    printf("PASS: %u actual format-2 DMA to VP S24 mono/stereo, SSL/SGE split "
+           "and arbitrary padding cases\n",
+           cases);
+}
 int main(int argc,char**argv)
 {
+    if(argc>1&&!strcmp(argv[1],"pages")){pcm_pages();return 0;}
+    if(argc>1&&!strcmp(argv[1],"adpcmpages")){adpcm_pages();return 0;}
+    if(argc>1&&!strcmp(argv[1],"adpcmpartial")){adpcm_partial_fetches();rejected_adpcm();return 0;}
+    if(argc>1&&!strcmp(argv[1],"s24")){s24_loopback();return 0;}
     if(argc>1&&!strcmp(argv[1],"pending")){pending_streams();return 0;}
     if(argc>1&&strcmp(argv[1],"tail")==0){tails();return 0;}
     if(argc>1&&strcmp(argv[1],"filters")==0){signed_filters();return 0;}
     if(argc>1&&strcmp(argv[1],"locks")==0){lock_boundaries();return 0;}
+    s24_loopback();
     lock_boundaries();
     signed_filters();
     inclusive_boundary();tails();loops();pending_streams();streams();control_paths();pcm_pages();adpcm_pages();adpcm_partial_fetches();rejected_adpcm();pitch_cache();return 0;

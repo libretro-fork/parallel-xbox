@@ -49,14 +49,16 @@ static inline int32_t vp_sample_s16(int16_t value)
     return (int32_t)value * 256;
 }
 
-static inline int32_t vp_sample_s24(uint32_t value)
-{
-    return (int32_t)(value << 8) >> 8;
-}
-
 static inline int32_t vp_sample_s32(uint32_t value)
 {
     return (int32_t)value >> 8;
+}
+
+/* S24 occupies the high 24 bits of its 32-bit container, matching GP DMA
+ * format 2. The low byte is padding, not the sample's least significant byte. */
+static inline int32_t vp_sample_s24(uint32_t value)
+{
+    return vp_sample_s32(value);
 }
 
 /* A mix bin's value as the 24-bit word the hardware's bin holds: rounded
