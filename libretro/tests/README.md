@@ -5576,3 +5576,19 @@ historical 873b366e90 source passes its original GPU oracle. The separate CPU
 scope fixture still passes 512 classic and 64 dynamic schedules plus its three
 faults. Runtime rendering is byte-identical to the parent, whose shader/PSO
 workflow passed; physical-GPU cold-play remains BAD/open and unqualified.
+
+The EP audio smoke ROM now sets its outgoing 16-bit DMA descriptor to step +1
+(control 0x4402). Its previous 0x0402 encoded step zero, which correctly repeats
+one DSP word after signed-stride support. The strict frontend cadence, silence
+and ramp checks are unchanged. This corrects the synthetic workload, not the
+runtime's zero-stride behavior.
+
+`test-ep-ramp.py` reads that descriptor control directly from flash.asm and
+loads the real assembled ep.inc program. It runs both production DSP engines
+over two fresh machine boots each, checking 2,048 EP kicks, FIFO progression
+and all 1,048,576 output samples against an independent modulo-16-bit ramp.
+The original zero-step descriptor is a required negative control. The fixture
+is registered in the ordinary runner and DSP machines CI job. These direct
+DSP/FIFO checks do not qualify full frontend reset/restore audio or gameplay;
+the complete Windows smoke rerun is still required. Runtime audio and renderer
+code are unchanged, and physical-GPU cold-play remains BAD/open.

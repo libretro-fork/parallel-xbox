@@ -238,7 +238,7 @@ entry:
         apu 0x402C, 0                    ; EPOFCUR0
         mov dword [EPMMIO + 0xFFFC], 0       ; EPRST: in reset
         mov dword [EPMMIO + 0x10 * 4], 0x4000 ; next: end of list
-        mov dword [EPMMIO + 0x11 * 4], 0x402 ; to FIFO 0, 16-bit
+        mov dword [EPMMIO + 0x11 * 4], 0x4402 ; to FIFO 0, 16-bit, step +1
         mov dword [EPMMIO + 0x12 * 4], 512   ; samples
         mov dword [EPMMIO + 0x13 * 4], 0x100 ; from X:$0100
         mov dword [EPMMIO + 0xFFFC], 3       ; EPRST | EPDSPRST: bootstrap, run

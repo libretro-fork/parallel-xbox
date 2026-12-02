@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Set the EP smoke ROM's ramp DMA stride explicitly to +1. A zero stride now correctly repeats one sample; the test ROM needs consecutive samples. Preserve the strict audio oracle and add exact ramp checks on both DSP engines.
+
 - Repair the Vulkan query GPU fixture for prepared shader state. Keep its original query-result and synchronization-validation workloads, model classic unbinding, and reject unexpected object draws. Renderer runtime is unchanged.
 
 - DSP DMA FREEZE holds a completed chain's EOL interrupt until UNFREEZE, without replaying payload or spending frozen polling credit. Reset drops held completion; an optional savestate subsection preserves it across restore.
