@@ -3552,7 +3552,7 @@ static void emit_fallback_body(Emitter *e, const Insn *in, uint32_t cyc_before)
     h_st32_imm(e, REG_CORE, OFF(pc), in->at);
     h_st32_imm(e, REG_CORE, OFF(cur_inst), in->inst);
     h_st32_imm(e, REG_CORE, OFF(cur_inst_len), 1);
-    h_st16_imm(e, REG_CORE, OFF(instr_cycle), 2);
+    h_st16_imm(e, REG_CORE, OFF(instr_cycle), dsp56k_base_cycles(in->inst));
     h_mov_rr(e, 1, H_ARG0, REG_CORE);
 #ifdef DSPJIT_TEST
     h_call(e, (const void *)test_note_fallback);
@@ -4642,7 +4642,7 @@ int dspjit_test_parallel_native(uint32_t instruction)
  * the checks after it; its cycles added to t->cyc */
 static void emit_native(Tr *t, const Insn *in)
 {
-    t->cyc += 2;
+    t->cyc += dsp56k_base_cycles(in->inst);
     if (dsp56k_is_parallel(in->inst)) {
         emit_parallel(t, in);
     } else {

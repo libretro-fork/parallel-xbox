@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Audio DSP pure ALU instructions without a parallel data move now use one core clock in both engines, avoiding false frame-budget overruns in MAC-heavy programs. The source-frame budget and frontend audio cadence are unchanged.
+
 - Native DSP regression checks now recognize architectural WAIT/STOP parking while continuing to reject interpreter fallback and active nonhalting programs.
 
 - Audio DSP DMA nodes can now select their completion status bit without aborting the core. The guest can acknowledge each selected bit independently; an ignored node control flag no longer triggers an assertion.

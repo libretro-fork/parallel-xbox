@@ -204,6 +204,10 @@ jobs:
         env:
           DSP_FRAME_CONTINUATION_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
         run: python3 libretro/tests/test-dsp-frame-continuation.py . cc
+      - name: DSP pure ALU clocks and source budgets under sanitizers
+        env:
+          DSP_ALU_CLOCKS_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-dsp-alu-clocks.py . cc
       - name: DSP node completion interrupts under sanitizers
         env:
           DSP_NODE_INTERRUPTS_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -233,6 +237,11 @@ jobs:
           DSP_FRAME_CONTINUATION_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           DSP_FRAME_CONTINUATION_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-dsp-frame-continuation.py . aarch64-linux-gnu-gcc
+      - name: DSP pure ALU clocks on emulated ARM64
+        env:
+          DSP_ALU_CLOCKS_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          DSP_ALU_CLOCKS_RUNNER: qemu-aarch64
+        run: python3 libretro/tests/test-dsp-alu-clocks.py . aarch64-linux-gnu-gcc
       - name: DSP node completion interrupts on AArch64
         env:
           DSP_NODE_INTERRUPTS_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error

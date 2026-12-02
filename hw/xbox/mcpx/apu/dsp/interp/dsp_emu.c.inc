@@ -30,7 +30,9 @@ static void emu_undefined(dsp_core_t* dsp)
     dsp->cur_inst_len = 0;
     printf("Dsp: 0x%04x: 0x%06x Illegal instruction\n",dsp->pc, dsp->cur_inst);
     /* Add some artificial CPU cycles to avoid being stuck in an infinite loop */
-    dsp->instr_cycle += 100;
+    /* Keep this emulator-only retry charge unchanged for reserved ALU
+     * encodings when the ordinary ALU base is one clock. */
+    dsp->instr_cycle += 100 + (dsp56k_base_cycles(dsp->cur_inst) == 1);
     if (dsp->exception_debugging) {
         assert(!"Illegal dsp instruction");
     }

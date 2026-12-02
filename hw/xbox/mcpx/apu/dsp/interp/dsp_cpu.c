@@ -587,7 +587,7 @@ void dsp56k_execute_instruction(dsp_core_t* dsp)
 
     /* Initialize instruction size and cycle counter */
     dsp->cur_inst_len = 1;
-    dsp->instr_cycle = 2;
+    dsp->instr_cycle = dsp56k_base_cycles(dsp->cur_inst);
 
     if (!dsp56k_is_parallel(dsp->cur_inst)) {
         const OpcodeEntry *op = dsp->pram_opcache[dsp->pc];
