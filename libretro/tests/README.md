@@ -5941,3 +5941,6 @@ The startup rule is explicitly fork compatibility. The first bootstrap START is 
 Reset-held DSPs use the canonical representable phase; releasing bootstrap begins initialization. The optional frame-start state contains owed count and acknowledgement phase only when a legacy visible bit cannot reconstruct them. Ordinary representable states keep exact old bytes; unresolved startup and queued hidden starts require an updated reader. Legacy loads reconstruct at most their visible start, since older files contain no historical missed count. Actual QEMUFile/VMState tests cover all engine/GP/EP pairs, legacy loads over live state, held old-reader load followed by first bootstrap, and observed/blind startup restore. Twelve executable faults must fail by explicit assertions. Set DSP_FRAME_CONTINUATION_CFLAGS and DSP_FRAME_CONTINUATION_RUNNER for sanitized/emulated hosts.
 
 Bank flipping and VP fill retain their current ordering before DSP service. This change does not qualify late-frame input-bank identity or the final GP-to-EP ring slice; those remain separate investigations.
+
+Delayed final seed-completion contracts, sanitizer/architecture instructions and
+qualification limits: [Vulkan seed completion](../../docs/vulkan-seed-completion.md).

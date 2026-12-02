@@ -24,6 +24,8 @@ globals=s[s.index('static VkSpecDone vk_spec_ready['):s.index('static void vk_sp
 shared=['vk_spec_find','vk_spec_ready_remove_order','vk_spec_ready_clear','vk_spec_ready_take_at','vk_spec_take_ready']
 functions='\n'.join(function(s,n) for n in shared)+'\n'+function(reference,'vk_spec_ready_push').replace('vk_spec_ready_push','reference_push')+'\n'+function(reference,'vk_spec_drain').replace('vk_spec_ready_push','reference_push').replace('vk_spec_drain','reference_drain')
 current=function(s,'vk_spec_drain')
+if 'static void vk_spec_drain_words(' in s:
+ current=function(s,'vk_spec_drain_words')+'\n'+current
 view_drain='static VkSpecDone *vk_spec_ready_slot(' in s and '--copy-control' not in sys.argv[3:]
 slot=None
 if '--copy-control' in sys.argv[3:]:

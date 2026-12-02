@@ -1335,9 +1335,9 @@ static void vk_spec_ready_push(const VkSpecDone *done)
 
 /* Lands what the worker handed back: the modules into the ready table,
  * the states' tracks to ADOPTED. Render thread only. */
-static void vk_spec_drain(void)
+static void vk_spec_drain_words(void)
 {
-    if (!vk_spec_started) {
+    if (!vk_spec_started || vk_spec_undrained == 0) {
         return;
     }
     VkSpecDone d;
@@ -1351,6 +1351,14 @@ static void vk_spec_drain(void)
             }
         }
     }
+}
+
+static void vk_spec_drain(void)
+{
+    if (!vk_spec_started) {
+        return;
+    }
+    vk_spec_drain_words();
     /* Binding already services this completion path on unseen states. Adopt
      * pre-raster words here as well, before a draw could compile them again. */
     if (vk_pre_owner) {
@@ -1799,6 +1807,9 @@ static void vk_seed_siblings(void)
 static void vk_seed_step(void)
 {
     if (!vk_seed_pending) {
+        /* The final batch may finish after its producer array is freed.
+         * Adopt words only: native prewarm service has its own caller. */
+        vk_spec_drain_words();
         return;
     }
     vk_spec_drain();

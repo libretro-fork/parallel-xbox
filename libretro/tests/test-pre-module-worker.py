@@ -11,7 +11,9 @@ def fn(name):
     return s[m.start():end]
 types='\n'.join(re.search(r'typedef struct '+n+r' \{.*?\} '+n+r';',h,re.S)[0] for n in ('ShaderModuleCacheKey','ShaderModuleCacheEntry','RenderPassState','VkPrewarmState'))
 globals=s[s.index('#define VK_PRE_REQUESTS'):s.index('static ShaderSource *vk_pre_take_ready(',s.index('#define VK_PRE_REQUESTS'))]
-parts='\n'.join(fn(n) for n in ('vk_pre_ref_resident_modules','vk_pre_state_module_keys','vk_pre_take_ready','shader_module_cache_entry_init_pre','vk_pre_process_input','pgraph_vk_queue_pre_modules','vk_pre_service','vk_pre_clear','vk_spec_drain'))
+names=['vk_pre_ref_resident_modules','vk_pre_state_module_keys','vk_pre_take_ready','shader_module_cache_entry_init_pre','vk_pre_process_input','pgraph_vk_queue_pre_modules','vk_pre_service','vk_pre_clear']
+if 'static void vk_spec_drain_words(' in s:names.append('vk_spec_drain_words')
+parts='\n'.join(fn(n) for n in names+['vk_spec_drain'])
 assert 'vk_pre_' not in fn('shader_module_cache_entry_init')
 assert 'vk_module_spirv' not in fn('shader_module_cache_entry_init_pre')
 assert fn('vk_spec_quiesce').index('vk_pre_owner = NULL;') < fn('vk_spec_quiesce').index('retro_atomic_store_release_int(&vk_spec_cancel, 1);')

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Vulkan keeps accepting delayed shader-seed SPIR-V results after the final input batch is queued. This preserves completed compiler work for later matching draws; native shader creation on uncovered draws remains an open issue.
+
 - Native DSP regression checks now recognize architectural WAIT/STOP parking while continuing to reject interpreter fallback and active nonhalting programs.
 
 - Audio DSP DMA nodes can now select their completion status bit without aborting the core. The guest can acknowledge each selected bit independently; an ignored node control flag no longer triggers an assertion.
