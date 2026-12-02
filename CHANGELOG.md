@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Dead or Alive 3 now plays round introductions and post-KO sequences on the native Xbox clock at unlocked FPS. Live fighting resumes at the selected rate.
+- Dead or Alive 3 now renders the supported Get Ready and KO waits at the selected FPS while preserving their native duration. Aquarium swimmers now follow their paths at the original speed at 90 and 120 FPS.
 
 - Dead or Alive 3 recovers the selected gameplay speed when a scene resets the Xbox to 60 Hz but leaves the unlocked frame step active. This also repairs affected save states on load.
 
@@ -94,7 +94,7 @@
 
 - OpenGL keeps helper lanes alive until texture sampling is complete, correcting mip selection at emulated depth-clip boundaries. Old GL program binaries are invalidated. Vulkan behavior is unchanged; shader-stutter recovery remains open.
 
-- Keep hash-interception regression fixtures compatible with RetroArch’s XXH3 dispatch macros. Explicitly undefine the public macro before installing each test wrapper, retaining strict compiler warnings, real-hash helper calls and all numerical, collision, ownership and failure controls. Runtime hashing is unchanged.
+- Keep hash-interception regression fixtures compatible with RetroArchï¿½s XXH3 dispatch macros. Explicitly undefine the public macro before installing each test wrapper, retaining strict compiler warnings, real-hash helper calls and all numerical, collision, ownership and failure controls. Runtime hashing is unchanged.
 
 - Make GLSL and direct SPIR-V dynamic fixed-function local/spot light cutoffs reject NaN distances and ranges, matching the ordinary static path while retaining the inclusive boundary. Explicit NaN checks avoid an NVIDIA compiler transformation that defeats an inverted ordered comparison. GPU truth-table tests retain both paths and reject five incorrect guards. Refresh the GL binary-cache revision so old generated code cannot bypass the corrected cutoff. This is a correctness fix; broad prepared-lighting equivalence and performance qualification remain open.
 

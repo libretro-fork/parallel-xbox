@@ -120,7 +120,8 @@ bool xemu_doa3_get_fmv_active(bool *active);
 /* Native guest cadence for verified noninteractive battle task phases.
  * false is unreadable/invalid and must decline the high-rate path. */
 bool xemu_doa3_get_round_transition(bool *active);
-bool xemu_doa3_apply_fps(unsigned accepted_fps);
+bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay);
+bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay);
 
 #ifdef __cplusplus
 }

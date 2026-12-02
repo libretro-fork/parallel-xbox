@@ -1133,15 +1133,15 @@ static unsigned libretro_doa3_requested_fps(void)
 }
 
 /* Called before the next guest CPU slice and before scheduling its vblank. */
-static bool libretro_doa3_prepare_guest(unsigned fps)
+static bool libretro_doa3_prepare_guest(unsigned fps, unsigned round_delay)
 {
-    if (!fps && !doa3_restore_rate) {
+    if (!fps && !doa3_restore_rate && !round_delay) {
         return true;
     }
     if (!retro_atomic_load_acquire_int(&doa3_supported)) {
         return fps == 0;
     }
-    if (!xemu_doa3_apply_fps(fps)) {
+    if (!xemu_doa3_apply_fps(fps, round_delay)) {
         retro_atomic_store_release_int(&doa3_available, 0);
         return false;
     }
@@ -1700,7 +1700,7 @@ static void populate_config(const char *dvd_path)
 
 /* The option/patch owner supplies these in this translation unit. */
 static unsigned libretro_doa3_requested_fps(void);
-static bool libretro_doa3_prepare_guest(unsigned fps);
+static bool libretro_doa3_prepare_guest(unsigned fps, unsigned round_delay);
 static retro_atomic_int_t lr_accepted_fps, lr_effective_fps, lr_guest_candidate_fps;
 static retro_atomic_int_t lr_cadence_epoch;
 static unsigned lr_frame_grid_fps, lr_guest_grid_fps;
@@ -2027,16 +2027,16 @@ static void lr_run_frame(void)
         guest_fps = 0;
     }
     bool movie_active = false, round_transition = false;
-    /* Frame-counted announcement/replay tasks retain native guest time.
-     * Prepare below restores any owned high-rate tuple before the first CPU
-     * slice, including a freshly loaded high-rate transition savestate. */
-    if (guest_fps && (!xemu_doa3_get_fmv_active(&movie_active) || movie_active ||
-                      !xemu_doa3_get_round_transition(&round_transition) || round_transition)) {
-        guest_fps = 0;
+    unsigned round_delay = 0;
+    if (guest_fps || doa3_restore_rate) {
+        if (!xemu_doa3_get_fmv_active(&movie_active) || movie_active ||
+            !xemu_doa3_get_round_transition(&round_transition) ||
+            (round_transition && !xemu_doa3_plan_round_wait(guest_fps, &round_delay)))
+            guest_fps = 0;
     }
     unsigned old_guest = libretro_doa3_effective_fps();
     if ((guest_fps || old_guest != guest_fps || doa3_restore_rate) &&
-        !libretro_doa3_prepare_guest(guest_fps))
+        !libretro_doa3_prepare_guest(guest_fps, round_delay))
         guest_fps = 0;
     if (guest_fps != lr_guest_grid_fps) {
         LRLOG_INFO("[xemu] Xbox vblank %.6g Hz%s (frontend %.6g Hz)\n",

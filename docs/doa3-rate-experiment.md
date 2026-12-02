@@ -28,7 +28,7 @@ During Sofdec playback, the core restores the ordinary game timing fields and
 runs guest vblank at 60000/1001 Hz. RetroArch keeps its negotiated rate and
 48 kHz audio stream. The game signals the end of playback before the core
 resumes the selected guest rate. Real-time fighter entrances use the normal
-gameplay path unless the game requests a special speed. During the battle task, only live combat uses the unlocked rate. Round introductions, knockout sequences and replays use native guest vblank so waits measured in game updates retain their original duration.
+gameplay path unless the game requests a special speed. During battle, live combat and three identified Get Ready and KO script waits support high-rate rendering. The patch extends individual fiber sleeps to preserve the original wait duration. Other round-script paths, including replay, use native guest vblank.
 
 Run `python3 libretro/tests/test-doa3-fps.py` for the standalone timing and
 guard checks. The optional `--xbe PATH` also verifies the private original

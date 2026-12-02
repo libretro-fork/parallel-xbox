@@ -179,9 +179,9 @@ bool xemu_get_xbe_title_id(uint32_t *title_id)
 #include "xemu-doa3-fps.h"
 
 typedef struct Doa3FpsMemory {
-    uint8_t *ram[8];
-    MemoryRegion *region[8];
-    hwaddr offset[8];
+    uint8_t *ram[13];
+    MemoryRegion *region[13];
+    hwaddr offset[13];
 } Doa3FpsMemory;
 
 static bool doa3_guest_read(void *opaque, uint32_t address, void *data, unsigned size)
@@ -239,7 +239,8 @@ static bool doa3_fps_quick_guard(void)
 static void doa3_guest_write(void *opaque, uint32_t address, const void *data, unsigned size)
 {
     static const uint32_t addresses[] = {0x2fd55c, 0x480d5e, 0x2fd558,
-                                         0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb};
+                                         0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb,
+                                         0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
     Doa3FpsMemory *memory = opaque;
     for (unsigned i = 0; i < ARRAY_SIZE(addresses); i++) {
         if (address != addresses[i])
@@ -251,15 +252,18 @@ static void doa3_guest_write(void *opaque, uint32_t address, const void *data, u
     g_assert_not_reached();
 }
 
-bool xemu_doa3_apply_fps(unsigned accepted_fps)
+bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay)
 {
     static const uint32_t address[] = {0x2fd55c, 0x480d5e, 0x2fd558,
-                                       0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb};
-    static const unsigned size[] = {1, 1, 4, 4, 1, 1, 1, 1};
+                                       0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb,
+                                         0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
+    static const unsigned size[] = {1, 1, 4, 4, 1, 1, 1, 1, 72, 12, 2, 2, 2};
     Doa3FpsMemory memory;
+    if (accepted_fps != 0 && accepted_fps != 60 && accepted_fps != 90 && accepted_fps != 120)
+        return false;
     if ((!doa3_fps_validated && !xemu_doa3_fps_supported()) || !doa3_fps_quick_guard())
         return false;
-    /* Reserve all eight writable RAM ranges first. No partial tuple on map failure,
+    /* Reserve all thirteen writable RAM ranges first. No partial tuple on map failure,
      * no MMIO writes, no allocation; mappings are lent only while CPU is stopped. */
     for (unsigned i = 0; i < ARRAY_SIZE(address); i++) {
         hwaddr physical, length = size[i], offset;
@@ -278,7 +282,28 @@ bool xemu_doa3_apply_fps(unsigned accepted_fps)
                 (uintptr_t)memory.ram[j] < (uintptr_t)memory.ram[i] + size[i])
                 return false;
     }
-    return doa3_fps_apply_verified(doa3_guest_read, doa3_guest_write, &memory, accepted_fps);
+    MemoryRegion *wait_region = NULL;
+    hwaddr wait_offset = 0;
+    if (round_delay) {
+        hwaddr pa, len = 4;
+        if (round_delay > 2 || virt_to_phys(0x5e5a2c, &pa))
+            return false;
+        wait_region = address_space_translate(&address_space_memory, pa, &wait_offset,
+                                               &len, true, MEMTXATTRS_UNSPECIFIED);
+        if (!memory_region_is_ram(wait_region) || memory_region_is_rom(wait_region) ||
+            memory_region_is_ram_device(wait_region) || len < 4)
+            return false;
+    }
+    Doa3FishClock fish;
+    if (!doa3_fish_values(doa3_guest_read, NULL, &fish)) return false;
+    bool accepted = doa3_fps_apply_verified(doa3_guest_read, doa3_guest_write, &memory, accepted_fps);
+    doa3_fish_apply(doa3_guest_write, &memory, accepted ? accepted_fps : 0, &fish);
+    if (wait_region && (accepted || round_delay == 1)) {
+        uint8_t *ram = memory_region_get_ram_ptr(wait_region);
+        stl_le_p(ram + wait_offset, round_delay);
+        memory_region_set_dirty(wait_region, wait_offset, 4);
+    }
+    return accepted;
 }
 
 bool xemu_doa3_fps_ready(void)
@@ -306,4 +331,26 @@ bool xemu_doa3_get_round_transition(bool *active)
     *active = false;
     return doa3_fps_validated &&
            doa3_round_transition_verified(doa3_guest_read, NULL, active);
+}
+
+/* Never dispatch MMIO when following a saved guest fiber pointer. */
+static bool doa3_read_ram(void *opaque, uint32_t address, void *data, unsigned size)
+{
+    (void)opaque;
+    hwaddr pa, len = size, offset;
+    if (virt_to_phys(address, &pa) ||
+        size > TARGET_PAGE_SIZE - (pa & ~TARGET_PAGE_MASK))
+        return false;
+    MemoryRegion *mr = address_space_translate(&address_space_memory, pa,
+        &offset, &len, false, MEMTXATTRS_UNSPECIFIED);
+    if (!memory_region_is_ram(mr) || memory_region_is_ram_device(mr) || len < size)
+        return false;
+    memcpy(data, (uint8_t *)memory_region_get_ram_ptr(mr) + offset, size);
+    return true;
+}
+
+bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay)
+{
+    *delay = 0;
+    return doa3_fps_validated && doa3_round_wait(doa3_read_ram, NULL, fps, delay);
 }

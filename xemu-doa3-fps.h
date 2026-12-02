@@ -49,6 +49,82 @@ static bool doa3_dash_recipes_supported(Doa3Read read, void *opaque)
     return doa3_fps_fingerprint(bytes, sizeof(bytes)) == UINT64_C(0x89140d159b9d7866);
 }
 
+/* Aquarium spline positions137810 use integer age / duration and advance
+ * age once per draw. Scale the owned durations instead of skipping draws;
+ * all source durations and initialization offsets scale exactly at90/120.
+ * These are path clocks only: fin/bob animation remains a separate clock. */
+typedef struct Doa3FishClock {
+    unsigned rate;
+    bool active[3];
+    uint16_t age[3];
+} Doa3FishClock;
+static const uint32_t doa3_fish_age_address[3] = {0x8fa7e2, 0x8fa826, 0x8fa86a};
+static uint32_t doa3_fish_duration(unsigned index, unsigned rate)
+{
+    static const unsigned duration[6] = {100, 180, 180, 180, 100, 0};
+    return duration[index % 6] * (1u << (index / 6)) * rate / 60;
+}
+static bool doa3_fish_values(Doa3Read read, void *opaque, Doa3FishClock *clock)
+{
+    uint8_t bytes[72], initial[12];
+    memset(clock, 0, sizeof(*clock));
+    if (!read(opaque, 0x3a1220, bytes, sizeof(bytes)) ||
+        !read(opaque, 0x3a140c, initial, sizeof(initial))) return false;
+    static const unsigned prefill[3] = {0, 200, 500};
+    for (unsigned rate = 60; rate <= 120; rate += 30) {
+        bool match = true;
+        for (unsigned i = 0; i < 18; i++)
+            match &= doa3_fps_u32(bytes + i * 4) == doa3_fish_duration(i, rate);
+        for (unsigned i = 0; i < 3; i++)
+            match &= doa3_fps_u32(initial + i * 4) == prefill[i] * rate / 60;
+        if (match) clock->rate = rate;
+    }
+    if (!clock->rate) return false;
+    uint8_t area, stage;
+    if (!read(opaque, 0x48e611, &area, 1) || area > 1 ||
+        !read(opaque, 0x484d74 + area, &stage, 1)) return false;
+    if (stage != 0x48) return true;
+    for (unsigned i = 0; i < 3; i++) {
+        uint8_t object[68];
+        if (!read(opaque, 0x8fa7a8 + i * 68, object, sizeof(object)) || object[65] > 1)
+            return false;
+        clock->active[i] = object[65] != 0;
+        if (!clock->active[i]) continue;
+        uint32_t path = doa3_fps_u32(object);
+        if (path < 0x3a1280 || path > 0x3a12a4 || (path - 0x3a1280) % 12) return false;
+        unsigned table = path < 0x3a1298 ? 0 : path == 0x3a1298 ? 6 : 12;
+        unsigned segment = object[56] | (unsigned)object[57] << 8;
+        unsigned age = object[58] | (unsigned)object[59] << 8;
+        if (segment >= 6 || age > doa3_fish_duration(table + segment, clock->rate)) return false;
+        clock->age[i] = age;
+    }
+    return true;
+}
+static void doa3_fish_apply(Doa3Write write, void *opaque, unsigned fps,
+                             const Doa3FishClock *clock)
+{
+    unsigned rate = fps == 90 || fps == 120 ? fps : 60;
+    if (rate == clock->rate) return;
+    uint8_t bytes[72];
+    for (unsigned i = 0; i < 18; i++) {
+        uint32_t value = doa3_fish_duration(i, rate);
+        for (unsigned b = 0; b < 4; b++) bytes[i * 4 + b] = value >> (8 * b);
+    }
+    write(opaque, 0x3a1220, bytes, sizeof(bytes));
+    static const unsigned prefill[3] = {0, 200, 500};
+    for (unsigned i = 0; i < 3; i++) {
+        uint32_t value = prefill[i] * rate / 60;
+        for (unsigned b = 0; b < 4; b++) bytes[i * 4 + b] = value >> (8 * b);
+    }
+    write(opaque, 0x3a140c, bytes, 12);
+    for (unsigned i = 0; i < 3; i++) {
+        if (!clock->active[i]) continue;
+        unsigned age = clock->age[i] * rate / clock->rate;
+        uint8_t word[2] = {age, age >> 8};
+        if (age != clock->age[i]) write(opaque, doa3_fish_age_address[i], word, 2);
+    }
+}
+
 static bool doa3_fps_supported(Doa3Read read, void *opaque)
 {
     static const struct {
@@ -68,12 +144,24 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
         {0x84484, 118, UINT64_C(0x24a7df6c25f936f6)},
         {0xa06d0, 20, UINT64_C(0xeb4f4614e8491c71)},
         {0xb90e0, 75, UINT64_C(0xb243f72ee63423e8)},
+        /* Aquarium descriptor ownership, spline interpolation/retirement,
+         * initialization and reset consumers of the duration/prefill tables. */
+        {0x3a1268, 96, UINT64_C(0xcd3ea85dd735686e)},
+        {0x137810, 126, UINT64_C(0x202608ee9a5bab7d)},
+        {0x137976, 79, UINT64_C(0x8a89fa55ef3ba759)},
+        {0x137b70, 92, UINT64_C(0xdc96f7b29263eec2)},
+        {0x133560, 126, UINT64_C(0x788419f38935f365)},
         /* Battle phase dispatch/table, task loop, announcement60-yield wait,
          * and its final transition to interactive phase1. */
         {0x794fe, 47, UINT64_C(0x015815e3701d6d0f)},
         {0x79c8e, 78, UINT64_C(0x9096d3eec7d52af8)},
         {0x79ce0, 49, UINT64_C(0x59ebe324e3ce341f)},
         {0x79bde, 23, UINT64_C(0xa30588671e66019b)},
+        {0x9e552, 74, UINT64_C(0xb3925a4f58d477be)},
+        {0x164fef, 63, UINT64_C(0xaa4c4bfc110750f7)},
+        {0x9e6dc, 58, UINT64_C(0x447bb66acf7c1596)},
+        {0x7170d, 35, UINT64_C(0xafb56576323ef897)},
+        {0x71cb0, 17, UINT64_C(0xc8b3eb89d6ffc161)},
         /* Sofdec getter, initialization, both starts, terminal path and stop. */
         {0x9dda0, 6, UINT64_C(0x7061f0175eae3f3a)},
         {0x9dd5f, 35, UINT64_C(0x5f5eb91fcd2a8e31)},
@@ -92,7 +180,8 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
             doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash)
             return false;
     }
-    return doa3_dash_recipes_supported(read, opaque);
+    Doa3FishClock fish;
+    return doa3_dash_recipes_supported(read, opaque) && doa3_fish_values(read, opaque, &fish);
 }
 
 /* The actual game getter9DDA0 returns this movie-session flag. It is set
@@ -126,6 +215,53 @@ static bool doa3_round_transition_verified(Doa3Read read, void *opaque, bool *ac
     uint32_t phase = doa3_fps_u32(bytes);
     if (phase > 6) return false;
     *active = phase != 1;
+    return true;
+}
+
+/* Task 1 is the battle script. SwitchToFiber saves ESP at fiber+12.
+ * Exactly these three callers suspend in yield(1), with the script's native
+ * countdown in ESI (intro), game data (KO), or saved EBP (winner). */
+static bool doa3_round_wait(Doa3Read read, void *opaque, unsigned fps, unsigned *delay)
+{
+    uint8_t bytes[4], task[16], frame[56];
+    static const uint32_t return_pc[] = {0x7951e, 0, 0x71714, 0x71cb7};
+    *delay = 0;
+    if (!read(opaque, 0x4a0474, bytes, 4))
+        return false;
+    uint32_t phase = doa3_fps_u32(bytes);
+    if (phase >= 4 || phase == 1 || !read(opaque, 0x5e5a28, task, sizeof(task)) ||
+        doa3_fps_u32(task) != 1 || doa3_fps_u32(task + 12) != 0x79ce0)
+        return false;
+    uint32_t ticks = doa3_fps_u32(task + 4);
+    uint32_t fiber = doa3_fps_u32(task + 8);
+    if ((ticks != 1 && ticks != 2) || fiber > UINT32_MAX - 16 ||
+        !read(opaque, fiber + 12, bytes, 4))
+        return false;
+    uint32_t sp = doa3_fps_u32(bytes);
+    if (sp > UINT32_MAX - sizeof(frame) || !read(opaque, sp, frame, sizeof(frame)) ||
+        doa3_fps_u32(frame + 20) != 0x9e560 || doa3_fps_u32(frame + 32) != 0x9e595 ||
+        doa3_fps_u32(frame + 40) != 0x5e5a28 || doa3_fps_u32(frame + 48) != return_pc[phase] ||
+        doa3_fps_u32(frame + 52) != 1)
+        return false;
+    uint32_t remaining;
+    if (phase == 2) {
+        if (!read(opaque, 0x4a04dc, bytes, 4))
+            return false;
+        remaining = doa3_fps_u32(bytes);
+    } else {
+        remaining = doa3_fps_u32(frame + (phase == 0 ? 12 : 44));
+    }
+    /* Restore native before the next phase initializes its NTSC/PAL counters. */
+    if ((fps != 90 && fps != 120) || remaining <= 2 || remaining > 300) {
+        *delay = ticks == 2 ? 1 : 0;
+        return false;
+    }
+    if (!read(opaque, 0x1c3360, bytes, 4))
+        return false;
+    /* Extend one sleep every other rendered update (one in three at 90).
+     * This counter and the outstanding sleep both travel with the savestate. */
+    if (ticks == 1 && doa3_fps_u32(bytes) % (fps == 120 ? 2 : 3) == 0)
+        *delay = 2;
     return true;
 }
 

@@ -77,9 +77,50 @@ static void load_private_xbe(const char *path)
     }
     free(xbe);
 }
+static void test_round_wait(void)
+{
+    unsigned delay;
+    const uint32_t task = 0x5e5a28, fiber = 0x200000, sp = 0x210000;
+    store_u32(task, 1);
+    store_u32(task + 4, 1);
+    store_u32(task + 8, fiber);
+    store_u32(task + 12, 0x79ce0);
+    store_u32(fiber + 12, sp);
+    store_u32(sp + 20, 0x9e560);
+    store_u32(sp + 32, 0x9e595);
+    store_u32(sp + 40, task);
+    store_u32(sp + 52, 1);
+    const uint32_t pc[] = {0x7951e, 0, 0x71714, 0x71cb7};
+    for (unsigned phase = 0; phase < 4; phase++) {
+        if (phase == 1) continue;
+        store_u32(0x4a0474, phase);
+        store_u32(sp + 48, pc[phase]);
+        uint32_t remaining = phase == 2 ? 0x4a04dc : sp + (phase == 0 ? 12 : 44);
+        store_u32(remaining, 30);
+        for (unsigned fps = 90; fps <= 120; fps += 30) {
+            unsigned extra = 0;
+            for (unsigned present = 0; present < fps; present++) {
+                store_u32(0x1c3360, present);
+                assert(doa3_round_wait(read_memory, NULL, fps, &delay));
+                extra += delay == 2;
+            }
+            assert(fps - extra == 60);
+        }
+        store_u32(task + 4, 2);
+        assert(!doa3_round_wait(read_memory, NULL, 0, &delay) && delay == 1);
+        store_u32(remaining, 2);
+        assert(!doa3_round_wait(read_memory, NULL, 120, &delay) && delay == 1);
+        store_u32(task + 4, 1);
+    }
+    store_u32(sp + 48, 0);
+    assert(!doa3_round_wait(read_memory, NULL, 120, &delay) && !delay);
+    store_u32(task + 8, UINT32_MAX);
+    assert(!doa3_round_wait(read_memory, NULL, 120, &delay) && !delay);
+}
 int main(int argc, char **argv)
 {
     assert(argc == 1 || argc == 2);
+    test_round_wait();
     /* Independent published FNV-1a vectors; checks unsigned wrap and byte order. */
     assert(doa3_fps_fingerprint((const uint8_t *)"", 0) == UINT64_C(0xcbf29ce484222325));
     assert(doa3_fps_fingerprint((const uint8_t *)"hello", 5) == UINT64_C(0xa430d84680aabd0b));
@@ -185,6 +226,60 @@ int main(int argc, char **argv)
         }
     }
     printf("PASS battle phase domain, stale/invalid/read guards and loaded transition normalization\n");
+    Doa3FishClock fish;
+    for (unsigned from = 60; from <= 120; from += 30) {
+        for (unsigned to = 0; to <= 120; to += 30) {
+            if (to == 30) continue;
+            unsigned next = to ? to : 60;
+            for (unsigned i = 0; i < 18; i++)
+                store_u32(0x3a1220 + 4 * i, doa3_fish_duration(i, from));
+            store_u32(0x3a140c, 0);
+            store_u32(0x3a1410, 200 * from / 60);
+            store_u32(0x3a1414, 500 * from / 60);
+            memory[0x48e611] = 0;
+            memory[0x484d74] = 0x48;
+            for (unsigned i = 0; i < 3; i++) {
+                unsigned a = 0x8fa7a8 + 68 * i;
+                memset(memory + a, 0, 68);
+                store_u32(a, 0x3a1280);
+                memory[a + 65] = 1;
+                memory[a + 58] = 53 * from / 60;
+            }
+            assert(doa3_fish_values(read_memory, NULL, &fish) && fish.rate == from);
+            doa3_fish_apply(write_memory, NULL, to, &fish);
+            assert(doa3_fish_values(read_memory, NULL, &fish) && fish.rate == next);
+            for (unsigned i = 0; i < 3; i++)
+                assert(fish.age[i] == (53 * from / 60) * next / from);
+            unsigned before = writes;
+            doa3_fish_apply(write_memory, NULL, to, &fish);
+            assert(writes == before);
+        }
+    }
+    /* Restore baseline for all following fixture/private identity controls. */
+    assert(doa3_fish_values(read_memory, NULL, &fish));
+    doa3_fish_apply(write_memory, NULL, 0, &fish);
+    memory[0x484d74] = 0;
+    store_u32(0x3a1220, 101);
+    assert(!doa3_fish_values(read_memory, NULL, &fish));
+    store_u32(0x3a1220, 100);
+    assert(doa3_fish_values(read_memory, NULL, &fish));
+    memory[0x484d74] = 0x48;
+    for (unsigned fault = 0; fault < 6; fault++) {
+        unsigned a = 0x8fa7a8;
+        memset(memory + a, 0, 68);
+        store_u32(a, 0x3a1280);
+        memory[a + 65] = 1;
+        if (fault == 0) store_u32(a, 0x12345678);
+        if (fault == 1) memory[a + 56] = 6;
+        if (fault == 2) memory[a + 58] = 101;
+        if (fault == 3) memory[a + 65] = 2;
+        if (fault == 4) failed_read = a;
+        if (fault == 5) failed_read = 0x3a140c;
+        assert(!doa3_fish_values(read_memory, NULL, &fish));
+        failed_read = 0;
+    }
+    memory[0x484d74] = 0;
+    printf("PASS aquarium path clocks, saved tables, phase continuity and idempotent OFF\n");
     unsigned checks = 0;
     const unsigned modes[] = {0, 60, 90, 120};
     for (unsigned repeat = 0; repeat < 256; repeat++) {
@@ -473,10 +568,13 @@ int main(int argc, char **argv)
         assert(doa3_fps_apply(read_memory, write_memory, NULL, 0));
         const struct { uint32_t address, size; } spans[] = {
             {0x10000, 4}, {0x10104, 32}, {0x10178, 12},
+            {0x9e552, 74}, {0x164fef, 63}, {0x9e6dc, 58}, {0x7170d, 35}, {0x71cb0, 17},
             {0x794fe, 47}, {0x79c8e, 78}, {0x79ce0, 49}, {0x79bde, 23},
             {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75}, {0x9dda0, 6}, {0x9dd5f, 35},
             {0x9e1a7, 59}, {0x9e24e, 49}, {0x9e340, 59},
             {0x339c6c, 4}, {0x339c90, 4}, {0x3393b8, 23},
+            {0x3a1220, 72}, {0x3a140c, 12}, {0x3a1268, 96},
+            {0x137810, 126}, {0x137976, 79}, {0x137b70, 92}, {0x133560, 126},
         };
         unsigned mutations = 0;
         for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {
