@@ -10,6 +10,7 @@
 #include "hw/xbox/mcpx/apu/dsp/interp/dsp_cpu_regs.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
 static unsigned checks,cases;
+static bool byte_fragments;
 #define CHECK(x) do { if(!(x)) { fprintf(stderr,"DMA stride line %u: %s\n",__LINE__,#x);exit(1); }checks++; } while(0)
 #define assert(x) CHECK(x)
 /* PRODUCTION */
@@ -79,7 +80,7 @@ static void walk(void *opaque,uint32_t address,size_t len,bool output,dsp_dma_ru
  CHECK(opaque==&m && output==m.output && address<=sizeof(m.host) && len<=sizeof(m.host)-address);
  unsigned chunk=0;
  while(len) {
-  size_t bound=(1+chunk%3)*m.width;chunk++;
+  size_t bound=(1+chunk%3)*(byte_fragments?1:m.width);chunk++;
   size_t n=MIN(len,bound);
   m.in_run=true;fn(user,m.host+address,n);m.in_run=false;
   address+=n;len-=n;
@@ -308,6 +309,13 @@ int main(void)
   run_case(4,4,0x200,true,direct,output,2,ring,4);
  }
  overlapping_lends();
+ byte_fragments=true;
+ for(unsigned encoded=0;encoded<1024;encoded++)for(unsigned direct=0;direct<2;direct++)
+ for(unsigned output=0;output<2;output++)for(unsigned interleave=0;interleave<2;interleave++) {
+  for(unsigned width=2;width<=8;width*=2)
+   run_case(encoded,encoded>=512?(int)encoded-1024:(int)encoded,3072,interleave,direct,output,width,encoded&1,4);
+  pair_case(encoded,0xc00,interleave,direct,output,encoded&1);
+ }
  printf("DSP DMA strides: %u descriptor/overlap cases, %u memory/trace/bounds checks passed\n",cases,checks);
  return 0;
 }

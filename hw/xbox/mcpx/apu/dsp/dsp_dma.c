@@ -84,6 +84,11 @@ typedef struct DmaTransfer {
     uint32_t flat_addr;     /* item zero in the DMA's flat DSP map */
     uint32_t borrow_base;   /* flat start of mem's validated envelope */
     uint32_t borrow_words;
+    /* A split sample owns at most four bytes between synchronous
+     * host lends. No host pointer survives a callback; this node owns it. */
+    uint8_t fragment[4];
+    unsigned fragment_used;
+    dsp_dma_run_func convert;
 } DmaTransfer;
 
 static inline uint32_t dma_item_index(const DmaTransfer *t, uint32_t n)
@@ -471,6 +476,46 @@ static void dma_pair_run(void *user, uint8_t *host, size_t bytes)
     }
 }
 
+/* Preserve the converters' whole-item contract across arbitrary SGE splits.
+ * Aligned prefixes still convert directly in the current host lend. */
+static void dma_fragment_run(void *user, uint8_t *host, size_t bytes)
+{
+    DmaTransfer *t = user;
+    unsigned width = t->item_size;
+    assert(width == 2 || width == 4);
+    assert(t->fragment_used < width && t->convert && t->convert != dma_fragment_run);
+    if (t->fragment_used && bytes) {
+        size_t part = MIN(bytes, width - t->fragment_used);
+        if (t->to_host) memcpy(host, t->fragment + t->fragment_used, part);
+        else memcpy(t->fragment + t->fragment_used, host, part);
+        t->fragment_used += part;
+        host += part;
+        bytes -= part;
+        if (t->fragment_used == width) {
+            /* Publish input before touching later bytes: they may alias its
+             * DSP destination. Output similarly drains before its next read. */
+            if (!t->to_host) t->convert(t, t->fragment, width);
+            t->fragment_used = 0;
+        }
+    }
+    size_t whole = bytes - bytes % width;
+    if (whole) {
+        t->convert(t, host, whole);
+        host += whole;
+        bytes -= whole;
+    }
+    if (bytes) {
+        assert(!t->fragment_used);
+        if (t->to_host) {
+            t->convert(t, t->fragment, width);
+            memcpy(host, t->fragment, bytes);
+        } else {
+            memcpy(t->fragment, host, bytes);
+        }
+        t->fragment_used = bytes;
+    }
+}
+
 /* the scratch space as a ring: the transfer walked over it, wrapping */
 static void scratch_circular_walk(
     DSPDMAState *s,
@@ -658,6 +703,10 @@ static void dsp_dma_run(DSPDMAState *s)
         /* Preserve regular P-window validation/lending above, then select
          * the MSB conversion without changing the existing wider callback. */
         if (format == 2) run = dma_msb_run;
+        if (item_size > 1) {
+            t.convert = run;
+            run = dma_fragment_run;
+        }
 
         if (direction) {
             switch (buf_id) {
@@ -695,6 +744,7 @@ static void dsp_dma_run(DSPDMAState *s)
             }
         }
 
+        assert(!t.fragment_used);
         if (buffer_offset_writeback) {
             dma_flat_write(s, addr + DSP_DMA_DESC_SCRATCH_OFFSET, scratch_offset);
         }

@@ -5489,8 +5489,7 @@ ASan/UBSan on both architectures. `DSP_DMA_STRIDE_CFLAGS` and
 `DSP_DMA_STRIDE_RUNNER` support local sanitizer and cross-host runs.
 
 Subsequent tests below cover word pairs, byte PCM, format-2 alignment and
-cross-window descriptors. Per-core GP/EP RAM/ROM sizes remain unchanged. Fragmented host spans must still end on sample
-boundaries. Full savestate/gameplay and independent silicon-corpus qualification
+cross-window descriptors. Per-core GP/EP RAM/ROM sizes remain unchanged. Split host samples are now bridged by the bounded carry described below. Full savestate/gameplay and independent silicon-corpus qualification
 were not run.
 
 The direct-geometry fixture imports the selected renderer's complete geometry
@@ -5709,3 +5708,49 @@ DMA, saved state and renderer are unchanged. No buffers, queues or allocations
 are added. Avoided quiesce/dispatch calls are work-count evidence, not measured
 frame-time improvement. Independent silicon captures, full-game audio and
 savestate qualification were not run; physical-GPU cold-play remains BAD/open.
+
+DMA host lends may now end inside a sample. The original converters remain
+unchanged: aligned prefixes use the current lend directly, while a split item
+uses at most four node-local scalar bytes. Output captures the complete item
+before publishing its first fragment; input publishes only after collecting
+the complete item. Pending input publication precedes reading later bytes from
+that lend, and pending output drains before reading the next DSP item. This is
+required for aliases. No host pointer survives a callback. Walkers complete
+synchronously before node return; polling yields remain between nodes, so this
+temporary state needs no VMState subsection. No heap storage or transfer buffer
+is introduced. The callback bridge adds dispatch work; latency is unmeasured.
+
+`test-dsp-dma-fragment.py` runs 1,910 partition/lifetime/alias schedules and
+60,633 checks. It covers every partition of eight bytes, mixed sixteen-byte
+lends, zero-length callbacks, all five formats, reused/poisoned old lends and
+overlaps with zero/positive/negative strides. The actual scatter/gather walker
+also splits offsets 0xFFD/FFE/FFF across discontiguous pages, checking dirty
+tracking and CPU/worker ownership guards. Six required faults cover carry
+loss/offset, early input, missing input publication, late output capture and
+pending reset. Windows UBSan-trap, Linux ASan/UBSan and static emulated ARM64
+UBSan-trap pass the fixture. The stride corpus retains its original cases and
+adds 32,768 byte-fragment schedules: 74,864 cases, 39,679,472 checks and 27 faults,
+including a required bypass-bridge fault. Existing zero/control/descriptor
+corpora and their fault controls remain; additional production assertions change
+some check totals. Both real execution engines also replace cached P code with
+incoming byte/pair/MSB DMA fragmented into 1/2/3-byte lends, then execute it;
+the backend span corpus now has 447,109 checks.
+
+This correctness fix followed independent council review. The callback buffers
+are four-byte item conversion storage, not a claim of copy-free fragmented
+conversion. DMA saved state, original conversion callbacks, GP/EP ownership
+policy, frontend cadence and renderer runtime are unchanged. Independent silicon
+captures, performance, full-game audio and savestate qualification remain open.
+The donor explicitly describes unsigned-byte input expansion as a natural
+inverse that was not hardware-probed; our synthetic coverage establishes
+implementation consistency, not additional silicon evidence. The separate
+end-of-RAM walker bound and short-EP-FIFO sink fixes remain pending.
+
+Renderer qualification remains BAD/open. Council review corrected the CI
+interpretation for shader run 46829782498 job 143287078050: its actual parent
+comparison was inconclusive (aggregate +0.1%, stage 1 +2.1%, zero per-shader
+regressions/noisy comparisons and no word/instruction growth). The later
++344.9% result with 116 regressions and 160 noisy comparisons came from the
+intentional candidate-delay negative control, not a pinned-reference result.
+That injected result must be rejected; the real inconclusive result remains
+unqualified. No DSP-to-shader causality, relaxed gate or recovery is inferred.

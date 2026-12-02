@@ -8,6 +8,7 @@
 #include "hw/xbox/mcpx/apu/dsp/dsp_dma.h"
 #include "hw/xbox/mcpx/apu/dsp/dsp_dma_regs.h"
 #include "hw/xbox/mcpx/apu/dsp/interp/dsp_cpu_regs.h"
+#define MIN(a,b) ((a)<(b)?(a):(b))
 static unsigned checks, snapshots, reads, writes, walks;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"DMA descriptor line %u: %s\n",__LINE__,#x); exit(1); } checks++; } while(0)
 #undef assert

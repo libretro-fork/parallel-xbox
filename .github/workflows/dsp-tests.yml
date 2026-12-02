@@ -62,6 +62,7 @@ jobs:
           DSP_DMA_CONTROL_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           DSP_DMA_STRIDE_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           DSP_DMA_DESCRIPTOR_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          DSP_DMA_FRAGMENT_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           EP_RAMP_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           GP_MIXBUFFER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
         run: |
@@ -71,6 +72,7 @@ jobs:
           python3 libretro/tests/test-dsp-dma-control.py . cc 2>&1 | tee results/dma-control.log
           python3 libretro/tests/test-dsp-dma-stride.py . cc 2>&1 | tee results/dma-stride.log
           python3 libretro/tests/test-dsp-dma-descriptor.py . cc 2>&1 | tee results/dma-descriptor.log
+          python3 libretro/tests/test-dsp-dma-fragment.py . cc 2>&1 | tee results/dma-fragment.log
           python3 libretro/tests/test-ep-ramp.py . cc 2>&1 | tee results/ep-ramp.log
           python3 libretro/tests/test-gp-mixbuffer.py . cc 2>&1 | tee results/gp-mixbuffer.log
       - name: Run dspbootstrap

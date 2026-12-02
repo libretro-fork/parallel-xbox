@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA samples can cross arbitrary scatter/gather page boundaries without asserting. Whole samples still convert directly; split samples use a node-local carry of at most four bytes, with no retained host pointer. Overlapping transfer order and program-memory invalidation are preserved.
+
 - Host writes through the GP mixbuffer MMIO aperture are discarded, matching hardware observations. Reads and internal DSP/VP access remain available. Ignored writes no longer quiesce the EP owner or enter DSP write dispatch; already-admitted aperture writes are also discarded.
 
 - DSP DMA format 2 now places 24-bit PCM in bits 8-31 of each host slot, with a zero padding byte. Input ignores that padding byte. Format 6 retains its existing LSB-aligned behavior; strides, overlaps and program-memory invalidation are preserved.

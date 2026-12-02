@@ -10,6 +10,7 @@ flags=['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(r)]
 flags+=shlex.split(os.environ.get('DSP_DMA_STRIDE_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
 runner=shlex.split(os.environ.get('DSP_DMA_STRIDE_RUNNER',''))
 mutations={
+ 'fragment-bypass':('run = dma_fragment_run;','(void)dma_fragment_run; run = t.convert;'),
  'msb-route':('if (format == 2) run = dma_msb_run;','if (format == 2) { (void)dma_msb_run; run = dma_run; }'),
  'msb-padding':('slot[0] = 0;','slot[0] = 0xff;'),
  'msb-unpack-padding':('uint32_t value = (uint32_t)slot[1] |','uint32_t value = (uint32_t)slot[0] |'),

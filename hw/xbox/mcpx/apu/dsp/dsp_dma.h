@@ -28,8 +28,9 @@
  * time: the scratch space (scatter-gather pages) or a FIFO (a ring of
  * them) walked over len bytes from addr (the FIFO's cursor), fn called
  * with each run in order, to be read (dir false) or written (true). The
- * DMA converts the DSP's words straight into or out of the run, with no
- * buffer in between. */
+ * DMA converts whole samples directly into or out of each run. Runs may split
+ * a sample: at most four node-owned bytes carry that item across callbacks,
+ * without retaining a host pointer or staging the transfer payload. */
 typedef void (*dsp_dma_run_func)(void *user, uint8_t *host, size_t bytes);
 typedef void (*dsp_scratch_walk_func)(
     void *opaque, uint32_t addr, size_t len, bool dir,

@@ -52,6 +52,14 @@ static void issue(Machine *m, bool output)
     dsp_dma_write(&m->dsp->dma, DMA_NEXT_BLOCK, 0x100);
     dsp_dma_write(&m->dsp->dma, DMA_CONTROL, DMA_CONTROL_ACTION_START);
 }
+static void byte_scratch(void *opaque,uint32_t addr,size_t len,bool dir,dsp_dma_run_func fn,void *user)
+{
+    Machine *m=opaque;(void)dir;
+    while(len) {
+        size_t n=1+addr%3;if(n>len)n=len;
+        fn(user,m->scratch+addr,n);addr+=n;len-=n;
+    }
+}
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"DMA span line %u: %s\n",__LINE__,#x); return 1; } checks++; } while (0)
 static unsigned peripheral_sequence;
 static uint32_t ordered_peripheral(dsp_core_t *core, uint32_t addr)
@@ -310,7 +318,9 @@ int main(void)
         REQUIRE(c->registers[DSP_REG_A1] == 0x123456);
         /* Byte, pair and MSB-aligned input replace cached CLR with NOPs
          * through the same P-write invalidation path in both engines. */
+        for(unsigned fragmented=0;fragmented<2;fragmented++)
         for(unsigned kind=0;kind<3;kind++) {
+        if(fragmented)dma->scratch_walk=byte_scratch;
         bool paired=kind==1,msb=kind==2;
         c->pram[0]=0x200013;c->pram[1]=c->pram[2]=c->pram[3]=0;
         c->pram[4]=0x08f484;c->pram[5]=1;
