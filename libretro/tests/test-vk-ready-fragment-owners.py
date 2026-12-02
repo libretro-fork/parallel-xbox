@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Actual prepared fragment owner/selection/transport bodies; CPU only."""
 from pathlib import Path
-import argparse,hashlib,importlib.util,json,re,subprocess,tempfile
+import argparse,hashlib,importlib.util,json,re,subprocess,sys,tempfile
+from shader_feature_scope import native_fragment_scope
 spec=importlib.util.spec_from_file_location('ready_fragment_builder',Path(__file__).with_name('test-vk-ready-fragment.py'))
 builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
 
@@ -21,6 +22,9 @@ def wiring(source):
  assert 'ready_fragment' not in builder.function(source,'get_and_ref_shader_module_for_key')
 
 def run(root,cc,out):
+ if native_fragment_scope(root)=='historical' and (root/'libretro/tests'/Path(__file__).name).resolve()!=Path(__file__).resolve():
+  subprocess.run([sys.executable,str(root/'libretro/tests'/Path(__file__).name),str(root),cc,'--keep',str(out)],check=True)
+  return
  out.mkdir(parents=True,exist_ok=True)
  owned=['hw/xbox/nv2a/pgraph/vk/ready-fragment.inc','hw/xbox/nv2a/pgraph/vk/renderer.h','hw/xbox/nv2a/pgraph/vk/shaders.c']
  before={p:hashlib.sha256((root/p).read_bytes()).hexdigest()for p in owned}
@@ -56,8 +60,8 @@ def run(root,cc,out):
   ('typed-view','default: return false;','default: break;'),
   ('live-program','vk_ready_fragment_views(r) && vk_ready_fragment_live_program(pg)','vk_ready_fragment_views(r)'),
   ('bank-release','if (entry->module_info) pgraph_vk_unref_shader_module(r, entry->module_info);','/* omitted bank release */'),
-  ('transition-capture','state = pgraph_glsl_get_shader_state(pg);\n                fragment_route','state = r->shader_binding->state;\n                fragment_route'),
-  ('fresh-route-recheck','fragment_route = vk_ready_fragment_route(pg, &state.psh);','/* omitted fresh-owner admission recheck */'),
+  ('transition-capture','state = pgraph_glsl_get_shader_state(pg);\n                fragment =','state = r->shader_binding->state;\n                fragment ='),
+  ('fresh-route-recheck','captured = true;\n                fragment_route = vk_ready_fragment_route(pg, fragment);','captured = true; /* omitted fresh-owner admission recheck */'),
  ]
  controls=[]
  for name,old,new in mutations:

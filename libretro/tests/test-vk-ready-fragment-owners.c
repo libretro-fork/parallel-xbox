@@ -29,20 +29,20 @@ typedef struct {TextureKey key;VkImageView image_view;VkSampler sampler;VkImageC
 typedef struct {PshState psh;}ShaderState;
 typedef struct { ShaderState state; bool shader_object_route,ready_vertex_route,ready_fragment_route;struct{ShaderModuleInfo*module_info;}psh; }ShaderBinding;
 typedef struct PGRAPHVkState {
-    struct {bool enabled;}shader_objects;
+    struct {bool enabled,ordinary_lookup;}shader_objects;
     struct {bool ready,route;ShaderModuleCacheEntry*stages;}ready_fragment;
     struct {bool route;}ready_vertex;
     Lru shader_module_cache;
     TextureBinding *texture_bindings[4],dummy_texture;
     ShaderBinding *shader_binding;
-    bool sibling_retry,shader_bindings_changed;
+    bool sibling_retry,shader_bindings_changed,ahead_valid,has_gs_ubo_binding;
     unsigned uniforms_changed;
 }PGRAPHVkState;
 struct PGRAPHState {
     PGRAPHVkState *vk_renderer_state;
     uint32_t control,rgb[8],alpha[8],rgb_out[8],alpha_out[8],final0,final1;
     ShaderState live;
-    bool dirty;
+    bool dirty,program_data_dirty;
 };
 static unsigned calls,made,destroyed,sources,captures,lookups;
 static int fail_at=-1,bad_at=-1,bad_field;
@@ -71,8 +71,10 @@ static bool pgraph_glsl_check_shader_state_dirty(PGRAPHState*pg,const ShaderStat
 static ShaderState pgraph_glsl_get_shader_state(PGRAPHState*pg){captures++;pg->dirty=false;return pg->live;}
 static uint64_t xxh3_64(const uint8_t*p,size_t n,unsigned seed){(void)p;(void)n;(void)seed;return 3;}
 static ShaderBinding*get_shader_binding_for_state(PGRAPHVkState*r,const ShaderState*state,uint64_t hash){(void)hash;ShaderState saved=*state;/* Poison the old owner exactly when the cache initializer may evict it. */if(r->shader_binding)memset(&r->shader_binding->state,0xff,sizeof(ShaderState));landing.state=saved;landing.shader_object_route=true;landing.ready_vertex_route=r->ready_vertex.route;landing.ready_fragment_route=r->ready_fragment.route;lookups++;return &landing;}
+static bool vk_fragment_ordinary_needed(PGRAPHVkState*r,const PshState*s){(void)r;(void)s;return false;}
 static void bind_route(PGRAPHState*pg){PGRAPHVkState*r=pg->vk_renderer_state;
 /* BIND_ROUTE */
+ordinary_binding:;
 }
 static PshState eligible(unsigned index){return(PshState){.smooth_shading=!!(index&1),.depth_format=index&2?DEPTH_FORMAT_HELPER_LIVENESS:DEPTH_FORMAT_D24,.surface_zeta_format=NV097_SET_SURFACE_FORMAT_ZETA_Z24S8,.depth_clipping=true,.final_inputs_0=0x04200000,.final_inputs_1=0x1400};}
 static void setup(PGRAPHVkState*r,ShaderModuleCacheEntry entries[4]){memset(r,0,sizeof(*r));memset(entries,0,4*sizeof(*entries));r->shader_objects.enabled=true;r->ready_fragment.stages=entries;calls=made=destroyed=0;assert(!sources);r->dummy_texture.image_view=(VkImageView)(uintptr_t)1;r->dummy_texture.sampler=(VkSampler)(uintptr_t)2;for(unsigned i=0;i<4;i++)r->texture_bindings[i]=&r->dummy_texture;}

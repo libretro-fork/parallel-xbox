@@ -15,13 +15,13 @@
 #define VSH_UBO_BINDING 0
 #define container_of(p,t,m) ((t *)((char *)(p)-offsetof(t,m)))
 typedef struct ShaderSource {unsigned refs;} ShaderSource;
-typedef struct ShaderModuleInfo {unsigned refs;} ShaderModuleInfo;
+typedef struct ShaderModuleInfo {unsigned refs;VkShaderEXT shader_object;} ShaderModuleInfo;
 typedef struct Lru Lru;
 typedef struct LruNode {uint64_t hash;struct LruNode *next;} LruNode;
-struct Lru {void (*init_node)(Lru *,LruNode *,const void *);LruNode *bins[8];};
+struct Lru {void (*init_node)(Lru *,LruNode *,const void *);LruNode *bins[8];unsigned num_free;};
 #define QTAILQ_FOREACH(n,h,f) for((n)=*(h);(n);(n)=(n)->next)
 static unsigned lru_hash_to_bin(Lru *l,uint64_t hash) {(void)l;return hash%8;}
-typedef struct PGRAPHVkState {bool use_push_constants_for_uniform_attrs;Lru shader_module_cache;} PGRAPHVkState;
+typedef struct PGRAPHVkState {bool use_push_constants_for_uniform_attrs;Lru shader_module_cache;VkDevice device;VkDescriptorSetLayout descriptor_set_layout;struct{uint64_t generation;bool enabled;}shader_objects;} PGRAPHVkState;
 struct PGRAPHState {PGRAPHVkState *vk_renderer_state;};
 /* TYPES */
 /* GLOBALS */
@@ -117,6 +117,11 @@ static void retro_eventcount_notify(int *event) {
     if(event==&vk_spec_ec) {assert(!in_worker);work_wakes++;}
     else {assert(event==&vk_spec_idle_ec && in_worker);idle_wakes++;}
 }
+static VkShaderEXT vk_pre_take_object(const ShaderModuleCacheKey *,uint64_t);
+static void vk_fragment_complete(PGRAPHVkState *r,const ShaderModuleCacheKey *k,bool ready){(void)r;(void)k;(void)ready;assert(false);}
+static VkResult pgraph_vk_create_shader_object_handle(const VkShaderObjectCreateContext *c,VkShaderStageFlagBits stage,const ShaderSource *s,VkShaderEXT *o){(void)c;(void)stage;(void)s;(void)o;assert(false);return VK_ERROR_UNKNOWN;}
+static ShaderModuleInfo *pgraph_vk_adopt_shader_object_from_spirv(PGRAPHVkState *r,VkShaderStageFlagBits st,ShaderSource *s,VkShaderEXT o){(void)r;(void)st;(void)s;(void)o;assert(false);return NULL;}
+VKAPI_ATTR void VKAPI_CALL vkDestroyShaderEXT(VkDevice d,VkShaderEXT o,const VkAllocationCallbacks *a){(void)d;(void)o;(void)a;assert(false);}
 /* PRODUCTION */
 static void clean_owners(void) {
     for(unsigned j=0;j<VK_PRE_REQUESTS;j++)for(unsigned i=0;i<2;i++)assert(!sources[j][i].refs && !modules[j][i].refs);
