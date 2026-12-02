@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair the Vulkan query GPU fixture for prepared shader state. Keep its original query-result and synchronization-validation workloads, model classic unbinding, and reject unexpected object draws. Renderer runtime is unchanged.
+
 - DSP DMA FREEZE holds a completed chain's EOL interrupt until UNFREEZE, without replaying payload or spending frozen polling credit. Reset drops held completion; an optional savestate subsection preserves it across restore.
 
 - DSP DMA descriptor chains can cross X/Y/P window boundaries without a host assertion. Unmapped descriptor words read zero, unmapped offset writebacks are discarded, and empty nodes follow their next pointer without borrowing payload memory. Whole-window snapshots and bounded chain polling are retained.

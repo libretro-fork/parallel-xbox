@@ -3,6 +3,16 @@
 #include "vk-query-fixture.h"
 #include "query-scope-spv.h"
 #define CHECK(x) assert((x)==VK_SUCCESS)
+#if HAVE_OBJECT_ROUTE
+/* This is the classic-pipeline GPU oracle. Prepared-object execution belongs
+ * to its own fixtures; never simulate a successful object draw here. */
+static inline void shader_objects_begin_rendering(PGRAPHState *pg,unsigned w,unsigned h)
+{ assert(!"unexpected object rendering in classic query oracle"); }
+static inline void shader_objects_bind_draw(PGRAPHState *pg)
+{ assert(!"unexpected object draw in classic query oracle"); }
+static inline void shader_objects_unbind(PGRAPHVkState *r)
+{ assert(!r->shader_objects.draw && !r->shader_objects.rendering);r->shader_objects.bound=false; }
+#endif
 /* PRODUCTION */
 #include "vk-query-workload.h"
 static void draw_triangle(PGRAPHState *pg) {vkCmdDraw(pg->vk_renderer_state->command_buffer,3,1,0,0);}
@@ -89,8 +99,14 @@ int main(void) {
             .in_command_buffer=true,.max_queries_in_flight=1024,.pipeline_binding=&binding,.pipeline_binding_changed=true,
             .cost_pending_slot=-1,.cost_pools_reset=true};
         NV2AState d={.pgraph={.vk_renderer_state=&r,.surface_scale_factor=1,.surface_binding_dim={8,8},.surface_shape={0,0,8,8}}};
+#if HAVE_OBJECT_ROUTE
+        r.shader_objects.bound=true;
+#endif
         cost_model=cost;cost_slots=interruptions=0;xemu_cost_q_open=false;memset(counters,0,sizeof(counters));
         workload(&d,mixed);CHECK(vkEndCommandBuffer(cmd));
+#if HAVE_OBJECT_ROUTE
+        assert(!r.shader_objects.draw && !r.shader_objects.rendering && !r.shader_objects.bound);
+#endif
         if(host_reset) {
             uint64_t unavailable[1024][2];memset(unavailable,0xff,sizeof(unavailable));
             assert(vkGetQueryPoolResults(device,pools[0],0,r.num_queries_in_flight,sizeof(unavailable),unavailable,sizeof(unavailable[0]),

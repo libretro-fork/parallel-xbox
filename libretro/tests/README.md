@@ -5564,3 +5564,15 @@ DMA and adds migration handling absent from that donor change. It introduces
 one boolean latch, no payload copies, allocations, queues or waits. The sample
 conversion loops, payload walker, audio cadence and renderer are unchanged.
 Physical-GPU cold-play remains BAD/open and unqualified.
+
+The Vulkan query GPU fixture models the shader-object metadata now consumed by
+production draw setup. Its original sixteen host/device-reset, cost-model and
+mixed query-result workloads, availability checks, query totals, strict compiler
+flags and thirty-second watchdog remain. The classic-pipeline oracle rejects
+object execution instead of simulating a successful draw. Two required faults
+prove that classic unbinding is observed and unexpected object routing fails.
+Current llvmpipe runs pass with zero synchronization-validation errors; the
+historical 873b366e90 source passes its original GPU oracle. The separate CPU
+scope fixture still passes 512 classic and 64 dynamic schedules plus its three
+faults. Runtime rendering is byte-identical to the parent, whose shader/PSO
+workflow passed; physical-GPU cold-play remains BAD/open and unqualified.
