@@ -34,7 +34,7 @@ typedef struct PGRAPHVkState {
  bool use_push_constants_for_uniform_attrs,in_command_buffer;
  uint64_t next_shader_module_identity;
  uint32_t submit_count,settled_submit;
- struct {bool enabled,failed;VkPhysicalDeviceFeatures features;ShaderModuleInfo *gpu_owners;unsigned live_objects;} shader_objects;
+ struct {bool enabled,failed;uint64_t generation;VkPhysicalDeviceFeatures features;ShaderModuleInfo *gpu_owners;unsigned live_objects;} shader_objects;
  Lru shader_module_cache;
  bool slot_fence_pending[3];uint32_t slot_submit[3];VkFence slot_fence[3];VkCommandBuffer slot_main[3],slot_sync[3];
 } PGRAPHVkState;

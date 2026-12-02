@@ -149,6 +149,15 @@ jobs:
           python3 driver/libretro/tests/test-prewarm-library-worker.py candidate cc 2>&1 | tee results/prewarm-library-worker.log
           python3 driver/libretro/tests/test-worker-input-view.py candidate cc 2>&1 | tee results/worker-input-view.log
           python3 driver/libretro/tests/test-pre-module-worker.py candidate cc 2>&1 | tee results/pre-module-worker.log
+          native_fragment_scope=$(python3 driver/libretro/tests/shader_feature_scope.py candidate native-fragment | tee results/native-fragment-scope.log)
+          if [ "$native_fragment_scope" = present ]; then
+            python3 driver/libretro/tests/test-vk-native-fragment-worker.py candidate cc 2>&1 | tee results/native-fragment-worker.log
+            NATIVE_FRAGMENT_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" python3 driver/libretro/tests/test-vk-native-fragment-worker.py candidate aarch64-linux-gnu-gcc 2>&1 | tee results/native-fragment-worker-arm64.log
+            NATIVE_FRAGMENT_CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" python3 driver/libretro/tests/test-vk-native-fragment-worker.py candidate clang 2>&1 | tee results/native-fragment-worker-asan.log
+          fi
+          python3 driver/libretro/tests/test-vk-native-fragment-seed.py candidate cc 2>&1 | tee results/native-fragment-seed.log
+          NATIVE_SEED_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" python3 driver/libretro/tests/test-vk-native-fragment-seed.py candidate aarch64-linux-gnu-gcc 2>&1 | tee results/native-fragment-seed-arm64.log
+          NATIVE_SEED_CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" python3 driver/libretro/tests/test-vk-native-fragment-seed.py candidate clang 2>&1 | tee results/native-fragment-seed-asan.log
           python3 driver/libretro/tests/test-library-module-identity.py candidate cc 2>&1 | tee results/library-module-identity.log
           python3 driver/libretro/tests/test-sibling-queue.py candidate cc 2>&1 | tee results/sibling-queue.log
           python3 driver/libretro/tests/test-gl-spec-preparation.py candidate cc 2>&1 | tee results/gl-spec-preparation.log

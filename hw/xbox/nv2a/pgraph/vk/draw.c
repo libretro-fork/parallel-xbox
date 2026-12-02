@@ -5186,6 +5186,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                      count = pg->draw_arrays_count[i];
             NV2A_VK_DPRINTF("- [%d] Start:%d Count:%d", i, start, count);
             vkCmdDraw(r->command_buffer, count, 1, start, 0);
+            if (count) pgraph_vk_fragment_native_draw(pg);
             xemu_cost_add_verts(count, vcost_milli, vbytes_milli);
         }
         end_draw(pg);
@@ -5233,6 +5234,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                                        VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(r->command_buffer, pg->inline_elements_length, 1, 0, 0,
                          0);
+        if (pg->inline_elements_length) pgraph_vk_fragment_native_draw(pg);
         xemu_cost_add_verts(pg->inline_elements_length, vcost_milli,
                             vbytes_milli);
         end_draw(pg);
@@ -5272,6 +5274,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
         begin_draw(pg);
         bind_inline_vertex_buffer(pg, buffer_offset);
         vkCmdDraw(r->command_buffer, pg->inline_buffer_length, 1, 0, 0);
+        if (pg->inline_buffer_length) pgraph_vk_fragment_native_draw(pg);
         xemu_cost_add_verts(pg->inline_buffer_length, vcost_milli,
                             vbytes_milli);
         end_draw(pg);
@@ -5328,6 +5331,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
         begin_draw(pg);
         bind_inline_vertex_buffer(pg, buffer_offset);
         vkCmdDraw(r->command_buffer, index_count, 1, 0, 0);
+        if (index_count) pgraph_vk_fragment_native_draw(pg);
         xemu_cost_add_verts(index_count, vcost_milli, vbytes_milli);
         end_draw(pg);
         pgraph_vk_end_debug_marker(r, r->command_buffer);

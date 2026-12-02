@@ -3,15 +3,22 @@
 from pathlib import Path
 import os,re,subprocess,sys,tempfile
 r=Path(sys.argv[1]).resolve();cc=sys.argv[2] if len(sys.argv)>2 else 'cc'
+# Old revisions retain their complete pre-introduction executable contracts.
+from shader_feature_scope import native_fragment_scope
+if native_fragment_scope(r)=='historical' and (r/'libretro/tests'/Path(__file__).name).resolve()!=Path(__file__).resolve():
+    subprocess.run([sys.executable,str(r/'libretro/tests'/Path(__file__).name),str(r),cc],check=True)
+    raise SystemExit(0)
+
 s=(r/'hw/xbox/nv2a/pgraph/vk/shaders.c').read_text();h=(r/'hw/xbox/nv2a/pgraph/vk/renderer.h').read_text()
 def fn(name):
-    m=re.search(r'^(?:static )?(?:inline )?(?:bool|void|int|ShaderSource \*) *'+name+r'\([^;{]*\)\s*\{',s,re.M);assert m,name
+    m=re.search(r'^(?:static )?(?:inline )?(?:bool|void|int|VkShaderEXT|ShaderSource \*) *'+name+r'\([^;{]*\)\s*\{',s,re.M);assert m,name
     end=s.index('{',m.start())+1;depth=1
     while depth:depth+=(s[end]=='{')-(s[end]=='}');end+=1
     return s[m.start():end]
-types='\n'.join(re.search(r'typedef struct '+n+r' \{.*?\} '+n+r';',h,re.S)[0] for n in ('ShaderModuleCacheKey','ShaderModuleCacheEntry','RenderPassState','VkPrewarmState'))
+types='\n'.join(re.search(r'typedef struct '+n+r' \{.*?\} '+n+r';',h,re.S)[0] for n in ('VkShaderObjectCreateContext','ShaderModuleCacheKey','ShaderModuleCacheEntry','RenderPassState','VkPrewarmState'))
 globals=s[s.index('#define VK_PRE_REQUESTS'):s.index('static ShaderSource *vk_pre_take_ready(',s.index('#define VK_PRE_REQUESTS'))]
-parts='\n'.join(fn(n) for n in ('vk_pre_ref_resident_modules','vk_pre_state_module_keys','vk_pre_take_ready','shader_module_cache_entry_init_pre','vk_pre_process_input','pgraph_vk_queue_pre_modules','vk_pre_service','vk_pre_clear','vk_spec_drain'))
+globals=globals.replace('static unsigned vk_fragment_count;','').replace('static uint64_t vk_fragment_last_draw;','').replace('static bool vk_fragment_dirty;','')
+parts='\n'.join(fn(n) for n in ('vk_pre_ref_resident_modules','vk_pre_fragment_lookup','vk_pre_state_module_keys','vk_pre_take_ready','vk_pre_take_object','shader_module_cache_entry_init_pre','vk_pre_process_input','pgraph_vk_queue_pre_modules','vk_pre_service','vk_pre_clear','vk_spec_drain'))
 assert 'vk_pre_' not in fn('shader_module_cache_entry_init')
 assert 'vk_module_spirv' not in fn('shader_module_cache_entry_init_pre')
 assert fn('vk_spec_quiesce').index('vk_pre_owner = NULL;') < fn('vk_spec_quiesce').index('retro_atomic_store_release_int(&vk_spec_cancel, 1);')
@@ -35,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='pre-module-worker-') as d:
         ('word owner retained after transfer',code.replace('request->words[i] = NULL;\n                return words;','return words;',1)),
         ('release while pipeline queue is full',code.replace('pgraph_vk_pre_library_ready(pg, &request->pipeline, vsh, geom))','pgraph_vk_pre_library_ready(pg, &request->pipeline, vsh, geom) || true)',1)),
         ('shutdown word references leaked',code.replace(fn('vk_pre_clear'),fn('vk_pre_clear').replace('pgraph_vk_shader_source_unref(request->words[i]);','if (!request->words[i]) pgraph_vk_shader_source_unref(request->words[i]);',1),1)),
-        ('native cache initializer not restored',code.replace('r->shader_module_cache.init_node = saved_init;','(void)saved_init;',1)),
+        ('native cache initializer not restored',code.replace('r->shader_module_cache.init_node = saved_init;','(void)saved_init;')),
     ]
     for name,mutant in controls:
         assert mutant!=code,name;src.write_text(mutant);subprocess.run(cmd,env=env,check=True)
