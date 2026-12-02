@@ -515,17 +515,28 @@ static void dsp_dma_run(DSPDMAState *s)
     }
 }
 
+/* Observing the latched completion ends the emulated START visibility window.
+ * EOL itself remains latched until the DSP acknowledges its interrupt bit. */
+void dsp_dma_completion_seen(DSPDMAState *s)
+{
+    if (s->eol && !(s->control & DMA_CONTROL_FROZEN)) {
+        s->control &= ~DMA_CONTROL_RUNNING;
+        s->dma_read_count = 0;
+    }
+}
+
 uint32_t dsp_dma_read(DSPDMAState *s, DSPDMARegister reg)
 {
     switch (reg) {
     case DMA_CONFIGURATION:
         return s->configuration;
     case DMA_CONTROL:
-        if (s->control & DMA_CONTROL_RUNNING) {
+        /* Preserve the START poll window without spending it while frozen. */
+        if ((s->control & DMA_CONTROL_RUNNING) &&
+            !(s->control & DMA_CONTROL_FROZEN)) {
             s->dma_read_count++;
             if (s->dma_read_count > 2) {
                 s->control &= ~DMA_CONTROL_RUNNING;
-                s->control |= DMA_CONTROL_STOPPED;
                 s->dma_read_count = 0;
             }
         }
@@ -554,8 +565,9 @@ void dsp_dma_write(DSPDMAState *s, DSPDMARegister reg, uint32_t v)
             s->dma_read_count = 0;
             break;
         case DMA_CONTROL_ACTION_STOP:
-            s->control |= DMA_CONTROL_STOPPED;
-            s->control &= ~DMA_CONTROL_RUNNING;
+            /* Silicon returns idle (zero), never a synthetic STOPPED bit. */
+            s->control &= ~(DMA_CONTROL_RUNNING | DMA_CONTROL_STOPPED);
+            s->dma_read_count = 0;
             break;
         case DMA_CONTROL_ACTION_FREEZE:
             s->control |= DMA_CONTROL_FROZEN;
@@ -564,13 +576,10 @@ void dsp_dma_write(DSPDMAState *s, DSPDMARegister reg, uint32_t v)
             s->control &= ~DMA_CONTROL_FROZEN;
             break;
         default:
-            assert(!"Invalid DMA_CONTROL action");
-            break;
+            /* NOP, ABORT and reserved actions leave engine and pointer alone. */
+            return; /* No action may replay a synchronous transfer. */
         }
         dsp_dma_run(s);
-
-        // IDK about this, but need to stop somehow?
-        // s->control |= DMA_CONTROL_STOPPED;
         break;
     case DMA_START_BLOCK:
         s->start_block = v;

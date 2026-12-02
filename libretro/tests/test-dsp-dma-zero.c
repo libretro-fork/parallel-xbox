@@ -83,7 +83,7 @@ static void completion(void)
  REQUIRE(dsp_dma_read(&m.s,DMA_CONTROL)&DMA_CONTROL_RUNNING);
  REQUIRE(dsp_dma_read(&m.s,DMA_CONTROL)&DMA_CONTROL_RUNNING);
  REQUIRE(!(dsp_dma_read(&m.s,DMA_CONTROL)&DMA_CONTROL_RUNNING));
- REQUIRE(m.s.control&DMA_CONTROL_STOPPED);
+ REQUIRE(m.s.control==0);
 }
 static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,unsigned format,unsigned buf,bool direction,unsigned count,bool interleave)
 {

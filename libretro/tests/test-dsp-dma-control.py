@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Exercise production DMA, peripheral reads/writes and DSP reset together."""
+from pathlib import Path
+import os, shlex, subprocess, sys, tempfile
+root=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 else 'cc')
+dma=(root/'hw/xbox/mcpx/apu/dsp/dsp_dma.c').read_text()
+dma='\n'.join(line for line in dma.splitlines() if not line.startswith('#include'))
+dsp=(root/'hw/xbox/mcpx/apu/dsp/dsp.c').read_text()
+peripheral=dsp[dsp.index('uint32_t read_peripheral('):dsp.index('void dsp_start_frame_impl(')]
+reset=dsp[dsp.index('void dsp_reset('):dsp.index('void dsp_step(')]
+fixture=Path(__file__).with_suffix('.c').read_text()
+source=fixture.replace('/* PRODUCTION DMA */',dma).replace('/* PRODUCTION PERIPHERALS */',peripheral).replace('/* PRODUCTION RESET */',reset)
+mutations={
+ 'synthetic-stop':('s->control &= ~(DMA_CONTROL_RUNNING | DMA_CONTROL_STOPPED);','s->control = DMA_CONTROL_STOPPED;'),
+ 'early-idle':('s->dma_read_count > 2','s->dma_read_count > 1'),
+ 'frozen-credit':(' &&\n            !(s->control & DMA_CONTROL_FROZEN)',''),
+ 'frozen-ack':('s->eol && !(s->control & DMA_CONTROL_FROZEN)','s->eol'),
+ 'missing-ack':('dsp_dma_completion_seen(&dsp->dma);','(void)dsp;'),
+ 'noop-replay':('return; /* No action may replay a synchronous transfer. */','break;'),
+ 'reset-control':('dsp->dma.control = 0;','(void)dsp;'),
+ 'reset-credit':('dsp->dma.dma_read_count = 0;','(void)dsp;'),
+}
+flags=['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root)]
+flags+=shlex.split(os.environ.get('DSP_DMA_CONTROL_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
+runner=shlex.split(os.environ.get('DSP_DMA_CONTROL_RUNNER',''))
+with tempfile.TemporaryDirectory(prefix='dsp-control-') as tmp:
+ p=Path(tmp)
+ for name in ['production',*mutations]:
+  code=source
+  if name in mutations:
+   old,new=mutations[name];assert code.count(old)==1,(name,code.count(old));code=code.replace(old,new,1)
+  c=p/'test.c';binary=p/'test.exe';c.write_text(code)
+  subprocess.run(cc+flags+[str(c),'-o',str(binary)],check=True)
+  result=subprocess.run(runner+[str(binary)],capture_output=True,timeout=30)
+  if name=='production':
+   sys.stdout.buffer.write(result.stdout);result.check_returncode()
+  else:
+   assert result.returncode and b'DMA control line' in result.stderr,(name,result.stdout,result.stderr)
+   print('Required negative control rejected:',name)

@@ -92,11 +92,12 @@ typedef struct DSPDMAState {
     bool error;
     bool eol;
 
-    /* DMA completion timer: counts reads of DMA_CONTROL while RUNNING.
-     * After 3 reads, transitions RUNNING -> STOPPED. */
+    /* START visibility: two RUNNING reads, then idle on the third.
+     * Frozen reads do not consume credit; observing EOL completes it too. */
     uint32_t dma_read_count;
 } DSPDMAState;
 
+void dsp_dma_completion_seen(DSPDMAState *s);
 uint32_t dsp_dma_read(DSPDMAState *s, DSPDMARegister reg);
 void dsp_dma_write(DSPDMAState *s, DSPDMARegister reg, uint32_t v);
 

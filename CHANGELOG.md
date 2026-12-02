@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA STOP and completed transfers now report idle without the synthetic STOPPED flag. Reading the EOL interrupt finishes the completion polling window, frozen polls preserve their credit, and NOP/ABORT/reserved actions no longer assert or replay transfers. DSP block reset clears old DMA control and polling credit.
+
 - DSP DMA scratch transfers use the hardware's linear buffer aliases and advance their optional offset writeback. Circular buffers use whole 32-bit units, discard the offset's low two bits and wrap only when reached from inside the ring. An offset already beyond the ring stays linear. Transfers retain direct memory walks without intermediate payload buffers.
 
 - Repair renderer regression fixtures for prepared shaders: staging visibility, rendering/query scopes, native-owner retirement and ordinary binding decisions. Preserve existing corpora and check geometry visibility after a prepared route is disabled.

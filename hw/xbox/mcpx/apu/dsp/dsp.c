@@ -51,6 +51,7 @@ uint32_t read_peripheral(DSPState *dsp, uint32_t address)
         v = dsp->interrupts;
         if (dsp->dma.eol) {
             v |= INTERRUPT_DMA_EOL;
+            dsp_dma_completion_seen(&dsp->dma);
         }
         break;
     case 0xFFFFD4:
@@ -134,6 +135,10 @@ void dsp_destroy(DSPState *dsp)
 
 void dsp_reset(DSPState *dsp)
 {
+    /* A prior program's polling credit and STOP/FREEZE state do not survive
+     * the DSP block reset. Backend callbacks and saved configuration remain. */
+    dsp->dma.control = 0;
+    dsp->dma.dma_read_count = 0;
     dsp->ops->reset(dsp);
 }
 

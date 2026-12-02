@@ -5370,3 +5370,24 @@ direct-memory walkers. These tests are independent address expectations, not a
 run of upstream's silicon probe corpus. Conversion formats, DSP stride, DMA
 completion/interrupt semantics and the GP/EP memory-map changes remain separate
 work. This correction makes no shader-stutter or game-performance claim.
+
+## DSP DMA control and completion
+
+`test-dsp-dma-control.py` compiles the complete production DMA module together
+with the actual `dsp.c` peripheral read/write and reset functions, using the
+real DSPState and DSPDMAState declarations. It checks idle after STOP and the
+third control read, EOL observation versus W1C acknowledgment, preservation of
+unrelated interrupt bits, frozen polling credit, no-op/ABORT/reserved actions,
+reset callback ordering and preserved callbacks/configuration. It restores the
+existing saved control/read-count/EOL fields at each polling phase; it does not
+exercise a complete emulator savestate round trip. Eight required fault controls
+must fail on fixture checks. Both transfer directions retain direct-memory walks.
+
+This adapts the STOP/completion/no-op observations in xemu PR #3047 to the
+core's existing state and callback API, without adding a state field or payload
+buffer. The upstream held-EOL FREEZE latch and broader DMA interrupt/format
+changes remain separate work; this test does not certify those semantics or
+claim that the silicon probe corpus was run. Existing legacy saved control bits
+are preserved until START, STOP or block reset updates them. The generic test
+runner includes the fixture; the native DSP CI machines suites run both scratch
+and control fixtures under ASan/UBSan on x86-64 and AArch64.

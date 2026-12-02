@@ -54,6 +54,17 @@ jobs:
           set -euo pipefail
           mkdir -p results
           make dspdma 2>&1 | tee results/dspdma.log
+      - name: Run DMA scratch and control regressions with sanitizers
+        if: matrix.suite == 'machines'
+        timeout-minutes: 10
+        env:
+          DSP_DMA_ZERO_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          DSP_DMA_CONTROL_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 libretro/tests/test-dsp-dma-zero.py . cc 2>&1 | tee results/dma-scratch.log
+          python3 libretro/tests/test-dsp-dma-control.py . cc 2>&1 | tee results/dma-control.log
       - name: Run dspbootstrap
         if: matrix.suite == 'machines'
         timeout-minutes: 10

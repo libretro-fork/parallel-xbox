@@ -107,6 +107,7 @@ uint32_t read_peripheral(DSPState *dsp, uint32_t address)
         v = dsp->interrupts;
         if (dsp->dma.eol) {
             v |= INTERRUPT_DMA_EOL;
+            dsp_dma_completion_seen(&dsp->dma);
         }
         break;
     case 0xFFFFD4:
