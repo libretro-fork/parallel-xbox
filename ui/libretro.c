@@ -77,6 +77,7 @@ static retro_environment_t        environ_cb   = NULL;
 static retro_video_refresh_t      video_cb     = NULL;
 static retro_audio_sample_t       audio_cb     = NULL;
 static retro_audio_sample_batch_t audio_batch_cb = NULL;
+static retro_audio_sample_batch_multi_int16_t audio_multi_cb;
 static retro_input_poll_t         input_poll_cb  = NULL;
 /* the frontend reads a pad's buttons in one call (JOYPAD_MASK) */
 static bool input_bitmasks = false;
@@ -284,6 +285,8 @@ static bool opt_dsp_jit = true;
 static bool opt_hrtf = true;
 static int  opt_vp_workers = 0;
 static int  opt_audio_volume = 100;
+static MCPXAudioSource opt_audio_source;
+static bool opt_gp_surround;
 static int  opt_network_backend = 0; /* 0=disabled, 1=nat */
 
 /* ========================================================================= */
@@ -1463,6 +1466,23 @@ static void update_variables(void)
         }
     }
 
+    var.key = "xemu_gp_surround";
+    var.value = NULL;
+    opt_gp_surround = environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
+                      var.value && !strcmp(var.value, "enabled");
+
+    var.key = "xemu_audio_source";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        if (!strcmp(var.value, "ac97_analog"))
+            opt_audio_source = MCPX_AUDIO_AC97_ANALOG;
+        else if (!strcmp(var.value, "ac97_pcm"))
+            opt_audio_source = MCPX_AUDIO_AC97_PCM;
+        else
+            opt_audio_source = MCPX_AUDIO_APU;
+    }
+    libretro_audio_request_aci(opt_audio_source);
+
     var.key = "xemu_audio_volume";
     var.value = NULL;
     if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
@@ -2601,6 +2621,19 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 
     /* Read core options */
     update_variables();
+    /* The loaded game commits to one callback family and one queue stride. */
+    audio_multi_cb = NULL;
+    if (opt_gp_surround) {
+        struct retro_audio_sample_multi_callback multi = {0};
+        if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI, &multi)) {
+            audio_multi_cb = multi.batch_int16;
+        }
+    }
+    if (!libretro_audio_configure_gp51(opt_gp_surround, audio_multi_cb != NULL)) {
+        load_refused("xemu: unable to prepare GP surround audio queue");
+        return false;
+    }
+
 
     /* Store the DVD path (empty: no disc) */
     snprintf(opt_dvd_path, sizeof(opt_dvd_path), "%s", content);
@@ -2848,6 +2881,7 @@ RETRO_API void retro_unload_game(void)
 
     game_loaded = false;
     emu_initialized = false;
+    audio_multi_cb = NULL;
 }
 
 /* One frame's worth of audio: 48000 * 1001 / 60000 = 800.8 samples, so 800
@@ -2869,28 +2903,34 @@ static void lr_present_audio(bool have_frame)
     const int16_t *samples = NULL;
     size_t got = 0;
 
-    if (!audio_batch_cb) {
+    if (!audio_batch_cb && !audio_multi_cb) {
         return;
     }
+    const unsigned channels = libretro_audio_channels();
     if (have_frame) {
         got = libretro_audio_read_begin(&samples);
     }
     if (got >= (size_t)want) {
         /* the frame's samples, handed over where they are */
-        audio_batch_cb(samples, want);
-        libretro_audio_read_end(want);
+        size_t consumed = audio_multi_cb ?
+            audio_multi_cb(samples, want, channels, RETRO_AUDIO_LAYOUT_5_1) :
+            audio_batch_cb(samples, want);
+        libretro_audio_read_end(MIN(consumed, (size_t)want));
         return;
     }
     /* only with no machine running: a frame of guest time has made at
      * least its samples. What there is, then silence. */
     {
-        int16_t buf[802 * 2];
+        int16_t buf[802 * 6];
         if (got) {
-            memcpy(buf, samples, got * 2 * sizeof(int16_t));
-            libretro_audio_read_end(got);
+            memcpy(buf, samples, got * channels * sizeof(int16_t));
         }
-        memset(&buf[got * 2], 0, (size_t)(want - got) * 2 * sizeof(int16_t));
-        audio_batch_cb(buf, want);
+        memset(&buf[got * channels], 0, (size_t)(want - got) * channels * sizeof(int16_t));
+        size_t consumed = audio_multi_cb ?
+            audio_multi_cb(buf, want, channels, RETRO_AUDIO_LAYOUT_5_1) :
+            audio_batch_cb(buf, want);
+        /* Padding is not queued. Keep any unaccepted real frames in place. */
+        libretro_audio_read_end(MIN(got, MIN(consumed, (size_t)want)));
     }
 }
 

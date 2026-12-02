@@ -65,17 +65,38 @@ sources = [
 # bounded QEMUFile implementation and real monitor queue intact.
 apu = (root / "hw/xbox/mcpx/apu/apu.c").read_text()
 schema = apu[apu.index("static int mcpx_apu_pre_load("):apu.index("/* Fixed-point values in place")]
-# Keep only the actual preload and output pre-save hooks from this range.
-a = schema.index("static int mcpx_apu_post_load(")
-b = schema.index("static int mcpx_apu_output_pre_save(")
-schema = schema[:a] + schema[b:]
+# Retain the actual final post-load source selection; only outer timing/DSP
+# service is modeled by the fixture.
 schema += apu[apu.index("static void vp_fixed_from_float_bits("):apu.index("static void mcpx_apu_realize(")]
 fixture = Path(__file__).with_suffix(".c").read_text()
 mutations = {
+    "clipped-surround-tail": (".num = MCPX_APU_MONITOR_STATE_FRAMES * 4,", ".num = MCPX_APU_MONITOR_STATE_FRAMES * 3,"),
+    "missing-GP51-tag": ("        &vmstate_mcpx_apu_output_gp51,\n", ""),
+    "missing-surround-tail": ("        &vmstate_mcpx_apu_output_surround,\n", ""),
+    "wrong-surround-stride": ("d->saved_output.channels == libretro_audio_channels()", "true"),
+    "missing-analog-source": ("        &vmstate_mcpx_apu_output_analog,\n", ""),
+    "stale-analog-source": ("    d->saved_output.analog = false;", "    d->saved_output.analog = true;"),
+    "analog-preference-ignored": ("d->saved_output.analog == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG)", "true"),
+    "missing-ACI-source": ("        &vmstate_mcpx_apu_output_aci,\n", ""),
+    "stale-ACI-source": ("    d->saved_output.aci = false;", "    d->saved_output.aci = true;"),
+    "source-preference-ignored": ("d->saved_output.aci == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_PCM)", "true"),
+
     "missing-tail-subsection": ("        &vmstate_mcpx_apu_output_tail,\n", ""),
     "clipped-save": ("d->saved_output.samples, MCPX_APU_MONITOR_STATE_FRAMES,", "d->saved_output.samples, MCPX_APU_MONITOR_LEGACY_STATE_FRAMES,"),
     "stale-tail-presence": ("d->saved_output.tail_loaded = false;", "d->saved_output.tail_loaded = true;"),
     "accept-missing-tail": ("(!d->saved_output.tail_loaded && d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES)", "false"),
+}
+source_fault_markers = {
+    "clipped-surround-tail": "available==frames && !memcmp(p,samples,frames*formats[f][1]*2)",
+    "missing-GP51-tag": "target.saved_output.gp51==formats[f][0]",
+    "missing-surround-tail": "read_output(&vmstate_mcpx_apu_output,n,4)",
+    "wrong-surround-stride": "available==64",
+    "missing-analog-source": "target.saved_output.analog == (saved_aci == MCPX_AUDIO_AC97_ANALOG)",
+    "stale-analog-source": "target.saved_output.analog == (saved_aci == MCPX_AUDIO_AC97_ANALOG)",
+    "analog-preference-ignored": "available==64",
+    "missing-ACI-source": "target.saved_output.aci == (saved_aci == MCPX_AUDIO_AC97_PCM)",
+    "stale-ACI-source": "target.saved_output.aci == (saved_aci == MCPX_AUDIO_AC97_PCM)",
+    "source-preference-ignored": "available==64",
 }
 with tempfile.TemporaryDirectory(prefix="ep-output-state-") as directory:
     tmp = Path(directory)
@@ -107,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix="ep-output-state-") as directory:
         )
         return str(obj)
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("EP_OUTPUT_STATE_JOBS", "1"))) as pool:
         objects = list(pool.map(compile_source, enumerate(sources)))
     for name in ("production", *mutations):
         modified = schema
@@ -127,4 +148,7 @@ with tempfile.TemporaryDirectory(prefix="ep-output-state-") as directory:
             result.check_returncode()
         else:
             assert result.returncode == 1 and b'EP output state line' in result.stderr, (name, result.returncode, result.stderr)
-            print('Executable output state fault rejected:', name, flush=True)
+            if name in source_fault_markers:
+                expected = re.sub(rb"\s+", b"", source_fault_markers[name].encode())
+                assert expected in re.sub(rb"\s+", b"", result.stderr), (name, result.stderr)
+            print('Executable output state fault rejected:', name, result.stderr.decode().strip(), flush=True)

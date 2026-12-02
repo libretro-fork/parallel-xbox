@@ -361,6 +361,31 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "hdtv"
     },
+    {
+        "xemu_gp_surround",
+        "GP 5.1 Monitor (Restart Required)",
+        NULL,
+        "Opt-in diagnostic of the GP's six output blocks before EP processing. Runs GP DSP and overrides Audio Source. Uses negotiated FL/FR/FC/LFE/BL/BR output where supported; otherwise folds center and rear to stereo at -3 dB and omits LFE. Does not enable guest surround routing or decode AC-3.",
+        NULL,
+        "audio",
+        { { "disabled", "Disabled" }, { "enabled", "Enabled" }, { NULL, NULL } },
+        "disabled"
+    },
+    {
+        "xemu_audio_source",
+        "Audio Source",
+        NULL,
+        "APU retains the normal VP/GP/EP selection. AC97 PCM is an explicit raw 48-kHz stereo DMA tap; other rates and encoded S/PDIF are silent. AC97 Analog applies the guest master and PCM mixer levels to that 48-kHz pair. Host volume applies to all sources.",
+        NULL,
+        "audio",
+        {
+            { "apu", "APU (Default)" },
+            { "ac97_pcm", "AC97 PCM (48 kHz Tap)" },
+            { "ac97_analog", "AC97 Analog (48 kHz)" },
+            { NULL, NULL },
+        },
+        "apu"
+    },
     /* On by default where the core has the DSP JIT, unlike standalone's
      * audio.use_dsp: the game's own sound programs run on the APU's DSPs
      * (the GP's effects such as reverb, the EP's output), as on an Xbox,
