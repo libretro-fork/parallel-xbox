@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AC97 playback now advances through odd-length PCM descriptors. A saved state with one pending stereo sample requires a core with partial-frame support.
+
 - ACI bus-master status writes ignore reserved bits and descriptor-list bases are aligned to eight bytes. Loading an older state normalizes these registers while retaining any prefetched descriptor, playback position and saved interrupt state.
 
 - AC97 Analog plays the 48 kHz stereo output with the guest's master and PCM-out mixer levels, including independent channel attenuation, boost and mute.

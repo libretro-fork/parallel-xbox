@@ -24,13 +24,15 @@ fixture=Path(__file__).with_suffix('.c').read_text()
 for token,value in [('MONITOR',monitor),('SELECTION',selection),('CONSTANTS',constants),('REGISTERS',registers),('PACING',pacing),('TYPES',types),('PRODUCTION',production)]:fixture=fixture.replace('/* '+token+' */',value)
 flags=shlex.split(os.environ.get('ACI_PCM_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'));runner=shlex.split(os.environ.get('ACI_PCM_RUNNER',''))
 faults = {
- "analog-bypass": ("mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG) {", "mcpx_apu_monitor_aci_active() == MCPX_AUDIO_APU) {", "p[i * 2 + ch] == analog_expected(sample(i, ch), master, pcm, ch)"),
+ "odd-word-stall": ("got -= got % sizeof(uint16_t);", "got -= got % PO_FRAME_BYTES;", "r->civ == 1 && r->picb == 5 && s.po_left_pending"),
+ "carry-lost": ("out[0] = (int16_t)prev_left;", "out[0] = (int16_t)(prev_left & 0);", "(uint16_t)out[i] == 0xab60 + i"),
+ "analog-bypass": ("if (source == MCPX_AUDIO_AC97_ANALOG) {\n        uint16_t master", "if (source == MCPX_AUDIO_APU) {\n        uint16_t master", "p[i * 2 + ch] == analog_expected(sample(i, ch), master, pcm, ch)"),
  "analog-channel-swap": ("out[i] = aci_apply_gain(out[i], left);", "out[i] = aci_apply_gain(out[i], right);", "p[i * 2 + ch] == analog_expected(sample(i, ch), master, pcm, ch)"),
- "raw-through-codec": ("mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG) {", "mcpx_apu_monitor_aci_active() != MCPX_AUDIO_APU) {", "p[i * 2 + ch] == expected"),
- "SO-as-PCM": ("index != PO_INDEX || ", "", "p[i*2+ch]==expected"),
+ "raw-through-codec": ("if (source == MCPX_AUDIO_AC97_ANALOG) {\n        uint16_t master", "if (source != MCPX_AUDIO_APU) {\n        uint16_t master", "p[i * 2 + ch] == expected"),
+ "SO-as-PCM": ("if (index != PO_INDEX) {", "if (false) {", "p[i*2+ch]==expected"),
  "unsupported-rate": ("s->po_freq != 48000 ||", "false ||", "!memory.payloads"),
  "wrong-payload-address": ("playback_payload(s, index, r->bd.addr, temp);", "playback_payload(s, index, r->bd.addr + temp, temp);", "p[i*2+ch]==expected"),
- "queue-full-stalls-guest": ("if (!out) return; /* Host queue pressure cannot stall guest DMA. */", "if (!out) { s->bm_regs[index].picb += bytes / 2; return; }", "!memory.payloads&&s.bm_regs[PO_INDEX].picb==2752"),
+ "queue-full-stalls-guest": ("if (frames && !out) {", "if (frames && !out) { s->bm_regs[index].picb += bytes / 2;", "!memory.payloads&&s.bm_regs[PO_INDEX].picb==2752"),
  "second-producer": ("int16_t *mcpx_apu_monitor_begin(size_t frames)\n{\n    if (mcpx_apu_monitor_aci_active()) return NULL;", "int16_t *mcpx_apu_monitor_begin(size_t frames)\n{", "!mcpx_apu_monitor_begin(32)&&!mcpx_apu_monitor_begin_ahead(256)"),
  "unfenced-handoff": ("    lr_dsp_ownership_quiesce();", "    (void)lr_dsp_ownership_quiesce;", "!old_lend&&mcpx_apu_monitor_aci_active()"),
  "retained-old-source": ("if (apu_queue_ready) apu_queue_reset();", "/* omitted source reset */", "libretro_audio_read_begin(&fresh)==64"),

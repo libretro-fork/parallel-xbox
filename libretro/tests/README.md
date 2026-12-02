@@ -5995,3 +5995,5 @@ positions to compare all 76,876 frontend stereo frames, including preroll,
 independent channel levels, clipping, master and PCM mute, and the final
 return to unity. Swapping the raw and analog captures fails at the first
 attenuated frame.
+
+The AC97 PCM fixture pairs samples across separate 3-word and 5-word buffers and checks the guest cursor and final queue contents. Two faults reproduce the stalled last word and the lost left channel. A pending left sample has its own optional save subsection. A whole-core fresh-process comparison changed that stored word in a separate control state and verified that only the first resumed left sample changed.

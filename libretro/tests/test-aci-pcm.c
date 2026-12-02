@@ -131,8 +131,15 @@ static int dma_memory_read(AddressSpace *as, uint32_t addr, void *out,
     } else {
         const void *final = NULL;
         CHECK(retro_spsc_write_begin(&apu_queue, (void **)&final) >= size);
-        CHECK(out ==
-              final); /* DMA's destination is the final owned SPSC lend. */
+        /* A split frame uses only its two-byte carry outside the queue.
+         * Its next DMA starts after the carried left word in the final lend. */
+        if (addr == 0x21004 && size == 2) {
+            CHECK(out != final);
+        } else if (addr == 0x22000) {
+            CHECK(out == (int16_t *)final + 1);
+        } else {
+            CHECK(out == final);
+        }
         as->payloads++;
         if (as->error)
             return 1;
@@ -406,6 +413,37 @@ static void analog_tests(MCPXAPUState *d)
          "clipping, mute and raw compatibility");
 }
 
+static void split_frame_test(MCPXAPUState *d)
+{
+    MCPXACIState s;
+    QEMUTimer po, so;
+    select_source(d, MCPX_AUDIO_AC97_PCM);
+    drain();
+    setup(&s, &po, &so, 48000);
+    put32(0x1000, 0x21000);
+    put32(0x1004, BD_IOC | 3);
+    put32(0x1008, 0x22000);
+    put32(0x100c, BD_IOC | 5);
+    for (unsigned i = 0; i < 8; i++) {
+        unsigned addr = i < 3 ? 0x21000 + 2 * i : 0x22000 + 2 * (i - 3);
+        memory.data[addr] = 0x60 + i;
+        memory.data[addr + 1] = 0xab;
+    }
+    AC97BusMasterRegs *r = &s.bm_regs[PO_INDEX];
+    r->bd_valid = 0;
+    transfer_po(&s, 6);
+    CHECK(r->civ == 1 && r->picb == 5 && s.po_left_pending);
+    CHECK(s.po_left_word == 0xab62);
+    transfer_po(&s, 10);
+    CHECK(!s.po_left_pending);
+    const int16_t *out;
+    CHECK(libretro_audio_read_begin(&out) == 4);
+    for (unsigned i = 0; i < 8; i++)
+        CHECK((uint16_t)out[i] == 0xab60 + i);
+    drain();
+    puts("ACI partial stereo frame survived noncontiguous 3/5-word descriptors");
+}
+
 int main(void)
 {
     MCPXAPUState d = { 0 };
@@ -419,6 +457,7 @@ int main(void)
     payload_and_clock_tests(&d);
     policy_tests(&d);
     analog_tests(&d);
+    split_frame_test(&d);
     mcpx_apu_monitor_finalize(&d);
     CHECK(!mcpx_apu_monitor_aci_active());
     return 0;

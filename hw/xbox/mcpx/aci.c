@@ -205,6 +205,9 @@ typedef struct MCPXACIState {
     /* PCM out pacing (above) */
     QEMUTimer *po_timer;
     bool po_open;               /* the codec's rate is valid */
+    bool po_left_pending;       /* next guest PCM word is the right channel */
+    uint16_t po_left_word;      /* raw S16 bits for the pending left word */
+    bool po_left_loaded;        /* optional PCM phase read during load */
     bool po_active;             /* the bus master is running */
     int64_t po_freq;
     int64_t po_cap;             /* credit limit, bytes */
@@ -251,6 +254,8 @@ static void po_set_active(MCPXACIState *s, bool on)
     if (!s->po_open || s->po_active == on) {
         return;
     }
+    s->po_left_pending = false;
+    s->po_left_word = 0;
     s->po_active = on;
     if (!on) {
         timer_del(s->po_timer);
@@ -289,7 +294,7 @@ static uint32_t po_take(MCPXACIState *s, uint32_t n)
 {
     int64_t got = MIN((int64_t)n, s->po_credit);
 
-    got -= got % PO_FRAME_BYTES;
+    got -= got % sizeof(uint16_t);
     s->po_credit -= got;
     return got;
 }
@@ -423,31 +428,64 @@ static uint16_t mixer_load(MCPXACIState *s, uint32_t i);
 static void playback_payload(MCPXACIState *s, unsigned index,
                              uint32_t address, uint32_t bytes)
 {
-    if (index != PO_INDEX || s->po_freq != 48000 ||
-        !mcpx_apu_monitor_aci_active()) return;
-    int16_t *out = mcpx_apu_monitor_aci_begin(bytes / PO_FRAME_BYTES);
-    if (!out) return; /* Host queue pressure cannot stall guest DMA. */
-    if (dma_memory_read(s->as, address, out, bytes,
-                        MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
-        memset(out, 0, bytes);
+    if (index != PO_INDEX) {
+        return;
     }
+    bool had_left = s->po_left_pending;
+    uint16_t prev_left = s->po_left_word;
+    unsigned words = bytes / sizeof(uint16_t);
+    unsigned frames = (words + had_left) / 2;
+    s->po_left_pending = (words + had_left) % 2;
+    s->po_left_word = 0;
+
+    MCPXAudioSource source = mcpx_apu_monitor_aci_active();
+    if (s->po_freq != 48000 || source == MCPX_AUDIO_APU) {
+        return;
+    }
+    int16_t *out = frames ? mcpx_apu_monitor_aci_begin(frames) : NULL;
+    if (frames && !out) {
+        return;
+    }
+    unsigned body_bytes = bytes - (s->po_left_pending ? 2 : 0);
+    if (frames) {
+        if (had_left) {
+            out[0] = (int16_t)prev_left;
+        }
+        int16_t *dest = out + had_left;
+        if (dma_memory_read(s->as, address, dest, body_bytes,
+                            MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+            memset(dest, 0, body_bytes);
+        }
 #if HOST_BIG_ENDIAN
-    for (unsigned i = 0; i < bytes / 2; i++)
-        out[i] = (int16_t)lduw_le_p((uint8_t *)out + i * 2);
+        for (unsigned i = 0; i < body_bytes / 2; i++)
+            dest[i] = (int16_t)lduw_le_p((uint8_t *)dest + i * 2);
 #endif
-    if (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG) {
+    }
+    if (s->po_left_pending) {
+        /* Only the last unpaired word outlives this DMA call. Read it after
+         * the body so guest address-space accesses retain bus order. */
+        uint8_t left[2];
+        if (dma_memory_read(s->as, address + body_bytes, left, sizeof(left),
+                            MEMTXATTRS_UNSPECIFIED) == MEMTX_OK) {
+            s->po_left_word = left[0] | ((uint16_t)left[1] << 8);
+        }
+    }
+    if (!frames) {
+        return;
+    }
+    if (source == MCPX_AUDIO_AC97_ANALOG) {
         uint16_t master = mixer_load(s, AC97_Master_Volume_Mute);
         uint16_t pcm = mixer_load(s, AC97_PCM_Out_Volume_Mute);
         uint64_t left = aci_channel_gain(master, pcm, 8);
         uint64_t right = aci_channel_gain(master, pcm, 0);
         if (left != (UINT64_C(1) << 36) || right != (UINT64_C(1) << 36)) {
-            for (unsigned i = 0; i < bytes / 2; i += 2) {
+            for (unsigned i = 0; i < frames * 2; i += 2) {
                 out[i] = aci_apply_gain(out[i], left);
                 out[i + 1] = aci_apply_gain(out[i + 1], right);
             }
         }
     }
-    mcpx_apu_monitor_aci_end(out, bytes / PO_FRAME_BYTES);
+    mcpx_apu_monitor_aci_end(out, frames);
 }
 
 /* Playback advances by its source-clock credit. The explicit 48-kHz PCM
@@ -538,7 +576,7 @@ static void po_tick(void *opaque)
         return;
     }
     po_earn(s, now);
-    if (s->po_credit >= PO_FRAME_BYTES) {
+    if (s->po_credit >= (int64_t)sizeof(uint16_t)) {
         transfer_po(s, s->po_credit);
     }
     if (s->po_active) {
@@ -1031,6 +1069,10 @@ static int mcpx_aci_post_load(void *opaque, int version)
 {
     MCPXACIState *s = opaque;
     if (version >= 2) {
+        if (!s->po_left_loaded) {
+            s->po_left_pending = false;
+            s->po_left_word = 0;
+        }
         /* Earlier models admitted reserved status bits and BDBAR bit 2.
          * Normalize restored register values without replaying or discarding
          * a descriptor already prefetched before the save. The wire format
@@ -1055,12 +1097,45 @@ static int mcpx_aci_post_load(void *opaque, int version)
     return 0;
 }
 
+static bool mcpx_aci_partial_pcm_needed(void *opaque)
+{
+    return ((MCPXACIState *)opaque)->po_left_pending;
+}
+
+static int mcpx_aci_pre_load(void *opaque)
+{
+    MCPXACIState *s = opaque;
+    s->po_left_loaded = false;
+    return 0;
+}
+
+static int mcpx_aci_partial_pcm_post_load(void *opaque, int version)
+{
+    MCPXACIState *s = opaque;
+    s->po_left_loaded = true;
+    s->po_left_pending = true;
+    return 0;
+}
+
+static const VMStateDescription vmstate_aci_partial_pcm = {
+    .name = "mcpx-aci/partial-pcm",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_aci_partial_pcm_needed,
+    .post_load = mcpx_aci_partial_pcm_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT16(po_left_word, MCPXACIState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 /* Version 1 had the PCI device alone: a state from then loads with the
  * AC97 link as the running session has it. Version 3 adds the independent
  * S/PDIF carrier clock; older streams restart from their restored CR. */
 static const VMStateDescription vmstate_mcpx_aci = {
     .name = "mcpx-aci",
     .version_id = 3,
+    .pre_load = mcpx_aci_pre_load,
     .post_load = mcpx_aci_post_load,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
@@ -1085,6 +1160,9 @@ static const VMStateDescription vmstate_mcpx_aci = {
         VMSTATE_INT64_V(so_rem, MCPXACIState, 3),
         VMSTATE_TIMER_PTR_V(so_timer, MCPXACIState, 3),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const[]) {
+        &vmstate_aci_partial_pcm, NULL
     },
 };
 
