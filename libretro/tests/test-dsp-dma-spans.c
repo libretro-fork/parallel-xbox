@@ -112,7 +112,7 @@ static int descriptor_checks(unsigned *total)
                         memset(m->scratch, 0x5a, sizeof(m->scratch));
                         uint32_t words[] = {0x123456,0xabcdef,0x654321,0x765432};
                         memcpy(c->xram + 0x40, words, sizeof(words));
-                        unsigned n = path == 2 ? 4 : 3;
+                        unsigned n = path == 2 || formats[f] == 1 ? 4 : 3;
                         unsigned size = formats[f] == 1 ? 2 : 4;
                         uint8_t expected[16];
                         for (unsigned i = 0; i < n; i++) {
@@ -124,7 +124,7 @@ static int descriptor_checks(unsigned *total)
                         if (!path) memcpy(m->scratch + 5, expected, n * size);
                         uint32_t header[] = {NODE_POINTER_EOL,
                             (formats[f] << 10) | (15 << 5) | 16 | (path ? NODE_CONTROL_DIRECTION : 0) | (path == 2),
-                            path == 2 ? 33 : 3, 0x40, 5, 32, 127};
+                            path == 2 ? 33 : n, 0x40, 5, 32, 127};
                         seed_header(c, header);
                         reset_header_counts();
                         dsp_dma_write(dma, DMA_NEXT_BLOCK, node_address(header_space, header_addr));

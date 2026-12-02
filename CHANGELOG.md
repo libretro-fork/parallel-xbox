@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA rejects invalid buffer IDs, invalid formats and partial 32-bit transfers without touching payload memory or applying writeback. Its existing error latch is visible and write-one-to-clear at interrupt-status bit 10. Long or looping chains yield after 4096 nodes and resume on control/status polling, allowing the DSP to STOP instead of hanging the host.
+
 - DSP DMA STOP and completed transfers now report idle without the synthetic STOPPED flag. Reading the EOL interrupt finishes the completion polling window, frozen polls preserve their credit, and NOP/ABORT/reserved actions no longer assert or replay transfers. DSP block reset clears old DMA control and polling credit.
 
 - DSP DMA scratch transfers use the hardware's linear buffer aliases and advance their optional offset writeback. Circular buffers use whole 32-bit units, discard the offset's low two bits and wrap only when reached from inside the ring. An offset already beyond the ring stays linear. Transfers retain direct memory walks without intermediate payload buffers.

@@ -38,6 +38,9 @@ typedef void (*dsp_fifo_walk_func)(
     void *opaque, unsigned int index, size_t len, bool dir,
     dsp_dma_run_func fn, void *user);
 
+/* Latched DMA fault exposed in the DSP interrupt-status register. */
+#define DMA_INTERRUPT_ERROR (1 << 10)
+
 #define DMA_CONTROL_RUNNING (1 << 4)
 #define DMA_CONTROL_STOPPED (1 << 5)
 
@@ -93,10 +96,11 @@ typedef struct DSPDMAState {
     bool eol;
 
     /* START visibility: two RUNNING reads, then idle on the third.
-     * Frozen reads do not consume credit; observing EOL completes it too. */
+     * Only completed, unfrozen chains spend credit; observing EOL ends it. */
     uint32_t dma_read_count;
 } DSPDMAState;
 
+void dsp_dma_poll(DSPDMAState *s);
 void dsp_dma_completion_seen(DSPDMAState *s);
 uint32_t dsp_dma_read(DSPDMAState *s, DSPDMARegister reg);
 void dsp_dma_write(DSPDMAState *s, DSPDMARegister reg, uint32_t v);

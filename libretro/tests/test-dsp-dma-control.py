@@ -11,6 +11,16 @@ reset=dsp[dsp.index('void dsp_reset('):dsp.index('void dsp_step(')]
 fixture=Path(__file__).with_suffix('.c').read_text()
 source=fixture.replace('/* PRODUCTION DMA */',dma).replace('/* PRODUCTION PERIPHERALS */',peripheral).replace('/* PRODUCTION RESET */',reset)
 mutations={
+ 'chain-budget':('nodes++ == 4096','nodes++ == 4095'),
+ 'lost-continuation':('dsp_dma_poll(s);\n        /* Preserve START credit','(void)s;\n        /* Preserve START credit'),
+ 'lost-status-continuation':('dsp_dma_poll(&dsp->dma);','(void)dsp;'),
+ 'stale-eol':('if (!(s->next_block & NODE_POINTER_EOL))','if (false)'),
+ 'invalid-format':('format == 4 || format == 5 || format == 7','false'),
+ 'invalid-buffer':('if (!buffer_valid ||','if ((buffer_valid && false) ||'),
+ 'partial-unit':('if (transfer_size & 3)','if (transfer_size & 0)'),
+ 'error-status':('v |= DMA_INTERRUPT_ERROR;','v |= 0;'),
+ 'error-w1c':('dsp->dma.error = false;','(void)dsp;'),
+ 'rejected-chain':('s->error = true;\n            continue;','s->error = true;\n            return;'),
  'synthetic-stop':('s->control &= ~(DMA_CONTROL_RUNNING | DMA_CONTROL_STOPPED);','s->control = DMA_CONTROL_STOPPED;'),
  'early-idle':('s->dma_read_count > 2','s->dma_read_count > 1'),
  'frozen-credit':(' &&\n            !(s->control & DMA_CONTROL_FROZEN)',''),
@@ -28,12 +38,14 @@ with tempfile.TemporaryDirectory(prefix='dsp-control-') as tmp:
  for name in ['production',*mutations]:
   code=source
   if name in mutations:
-   old,new=mutations[name];assert code.count(old)==1,(name,code.count(old));code=code.replace(old,new,1)
+   old,new=mutations[name];assert code.count(old)==(2 if name=='rejected-chain' else 1),(name,code.count(old));code=code.replace(old,new,1)
   c=p/'test.c';binary=p/'test.exe';c.write_text(code)
   subprocess.run(cc+flags+[str(c),'-o',str(binary)],check=True)
   result=subprocess.run(runner+[str(binary)],capture_output=True,timeout=30)
   if name=='production':
-   sys.stdout.buffer.write(result.stdout);result.check_returncode()
+   sys.stdout.buffer.write(result.stdout)
+   if result.returncode: sys.stderr.buffer.write(result.stderr)
+   result.check_returncode()
   else:
    assert result.returncode and b'DMA control line' in result.stderr,(name,result.stdout,result.stderr)
    print('Required negative control rejected:',name)

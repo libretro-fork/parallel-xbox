@@ -5380,7 +5380,7 @@ third control read, EOL observation versus W1C acknowledgment, preservation of
 unrelated interrupt bits, frozen polling credit, no-op/ABORT/reserved actions,
 reset callback ordering and preserved callbacks/configuration. It restores the
 existing saved control/read-count/EOL fields at each polling phase; it does not
-exercise a complete emulator savestate round trip. Eight required fault controls
+exercise a complete emulator savestate round trip. Eighteen required fault controls
 must fail on fixture checks. Both transfer directions retain direct-memory walks.
 
 This adapts the STOP/completion/no-op observations in xemu PR #3047 to the
@@ -5391,3 +5391,36 @@ claim that the silicon probe corpus was run. Existing legacy saved control bits
 are preserved until START, STOP or block reset updates them. The generic test
 runner includes the fixture; the native DSP CI machines suites run both scratch
 and control fixtures under ASan/UBSan on x86-64 and AArch64.
+
+## Rejected DMA nodes and bounded continuation
+
+The control fixture now checks invalid buffer IDs 4-7/C-D, formats 4/5/7 and
+non-whole-32-bit transfer sizes, including narrow interleaved samples, scratch,
+FIFO, both directions, optional writeback and a rejected node followed by a
+valid one. Poisoned DSP offsets require rejection before payload mapping. Whole
+memory checks and map/write counters establish no payload access or writeback
+for rejected nodes. The existing saved error flag is exposed at interrupt bit
+10 and remains set across successful transfers until W1C acknowledgment;
+clearing EOL or unrelated interrupt bits must not clear it.
+
+A synchronous chain is limited to 4096 node visits per slice. The existing
+NEXT_BLOCK and control fields retain continuation; subsequent control or
+interrupt-status reads resume pending slices. Poll credit and stale EOL cannot
+mark an unfinished chain idle. The fixture checks a 4097-node continuation with
+valid payloads and rejected nodes, continuation driven solely by status reads,
+a self-loop followed by STOP, and restoration of the existing DMA fields at a
+slice boundary. This models host-bounded progress on polls, not hardware cycle
+timing or independent DMA execution between polls. No full savestate/gameplay
+qualification or silicon probe-corpus execution is claimed.
+
+Eighteen fault controls include removal of format/buffer/size validation,
+error status or W1C, rejected-node chain progress, slice bounds, continuation on
+each polling route and protection against stale EOL. The existing scratch
+matrix retains its odd-sized 16-bit cases with rejection expectations, while
+the both-engine span fixture uses whole-unit payloads for its successful
+16-bit descriptor/lifetime cases. Valid 8-bit conversion, paired-word 32-bit
+format, signed DSP strides, mapped-window crossings, selected completion
+interrupts and the held-EOL FREEZE latch remain separate work. There are no new
+DMA state fields, intermediate payload buffers or locks. Conversion loops are
+unchanged; validation, visit counting and polling add control work whose
+performance has not been measured. Shader-stutter recovery remains open.

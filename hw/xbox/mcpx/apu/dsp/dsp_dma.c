@@ -323,12 +323,18 @@ static void scratch_circular_walk(
 
 static void dsp_dma_run(DSPDMAState *s)
 {
+    unsigned nodes = 0;
     if (!(s->control & DMA_CONTROL_RUNNING)
         || (s->control & DMA_CONTROL_FROZEN)) {
         return;
     }
 
     while (!(s->next_block & NODE_POINTER_EOL)) {
+        /* Hardware DMA runs beside the DSP, which can STOP a looping chain.
+         * Bound synchronous work, retaining NEXT_BLOCK for a later poll. */
+        if (nodes++ == 4096) {
+            return;
+        }
         uint32_t addr = s->next_block & NODE_POINTER_VAL;
         uint32_t block_addr = 0;
         int block_space = DSP_SPACE_X;
@@ -383,9 +389,14 @@ static void dsp_dma_run(DSPDMAState *s)
         bool     unk13                   = (control >> 13) & 1;
         // uint32_t dsp_step                = (control >> 14) & 0x3FF; // FIXME
 
-        /* Check for unhandled control settings */
-        assert(unk2 == 0x0);
-        assert(unk13 == false);
+        /* Invalid node encodings are guest data, not host invariants. Reject
+         * before borrowing payload memory or applying optional writeback. */
+        bool buffer_valid = buf_id <= 3 || (buf_id >= 8 && buf_id <= 11) ||
+                            buf_id >= 14;
+        if (!buffer_valid || format == 4 || format == 5 || format == 7) {
+            s->error = true;
+            continue;
+        }
 
         /* Decode count for interleaved mode */
         uint32_t channel_count = (count & 0xF) + 1;
@@ -415,6 +426,20 @@ static void dsp_dma_run(DSPDMAState *s)
             break;
         }
 
+        uint32_t words = dsp_interleave ? block_count * channel_count : count;
+        size_t transfer_size = (size_t)words * item_size;
+        /* The buffer bus moves whole 32-bit units, even for narrow samples.
+         * A rejected node still contributes its next pointer and EOL latch. */
+        if (transfer_size & 3) {
+            s->error = true;
+            continue;
+        }
+
+        /* Valid encodings with unsupported control semantics retain their
+         * existing checks until those semantics are implemented. */
+        assert(unk2 == 0x0);
+        assert(unk13 == false);
+
         /* Linear scratch ignores the circular-buffer base register. */
         size_t scratch_addr = scratch_offset;
         uint32_t mem_address = 0;
@@ -442,7 +467,6 @@ static void dsp_dma_run(DSPDMAState *s)
             assert(!"Dsp dma offset out of range");
         }
 
-        size_t transfer_size = count * item_size;
         DmaTransfer t = {
             .s = s,
             .space = mem_space,
@@ -455,15 +479,7 @@ static void dsp_dma_run(DSPDMAState *s)
             .channels = channel_count,
             .blocks = block_count,
         };
-        uint32_t words = count;
-
         assert(item_size == 2 || item_size == 4);
-        if (t.interleave) {
-            // FIXME: Above xfer size calculation instead of
-            // overwriting here
-            transfer_size = block_count * item_size * channel_count;
-            words = block_count * channel_count;
-        }
         /* Borrow read-only sources as well as writable plain RAM. P
          * destinations retain callbacks so compiled code is invalidated. */
         if (!zero_aperture) {
@@ -515,10 +531,23 @@ static void dsp_dma_run(DSPDMAState *s)
     }
 }
 
+/* Only pending work needs another bounded slice. Polling an already completed
+ * engine must never repeat data movement or consume polling credit here. */
+void dsp_dma_poll(DSPDMAState *s)
+{
+    if ((s->control & DMA_CONTROL_RUNNING) &&
+        !(s->next_block & NODE_POINTER_EOL)) {
+        dsp_dma_run(s);
+    }
+}
+
 /* Observing the latched completion ends the emulated START visibility window.
  * EOL itself remains latched until the DSP acknowledges its interrupt bit. */
 void dsp_dma_completion_seen(DSPDMAState *s)
 {
+    if (!(s->next_block & NODE_POINTER_EOL)) {
+        return;
+    }
     if (s->eol && !(s->control & DMA_CONTROL_FROZEN)) {
         s->control &= ~DMA_CONTROL_RUNNING;
         s->dma_read_count = 0;
@@ -531,8 +560,12 @@ uint32_t dsp_dma_read(DSPDMAState *s, DSPDMARegister reg)
     case DMA_CONFIGURATION:
         return s->configuration;
     case DMA_CONTROL:
-        /* Preserve the START poll window without spending it while frozen. */
-        if ((s->control & DMA_CONTROL_RUNNING) &&
+        /* A long or looping chain yields between bounded slices so the DSP
+         * can issue STOP. Completed chains never replay their payload. */
+        dsp_dma_poll(s);
+        /* Preserve START credit until the chain finishes, and while frozen. */
+        if ((s->next_block & NODE_POINTER_EOL) &&
+            (s->control & DMA_CONTROL_RUNNING) &&
             !(s->control & DMA_CONTROL_FROZEN)) {
             s->dma_read_count++;
             if (s->dma_read_count > 2) {

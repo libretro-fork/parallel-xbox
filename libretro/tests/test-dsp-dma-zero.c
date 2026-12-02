@@ -96,6 +96,14 @@ static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,u
  d[0]=NODE_POINTER_EOL;d[1]=(format<<10)|(buf<<5)|(direction?NODE_CONTROL_DIRECTION:0)|16|interleave;
  d[2]=interleave?(blocks<<4)|(channels-1):count;d[3]=dsp_offset;d[4]=offset;d[5]=128;d[6]=scratch_size-1;
  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
+ if ((words*size)&3) {
+  dsp_dma_write(&m.s,DMA_NEXT_BLOCK,raw_descriptor);
+  dsp_dma_write(&m.s,DMA_CONTROL,DMA_CONTROL_ACTION_START);
+  REQUIRE(m.s.error && !m.maps && !m.walks && !m.bytes && !m.writes && m.reads==7);
+  REQUIRE(!memcmp(m.memory,m.expected,sizeof(m.memory)));
+  REQUIRE(!memcmp(m.host,m.gold,sizeof(m.host)));
+  completion();cases++;return;
+ }
  for(unsigned n=0;n<words;n++) {
   unsigned index=interleave?(n%channels)*blocks+n/channels:n;
   unsigned host_address=buf<4?384+buf*128+(3*size+n*size)%(16*size):(buf==14?128+(offset+n*size)%ring_size:offset+n*size);

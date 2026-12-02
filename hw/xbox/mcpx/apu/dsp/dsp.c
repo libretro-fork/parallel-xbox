@@ -48,7 +48,11 @@ uint32_t read_peripheral(DSPState *dsp, uint32_t address)
         v = 0; // core->num_inst; // ??
         break;
     case 0xFFFFC5:
+        dsp_dma_poll(&dsp->dma);
         v = dsp->interrupts;
+        if (dsp->dma.error) {
+            v |= DMA_INTERRUPT_ERROR;
+        }
         if (dsp->dma.eol) {
             v |= INTERRUPT_DMA_EOL;
             dsp_dma_completion_seen(&dsp->dma);
@@ -81,6 +85,9 @@ void write_peripheral(DSPState *dsp, uint32_t address, uint32_t value)
         break;
     case 0xFFFFC5:
         dsp->interrupts &= ~value;
+        if (value & DMA_INTERRUPT_ERROR) {
+            dsp->dma.error = false;
+        }
         if (value & INTERRUPT_DMA_EOL) {
             dsp->dma.eol = false;
         }
