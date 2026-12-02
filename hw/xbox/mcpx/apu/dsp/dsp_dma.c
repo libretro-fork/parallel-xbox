@@ -337,9 +337,17 @@ static void dma_flat_write(DSPDMAState *s, uint32_t addr, uint32_t value)
     }
 }
 
-/* Irregular strides use the same host-memory lend, with no staging payload.
- * Every callback precedes its matching store so repeated/overlapping addresses
- * retain their order. A strided envelope may cross mapped spaces and holes. */
+static uint8_t dma_pack_u8(uint32_t word)
+{
+    /* Bias signed 24-bit PCM before rounding, avoiding signed right shift.
+     * The positive endpoint rounds to 256 and saturates to unsigned 255. */
+    uint32_t rounded = (((word & 0xffffff) ^ 0x800000) + 0x8000) >> 16;
+    return rounded > 255 ? 255 : rounded;
+}
+
+/* Irregular strides and byte PCM use the same host lend, with no staging
+ * payload. Every callback precedes its matching store, preserving overlaps.
+ * A strided envelope may cross mapped spaces and holes. */
 static void dma_strided_run(void *user, uint8_t *host, size_t bytes)
 {
     DmaTransfer *t = user;
@@ -360,14 +368,18 @@ static void dma_strided_run(void *user, uint8_t *host, size_t bytes)
         if (t->to_host) {
             if (t->mem) value = t->mem[index];
             else if (mapped) value = t->s->mem_read(t->s->mem_opaque, space, offset);
-            if (t->item_size == 2) {
+            if (t->item_size == 1) {
+                host[i] = dma_pack_u8(value);
+            } else if (t->item_size == 2) {
                 uint16_t half = value >> 8;
                 memcpy(host + i * 2, &half, 2);
             } else {
                 memcpy(host + i * 4, &value, 4);
             }
         } else {
-            if (t->item_size == 2) {
+            if (t->item_size == 1) {
+                value = (uint32_t)(host[i] ^ 0x80) << 16;
+            } else if (t->item_size == 2) {
                 uint16_t half;
                 memcpy(&half, host + i * 2, 2);
                 value = (uint32_t)half << 8;
@@ -539,6 +551,9 @@ static void dsp_dma_run(DSPDMAState *s)
          * visited envelope stays in this compatibility aperture. */
         bool zero_aperture = low >= 0x4000 && high < 0x8000;
         dsp_dma_run_func run = (regular && one_window) || zero_aperture ? dma_run : dma_strided_run;
+        /* Byte PCM has its own rounding/bias, including silence in holes.
+         * Keep the optimized wider conversion callback unchanged. */
+        if (item_size == 1) run = dma_strided_run;
         DmaTransfer t = {
             .s = s, .space = mem_space, .addr = mem_address,
             .item_size = item_size, .item_mask = item_mask,
@@ -547,7 +562,7 @@ static void dsp_dma_run(DSPDMAState *s)
             .blocks = block_count, .step = dsp_step, .flat_addr = dsp_offset,
             .borrow_base = (uint32_t)low, .borrow_words = span,
         };
-        assert(item_size == 2 || item_size == 4);
+        assert(item_size == 1 || item_size == 2 || item_size == 4);
         /* Irregular P reads validate only visited instruction words; lending
          * a sparse envelope would scan unrelated code. P writes must always
          * use the backend's invalidation path. Ordinary P reads keep bulk. */

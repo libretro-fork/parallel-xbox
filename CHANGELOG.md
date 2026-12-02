@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA supports 8-bit unsigned PCM instead of asserting: outbound samples round and saturate signed 24-bit values, inbound bytes expand with the unsigned bias, and unmapped DSP silence becomes 0x80. Signed strides, circular buffers and program-memory invalidation are preserved.
+
 - Set the EP smoke ROM's ramp DMA stride explicitly to +1. A zero stride now correctly repeats one sample; the test ROM needs consecutive samples. Preserve the strict audio oracle and add exact ramp checks on both DSP engines.
 
 - Repair the Vulkan query GPU fixture for prepared shader state. Keep its original query-result and synchronization-validation workloads, model classic unbinding, and reject unexpected object draws. Renderer runtime is unchanged.

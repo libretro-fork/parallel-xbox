@@ -5592,3 +5592,34 @@ is registered in the ordinary runner and DSP machines CI job. These direct
 DSP/FIFO checks do not qualify full frontend reset/restore audio or gameplay;
 the complete Windows smoke rerun is still required. Runtime audio and renderer
 code are unchanged, and physical-GPU cold-play remains BAD/open.
+
+DMA format 0 now converts unsigned byte PCM on the checked strided path.
+Outbound signed 24-bit words round to nearest with ties upward and saturate
+at unsigned 255; inbound bytes expand as (byte XOR 0x80) << 16. Word upper
+bits do not participate. Raw DSP zero, including unmapped reads, converts to
+unsigned silence 0x80; unmapped input writes remain discarded. The bus still
+rejects transfers whose total byte count is not a multiple of four.
+
+The stride fixture retains its original wider-format cases and nine faults,
+adding byte-format coverage for every signed-step encoding, both directions,
+linear/interleaved layouts, borrowed/callback spans, mapped boundaries/holes,
+circular buffers and overlapping lends. An independent interval oracle checks
+every 24-bit sample twice (with/without poisoned upper bits); all 256 input
+bytes are expanded and round-tripped across fragmented runs. The resulting
+24,904 descriptor/overlap cases and 34,806,696 checks pass Windows UBSan-trap,
+Linux ASan/UBSan and static emulated ARM64 UBSan-trap. Five additional faults
+must reject missing rounding, saturation or either bias and the raw-zero hole
+shortcut. No existing cases or fault controls were removed.
+
+Both production execution engines also prime a CLR instruction, replace it
+with NOP through incoming byte DMA, and execute the replacement. Four P-write
+callbacks remain mandatory; the real-backend span corpus now has 447,059
+checks. The optimized dma_run callback, descriptor/poll/control paths, DMA
+saved state, renderer and frontend audio cadence are unchanged. Byte conversion
+uses the existing host lends directly, with no staging payload or allocation.
+The generic strided loop gains byte dispatch; its wider-format latency has not
+been benchmarked and no performance improvement is claimed. This implements
+format-0 semantics described by xemu PR #3047 commit 3354917fe0e using unsigned
+arithmetic instead of signed right shift. Independent silicon captures,
+full-game audio and savestate qualification were not run. Format 2 alignment
+and paired-word format 3 remain separate work; cold-play remains BAD/open.

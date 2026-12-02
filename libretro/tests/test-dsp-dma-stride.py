@@ -10,6 +10,11 @@ flags=['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(r)]
 flags+=shlex.split(os.environ.get('DSP_DMA_STRIDE_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
 runner=shlex.split(os.environ.get('DSP_DMA_STRIDE_RUNNER',''))
 mutations={
+ 'byte-rounding':('+ 0x8000) >> 16','+ 0) >> 16'),
+ 'byte-saturation':('return rounded > 255 ? 255 : rounded;','return rounded;'),
+ 'byte-output-bias':('^ 0x800000) + 0x8000','^ 0) + 0x8000'),
+ 'byte-input-bias':('(host[i] ^ 0x80) << 16','(host[i] ^ 0) << 16'),
+ 'byte-hole-route':('if (item_size == 1) run = dma_strided_run;','if (item_size == 1 && !zero_aperture) run = dma_strided_run;'),
  'sparse-P-scan':('bool borrow = run == dma_run || mem_space != DSP_SPACE_P;', 'bool borrow = true;'),
  'unsigned-step':('if (dsp_step & 0x200) dsp_step -= 0x400;','if (dsp_step & 0x200) dsp_step -= 0;'),
  'zero-as-one':('if (dsp_step & 0x200) dsp_step -= 0x400;','if (dsp_step & 0x200) dsp_step -= 0x400;\n        if (!dsp_step) dsp_step = 1;'),
