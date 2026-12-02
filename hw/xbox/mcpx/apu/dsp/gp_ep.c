@@ -490,12 +490,18 @@ static void ep_scratch_walk(void *opaque, uint32_t addr, size_t len, bool dir,
                         addr, len, dir, fn, user);
 }
 
+/* FIFO bounds count 256-byte units, while CUR retains every byte. */
+#define FIFO_BOUND_MASK 0x00ffff00u
+
 static uint32_t circular_scatter_gather_walk(MCPXAPUState *d, hwaddr sge_base,
                                              unsigned int max_sge,
                                              uint32_t base, uint32_t end,
                                              uint32_t cur, size_t len, bool dir,
                                              dsp_dma_run_func fn, void *user)
 {
+    if (!len) return cur;
+    /* DMA preflight establishes this before any payload/sink publication. */
+    assert(base < end && cur < end);
     while (len > 0) {
         unsigned int bytes_to_copy = end - cur;
 
@@ -507,7 +513,8 @@ static uint32_t circular_scatter_gather_walk(MCPXAPUState *d, hwaddr sge_base,
                 "length 0x%x / 0x%lx bytes\n",
                 dir ? "write" : "read", base, end, cur, bytes_to_copy, len);
 
-        assert((cur >= base) && ((cur + bytes_to_copy) <= end));
+        /* A below-BASE cursor first visits the bytes where it stands. */
+        assert(bytes_to_copy && (cur + bytes_to_copy) <= end);
         scatter_gather_walk(d, sge_base, max_sge, cur, bytes_to_copy, dir, fn, user);
 
         len -= bytes_to_copy;
@@ -523,6 +530,37 @@ static uint32_t circular_scatter_gather_walk(MCPXAPUState *d, hwaddr sge_base,
     return cur;
 }
 
+static bool fifo_configuration(MCPXAPUState *d, bool ep, unsigned int index,
+                               bool dir, uint32_t *base, uint32_t *end,
+                               uint32_t *cur, hwaddr *cur_reg)
+{
+    unsigned count = ep ? (dir ? EP_OUTPUT_FIFO_COUNT : EP_INPUT_FIFO_COUNT) :
+                          (dir ? GP_OUTPUT_FIFO_COUNT : GP_INPUT_FIFO_COUNT);
+    if (index >= count) return false;
+    hwaddr block = ep ? (dir ? NV_PAPU_EPOFBASE0 : NV_PAPU_EPIFBASE0) :
+                        (dir ? NV_PAPU_GPOFBASE0 : NV_PAPU_GPIFBASE0);
+    block += 0x10 * index;
+    *base = GET_MASK(apu_reg_r(d, block), NV_PAPU_GPOFBASE0_VALUE) & FIFO_BOUND_MASK;
+    *end = GET_MASK(apu_reg_r(d, block + 4), NV_PAPU_GPOFEND0_VALUE) & FIFO_BOUND_MASK;
+    *cur_reg = block + 8;
+    *cur = GET_MASK(apu_reg_r(d, *cur_reg), NV_PAPU_GPOFCUR0_VALUE);
+    return *base < *end && *cur < *end;
+}
+
+static bool gp_fifo_valid(void *opaque, unsigned int index, size_t len, bool dir)
+{
+    uint32_t base, end, cur;
+    hwaddr cur_reg;
+    return !len || fifo_configuration(opaque, false, index, dir, &base, &end, &cur, &cur_reg);
+}
+
+static bool ep_fifo_valid(void *opaque, unsigned int index, size_t len, bool dir)
+{
+    uint32_t base, end, cur;
+    hwaddr cur_reg;
+    return !len || fifo_configuration(opaque, true, index, dir, &base, &end, &cur, &cur_reg);
+}
+
 static void gp_fifo_walk(void *opaque, unsigned int index, size_t len, bool dir,
                          dsp_dma_run_func fn, void *user)
 {
@@ -530,33 +568,14 @@ static void gp_fifo_walk(void *opaque, unsigned int index, size_t len, bool dir,
     uint32_t base;
     uint32_t end;
     hwaddr cur_reg;
-    if (dir) {
-        assert(index < GP_OUTPUT_FIFO_COUNT);
-        base = GET_MASK(apu_reg_r(d, NV_PAPU_GPOFBASE0 + 0x10 * index),
-                        NV_PAPU_GPOFBASE0_VALUE);
-        end = GET_MASK(apu_reg_r(d, NV_PAPU_GPOFEND0 + 0x10 * index),
-                       NV_PAPU_GPOFEND0_VALUE);
-        cur_reg = NV_PAPU_GPOFCUR0 + 0x10 * index;
-    } else {
-        assert(index < GP_INPUT_FIFO_COUNT);
-        base = GET_MASK(apu_reg_r(d, NV_PAPU_GPIFBASE0 + 0x10 * index),
-                        NV_PAPU_GPOFBASE0_VALUE);
-        end = GET_MASK(apu_reg_r(d, NV_PAPU_GPIFEND0 + 0x10 * index),
-                       NV_PAPU_GPOFEND0_VALUE);
-        cur_reg = NV_PAPU_GPIFCUR0 + 0x10 * index;
-    }
-
-    uint32_t cur = GET_MASK(apu_reg_r(d, cur_reg), NV_PAPU_GPOFCUR0_VALUE);
+    uint32_t cur;
+    if (!len) return;
+    bool valid = fifo_configuration(d, false, index, dir, &base, &end, &cur, &cur_reg);
+    assert(valid);
 
     // fprintf(stderr, "GP %s fifo #%d, base = %x, end = %x, cur = %x, len = %x\n",
     //     dir ? "writing to" : "reading from", index,
     //     base, end, cur, len);
-
-    /* DSP hangs if current >= end; but forces current >= base */
-    assert(cur < end);
-    if (cur < base) {
-        cur = base;
-    }
 
     cur = circular_scatter_gather_walk(d,
         apu_reg_r(d, NV_PAPU_GPFADDR), apu_reg_r(d, NV_PAPU_GPFMAXSGE),
@@ -578,23 +597,10 @@ static void ep_fifo_walk(void *opaque, unsigned int index, size_t len, bool dir,
     uint32_t base;
     uint32_t end;
     hwaddr cur_reg;
-    if (dir) {
-        assert(index < EP_OUTPUT_FIFO_COUNT);
-        base = GET_MASK(apu_reg_r(d, NV_PAPU_EPOFBASE0 + 0x10 * index),
-                        NV_PAPU_GPOFBASE0_VALUE);
-        end = GET_MASK(apu_reg_r(d, NV_PAPU_EPOFEND0 + 0x10 * index),
-                       NV_PAPU_GPOFEND0_VALUE);
-        cur_reg = NV_PAPU_EPOFCUR0 + 0x10 * index;
-    } else {
-        assert(index < EP_INPUT_FIFO_COUNT);
-        base = GET_MASK(apu_reg_r(d, NV_PAPU_EPIFBASE0 + 0x10 * index),
-                        NV_PAPU_GPOFBASE0_VALUE);
-        end = GET_MASK(apu_reg_r(d, NV_PAPU_EPIFEND0 + 0x10 * index),
-                       NV_PAPU_GPOFEND0_VALUE);
-        cur_reg = NV_PAPU_EPIFCUR0 + 0x10 * index;
-    }
-
-    uint32_t cur = GET_MASK(apu_reg_r(d, cur_reg), NV_PAPU_GPOFCUR0_VALUE);
+    uint32_t cur;
+    if (!len) return;
+    bool valid = fifo_configuration(d, true, index, dir, &base, &end, &cur, &cur_reg);
+    assert(valid);
 
     // fprintf(stderr, "EP %s fifo #%d, base = %x, end = %x, cur = %x, len = %x\n",
     //     dir ? "writing to" : "reading from", index,
@@ -609,14 +615,6 @@ static void ep_fifo_walk(void *opaque, unsigned int index, size_t len, bool dir,
             d->dsp_state.ep_written = true;
         }
         fn = ep_silence_run;
-    }
-
-    /* DSP hangs if current >= end; but forces current >= base */
-    if (cur >= end) {
-        cur = cur % (end - base);
-    }
-    if (cur < base) {
-        cur = base;
     }
 
     cur = circular_scatter_gather_walk(d,
@@ -1102,10 +1100,12 @@ void mcpx_apu_dsp_init(MCPXAPUState *d)
     last_known_jit_pref = -1;
     ownership_start(d);
     d->gp.dsp = dsp_init(d, gp_scratch_walk, gp_fifo_walk, true);
+    d->gp.dsp->dma.fifo_valid = gp_fifo_valid;
     dsp_set_halt_requested(d->gp.dsp, false);
     dsp_set_cycle_count(d->gp.dsp, 0);
 
     d->ep.dsp = dsp_init(d, ep_scratch_walk, ep_fifo_walk, false);
+    d->ep.dsp->dma.fifo_valid = ep_fifo_valid;
     dsp_set_halt_requested(d->ep.dsp, false);
     dsp_set_cycle_count(d->ep.dsp, 0);
 

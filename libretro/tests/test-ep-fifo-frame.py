@@ -10,7 +10,7 @@ s = (r / "hw/xbox/mcpx/apu/dsp/gp_ep.c").read_text()
 
 
 def function(name):
-    m = re.search(r"^static (?:void|uint32_t) " + name + r"\([^;{]*\)\s*\{", s, re.M)
+    m = re.search(r"^static (?:void|bool|uint32_t) " + name + r"\([^;{]*\)\s*\{", s, re.M)
     assert m, name
     end = s.index("{", m.start()) + 1
     depth = 1
@@ -20,9 +20,10 @@ def function(name):
     return s[m.start() : end]
 
 
-code = "\n".join(
+bound_mask = re.search(r"^#define FIFO_BOUND_MASK [^\n]+", s, re.M).group(0)
+code = bound_mask + "\n" + "\n".join(
     function(n)
-    for n in ("circular_scatter_gather_walk", "ep_silence_run", "ep_fifo_walk")
+    for n in ("circular_scatter_gather_walk", "fifo_configuration", "ep_silence_run", "ep_fifo_walk")
 )
 fixture = Path(__file__).with_suffix(".c").read_text()
 faults = {

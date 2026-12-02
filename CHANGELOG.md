@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP input and output FIFOs now preserve byte positions across ring wraps. Invalid nonempty FIFO transfers stay pending and can be stopped by guest software.
+
 - Added Vulkan regression coverage for clears that update selected color channels. It checks untouched channels and records how often the classic renderer creates a pipeline during a clear.
 
 - Fixed a DSP-enabled boot crash in Dead or Alive 3. Scratch DMA now keeps its address and cursor within a 24-bit DSP word, including when a transfer crosses the end of that address space.

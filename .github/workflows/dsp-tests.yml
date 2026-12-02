@@ -63,6 +63,8 @@ jobs:
           DSP_DMA_STRIDE_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           DSP_DMA_DESCRIPTOR_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           DSP_DMA_FRAGMENT_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          DSP_FIFO_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          DSP_FIFO_BACKENDS_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           EP_FIFO_FRAME_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           EP_RAMP_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           GP_MIXBUFFER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
@@ -74,6 +76,8 @@ jobs:
           python3 libretro/tests/test-dsp-dma-stride.py . cc 2>&1 | tee results/dma-stride.log
           python3 libretro/tests/test-dsp-dma-descriptor.py . cc 2>&1 | tee results/dma-descriptor.log
           python3 libretro/tests/test-dsp-dma-fragment.py . cc 2>&1 | tee results/dma-fragment.log
+          python3 libretro/tests/test-dsp-fifo.py . cc 2>&1 | tee results/dsp-fifo.log
+          python3 libretro/tests/test-dsp-fifo-backends.py . cc 2>&1 | tee results/dsp-fifo-backends.log
           python3 libretro/tests/test-ep-fifo-frame.py . cc 2>&1 | tee results/ep-fifo-frame.log
           python3 libretro/tests/test-ep-ramp.py . cc 2>&1 | tee results/ep-ramp.log
           python3 libretro/tests/test-gp-mixbuffer.py . cc 2>&1 | tee results/gp-mixbuffer.log

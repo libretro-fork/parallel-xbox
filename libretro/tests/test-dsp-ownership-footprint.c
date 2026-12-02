@@ -51,6 +51,27 @@ int main(void){
  MemAccessCallback cb={.addr=0x10000,.len=4096};retro_atomic_int_init(&cb.watch_flags,1);cpu.mem_access_callbacks.first=&cb;assert(!ownership_candidate(&d));retro_atomic_store_relaxed_int(&cb.watch_flags,0);assert(ownership_candidate(&d));cpu.mem_access_callbacks.first=NULL;gpu_release_dsp_pages();
  uint32_t alias=0x2000;memcpy(ram+0x1000,&alias,4);clear();assert(ownership_reserve_tables(&d) && !ownership_candidate(&d));gpu_release_dsp_pages();
  clear();d.regs[limit[1]]=UINT32_MAX;before=reads;assert(!ownership_reserve_tables(&d) && reads==before);
+ /* FIFO bounds do not limit reservations: a valid byte cursor below BASE
+  * first consumes earlier logical SGE pages before wrapping at END. */
+ d.regs[limit[1]]=2;
+ d.regs[NV_PAPU_EPIFBASE0]=0x2080;d.regs[NV_PAPU_EPIFEND0]=0x3080;d.regs[NV_PAPU_EPIFCUR0]=0xffd;
+ uint32_t fifo_targets[]={0x14000,0,0x18000,0,0x1c000,0};
+ memcpy(ram+d.regs[base[1]],fifo_targets,sizeof(fifo_targets));
+ alias=0x10000;memcpy(ram+d.regs[base[0]],&alias,4);
+ clear();assert(ownership_reserve_tables(&d));assert(ownership_candidate(&d));
+ assert(ownership_pages[0]==((1ull<<1)|(1ull<<2)|(1ull<<16)|(1ull<<20)|(1ull<<24)|(1ull<<28)));
+ assert(ownership_tables[0]==((1ull<<1)|(1ull<<2)));
+ assert(gpu_try_dsp_pages());gpu_release_dsp_pages();
+ /* The below-BASE target is still rejected when it aliases protected
+  * metadata, translated code or an active external/GPU owner. */
+ alias=0x1000;memcpy(ram+d.regs[base[1]],&alias,4);
+ clear();assert(ownership_reserve_tables(&d));assert(!ownership_candidate(&d));gpu_release_dsp_pages();
+ alias=0x14000;memcpy(ram+d.regs[base[1]],&alias,4);
+ clear();assert(ownership_reserve_tables(&d));translated[20]=true;assert(!ownership_candidate(&d));translated[20]=false;
+ cb.addr=0x14000;retro_atomic_store_relaxed_int(&cb.watch_flags,1);cpu.mem_access_callbacks.first=&cb;
+ assert(!ownership_candidate(&d));cpu.mem_access_callbacks.first=NULL;gpu_release_dsp_pages();
+ clear();lr_gpu_ram_claim(99,0x14000,4);assert(ownership_reserve_tables(&d));assert(ownership_candidate(&d));
+ assert(!gpu_try_dsp_pages());gpu_release_dsp_pages();lr_gpu_ram_drop(99);
  lr_gpu_ram_claim(0,0,4);assert(!gpu_try_dsp_pages());
  retro_eventcount_free(&gpu_ownership_changed);puts("EP footprint: reserved-before-read, 2000 unaligned traversals, GPU conflicts, code pages, callbacks, table aliases and invalid bounds passed");
 }

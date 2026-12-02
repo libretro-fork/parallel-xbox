@@ -559,7 +559,9 @@ static void dsp_dma_run(DSPDMAState *s)
         if (nodes++ == 4096) {
             return;
         }
-        uint32_t addr = s->next_block & NODE_POINTER_VAL;
+        uint32_t current_block = s->next_block;
+        bool previous_eol = s->eol;
+        uint32_t addr = current_block & NODE_POINTER_VAL;
 
         /* Snapshot every field before payload callbacks or writeback can
          * alter an overlapping descriptor. No borrowed header survives here. */
@@ -649,6 +651,17 @@ static void dsp_dma_run(DSPDMAState *s)
             continue;
         }
 
+        /* Preserve the observed non-completion for an out-of-range FIFO
+         * cursor, and contain unusable bounds without a synthetic stop.
+         * One retry per poll bounds host work and leaves STOP effective.
+         * Later reprogramming may make a retry possible (unprobed recovery). */
+        if (buf_id <= 3 && s->fifo_valid &&
+            !s->fifo_valid(s->rw_opaque, buf_id, transfer_size, direction)) {
+            s->next_block = current_block;
+            s->eol = previous_eol;
+            return;
+        }
+
         /* Bound the actually visited words, including negative and zero
          * strides. No signed overflow or speculative cross-window pointer. */
         int64_t low = 0, high = 0;
@@ -725,7 +738,9 @@ static void dsp_dma_run(DSPDMAState *s)
                 break;
             }
         } else {
-            if (buf_id == 0xe) {
+            if (buf_id <= 3) {
+                s->fifo_walk(s->rw_opaque, buf_id, transfer_size, false, run, &t);
+            } else if (buf_id == 0xe) {
                 dma_scratch_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, false, &t, run);
             } else if (buf_id == 0xf || (buf_id >= 0x8 && buf_id <= 0xb)) {
                 dma_scratch_walk(s, 0, &scratch_offset, 0, transfer_size, false, &t, run);

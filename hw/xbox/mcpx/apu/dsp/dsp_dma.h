@@ -39,6 +39,11 @@ typedef void (*dsp_fifo_walk_func)(
     void *opaque, unsigned int index, size_t len, bool dir,
     dsp_dma_run_func fn, void *user);
 
+/* Optional register preflight. False means the node has no valid FIFO
+ * destination/source yet; no payload has been lent or consumed. */
+typedef bool (*dsp_fifo_valid_func)(void *opaque, unsigned int index,
+                                    size_t len, bool dir);
+
 /* Latched DMA fault exposed in the DSP interrupt-status register. */
 #define DMA_INTERRUPT_ERROR (1 << 10)
 
@@ -87,6 +92,7 @@ typedef struct DSPDMAState {
     void *rw_opaque;
     dsp_scratch_walk_func scratch_walk;
     dsp_fifo_walk_func fifo_walk;
+    dsp_fifo_valid_func fifo_valid;
 
     uint32_t configuration;
     uint32_t control;

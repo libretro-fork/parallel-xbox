@@ -78,7 +78,7 @@
 
 /* Each FIFO has the same fields */
 #define NV_PAPU_GPOFBASE0                                0x00003024
-#   define NV_PAPU_GPOFBASE0_VALUE                          0x00FFFFFF // FIXME: Use ffff00 mask but shift appropriately
+#   define NV_PAPU_GPOFBASE0_VALUE                          0x00FFFFFF /* Raw register field; FIFO walker ignores low 8 bound bits without shifting. */
 #define NV_PAPU_GPOFEND0                                 0x00003028
 #   define NV_PAPU_GPOFEND0_VALUE                           0x00FFFFFF
 #define NV_PAPU_GPOFCUR0                                 0x0000302C
