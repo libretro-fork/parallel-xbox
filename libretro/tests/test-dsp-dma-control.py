@@ -6,7 +6,8 @@ root=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 e
 dma=(root/'hw/xbox/mcpx/apu/dsp/dsp_dma.c').read_text()
 dma='\n'.join(line for line in dma.splitlines() if not line.startswith('#include'))
 dsp=(root/'hw/xbox/mcpx/apu/dsp/dsp.c').read_text()
-peripheral=dsp[dsp.index('uint32_t read_peripheral('):dsp.index('void dsp_start_frame_impl(')]
+timer=dsp[dsp.index('static uint64_t dsp_timer_cycles('):dsp.index('void dsp_timer_frame_tick(')]
+peripheral=timer+dsp[dsp.index('uint32_t read_peripheral('):dsp.index('void dsp_start_frame_impl(')]
 reset=dsp[dsp.index('void dsp_reset('):dsp.index('void dsp_step(')]
 fixture=Path(__file__).with_suffix('.c').read_text()
 source=fixture.replace('/* PRODUCTION DMA */',dma).replace('/* PRODUCTION PERIPHERALS */',peripheral).replace('/* PRODUCTION RESET */',reset)

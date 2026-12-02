@@ -17,6 +17,8 @@ static unsigned checks, walks, resets, payload_maps, memory_writes;
 /* PRODUCTION DMA */
 void dsp_set_halt_requested(DSPState *dsp, bool idle)
 { (void)dsp; (void)idle; }
+uint32_t dsp_get_cycle_count(DSPState *dsp)
+{ return dsp->core.cycle_count; }
 /* PRODUCTION PERIPHERALS */
 /* PRODUCTION RESET */
 /* Minimal descriptor inspection, not a substitute for QEMU stream tests. */
