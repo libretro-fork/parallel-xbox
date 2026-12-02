@@ -1841,7 +1841,7 @@ Timer queues have one frontend/emulation-thread owner, enforced using the libret
 
 The POSIX core now uses direct GSource descriptor registration/check/dispatch. The unused synchronous fdmon wait/TLS poll-array copies, epoll upgrade backend and userspace busy-poll state are removed. Descriptor readiness, nested callback lifetime and native Windows socket behavior remain covered by the AIO tests.
 
-`test-posix-aio-source.py CHECKOUT [CC]` compiles production POSIX registration/readiness/dispatch with the core’s compatibility GSource and nonblocking pipes. Under ASan/UBSan it checks 100 nested callback replacements/deletions, no-data readiness, writable and HUP events, and 96 ready descriptors. `POSIX_AIO_CFLAGS`, `POSIX_AIO_BINARY` and `POSIX_AIO_SKIP_RUN` support other builds; a Windows compiler is skipped because this integration needs a POSIX host.
+`test-posix-aio-source.py CHECKOUT [CC]` compiles production POSIX registration/readiness/dispatch with the coreâ€™s compatibility GSource and nonblocking pipes. Under ASan/UBSan it checks 100 nested callback replacements/deletions, no-data readiness, writable and HUP events, and 96 ready descriptors. `POSIX_AIO_CFLAGS`, `POSIX_AIO_BINARY` and `POSIX_AIO_SKIP_RUN` support other builds; a Windows compiler is skipped because this integration needs a POSIX host.
 
 `test-qcow2-workspace.py CHECKOUT [CC]` uses production QCOW2 code and disposable compressed images to count full-cluster copies during partial write/zero and inject data-write failures. It verifies original data after failure, changed ranges and untouched neighbors after success, cache invalidation, and external qemu-img comparison/check. `QCOW_WORKSPACE_BASELINE=REV` compares old production copy counts; `QCOW_WORKSPACE_CLUSTER_SIZE`, `QCOW_WORKSPACE_CFLAGS`, `QCOW_WORKSPACE_BINARY`, `QCOW_WORKSPACE_FIXTURE_DIR` and `QCOW_WORKSPACE_SKIP_RUN` control cluster size, sanitizers and native builds. qemu-img is required. Injected allocation-stage failures may leave pre-existing permitted orphan clusters; the failure fixture checks data equivalence, while successful images receive qemu-img structural checks.
 
@@ -2108,7 +2108,7 @@ Native test harness maintenance also includes the out-of-line voice-signature he
 
 The frame suite distinguishes an arbitrary RAM spin (`SPIN`, no idle proof) from the exact supported timer-counter loop (`PROVEN_WAIT`). Both retain strict audio cadence; only the proven wait is required to exceed 4x real time. The ROM pins the exact supported instruction encodings and masks PIC lines before enabling interrupts.
 
-Standalone shader-generation and POSIX AIO fixtures use `glib_fixture.py` to link the core’s compatibility implementation. They do not query `pkg-config glib-2.0` or link upstream GLib. The Windows/Wine CI job installs native graphics-test headers because these source-extraction fixtures run on the Linux host.
+Standalone shader-generation and POSIX AIO fixtures use `glib_fixture.py` to link the coreâ€™s compatibility implementation. They do not query `pkg-config glib-2.0` or link upstream GLib. The Windows/Wine CI job installs native graphics-test headers because these source-extraction fixtures run on the Linux host.
 
 Texture conversion partition guard:
 
@@ -3645,6 +3645,28 @@ The fixture checks the state-field wiring and post-load behavior, not an
 actual serialized save-file round trip. S/PDIF transport progress does not
 add AC-3 encoding or establish Dolby-enabled real-game compatibility.
 `ACI_PLAYBACK_CFLAGS` and `ACI_PLAYBACK_RUNNER` select sanitizer/cross runs.
+The same fixture checks 395,499 playback/register boundaries. For every stream
+and initial valid status, byte and word SR writes and CIV/LVI/SR dword writes
+ignore reserved bits, preserve read-only bits and acknowledge only W1C bits;
+byte/word/composite dword readback agrees. BDBAR dword writes clear all three
+low bits, preserving bit 3. Existing narrow BDBAR writes remain ignored; narrow
+BDBAR reads remain outside the supported register interface rather than gaining
+unprobed behavior.
+
+Version 2/3 loads normalize restored SR and BDBAR without changing the state
+wire format/version. Prefetched descriptor data, validity, CIV/PIV/LVI and PICB
+remain intact; future descriptor fetches use the aligned list. Saved global/PCI IRQ state and v3 clock state are preserved without publishing
+transient per-stream interrupt levels. Version 1 has no restored link registers and retains the running
+session's register values. This models post-load callbacks and does not claim
+a serialized save-file round trip. Six additional exact-marker mutations
+reject missing status/alignment normalization, prefetched-descriptor loss and
+transient restored IRQ republishing; all ten controls require their specific
+failure expression.
+
+The reserved-status and list-alignment behavior follows hardware observations
+in xemu commit 1fb20c27f1d:
+https://github.com/xemu-project/xemu/commit/1fb20c27f1d
+
 Reference timing/unit evidence: Linux nForce AC97 driver and NVIDIA notes:
 https://github.com/torvalds/linux/blob/master/sound/pci/intel8x0.c
 https://download.nvidia.com/XFree86/nforce/1.0-0269/ReleaseNotes.html
@@ -5941,3 +5963,70 @@ The startup rule is explicitly fork compatibility. The first bootstrap START is 
 Reset-held DSPs use the canonical representable phase; releasing bootstrap begins initialization. The optional frame-start state contains owed count and acknowledgement phase only when a legacy visible bit cannot reconstruct them. Ordinary representable states keep exact old bytes; unresolved startup and queued hidden starts require an updated reader. Legacy loads reconstruct at most their visible start, since older files contain no historical missed count. Actual QEMUFile/VMState tests cover all engine/GP/EP pairs, legacy loads over live state, held old-reader load followed by first bootstrap, and observed/blind startup restore. Twelve executable faults must fail by explicit assertions. Set DSP_FRAME_CONTINUATION_CFLAGS and DSP_FRAME_CONTINUATION_RUNNER for sanitized/emulated hosts.
 
 Bank flipping and VP fill retain their current ordering before DSP service. This change does not qualify late-frame input-bank identity or the final GP-to-EP ring slice; those remain separate investigations.
+
+## Explicit ACI PCM payload qualification
+
+test-aci-pcm.py CHECKOUT [CC] executes production ACI clocks/descriptors, monitor
+selection and the real mirrored SPSC. It checks 48,048 exact frontend frames over
+descriptor boundaries/wrap, final-storage DMA writes, fenced old-lend retirement,
+APU/EP/silence exclusion, unsupported-rate/SO isolation, queue-full guest progress,
+DMA-error silence and host gain. Twelve executable faults require their matching
+assertion expressions. ACI_PCM_CFLAGS and ACI_PCM_RUNNER select sanitizers or
+emulated ARM64. The output-state fixture additionally exercises 18 actual nested
+source-tag streams, legacy defaults and same/cross-source restore policy.
+
+rom/aci-payload.c/.inc/.sh and flash.asm -DACI_PAYLOAD make a real guest fixture:
+PO/SO descriptor lists contain independent known 9,600-byte PCM/non-PCM buffers.
+Master and PCM-out start at unity. PO is 48 kHz and SO has its separate 48-kHz
+carrier clock. SECTL is off so the default monitor is silent. Over one guest
+second both engines advance 96,000 16-bit units. RAM markers 0x300008--0x30002c
+record status, positions, deltas, source hashes and codec rate. Save after 100 ms
+(status 3) and resume past 1100 ms (status 0) for fresh-process continuation.
+The parent Windows whole-core captures verify every L/R sample with the opt-in,
+all 32 buffers (76,800 stereo frames), matching fresh restores, source switches and
+unsupported 44.1-kHz clock isolation; these are synthetic guest qualifications, not
+evidence of a particular commercial title's analog dependency.
+
+
+The full-core test in run.sh captures 96 callbacks per AC97 source. The ROM
+records both DMA positions bracketing each mixer write and its readback in
+six 12-byte records starting at 0x310000. The Python checker uses those
+positions to compare all 76,876 frontend stereo frames, including preroll,
+independent channel levels, clipping, master and PCM mute, and the final
+return to unity. Swapping the raw and analog captures fails at the first
+attenuated frame.
+
+The AC97 PCM fixture pairs samples across separate 3-word and 5-word buffers and checks the guest cursor and final queue contents. Two faults reproduce the stalled last word and the lost left channel. A pending left sample has its own optional save subsection. A whole-core fresh-process comparison changed that stored word in a separate control state and verified that only the first resumed left sample changed.
+
+## MCPX ACI descriptor ring checks
+
+`python3 libretro/tests/test-aci-playback.py . cc` checks the production LVI-closed
+walker, writable CIV and PIV read alias, short rings, bounded empty/failed reads,
+interrupt publication and legacy prefetched-state preservation. All 18 faults
+require their corresponding assertion. `test-aci-pcm.py` additionally compares
+36,192 exact stereo frames through one-, two- and three-entry rings, alongside
+the existing raw/analog/source ownership cases. Neither fixture models physical
+AC97 hardware; provenance and whole-core evidence are in `docs/aci-pcm-output.md`.
+
+## ACI sound-engine clock ownership
+
+`python3 libretro/tests/test-aci-clock-owner.py . cc` executes the real APU
+catch-up/control-write path with observed DSP and ACI service endpoints. Five
+faults must fail exact expressions: no-op early service, global-now catch-up,
+missing re-entry guard, lost source-grid rounding and nested global timestamp.
+`ACI_CLOCK_OWNER_CFLAGS` and `ACI_CLOCK_OWNER_RUNNER` select sanitizer/architecture
+execution. The real ACI walker suite covers startup credits, eight sample rates,
+late logical deadlines, fallback exclusion, live rate changes and old ledgers.
+
+## GP surround and frontend acceptance
+
+`test-gp51.py CHECKOUT CC` runs the actual six-plane ROM program, real GP caller
+and final monitor queue in C/native-JIT and classic/native-channel configurations.
+`test-gp51-present.py` executes the real UI presentation path against the real
+queue with short returns, full refusal, bounded saturation and layout controls.
+GP51_CFLAGS/GP51_RUNNER and GP51_PRESENT_CFLAGS/GP51_PRESENT_RUNNER select
+sanitizers and emulated hosts. The output-state fixture additionally checks
+24 same/cross-source/layout streams, including saturated16384-frame snapshots.
+Build the real guest using flash.asm -DDSP -DGP51. Its program source is gp51.inc;
+expected bases[-12000,5000,3000,7000,-2000,11000] and steps[3,-5,7,-11,13,-17]
+are per-channel signed16 samples repeated each32-source-frame GP block.

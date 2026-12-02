@@ -173,6 +173,7 @@ static void mcpx_apu_monitor_end(size_t n)
 static void mcpx_apu_monitor_push_silence(void)
 {
 }
+static void mcpx_apu_monitor_gp51(const uint32_t *p) { (void)p; abort(); }
 /* BANK CALLER */
 static void reader(DSPState *d)
 {

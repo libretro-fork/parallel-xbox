@@ -5,8 +5,22 @@
 - Audio DSP pure ALU instructions without a parallel data move now use one core clock in both engines, avoiding false frame-budget overruns in MAC-heavy programs. The source-frame budget and frontend audio cadence are unchanged.
 
 - Native DSP regression checks now recognize architectural WAIT/STOP parking while continuing to reject interpreter fallback and active nonhalting programs.
+- VP signed 24-bit PCM now reads the high 24 bits of its 32-bit container, matching GP DMA format-2 loopback. Negative samples and arbitrary low padding bytes retain the intended signal instead of turning padding and shifted sample bits into audio.
 
 - Audio DSP DMA nodes can now select their completion status bit without aborting the core. The guest can acknowledge each selected bit independently; an ignored node control flag no longer triggers an assertion.
+- Added an opt-in GP 5.1 diagnostic monitor, negotiated per content load with six-channel frontends and folded to stereo on classic frontends. Defaults are unchanged. Queued audio preserves its layout across saves, and declined frontend frames remain queued instead of being lost.
+
+- AC97 DMA follows each active sound-engine frame instead of advancing in 10-ms bursts. Stopped, trapped and halted engines retain fallback timing; active starts avoid the old startup prefill, and live codec-rate changes preserve elapsed source time and fractional phase.
+
+- AC97 playback repeats descriptor rings through LVI without halting. CIV writes and PIV reads follow the MCPX behavior; empty or inaccessible descriptor rings yield bounded work without stopping guest DMA.
+
+- AC97 playback now advances through odd-length PCM descriptors. A saved state with one pending stereo sample requires a core with partial-frame support.
+
+- ACI bus-master status writes ignore reserved bits and descriptor-list bases are aligned to eight bytes. Loading an older state normalizes these registers while retaining any prefetched descriptor, playback position and saved interrupt state.
+
+- AC97 Analog plays the 48 kHz stereo output with the guest's master and PCM-out mixer levels, including independent channel attenuation, boost and mute.
+
+- Added an explicit AC97 PCM audio source for raw 48-kHz stereo playback. APU remains the default. The PCM source keeps frontend pacing and guest DMA progress independent, preserves queued samples across matching-source saves, and prevents other monitor producers from mixing into it. Other rates and encoded S/PDIF remain silent; this raw tap bypasses guest codec volume/mute.
 
 - Audio DSPs now retain queued frame starts and continue unfinished work within source-frame cycle budgets, keeping frontend audio cadence fixed. Startup supports the fork's polling firmware and blind initialization clears. Saves with backlog or unresolved startup phase require an updated core; ordinary representable states keep their previous format.
 
