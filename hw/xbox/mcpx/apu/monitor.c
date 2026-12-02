@@ -44,6 +44,9 @@
 
 static retro_spsc_t apu_queue;
 static bool apu_queue_ready;
+static retro_atomic_int_t aci_requested = RETRO_ATOMIC_INT_INITIALIZER(0);
+static retro_atomic_int_t aci_active = RETRO_ATOMIC_INT_INITIALIZER(0);
+
 /* Audio > Audio Volume, as standalone's curve: the gain the samples are
  * scaled by, in 1/65536 */
 static retro_atomic_int_t apu_gain_q16 = RETRO_ATOMIC_INT_INITIALIZER(65536);
@@ -63,6 +66,30 @@ static void apu_queue_reset(void)
     retro_spsc_clear(&apu_queue);
     apu_ahead = 0;
     retro_spsc_write(&apu_queue, preroll, sizeof(preroll));
+}
+
+void libretro_audio_request_aci(bool enabled)
+{
+    retro_atomic_store_release_int(&aci_requested, enabled);
+}
+
+bool libretro_audio_aci_requested(void)
+{
+    return retro_atomic_load_acquire_int(&aci_requested) != 0;
+}
+
+bool mcpx_apu_monitor_aci_active(void)
+{
+    return retro_atomic_load_acquire_int(&aci_active) != 0;
+}
+
+/* Caller has quiesced DSP ownership before changing the sole producer. The
+ * frontend waits for the current engine turn and cannot hold a queue lend. */
+void mcpx_apu_monitor_select_aci(bool enabled)
+{
+    if (mcpx_apu_monitor_aci_active() == enabled) return;
+    if (apu_queue_ready) apu_queue_reset();
+    retro_atomic_store_release_int(&aci_active, enabled);
 }
 
 void libretro_audio_set_volume(float volume)
@@ -142,6 +169,7 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
  * content is closed), so the queue goes too; the next device makes one */
 void mcpx_apu_monitor_finalize(MCPXAPUState *d)
 {
+    retro_atomic_store_release_int(&aci_active, 0);
     if (apu_queue_ready) {
         apu_queue_ready = false;
         retro_spsc_free(&apu_queue);
@@ -179,6 +207,7 @@ static bool monitor_frame_ahead(void)
  * mcpx_apu_monitor_end; none when it is queued ahead or has no room */
 int16_t *mcpx_apu_monitor_begin(size_t frames)
 {
+    if (mcpx_apu_monitor_aci_active()) return NULL;
     if (monitor_frame_ahead()) {
         return NULL;
     }
@@ -189,7 +218,24 @@ int16_t *mcpx_apu_monitor_begin(size_t frames)
  * them in place (the EP's DMA: dsp/gp_ep.c); none when the queue is full */
 int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)
 {
+    if (mcpx_apu_monitor_aci_active()) return NULL;
     return monitor_room(frames);
+}
+
+int16_t *mcpx_apu_monitor_aci_begin(size_t frames)
+{
+    return mcpx_apu_monitor_aci_active() ? monitor_room(frames) : NULL;
+}
+
+void mcpx_apu_monitor_aci_end(int16_t *samples, size_t frames)
+{
+    const int32_t gain = retro_atomic_load_relaxed_int(&apu_gain_q16);
+    if (gain != 65536) {
+        for (size_t i = 0; i < frames * 2; i++)
+            samples[i] = mcpx_apu_monitor_scale_s16(samples[i], gain);
+    }
+    /* ACI has its own source clock; it must not earn DSP engine-frame credit. */
+    retro_spsc_write_end(&apu_queue, frames * FRAME_BYTES);
 }
 
 /* Those frames committed, the volume applied where they are: the first is

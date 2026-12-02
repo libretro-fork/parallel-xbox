@@ -17,7 +17,7 @@ production = '\n'.join(function(name) for name in (
     'static void po_open(', 'static void po_set_active(', 'static void po_earn(', 'static uint32_t po_take(',
     'static void so_set_active(', 'static void so_earn(', 'static uint32_t so_take(',
     'static void fetch_bd(', 'static void update_sr(', 'static void voice_set_active(',
-    'static void reset_bm_regs(', 'static void reset_bus_masters(', 'static void transfer_playback(',
+    'static void reset_bm_regs(', 'static void reset_bus_masters(', 'static void playback_payload(', 'static void transfer_playback(',
     'static void transfer_po(', 'static void transfer_so(', 'static void po_tick(', 'static void so_tick(',
     'static void nabm_writeb(', 'static void nabm_writew(', 'static void nabm_writel(', 'static int mcpx_aci_post_load('))
 assert '.post_load = mcpx_aci_post_load,' in source

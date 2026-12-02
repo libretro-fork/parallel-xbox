@@ -5933,3 +5933,26 @@ sleep, new payload copy or midgame allocation supplies this clock.
 The GP bank regression (`python3 libretro/tests/test-dsp-gp-banks.py . cc`) executes real interpreter/JIT late reads through both mixbuffer aliases, changes the live bank without moving payloads, and restores both banks through the actual migration stream across all engine pairs, including the legacy descriptor. It invokes the production GP caller with active and absent VP input; reset retains both banks. Four executable faults must fail: a missing bank toggle, a lost hidden snapshot, a stale native pointer, and an empty-frame overwrite. The VP list-capacity fixture also checks the returned eligible voice count, including inactive, paused and locked visits. Set DSP_GP_BANKS_RUNNER and DSP_GP_BANKS_CFLAGS for emulated/sanitized hosts.
 
 EP output regression fixtures (`python3 libretro/tests/test-ep-output-stream.py . cc` and `python3 libretro/tests/test-ep-output-state.py . cc`) exercise the production FIFO/circular walkers, actual mirrored SPSC queue, and actual VMState/QEMUFile/scalar serializers. They verify consecutive tagged blocks, outstanding ahead credits, fixed queue saturation, disabled/AC97 routing, v1-v4 legacy loads, exact ordinary-state bytes, optional burst tails, old-reader scope and truncation rejection. The state fixture stubs stopped-owner fences and the outer machine-reset dependency; public-core fresh-process restores separately cover complete machine state. Three stream and four state faults must fail by explicit assertions. Set EP_OUTPUT_STREAM_CFLAGS/EP_OUTPUT_STATE_CFLAGS and corresponding *_RUNNER variables for sanitized or emulated hosts. Saturation drops whole monitor blocks with a diagnostic counter and preserves guest FIFO progress.
+
+## Explicit ACI PCM payload qualification
+
+test-aci-pcm.py CHECKOUT [CC] executes production ACI clocks/descriptors, monitor
+selection and the real mirrored SPSC. It checks 48,048 exact frontend frames over
+descriptor boundaries/wrap, final-storage DMA writes, fenced old-lend retirement,
+APU/EP/silence exclusion, unsupported-rate/SO isolation, queue-full guest progress,
+DMA-error silence and host gain. Nine executable faults require their matching
+assertion expressions. ACI_PCM_CFLAGS and ACI_PCM_RUNNER select sanitizers or
+emulated ARM64. The output-state fixture additionally exercises 8 actual nested
+source-tag streams, legacy defaults and same/cross-source restore policy.
+
+rom/aci-payload.c/.inc/.sh and flash.asm -DACI_PAYLOAD make a real guest fixture:
+PO/SO descriptor lists contain independent known 9,600-byte PCM/non-PCM buffers.
+Master/PCM codec registers are unmuted, PO is 48 kHz and SO has its separate 48-kHz
+carrier clock. SECTL is off so the default monitor is silent. Over one guest
+second both engines advance 96,000 16-bit units. RAM markers 0x300008--0x30002c
+record status, positions, deltas, source hashes and codec rate. Save after 100 ms
+(status 3) and resume past 1100 ms (status 0) for fresh-process continuation.
+The parent Windows whole-core captures verify every L/R sample with the opt-in,
+all 32 buffers (76,800 stereo frames), matching fresh restores, source switches and
+unsupported 44.1-kHz clock isolation; these are synthetic guest qualifications, not
+evidence of a particular commercial title's analog dependency.

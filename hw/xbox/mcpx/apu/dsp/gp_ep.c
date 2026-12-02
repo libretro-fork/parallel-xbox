@@ -228,17 +228,20 @@ void lr_dsp_ownership_read(uint64_t addr,uint64_t len)
  * whatever the last content ran with */
 static int last_known_dsp_pref = -1;
 static int last_known_jit_pref = -1;
+static int last_known_aci_pref = -1;
 
 void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
 {
+    bool aci = libretro_audio_aci_requested();
     if (last_known_dsp_pref == (int)g_config.audio.use_dsp &&
-        last_known_jit_pref == (int)g_config.audio.use_dsp_jit) {
+        last_known_jit_pref == (int)g_config.audio.use_dsp_jit &&
+        last_known_aci_pref == (int)aci) {
         return;
     }
     /* Drain the old engine before changing its monitor or JIT state. */
     lr_dsp_ownership_quiesce();
 
-    if (last_known_dsp_pref != (int)g_config.audio.use_dsp) {
+    if (last_known_dsp_pref != (int)g_config.audio.use_dsp || last_known_aci_pref != (int)aci) {
         if (g_config.audio.use_dsp) {
             d->monitor.point = MCPX_APU_DEBUG_MON_GP_OR_EP;
             d->gp.realtime = true;
@@ -248,6 +251,9 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
             d->gp.realtime = false;
             d->ep.realtime = false;
         }
+        if (aci) d->monitor.point = MCPX_APU_DEBUG_MON_AC97;
+        mcpx_apu_monitor_select_aci(aci);
+        last_known_aci_pref = aci;
         last_known_dsp_pref = g_config.audio.use_dsp;
     }
 
@@ -1096,6 +1102,7 @@ bool mcpx_apu_dsp_uses_reg(hwaddr addr)
 void mcpx_apu_dsp_init(MCPXAPUState *d)
 {
     last_known_dsp_pref = -1;
+    last_known_aci_pref = -1;
     last_known_jit_pref = -1;
     ownership_start(d);
     d->gp.dsp = dsp_init(d, gp_scratch_walk, gp_fifo_walk, true);

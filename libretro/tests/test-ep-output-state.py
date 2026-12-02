@@ -65,13 +65,15 @@ sources = [
 # bounded QEMUFile implementation and real monitor queue intact.
 apu = (root / "hw/xbox/mcpx/apu/apu.c").read_text()
 schema = apu[apu.index("static int mcpx_apu_pre_load("):apu.index("/* Fixed-point values in place")]
-# Keep only the actual preload and output pre-save hooks from this range.
-a = schema.index("static int mcpx_apu_post_load(")
-b = schema.index("static int mcpx_apu_output_pre_save(")
-schema = schema[:a] + schema[b:]
+# Retain the actual final post-load source selection; only outer timing/DSP
+# service is modeled by the fixture.
 schema += apu[apu.index("static void vp_fixed_from_float_bits("):apu.index("static void mcpx_apu_realize(")]
 fixture = Path(__file__).with_suffix(".c").read_text()
 mutations = {
+    "missing-ACI-source": ("        &vmstate_mcpx_apu_output_aci,\n", ""),
+    "stale-ACI-source": ("    d->saved_output.aci = false;", "    d->saved_output.aci = true;"),
+    "source-preference-ignored": ("d->saved_output.aci == mcpx_apu_monitor_aci_active()", "true"),
+
     "missing-tail-subsection": ("        &vmstate_mcpx_apu_output_tail,\n", ""),
     "clipped-save": ("d->saved_output.samples, MCPX_APU_MONITOR_STATE_FRAMES,", "d->saved_output.samples, MCPX_APU_MONITOR_LEGACY_STATE_FRAMES,"),
     "stale-tail-presence": ("d->saved_output.tail_loaded = false;", "d->saved_output.tail_loaded = true;"),

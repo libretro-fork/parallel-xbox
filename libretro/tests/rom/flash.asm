@@ -38,8 +38,15 @@
 %ifdef GPU
 %include "gpu.inc"          ; GPU_BASE, GPU_ENTRY and the bytes, laid out at the end
 %endif
+%ifdef ACI_PAYLOAD
+%define ACI
+%endif
 %ifdef ACI
+%ifdef ACI_PAYLOAD
+%include "aci-payload.inc"
+%else
 %include "aci.inc"          ; ACI_BASE, ACI_ENTRY and the bytes, laid out at the end
+%endif
 %endif
 %ifdef DVD
 %include "dvd.inc"          ; DVD_BASE, DVD_ENTRY and the bytes, laid out at the end

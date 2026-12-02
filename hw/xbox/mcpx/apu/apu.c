@@ -111,7 +111,6 @@ static const MemoryRegionOps mcpx_apu_mmio_ops = {
 
 static void se_frame(MCPXAPUState *d)
 {
-    mcpx_apu_update_dsp_preference(d);
 
     /* EP can run while VP fills the CPU-owned mix buffer. GP consumes
      * it inline; EP never borrows this input. */
@@ -151,6 +150,7 @@ static void apu_tick_advance(MCPXAPUState *d)
 
 static void apu_step(MCPXAPUState *d)
 {
+    mcpx_apu_update_dsp_preference(d);
     int xcntmode = GET_MASK(apu_reg_r(d, NV_PAPU_SECTL),
                             NV_PAPU_SECTL_XCNTMODE);
     uint32_t fectl = apu_reg_r(d, NV_PAPU_FECTL);
@@ -266,6 +266,7 @@ static int mcpx_apu_pre_load(void *opaque)
     mcpx_apu_reset_locked(d);
     d->saved_output.loaded = false;
     d->saved_output.tail_loaded = false;
+    d->saved_output.aci = false;
     return 0;
 }
 
@@ -277,9 +278,14 @@ static int mcpx_apu_post_load(void *opaque, int version_id)
     if (d->saved_output.loaded) {
         /* the engine's next frame where it was, the queue as it was */
         timer_mod_ns(d->tick_timer, d->next_tick_ns);
-        mcpx_apu_monitor_restore(d->saved_output.samples,
-                                 d->saved_output.frames,
-                                 d->saved_output.ahead);
+        if (d->saved_output.aci == mcpx_apu_monitor_aci_active()) {
+            mcpx_apu_monitor_restore(d->saved_output.samples,
+                                     d->saved_output.frames,
+                                     d->saved_output.ahead);
+        } else {
+            /* A saved source cannot override the user's current monitor. */
+            libretro_audio_discard();
+        }
     } else {
         /* a state from before the subsection: the engine's frames start
          * again from now, the queue from its preroll */
@@ -294,6 +300,7 @@ static int mcpx_apu_output_pre_save(void *opaque)
     lr_dsp_ownership_fence(LR_DSP_FENCE_STATE);
     MCPXAPUState *d = opaque;
 
+    d->saved_output.aci = mcpx_apu_monitor_aci_active();
     d->saved_output.frames = mcpx_apu_monitor_save(
         d->saved_output.samples, MCPX_APU_MONITOR_STATE_FRAMES,
         &d->saved_output.ahead);
@@ -503,6 +510,22 @@ static const VMStateDescription vmstate_mcpx_apu_output_tail = {
     },
 };
 
+static bool mcpx_apu_output_aci_needed(void *opaque)
+{
+    return ((MCPXAPUState *)opaque)->saved_output.aci;
+}
+
+static const VMStateDescription vmstate_mcpx_apu_output_aci = {
+    .name = "mcpx-apu/output/aci",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_apu_output_aci_needed,
+    .fields = (VMStateField[]) {
+        VMSTATE_BOOL(saved_output.aci, MCPXAPUState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription vmstate_mcpx_apu_output = {
     .name = "mcpx-apu/output",
     .version_id = 4,
@@ -533,6 +556,7 @@ static const VMStateDescription vmstate_mcpx_apu_output = {
     },
     .subsections = (const VMStateDescription *const[]) {
         &vmstate_mcpx_apu_output_tail,
+        &vmstate_mcpx_apu_output_aci,
         NULL,
     },
 };

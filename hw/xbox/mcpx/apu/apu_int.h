@@ -121,6 +121,7 @@ typedef struct MCPXAPUState {
      * Run-Ahead's load every frame leaves the sound whole. */
     struct {
         bool loaded;                /* the subsection was in the state */
+        bool aci;                   /* optional source tag, legacy is APU */
         bool tail_loaded;           /* decoder-only optional queue tail */
         uint32_t frames;
         uint32_t ahead;

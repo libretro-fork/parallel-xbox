@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an explicit AC97 PCM audio source for raw 48-kHz stereo playback. APU remains the default. The PCM source keeps frontend pacing and guest DMA progress independent, preserves queued samples across matching-source saves, and prevents other monitor producers from mixing into it. Other rates and encoded S/PDIF remain silent; this raw tap bypasses guest codec volume/mute.
+
 - Audio DSP WAIT and STOP instructions now park both the interpreter and native JIT instead of running past them. WAIT resumes for an eligible DSP interrupt; STOP requires reset. Parking stays distinct from a guest frame-complete write, and new saves preserve the power state.
 
 - EP audio now preserves consecutive full output blocks produced in one DSP kick. Save states retain the complete queued audio after bursts; states using the extended queue need an updated core. Guest DMA behavior and DSP scheduling are unchanged.

@@ -8,6 +8,8 @@
 #define NANOSECONDS_PER_SECOND 1000000000LL
 #define QEMU_CLOCK_VIRTUAL 0
 #define MEMTXATTRS_UNSPECIFIED 0
+#define MEMTX_OK 0
+#define HOST_BIG_ENDIAN 0
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
 /* CONSTANTS */
@@ -31,13 +33,17 @@ static uint32_t ldl_le_p(const void *pointer)
     const uint8_t *p = pointer;
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
-static void dma_memory_read(AddressSpace *as, uint32_t address, void *out, unsigned size, int attrs)
+static int dma_memory_read(AddressSpace *as, uint32_t address, void *out, unsigned size, int attrs)
 {
     (void)attrs;
     REQUIRE(size == 8 && address >= 0x1000 && address + size <= sizeof(as->data));
     as->reads++;
     memcpy(out, as->data + address, size);
+    return MEMTX_OK;
 }
+static bool mcpx_apu_monitor_aci_active(void) { return false; }
+static int16_t *mcpx_apu_monitor_aci_begin(size_t frames) { (void)frames; abort(); }
+static void mcpx_apu_monitor_aci_end(int16_t *out, size_t frames) { (void)out; (void)frames; abort(); }
 /* PRODUCTION */
 static void put32(AddressSpace *as, unsigned address, uint32_t value)
 {

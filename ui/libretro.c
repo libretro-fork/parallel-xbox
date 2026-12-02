@@ -284,6 +284,7 @@ static bool opt_dsp_jit = true;
 static bool opt_hrtf = true;
 static int  opt_vp_workers = 0;
 static int  opt_audio_volume = 100;
+static bool opt_aci_pcm;
 static int  opt_network_backend = 0; /* 0=disabled, 1=nat */
 
 /* ========================================================================= */
@@ -1462,6 +1463,12 @@ static void update_variables(void)
             }
         }
     }
+
+    var.key = "xemu_audio_source";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+        opt_aci_pcm = !strcmp(var.value, "ac97_pcm");
+    libretro_audio_request_aci(opt_aci_pcm);
 
     var.key = "xemu_audio_volume";
     var.value = NULL;

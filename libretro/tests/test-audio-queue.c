@@ -10,10 +10,11 @@
 #include <retro_atomic.h>
 #define NUM_SAMPLES_PER_FRAME 32
 #define MCPX_HW_MAX_VOICES 256
-#define MCPX_APU_MONITOR_STATE_FRAMES 2048
+#define MCPX_APU_MONITOR_STATE_FRAMES 16384
+#define MCPX_APU_MONITOR_LEGACY_STATE_FRAMES 2048
 #define MIN(a,b) ((a)<(b)?(a):(b))
 typedef struct {struct {struct {int64_t pitch;} filters[256];}vp;
- struct {uint32_t frames;bool loaded;int16_t samples[4096];}saved_output;} MCPXAPUState;
+ struct {uint32_t frames;bool loaded,tail_loaded;int16_t samples[4096];}saved_output;} MCPXAPUState;
 typedef int Error;
 static void error_setg(Error **err,const char *text){(void)err;(void)text;abort();}
 static void mcpx_apu_dsp_post_silence(MCPXAPUState *d);

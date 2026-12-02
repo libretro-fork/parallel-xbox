@@ -24,18 +24,19 @@
  */
 
 /*
- * The core plays nothing that goes through here: the game's sound goes
- * from the APU to the frontend (apu/monitor.c). What the guest can see of
- * the PCM out bus master is how fast it takes samples: its position, its
- * buffer-complete status and interrupt. So the samples are never read
- * from guest memory; the bus master is credited 48 kHz (or the codec's
- * rate) worth of bytes in virtual time, every 10 ms, at most 1024 frames
- * ahead, and its position moves by what it takes. PCM in, mic in and
- * S/PDIF out keep their registers and never move, as before.
+ * The default source remains the APU monitor. A separate explicit 48-kHz
+ * stereo PCM tap may read PO payload directly into the final monitor queue;
+ * codec mixer attenuation is outside that raw bus tap. Guest DMA clocks and
+ * descriptor progress are independent of selection and host queue pressure.
+ *
+ * PCM credit follows the codec rate in virtual time, every 10 ms, with at most
+ * 1024 frames of credit. SO has an independent 48-kHz carrier clock and consumes
+ * 16-bit DMA units without interpreting encoded payload. PI/MC stay register-only.
  */
 
 #include "qemu/osdep.h"
 #include "libretro/dsp-ownership.h"
+#include "apu/monitor.h"
 #include "hw/hw.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
@@ -292,7 +293,7 @@ static uint32_t po_take(MCPXACIState *s, uint32_t n)
 }
 
 /* S/PDIF has its own carrier clock; PCM-out may be stopped or use a
- * different codec rate. Payload comes from the APU, not this DMA walker. */
+ * different codec rate. Encoded payload is not interpreted by this walker. */
 static void so_set_active(MCPXACIState *s, bool on)
 {
     if (s->so_active == on) {
@@ -412,8 +413,29 @@ static void reset_bus_masters(MCPXACIState *s)
     reset_bm_regs(s, &s->bm_regs[SO_INDEX]);
 }
 
-/* Playback: the bus master takes what it may of the current buffer, up to
- * max bytes; the samples themselves are never read */
+/* Explicit raw PCM bus tap only. Borrow final queue storage synchronously;
+ * no guest pointer or descriptor snapshot escapes this guarded timer. The
+ * default monitor and encoded SO stream never read a payload here. */
+static void playback_payload(MCPXACIState *s, unsigned index,
+                             uint32_t address, uint32_t bytes)
+{
+    if (index != PO_INDEX || s->po_freq != 48000 ||
+        !mcpx_apu_monitor_aci_active()) return;
+    int16_t *out = mcpx_apu_monitor_aci_begin(bytes / PO_FRAME_BYTES);
+    if (!out) return; /* Host queue pressure cannot stall guest DMA. */
+    if (dma_memory_read(s->as, address, out, bytes,
+                        MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+        memset(out, 0, bytes);
+    }
+#if HOST_BIG_ENDIAN
+    for (unsigned i = 0; i < bytes / 2; i++)
+        out[i] = (int16_t)lduw_le_p((uint8_t *)out + i * 2);
+#endif
+    mcpx_apu_monitor_aci_end(out, bytes / PO_FRAME_BYTES);
+}
+
+/* Playback advances by its source-clock credit. The explicit 48-kHz PCM
+ * tap reads into final queue storage; default/other streams skip payload. */
 static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
 {
     AC97BusMasterRegs *r = &s->bm_regs[index];
@@ -455,6 +477,7 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
         if (!temp) {
             break;
         }
+        playback_payload(s, index, r->bd.addr, temp);
         r->bd.addr += temp;
         elapsed -= temp;
         r->picb -= temp >> 1;
@@ -542,7 +565,7 @@ static uint16_t mixer_load(MCPXACIState *s, uint32_t i)
     return s->mixer_data[i + 0] | (s->mixer_data[i + 1] << 8);
 }
 
-/* the volumes are kept for the guest to read back; nothing is played */
+/* Codec volume readback is retained; the optional PCM tap is pre-codec. */
 static void set_volume(MCPXACIState *s, int index, uint32_t val)
 {
     switch (index) {
