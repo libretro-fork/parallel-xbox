@@ -113,7 +113,8 @@ jobs:
       - name: DOA3 camera under nonrecovering address and undefined behavior sanitizers
         env:
           DOA3_CAMERA_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
-        run: python3 libretro/tests/test-doa3-camera.py . cc
+        run: |
+          python3 libretro/tests/test-doa3-camera.py . cc
           python3 libretro/tests/test-title-cadence.py . cc
           python3 libretro/tests/test-title-cadence-state.py . cc
       - name: Per-title cadence under nonrecovering address and undefined behavior sanitizers

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Regression checks now exercise the current round-delay and temporary throw-camera cadence interfaces, including resuming 90 FPS after the shot.
+
 - Dead or Alive 3 preserves the wave speed and ambient ripple interval on the lower Lost World stage at 90 and 120 FPS.
 
 - Dead or Alive 3 now tracks Hayabusa's airborne throw at the original camera speed at 120 FPS. At 90 FPS, this shot temporarily uses native guest timing.

@@ -131,9 +131,11 @@ static unsigned libretro_doa3_requested_fps(void)
     assert(!bql);
     return request;
 }
-static bool libretro_doa3_prepare_guest(unsigned fps)
+static bool round_transition, throw_camera;
+static bool libretro_doa3_prepare_guest(unsigned fps, unsigned round_delay)
 {
     assert(bql);
+    assert(round_delay == (round_transition ? 2u : 0u));
     prepare_calls++;
     return !fps || guard;
 }
@@ -151,8 +153,27 @@ static bool xemu_doa3_get_fmv_active(bool *active)
     *active = movie_playing;
     return true;
 }
-#define retro_atomic_store_relaxed_int(p,v) (*(p)=(v))
-static void invalidate_doa3_patch(void) { doa3_restore_rate=true; }
+static bool xemu_doa3_get_round_transition(bool *active)
+{
+    *active = round_transition;
+    return true;
+}
+static bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay)
+{
+    assert(bql);
+    *delay = 2;
+    return true;
+}
+static bool xemu_doa3_get_throw_camera(bool *active)
+{
+    *active = throw_camera;
+    return true;
+}
+#define retro_atomic_store_relaxed_int(p, v) (*(p) = (v))
+static void invalidate_doa3_patch(void)
+{
+    doa3_restore_rate = true;
+}
 /* GLOBALS */
 /* FUNCTIONS */
 static uint64_t expected_ns9, expected_samples15, callbacks;
@@ -181,7 +202,10 @@ static void callback(void)
     if (lr_guest_grid_fps == fps)
         assert(last_vblank == virtual_now - LR_VBLANK_LEAD_NS);
     assert(libretro_doa3_effective_fps() ==
-           (request == fps && guard && doa3_available && !movie_playing ? request : 0));
+           (request == fps && guard && doa3_available && !movie_playing &&
+                    !(request == 90 && throw_camera) ?
+                request :
+                0));
     (void)old_guest;
 }
 static void mode(unsigned fps)
@@ -307,6 +331,23 @@ int main(void)
     callback();
     assert(libretro_doa3_effective_fps() == 120);
     assert(env_calls == av_calls_before_movie);
+    round_transition = true;
+    for (unsigned i = 0; i < 120; i++) {
+        callback();
+    }
+    round_transition = false;
+    request = 90;
+    throw_camera = true;
+    unsigned before_throw = vblanks;
+    for (unsigned i = 0; i < 90; i++) {
+        callback();
+        assert(libretro_doa3_effective_fps() == 0);
+    }
+    assert(vblanks - before_throw == 60);
+    throw_camera = false;
+    callback();
+    assert(libretro_doa3_effective_fps() == 90);
+
     states();
     printf("Title cadence: %" PRIu64
            " callbacks; exact time/audio, four modes, AV refusals, guard/title "
