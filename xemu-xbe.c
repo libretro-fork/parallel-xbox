@@ -298,3 +298,12 @@ bool xemu_doa3_get_fmv_active(bool *active)
     return doa3_fps_validated &&
            doa3_fmv_active_verified(doa3_guest_read, NULL, active);
 }
+
+bool xemu_doa3_get_round_transition(bool *active)
+{
+    /* Same stopped-CPU/BQL lend as the movie predicate and guarded apply.
+     * Identity is cached only until reset/load/title replacement. */
+    *active = false;
+    return doa3_fps_validated &&
+           doa3_round_transition_verified(doa3_guest_read, NULL, active);
+}

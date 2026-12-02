@@ -3,7 +3,7 @@
 The Patch Manager option targets the original USA executable (SHA-256
 `e523dd15d0765899a43a1824c023e0219d129e9a8b41e8213e4e645755d2bfa3`).
 Other builds can share the title ID. The core compares header and certificate
-fields and fingerprints four instruction sequences before showing the option.
+fields and fingerprints the relevant game code and command data before showing the option.
 
 The game has separate fields for its nominal display rate, the round timer
 divisor, desired and effective animation steps, and fractional pose sampling.
@@ -11,7 +11,7 @@ For 90 Hz the animation step is 2/3. For 120 Hz it is 1/2. Enabling fractional
 sampling allows the game to blend adjacent poses. OFF restores the original
 60 Hz game fields and the core's 60000/1001 Hz NTSC display timing.
 
-Before each change, the core checks all six writable RAM locations while the
+Before each change, the core checks all eight writable RAM locations while the
 guest CPU is stopped. It recognizes high-rate settings restored from a save and
 the partial reset the game performs when changing scenes. Rate changes rescale
 the elapsed ticks within the current second. When the game asks for ordinary
@@ -28,7 +28,7 @@ During Sofdec playback, the core restores the ordinary game timing fields and
 runs guest vblank at 60000/1001 Hz. RetroArch keeps its negotiated rate and
 48 kHz audio stream. The game signals the end of playback before the core
 resumes the selected guest rate. Real-time fighter entrances use the normal
-gameplay path unless the game requests a special speed.
+gameplay path unless the game requests a special speed. During the battle task, only live combat uses the unlocked rate. Round introductions, knockout sequences and replays use native guest vblank so waits measured in game updates retain their original duration.
 
 Run `python3 libretro/tests/test-doa3-fps.py` for the standalone timing and
 guard checks. The optional `--xbe PATH` also verifies the private original

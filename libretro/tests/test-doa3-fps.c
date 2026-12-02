@@ -132,6 +132,59 @@ int main(int argc, char **argv)
     store_u32(0x5e597c, 0);
 #endif
     printf("PASS decoded-movie session start/stop, real-time/audio separation and invalid/read refusals\n");
+    /* Stale phase bytes outside battle state cannot select this route.
+     * During state1 use the complete32-bit phase, not its low byte. */
+    for (unsigned state = 0; state < 5; state++) {
+        memory[0x480b70] = state;
+        for (unsigned phase = 0; phase < 7; phase++) {
+            store_u32(0x4a0474, phase);
+            before_reads = reads;
+            assert(doa3_round_transition_verified(read_memory, NULL, &active));
+            assert(active == (state == 1 && phase != 1));
+            assert(reads - before_reads == (state == 1 ? 2 : 1));
+        }
+        if (state != 1) {
+            store_u32(0x4a0474, UINT32_MAX);
+            assert(doa3_round_transition_verified(read_memory, NULL, &active) && !active);
+        }
+    }
+    memory[0x480b70] = 1;
+    const uint32_t invalid_phases[] = {7, 0x100, 0x101, 0x10000, UINT32_MAX};
+    for (unsigned i = 0; i < sizeof(invalid_phases) / sizeof(invalid_phases[0]); i++) {
+        store_u32(0x4a0474, invalid_phases[i]);
+        assert(!doa3_round_transition_verified(read_memory, NULL, &active) && !active);
+    }
+    store_u32(0x4a0474, 0);
+    failed_read = 0x4a0474;
+    assert(!doa3_round_transition_verified(read_memory, NULL, &active) && !active);
+    failed_read = 0x480b70;
+    assert(!doa3_round_transition_verified(read_memory, NULL, &active) && !active);
+    failed_read = 0;
+    memory[0x480b70] = 5;
+    assert(!doa3_round_transition_verified(read_memory, NULL, &active) && !active);
+    memory[0x480b70] = 1;
+    assert(writes == initial_writes);
+#ifdef DOA3_FMV_WRAPPER_TEST
+    before_reads = reads;
+    assert(!xemu_doa3_get_round_transition(&active) && !active && reads == before_reads);
+    doa3_fps_validated = true;
+    assert(xemu_doa3_get_round_transition(&active) && active && reads == before_reads + 2);
+    doa3_fps_validated = false;
+#endif
+    /* A high-rate save is canonicalized before native transition service;
+     * interactive phase1 resumes selected speed and never toggles per frame. */
+    for (unsigned selected = 90; selected <= 120; selected += 30) {
+        set_tuple(selected, selected == 90 ? 0x3f2aaaab : 0x3f000000);
+        for (unsigned phase = 0; phase < 7; phase++) {
+            store_u32(0x4a0474, phase);
+            assert(doa3_round_transition_verified(read_memory, NULL, &active));
+            assert(apply(active ? 0 : selected));
+            assert(memory[0x2fd55c] == (active ? 60 : selected));
+            unsigned before = writes;
+            assert(apply(active ? 0 : selected) && writes == before);
+        }
+    }
+    printf("PASS battle phase domain, stale/invalid/read guards and loaded transition normalization\n");
     unsigned checks = 0;
     const unsigned modes[] = {0, 60, 90, 120};
     for (unsigned repeat = 0; repeat < 256; repeat++) {
@@ -420,6 +473,7 @@ int main(int argc, char **argv)
         assert(doa3_fps_apply(read_memory, write_memory, NULL, 0));
         const struct { uint32_t address, size; } spans[] = {
             {0x10000, 4}, {0x10104, 32}, {0x10178, 12},
+            {0x794fe, 47}, {0x79c8e, 78}, {0x79ce0, 49}, {0x79bde, 23},
             {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75}, {0x9dda0, 6}, {0x9dd5f, 35},
             {0x9e1a7, 59}, {0x9e24e, 49}, {0x9e340, 59},
             {0x339c6c, 4}, {0x339c90, 4}, {0x3393b8, 23},

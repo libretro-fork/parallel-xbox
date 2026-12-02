@@ -2026,8 +2026,12 @@ static void lr_run_frame(void)
     if (!retro_atomic_load_acquire_int(&doa3_available)) {
         guest_fps = 0;
     }
-    bool movie_active = false;
-    if (guest_fps && (!xemu_doa3_get_fmv_active(&movie_active) || movie_active)) {
+    bool movie_active = false, round_transition = false;
+    /* Frame-counted announcement/replay tasks retain native guest time.
+     * Prepare below restores any owned high-rate tuple before the first CPU
+     * slice, including a freshly loaded high-rate transition savestate. */
+    if (guest_fps && (!xemu_doa3_get_fmv_active(&movie_active) || movie_active ||
+                      !xemu_doa3_get_round_transition(&round_transition) || round_transition)) {
         guest_fps = 0;
     }
     unsigned old_guest = libretro_doa3_effective_fps();
@@ -2036,7 +2040,7 @@ static void lr_run_frame(void)
         guest_fps = 0;
     if (guest_fps != lr_guest_grid_fps) {
         LRLOG_INFO("[xemu] Xbox vblank %.6g Hz%s (frontend %.6g Hz)\n",
-                   lr_cadence_fps(guest_fps), movie_active ? " for movie playback" : "",
+                   lr_cadence_fps(guest_fps), movie_active ? " for movie playback" : round_transition ? " for round transition" : "",
                    lr_cadence_fps(libretro_doa3_accepted_fps()));
         lr_guest_grid_fps = guest_fps;
         lr_vblank_next_vt = 0;

@@ -117,6 +117,9 @@ bool xemu_doa3_fps_ready(void);
 /* Read-only after shared USA validation, adjacent to guarded frame apply.
  * false means unreadable/invalid: caller must decline the high-rate path. */
 bool xemu_doa3_get_fmv_active(bool *active);
+/* Native guest cadence for verified noninteractive battle task phases.
+ * false is unreadable/invalid and must decline the high-rate path. */
+bool xemu_doa3_get_round_transition(bool *active);
 bool xemu_doa3_apply_fps(unsigned accepted_fps);
 
 #ifdef __cplusplus

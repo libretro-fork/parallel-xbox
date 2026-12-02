@@ -68,6 +68,12 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
         {0x84484, 118, UINT64_C(0x24a7df6c25f936f6)},
         {0xa06d0, 20, UINT64_C(0xeb4f4614e8491c71)},
         {0xb90e0, 75, UINT64_C(0xb243f72ee63423e8)},
+        /* Battle phase dispatch/table, task loop, announcement60-yield wait,
+         * and its final transition to interactive phase1. */
+        {0x794fe, 47, UINT64_C(0x015815e3701d6d0f)},
+        {0x79c8e, 78, UINT64_C(0x9096d3eec7d52af8)},
+        {0x79ce0, 49, UINT64_C(0x59ebe324e3ce341f)},
+        {0x79bde, 23, UINT64_C(0xa30588671e66019b)},
         /* Sofdec getter, initialization, both starts, terminal path and stop. */
         {0x9dda0, 6, UINT64_C(0x7061f0175eae3f3a)},
         {0x9dd5f, 35, UINT64_C(0x5f5eb91fcd2a8e31)},
@@ -100,6 +106,26 @@ static bool doa3_fmv_active_verified(Doa3Read read, void *opaque, bool *active)
     uint32_t value = doa3_fps_u32(bytes);
     if (value > 1) return false;
     *active = value != 0;
+    return true;
+}
+
+/* 79C98 dispatches the battle task on a full32-bit phase0..6. Phase1
+ * alone executes the interactive fight handler773F0. Get Ready phase0
+ * queues its announcement then yields60 outer turns in79490; KO/winner/
+ * replay and post-round phases also contain frame-counted task waits.
+ * Those waits require native guest cadence, independent of frontend output.
+ * Ignore stale phase storage outside battle state1; never infer a battle
+ * from a character, timer, scene number or a nonzero phase byte alone. */
+static bool doa3_round_transition_verified(Doa3Read read, void *opaque, bool *active)
+{
+    uint8_t bytes[4];
+    *active = false;
+    if (!read(opaque, 0x480b70, bytes, 1) || bytes[0] > 4) return false;
+    if (bytes[0] != 1) return true;
+    if (!read(opaque, 0x4a0474, bytes, 4)) return false;
+    uint32_t phase = doa3_fps_u32(bytes);
+    if (phase > 6) return false;
+    *active = phase != 1;
     return true;
 }
 

@@ -15,13 +15,16 @@ with tempfile.TemporaryDirectory(prefix="doa3-fps-") as temporary:
     # Compile the actual small public wrapper too, with only its QEMU read and
     # shared-validation inputs replaced by bounded fixture stubs.
     runtime = (source.parents[2] / "xemu-xbe.c").read_text()
-    start = runtime.index("bool xemu_doa3_get_fmv_active(bool *active)")
-    body = runtime.index("{", start)
-    depth, end = 1, body + 1
-    while depth:
-        depth += (runtime[end] == "{") - (runtime[end] == "}")
-        end += 1
-    (Path(temporary) / "doa3-fmv-wrapper.inc").write_text(runtime[start:end])
+    wrappers = []
+    for name in ("xemu_doa3_get_fmv_active", "xemu_doa3_get_round_transition"):
+        start = runtime.index("bool " + name + "(bool *active)")
+        body = runtime.index("{", start)
+        depth, end = 1, body + 1
+        while depth:
+            depth += (runtime[end] == "{") - (runtime[end] == "}")
+            end += 1
+        wrappers.append(runtime[start:end])
+    (Path(temporary) / "doa3-fmv-wrapper.inc").write_text("\n".join(wrappers))
     executable = Path(temporary) / ("test.exe" if os.name == "nt" else "test")
     command = shlex.split(os.environ.get("CC", "cc"))
     command += ["-DDOA3_FMV_WRAPPER_TEST", "-I" + temporary, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
