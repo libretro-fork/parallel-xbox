@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dead or Alive 3 adjusts the verified Hitomi gi response at 90 and 120 FPS, and restores native response when disabling the patch or revisiting a cached costume. Other garments are unchanged.
+
 - Regression checks now exercise the current round-delay and temporary throw-camera cadence interfaces, including resuming 90 FPS after the shot.
 
 - Dead or Alive 3 preserves the wave speed and ambient ripple interval on the lower Lost World stage at 90 and 120 FPS.

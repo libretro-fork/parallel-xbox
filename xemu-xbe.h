@@ -122,6 +122,8 @@ bool xemu_doa3_get_fmv_active(bool *active);
 bool xemu_doa3_get_round_transition(bool *active);
 /* Only the verified Hayabusa airborne-throw shot; 90 Hz uses native timing. */
 bool xemu_doa3_get_throw_camera(bool *active);
+/* Bounded reachable-owner maintenance, including OFF and newly linked models. */
+bool xemu_doa3_normalize_cloth(unsigned fps);
 bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay);
 bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay);
 

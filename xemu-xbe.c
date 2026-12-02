@@ -547,3 +547,97 @@ bool xemu_doa3_get_throw_camera(bool *active) {
   return doa3_fps_validated &&
          doa3_throw_camera(doa3_guest_read, NULL, active, &camera);
 }
+
+/* Dynamic model pointers are untrusted until every covered guest page
+ * resolves to ordinary RAM. Do not send a malformed descriptor to MMIO. */
+static bool doa3_cloth_guest_read(void *opaque, uint32_t address, void *data,
+                                  unsigned size)
+{
+    (void)opaque;
+    if ((uint64_t)address + size > (UINT64_C(1) << 32)) {
+        return false;
+    }
+    unsigned done = 0;
+    while (done < size) {
+        hwaddr physical;
+        if (virt_to_phys(address + done, &physical)) {
+            return false;
+        }
+        unsigned n =
+            MIN(size - done, TARGET_PAGE_SIZE - (physical & ~TARGET_PAGE_MASK));
+        hwaddr length = n;
+        hwaddr offset;
+        MemoryRegion *region =
+            address_space_translate(&address_space_memory, physical, &offset,
+                                    &length, false, MEMTXATTRS_UNSPECIFIED);
+        if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
+            memory_region_is_ram_device(region) || !length) {
+            return false;
+        }
+        n = MIN(n, length);
+        lr_dsp_ownership_callback(NULL, region, offset, n, false);
+        memcpy((uint8_t *)data + done,
+               (uint8_t *)memory_region_get_ram_ptr(region) + offset, n);
+        done += n;
+    }
+    return true;
+}
+
+bool xemu_doa3_normalize_cloth(unsigned fps)
+{
+    LR_DSP_EXTERNAL_GUARD;
+    if (!doa3_fps_validated)
+        return false;
+    Doa3ClothPlan plan;
+    if (!doa3_cloth_plan(doa3_cloth_guest_read, NULL, fps, &plan))
+        return false;
+    struct {
+        uint8_t *ram;
+        MemoryRegion *region;
+        hwaddr offset;
+        bool duplicate;
+    } maps[DOA3_CLOTH_MAX_WRITES];
+    for (unsigned i = 0; i < plan.count; i++) {
+        hwaddr physical;
+        hwaddr length = DOA3_CLOTH_PARAMETER_BYTES;
+        hwaddr offset;
+        if (virt_to_phys(plan.writes[i].address, &physical) ||
+            DOA3_CLOTH_PARAMETER_BYTES >
+                TARGET_PAGE_SIZE - (physical & ~TARGET_PAGE_MASK))
+            return false;
+        MemoryRegion *region =
+            address_space_translate(&address_space_memory, physical, &offset,
+                                    &length, true, MEMTXATTRS_UNSPECIFIED);
+        if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
+            memory_region_is_ram_device(region) ||
+            length < DOA3_CLOTH_PARAMETER_BYTES)
+            return false;
+        maps[i].region = region;
+        maps[i].offset = offset;
+        maps[i].ram = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
+        maps[i].duplicate = false;
+        for (unsigned j = 0; j < i; j++) {
+            if (maps[i].ram == maps[j].ram) {
+                if (memcmp(plan.writes[i].bytes, plan.writes[j].bytes,
+                           DOA3_CLOTH_PARAMETER_BYTES))
+                    return false;
+                maps[i].duplicate = true;
+            } else if ((uintptr_t)maps[i].ram <
+                           (uintptr_t)maps[j].ram +
+                               DOA3_CLOTH_PARAMETER_BYTES &&
+                       (uintptr_t)maps[j].ram <
+                           (uintptr_t)maps[i].ram + DOA3_CLOTH_PARAMETER_BYTES)
+                return false;
+        }
+    }
+    for (unsigned i = 0; i < plan.count; i++)
+        if (!maps[i].duplicate) {
+            lr_dsp_ownership_callback(NULL, maps[i].region, maps[i].offset,
+                                      DOA3_CLOTH_PARAMETER_BYTES, true);
+            memcpy(maps[i].ram, plan.writes[i].bytes,
+                   DOA3_CLOTH_PARAMETER_BYTES);
+            memory_region_set_dirty(maps[i].region, maps[i].offset,
+                                    DOA3_CLOTH_PARAMETER_BYTES);
+        }
+    return true;
+}

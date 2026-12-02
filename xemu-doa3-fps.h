@@ -26,6 +26,7 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
 }
 
 #include "xemu-doa3-camera.h"
+#include "xemu-doa3-cloth.h"
 
 #include "xemu-doa3-wave.h"
 
@@ -192,7 +193,8 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
     }
     Doa3FishClock fish;
     return doa3_dash_recipes_supported(read, opaque) && doa3_fish_values(read, opaque, &fish) &&
-           doa3_camera_supported(read, opaque) && doa3_wave_supported(read, opaque);
+           doa3_camera_supported(read, opaque) && doa3_wave_supported(read, opaque) &&
+           doa3_cloth_supported(read, opaque);
 }
 
 /* The actual game getter9DDA0 returns this movie-session flag. It is set

@@ -38,6 +38,13 @@ static uint64_t lr_gpu_completed_at_slice;
 #define LR_DSP_FENCE_FRAME 7
 #define QEMU_CLOCK_VIRTUAL 0
 #define QEMU_TIMER_ATTR_ALL 0
+static int doa3_supported = 1;
+static bool xemu_doa3_normalize_cloth(unsigned fps)
+{
+    assert(bql);
+    assert(fps == 0 || fps == 60 || fps == 90 || fps == 120);
+    return true;
+}
 static bool runstate_is_running(void)
 {
     return running;

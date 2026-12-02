@@ -63,6 +63,7 @@ case $core in
 esac
 CC="$cc" python3 "$here/test-doa3-fps.py"
 python3 "$here/test-doa3-camera.py" "$here/../.." "$cc"
+python3 "$here/test-doa3-cloth.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence-state.py" "$here/../.." "$cc"
 python3 "$here/test-rcu-startup.py" "$here/../.." "$cc"

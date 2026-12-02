@@ -110,6 +110,10 @@ jobs:
           python3 libretro/tests/test-doa3-fps.py
       - name: Verified DOA3 throw camera retains mapped code and phase ownership
         run: python3 libretro/tests/test-doa3-camera.py . cc
+      - name: Reachable DOA3 cloth owners and RAM-only geometry reads
+        env:
+          DOA3_CLOTH_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-doa3-cloth.py . cc
       - name: DOA3 camera under nonrecovering address and undefined behavior sanitizers
         env:
           DOA3_CAMERA_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -212,6 +216,10 @@ jobs:
         env:
           DOA3_CAMERA_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
         run: python3 libretro/tests/test-doa3-camera.py . aarch64-linux-gnu-gcc
+      - name: ARM64 reachable DOA3 cloth owners
+        env:
+          DOA3_CLOTH_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: python3 libretro/tests/test-doa3-cloth.py . aarch64-linux-gnu-gcc
       - name: ARM64 per-title AV cadence and migration streams
         env:
           TITLE_CADENCE_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu

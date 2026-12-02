@@ -2040,6 +2040,10 @@ static void lr_run_frame(void)
     if ((guest_fps || old_guest != guest_fps || doa3_restore_rate) &&
         !libretro_doa3_prepare_guest(guest_fps, round_delay))
         guest_fps = 0;
+    /* Cached assets may reappear after OFF; normalize only currently
+     * reachable verified cloth owners, never stale retained guest pointers. */
+    if (retro_atomic_load_acquire_int(&doa3_supported))
+        xemu_doa3_normalize_cloth(guest_fps);
     if (guest_fps != lr_guest_grid_fps) {
         LRLOG_INFO("[xemu] Xbox vblank %.6g Hz%s (frontend %.6g Hz)\n",
                    lr_cadence_fps(guest_fps), movie_active ? " for movie playback" : round_transition ? " for round transition" : throw_camera ? " for airborne throw camera" : "",
