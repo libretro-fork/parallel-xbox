@@ -101,6 +101,7 @@ jobs:
           set -euo pipefail
           mkdir -p results
           python3 libretro/tests/test-dsp-frame-continuation.py . cc 2>&1 | tee results/dsp-frame-continuation.log
+          python3 libretro/tests/test-dsp-node-interrupts.py . cc 2>&1 | tee results/dsp-node-interrupts.log
       - name: Verify the DSP frame timer
         if: matrix.suite == 'machines'
         timeout-minutes: 10

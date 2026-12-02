@@ -7,7 +7,8 @@ dma=(root/'hw/xbox/mcpx/apu/dsp/dsp_dma.c').read_text()
 dma='\n'.join(line for line in dma.splitlines() if not line.startswith('#include'))
 dsp=(root/'hw/xbox/mcpx/apu/dsp/dsp.c').read_text()
 timer=dsp[dsp.index('static uint64_t dsp_timer_cycles('):dsp.index('void dsp_timer_frame_tick(')]
-peripheral=timer+dsp[dsp.index('uint32_t read_peripheral('):dsp.index('void dsp_start_frame_impl(')]
+irq=dsp[dsp.index('static void dsp_dma_interrupt('):dsp.index('DSPState *dsp_init(')]
+peripheral=irq+timer+dsp[dsp.index('uint32_t read_peripheral('):dsp.index('void dsp_start_frame_impl(')]
 reset=dsp[dsp.index('void dsp_reset('):dsp.index('void dsp_step(')]
 fixture=Path(__file__).with_suffix('.c').read_text()
 source=fixture.replace('/* PRODUCTION DMA */',dma).replace('/* PRODUCTION PERIPHERALS */',peripheral).replace('/* PRODUCTION RESET */',reset)
@@ -15,6 +16,9 @@ apu=(root/'hw/xbox/mcpx/apu/apu.c').read_text()
 migration=apu[apu.index('static bool vp_dsp_dma_read_count_needed('):apu.index('const VMStateDescription vmstate_vp_dsp_core_state =')]
 source=source.replace('/* PRODUCTION MIGRATION */',migration)
 mutations={
+ 'node-interrupt-lost':('if (intr_sel && s->interrupt)', 'if (false && s->interrupt)'),
+ 'node-interrupt-wrong-bit':('1u << (3 + intr_sel)', '1u << (2 + intr_sel)'),
+ 'node-interrupt-zero':('if (intr_sel && s->interrupt)', 'if (s->interrupt)'),
  'chain-budget':('nodes++ == 4096','nodes++ == 4095'),
  'lost-continuation':('dsp_dma_poll(s);\n        /* Preserve START credit','(void)s;\n        /* Preserve START credit'),
  'lost-status-continuation':('dsp_dma_poll(&dsp->dma);','(void)dsp;'),

@@ -56,7 +56,7 @@ static void init(bool output)
 {
  memset(&dsp,0,sizeof(dsp));memset(memory,0,sizeof(memory));memset(host,0,sizeof(host));walks=payload_maps=memory_writes=0;
  dsp.ops=&ops;dsp.interrupts=5;
- dsp.dma=(DSPDMAState){.mem_opaque=&dsp,.mem_read=read_word,.mem_write=write_word,
+ dsp.dma=(DSPDMAState){.mem_opaque=&dsp,.interrupt=dsp_dma_interrupt,.interrupt_opaque=&dsp,.mem_read=read_word,.mem_write=write_word,
   .mem_ptr=borrow,.rw_opaque=&dsp,.scratch_walk=walk};
  memory[16]=NODE_POINTER_EOL;memory[17]=(6<<10)|(15<<5)|(output?NODE_CONTROL_DIRECTION:0)|(1<<14);
  memory[18]=2;memory[19]=64;memory[64]=0x123456;memory[65]=0xabcdef;
@@ -256,8 +256,73 @@ static void held_state_descriptors(void)
   CHECK(!dsp.dma.eol_held && !walks);
  }
 }
+static uint32_t expected_cursor;
+static void ordered_interrupt(void *opaque, uint32_t mask)
+{
+    CHECK(memory[20] == expected_cursor);
+    dsp_dma_interrupt(opaque, mask);
+}
+static bool blocked_fifo(void *opaque, unsigned index, size_t len, bool dir)
+{
+    (void)opaque;
+    (void)index;
+    (void)len;
+    (void)dir;
+    return false;
+}
+static void node_interrupts(void)
+{
+    for (unsigned dir = 0; dir < 2; dir++)
+        for (unsigned empty = 0; empty < 2; empty++)
+            for (unsigned ignored = 0; ignored < 4; ignored++)
+                for (unsigned sel = 0; sel < 4; sel++) {
+                    init(dir);
+                    dsp.interrupts = 0;
+                    dsp.dma.interrupt = ordered_interrupt;
+                    expected_cursor = empty ? 0 : 8;
+                    memory[17] |= (sel << 2) | ((ignored & 1) << 9) |
+                                  ((ignored >> 1) << 13) | 16;
+                    if (empty)
+                        memory[18] = 0;
+                    start();
+                    uint32_t bit = sel ? 1u << (3 + sel) : 0;
+                    CHECK(dsp.interrupts == bit && dsp.dma.eol &&
+                          !dsp.dma.error);
+                    CHECK(walks == !empty && memory[20] == (empty ? 0 : 8));
+                    CHECK(read_peripheral(&dsp, 0xffffc5) == (bit | 0x80));
+                    write_peripheral(&dsp, 0xffffc5, 0x80);
+                    CHECK(read_peripheral(&dsp, 0xffffc5) == bit);
+                    write_peripheral(&dsp, 0xffffc5, bit);
+                    CHECK(!read_peripheral(&dsp, 0xffffc5));
+                }
+    init(true);
+    dsp.interrupts = 0;
+    for (unsigned n = 0; n < 3; n++) {
+        memcpy(memory + 16 + 8 * n, memory + 16, 7 * sizeof(*memory));
+        memory[16 + 8 * n] = n == 2 ? NODE_POINTER_EOL : 24 + 8 * n;
+        memory[17 + 8 * n] =
+            (6 << 10) | (15 << 5) | 2 | (1 << 14) | ((n + 1) << 2);
+    }
+    start();
+    CHECK(dsp.interrupts == 0x70 && walks == 3);
+    write_peripheral(&dsp, 0xffffc5, 0x20);
+    CHECK(dsp.interrupts == 0x50);
+    init(true);
+    dsp.interrupts = 0;
+    dsp.dma.fifo_valid = blocked_fifo;
+    memory[17] = (6 << 10) | (1 << 14) | 2 | (3 << 2);
+    start();
+    CHECK(!dsp.interrupts && !dsp.dma.eol && !walks &&
+          dsp.dma.next_block == 16);
+    init(true);
+    dsp.interrupts = 0;
+    memory[17] = (4 << 10) | (3 << 2) | (1 << 13);
+    start();
+    CHECK(dsp.dma.error && !dsp.interrupts && !walks);
+}
 int main(void)
 {
+ node_interrupts();
  for(unsigned dir=0;dir<2;dir++) {
   init(dir);start();CHECK(walks==1 && dsp.dma.eol);
   CHECK(control()==16);CHECK(control()==16);CHECK(control()==0);

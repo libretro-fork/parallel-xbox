@@ -80,9 +80,14 @@ typedef struct DSPDMADescriptor {
 typedef void (*dsp_dma_mem_descriptor_func)(void *opaque, int space, uint32_t addr,
                                            DSPDMADescriptor *out);
 
+/* Synchronous node-completion latch, owned and serialized by the DSP. */
+typedef void (*dsp_dma_interrupt_func)(void *opaque, uint32_t mask);
+
 typedef struct DSPDMAState {
     /* DSP memory access (backend-agnostic) */
     void *mem_opaque;
+    dsp_dma_interrupt_func interrupt;
+    void *interrupt_opaque;
     dsp_dma_mem_read_func mem_read;
     dsp_dma_mem_write_func mem_write;
     dsp_dma_mem_ptr_func mem_ptr;

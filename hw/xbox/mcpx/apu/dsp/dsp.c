@@ -176,6 +176,12 @@ void dsp_start_frame_impl(DSPState *dsp)
     }
 }
 
+static void dsp_dma_interrupt(void *opaque, uint32_t mask)
+{
+    DSPState *dsp = opaque;
+    dsp->interrupts |= mask;
+}
+
 DSPState *dsp_init(void *rw_opaque, dsp_scratch_walk_func scratch_walk,
                    dsp_fifo_walk_func fifo_walk, bool is_gp)
 {
@@ -183,6 +189,8 @@ DSPState *dsp_init(void *rw_opaque, dsp_scratch_walk_func scratch_walk,
     dsp->is_gp = is_gp;
     dsp->core.is_gp = is_gp;
 
+    dsp->dma.interrupt = dsp_dma_interrupt;
+    dsp->dma.interrupt_opaque = dsp;
     dsp->dma.rw_opaque = rw_opaque;
     dsp->dma.scratch_walk = scratch_walk;
     dsp->dma.fifo_walk = fifo_walk;

@@ -579,12 +579,11 @@ static void dsp_dma_run(DSPDMAState *s)
         /* Decode control word */
         bool     dsp_interleave          = (control >> 0) & 1;
         bool     direction               = control & NODE_CONTROL_DIRECTION;
-        uint32_t unk2                    = (control >>  2) & 0x3;
+        uint32_t intr_sel                = (control >>  2) & 0x3;
         bool     buffer_offset_writeback = (control >>  4) & 1;
         uint32_t buf_id                  = (control >>  5) & 0xf;
-        // bool     unk9                    = (control >>  9) & 1; /* FIXME: What does this do? */
         uint32_t format                  = (control >> 10) & 0x7;
-        bool     unk13                   = (control >> 13) & 1;
+        /* Bits 9 and 13 have no observed effect on silicon. */
         int32_t dsp_step = (control >> 14) & 0x3ff;
         if (dsp_step & 0x200) dsp_step -= 0x400;
 
@@ -636,11 +635,6 @@ static void dsp_dma_run(DSPDMAState *s)
             continue;
         }
 
-        /* Valid encodings with unsupported control semantics retain their
-         * existing checks until those semantics are implemented. */
-        assert(unk2 == 0x0);
-        assert(unk13 == false);
-
         /* An unmapped descriptor is all zeroes and follows NEXT=$0000.
          * Empty nodes need neither sample conversion nor a host-memory lend. */
         if (!words) {
@@ -648,7 +642,7 @@ static void dsp_dma_run(DSPDMAState *s)
             if (buffer_offset_writeback) {
                 dma_flat_write(s, addr + DSP_DMA_DESC_SCRATCH_OFFSET, scratch_offset);
             }
-            continue;
+            goto node_done;
         }
 
         /* Preserve the observed non-completion for an out-of-range FIFO
@@ -754,7 +748,11 @@ static void dsp_dma_run(DSPDMAState *s)
         if (buffer_offset_writeback) {
             dma_flat_write(s, addr + DSP_DMA_DESC_SCRATCH_OFFSET, scratch_offset);
         }
-
+node_done:
+        /* A valid completed node latches bits 4..6 independently of EOL. */
+        if (intr_sel && s->interrupt) {
+            s->interrupt(s->interrupt_opaque, 1u << (3 + intr_sel));
+        }
     }
 }
 

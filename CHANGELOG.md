@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Audio DSP DMA nodes can now select their completion status bit without aborting the core. The guest can acknowledge each selected bit independently; an ignored node control flag no longer triggers an assertion.
+
 - Audio DSPs now retain queued frame starts and continue unfinished work within source-frame cycle budgets, keeping frontend audio cadence fixed. Startup supports the fork's polling firmware and blind initialization clears. Saves with backlog or unresolved startup phase require an updated core; ordinary representable states keep their previous format.
 
 - Audio DSP WAIT and STOP instructions now park both the interpreter and native JIT instead of running past them. WAIT resumes for an eligible DSP interrupt; STOP requires reset. Parking stays distinct from a guest frame-complete write, and new saves preserve the power state.

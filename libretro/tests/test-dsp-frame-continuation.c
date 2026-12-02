@@ -426,6 +426,7 @@ static void migration(void)
                 done(m);
             }
 }
+#ifndef DSP_FRAME_CONTINUATION_HELPERS_ONLY
 int main(void)
 {
     for (unsigned jit = 0; jit < 2; jit++) {
@@ -443,3 +444,5 @@ int main(void)
          "cross-engine streams and8 legacy byte/default cases");
     return 0;
 }
+
+#endif
