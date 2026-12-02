@@ -5678,3 +5678,34 @@ previous raw-copy path did not perform this conversion; the new per-item work
 is a correctness cost whose latency has not been measured. Further optimization,
 independent silicon captures, full-game audio and savestate qualification remain
 open. Physical-GPU cold-play remains BAD/open and unqualified.
+
+`test-gp-mixbuffer.py` compiles the production GP aperture classifier and
+read/apply/write functions against a traced backend/ownership model. All 1,024
+aligned slots at GP block offsets 0x5000-0x5FFC discard host writes across all
+sixteen reset-control combinations and halted/running states. Ignored writes
+must leave mixbuffer/register state intact and issue no ownership quiesce,
+dispatch, reset or DSP access. Direct calls to the apply path must also drop
+them, covering already-admitted writes independently of the front door.
+
+Reads retain their ownership barrier. Ordinary X/Y/P, reset and neighboring
+register writes retain their existing routing; internal owner access and the
+lower X-memory alias remain writable. Full-bank comparisons catch off-target
+mutations. Windows UBSan-trap, Linux ASan/UBSan and static emulated ARM64
+UBSan-trap each pass 723,840 checks and six required faults: admitted writes,
+front-door admission, narrow/wide bounds, missing read fence and spurious
+ownership quiesce. The fixture runs in the ordinary and DSP machines CI jobs.
+
+The production GP tick/guest-RAM fixture still passes its 20,000 synchronous
+mix-buffer ticks. The EP ownership suite passes under Linux ASan/UBSan,
+including access/DMA/dispatch, scalar and TLB guards, epochs, transactions,
+retirement, external borrow races and both required faults. These tests are
+route/ordering evidence; the aperture fixture does not execute DSP firmware or
+replace physical-hardware captures. Native gp_ep.o compiles with the existing
+ARRAY_SIZE macro redefinition warning.
+
+This adapts PR #3047 commit e2a719c0b5d to the core's ownership dispatch. Only
+the explicit host aperture is corrected; DSP mixbuffer semantics, the VP path,
+DMA, saved state and renderer are unchanged. No buffers, queues or allocations
+are added. Avoided quiesce/dispatch calls are work-count evidence, not measured
+frame-time improvement. Independent silicon captures, full-game audio and
+savestate qualification were not run; physical-GPU cold-play remains BAD/open.

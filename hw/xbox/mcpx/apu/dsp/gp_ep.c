@@ -640,6 +640,12 @@ static void proc_rst_write(DSPState *dsp, uint32_t oldval, uint32_t val)
     }
 }
 
+/* The explicit host mixbuffer aperture is readable, but not writable. */
+static bool gp_is_mixbuffer(hwaddr addr)
+{
+    return addr >= NV_PAPU_GPMIXBUF && addr < NV_PAPU_GPMIXBUF + 0x400 * 4;
+}
+
 /* Whether a GP/EP offset is in one of the DSP's memories */
 static bool gp_is_memory(hwaddr addr)
 {
@@ -711,11 +717,9 @@ static void gp_apply(MCPXAPUState *d, hwaddr addr, uint32_t val)
         dsp_write_memory(d->gp.dsp, 'X', xaddr, val);
         break;
     }
-    case NV_PAPU_GPMIXBUF ... NV_PAPU_GPMIXBUF + 0x400 * 4 - 1: {
-        uint32_t xaddr = (addr - NV_PAPU_GPMIXBUF) / 4;
-        dsp_write_memory(d->gp.dsp, 'X', GP_DSP_MIXBUF_BASE + xaddr, val);
+    case NV_PAPU_GPMIXBUF ... NV_PAPU_GPMIXBUF + 0x400 * 4 - 1:
+        /* The VP owns this aperture. Also discard already-admitted writes. */
         break;
-    }
     case NV_PAPU_GPYMEM ... NV_PAPU_GPYMEM + 0x800 * 4 - 1: {
         uint32_t yaddr = (addr - NV_PAPU_GPYMEM) / 4;
         dsp_write_memory(d->gp.dsp, 'Y', yaddr, val);
@@ -737,11 +741,15 @@ static void gp_apply(MCPXAPUState *d, hwaddr addr, uint32_t val)
 
 static void gp_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size)
 {
-    lr_dsp_ownership_quiesce();
-    MCPXAPUState *d = opaque;
-
     assert(size == 4);
     assert(addr % 4 == 0);
+
+    /* A dropped host write has no DSP consumer or ownership dependency. */
+    if (gp_is_mixbuffer(addr)) {
+        return;
+    }
+    lr_dsp_ownership_quiesce();
+    MCPXAPUState *d = opaque;
 
     DPRINTF("mcpx apu GP: [0x%" HWADDR_PRIx "] = 0x%lx\n", addr, val);
 

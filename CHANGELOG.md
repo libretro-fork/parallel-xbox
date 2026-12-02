@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Host writes through the GP mixbuffer MMIO aperture are discarded, matching hardware observations. Reads and internal DSP/VP access remain available. Ignored writes no longer quiesce the EP owner or enter DSP write dispatch; already-admitted aperture writes are also discarded.
+
 - DSP DMA format 2 now places 24-bit PCM in bits 8-31 of each host slot, with a zero padding byte. Input ignores that padding byte. Format 6 retains its existing LSB-aligned behavior; strides, overlaps and program-memory invalidation are preserved.
 
 - DSP DMA supports format-3 word pairs instead of asserting. Each 32-bit host slot packs one byte from the first DSP word and three from the second; signed strides count intact pairs. Boundary mapping, overlapping transfers and program-memory invalidation are preserved.
