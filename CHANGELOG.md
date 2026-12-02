@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- VP signed 24-bit PCM now reads the high 24 bits of its 32-bit container, matching GP DMA format-2 loopback. Negative samples and arbitrary low padding bytes retain the intended signal instead of turning padding and shifted sample bits into audio.
+
 - Audio DSP DMA nodes can now select their completion status bit without aborting the core. The guest can acknowledge each selected bit independently; an ignored node control flag no longer triggers an assertion.
 
 - Audio DSPs now retain queued frame starts and continue unfinished work within source-frame cycle budgets, keeping frontend audio cadence fixed. Startup supports the fork's polling firmware and blind initialization clears. Saves with backlog or unresolved startup phase require an updated core; ordinary representable states keep their previous format.
