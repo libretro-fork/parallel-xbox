@@ -5424,3 +5424,25 @@ interrupts and the held-EOL FREEZE latch remain separate work. There are no new
 DMA state fields, intermediate payload buffers or locks. Conversion loops are
 unchanged; validation, visit counting and polling add control work whose
 performance has not been measured. Shader-stutter recovery remains open.
+
+## Prepared Vulkan fixture compatibility
+
+The sibling queue fixture imports the three production native-target metadata
+variables when present. Its original 10,000 queue schedules and frozen reference
+remain intact. Additional assertions cover the requested target, producer cursor
+advance only on successful publication, untouched ring slots and unsigned cursor
+rollover. Two fault controls reject a wrong target or cursor increment. Historical
+sources without target metadata retain the original oracle; partially present
+metadata is a fixture error rather than silently unsupported coverage.
+
+The larger-depth clear fixture models the shader-object binding transition while
+executing the actual classic render-pass/framebuffer/clear functions. With object
+draw state active, every clear must unbind and remain on the classic route. An
+unexpected dynamic rendering call fails the fixture; it is not replaced with a
+fake successful GPU draw. The original software-GPU color/depth/stencil checks at
+1x/2x/4x and synchronization validation remain. Two fault controls reject dynamic
+clear dispatch and missing unbind. This models dispatch and bindings, not actual
+VK_EXT_shader_object execution; those routes have their separate state/ownership
+fixtures. Older sources without that route still run the original image oracle.
+No runtime code, shader compiler input or pipeline/cache schema changes here.
+Existing cold-play failures or unqualified measurements remain in force.

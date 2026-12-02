@@ -20,6 +20,8 @@ for name in ('create_render_pass', 'create_frame_buffer', 'begin_render_pass', '
         end += 1
     parts.append(source[match.start():end])
 code = Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */', '\n'.join(parts))
+objects = 'r->shader_objects.draw' in parts[2]
+code = '#define VK_CLEAR_SHADER_OBJECT_ROUTE %d\n' % objects + code
 with tempfile.TemporaryDirectory(prefix='vulkan-depth-clear-') as directory:
     folder = Path(directory)
     (folder / 'test.c').write_text(code)
@@ -30,3 +32,14 @@ with tempfile.TemporaryDirectory(prefix='vulkan-depth-clear-') as directory:
     command+=['-LC:/Windows/System32','-l:vulkan-1.dll','-static'] if os.name=='nt' else ['-lvulkan']
     subprocess.run(command,check=True)
     subprocess.run([str(exe)], check=True, timeout=30)
+    if objects:
+        for name, old, new in (
+            ('clear enters dynamic draw route', 'r->shader_objects.draw && !pg->clearing', 'r->shader_objects.draw'),
+            ('clear keeps object bindings', 'shader_objects_unbind(r);', '(void)shader_objects_unbind;'),
+        ):
+            assert code.count(old) == 1, name
+            (folder / 'test.c').write_text(code.replace(old, new, 1))
+            subprocess.run(command, check=True)
+            result = subprocess.run([str(exe)], capture_output=True, timeout=30)
+            assert result.returncode and b'assert' in result.stderr.lower(), (name, result.stderr)
+            print('Required negative control rejected:', name)

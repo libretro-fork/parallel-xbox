@@ -73,6 +73,7 @@ static int vk_spec_find(uint64_t h)
 }
 static void vk_spec_drain(void) { drains++; }
 #define retro_spsc_init test_init
+/* NATIVE TARGET METADATA */
 /* FUNCTIONS */
 #undef retro_spsc_init
 
@@ -98,6 +99,12 @@ static Snapshot run(unsigned version, unsigned mode, size_t start,
     memset(&vk_spec_out, 0, sizeof(vk_spec_out));
     memset(vk_spec_track, 0, sizeof(vk_spec_track));
     memset(vk_spec_ready_order, 0, sizeof(vk_spec_ready_order));
+#if VK_QUEUE_NATIVE_METADATA
+    unsigned native_start = (unsigned)start;
+    vk_spec_native_write = native_start;
+    vk_spec_requested_native_kind = (start >> 8) & 1;
+    memset(vk_spec_native_kind, 0xa5, sizeof(vk_spec_native_kind));
+#endif
     attempts = drains = notifications = threads = vk_spec_undrained = 0;
     fail_at = mode >= 7 ? mode - 6 : 0;
     retro_atomic_int_init(&vk_spec_inflight, 0);
@@ -130,6 +137,15 @@ static Snapshot run(unsigned version, unsigned mode, size_t start,
     if (version == 0) reference_queue(hash, &oracle);
     else if (version == 1) vk_spec_queue(hash, &oracle);
     else vk_spec_queue_view(hash, &view);
+#if VK_QUEUE_NATIVE_METADATA
+    if (version) {
+        assert(vk_spec_native_write == native_start + (notifications != 0));
+        for (unsigned i = 0; i < VK_SPEC_RING; i++) {
+            if (i != native_start % VK_SPEC_RING) assert(vk_spec_native_kind[i] == 0xa5a5a5a5u);
+        }
+        if (notifications) assert(vk_spec_native_kind[native_start % VK_SPEC_RING] == vk_spec_requested_native_kind);
+    }
+#endif
     memset(&base, 0xdb, sizeof(base));
     memset(&view.tail, 0xdc, sizeof(view.tail));
     result.attempts = attempts; result.drains = drains;

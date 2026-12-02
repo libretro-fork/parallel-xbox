@@ -35,6 +35,7 @@ typedef struct {
     bool in_command_buffer,in_render_pass;unsigned clear_parameter,framebuffer_use_counter;
     int framebuffer_cache_n;struct XemuVkFramebufferEntry framebuffer_cache[4];
     struct { bool valid; } dyn_last;
+    struct { bool draw,bound;unsigned unbinds; } shader_objects;
 } PGRAPHVkState;
 typedef struct {
     PGRAPHVkState *vk_renderer_state;unsigned scale;bool clearing;
@@ -63,6 +64,26 @@ static void begin_render_pass(PGRAPHState *pg);
 static void begin_pre_draw(PGRAPHState *pg) { create_frame_buffer(pg); }
 static void begin_draw(PGRAPHState *pg) { begin_render_pass(pg); }
 static void end_draw(PGRAPHState *pg) { vkCmdEndRenderPass(pg->vk_renderer_state->command_buffer);pg->vk_renderer_state->in_render_pass=false; }
+#if VK_CLEAR_SHADER_OBJECT_ROUTE
+/* Model the binding transition only. Dynamic draw execution is outside this
+ * classic-clear image oracle and must fail if a clear dispatches there. */
+static void shader_objects_begin_rendering(PGRAPHState *pg,unsigned w,unsigned h)
+{ assert(!"clear entered dynamic draw rendering"); }
+static void shader_objects_unbind(PGRAPHVkState *r)
+{ assert(r->shader_objects.bound);r->shader_objects.bound=false;r->shader_objects.unbinds++; }
+#endif
+static void prepare_object_binding(PGRAPHVkState *r)
+{
+#if VK_CLEAR_SHADER_OBJECT_ROUTE
+    r->shader_objects.draw=r->shader_objects.bound=true;
+#endif
+}
+static void check_object_unbound(PGRAPHVkState *r,unsigned count)
+{
+#if VK_CLEAR_SHADER_OBJECT_ROUTE
+    assert(!r->shader_objects.bound && r->shader_objects.unbinds==count);
+#endif
+}
 /* PRODUCTION */
 static VkDevice device;
 static VkPhysicalDeviceMemoryProperties memory_properties;
@@ -163,13 +184,19 @@ int main(void) {
                 VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
         }
         d.pgraph.rect_x=1|(5<<16);d.pgraph.rect_y=2|(4<<16);
+        prepare_object_binding(&r);
         pgraph_vk_clear_surface(&d,NV097_CLEAR_SURFACE_COLOR|NV097_CLEAR_SURFACE_Z|NV097_CLEAR_SURFACE_STENCIL);
+        check_object_unbound(&r,1);
         r.color_binding=&c[1];d.pgraph.surface_binding_dim.width=32;d.pgraph.surface_binding_dim.height=24;
         d.pgraph.rect_x=20|(22<<16);d.pgraph.rect_y=10|(12<<16);
+        prepare_object_binding(&r);
         pgraph_vk_clear_surface(&d,NV097_CLEAR_SURFACE_Z|NV097_CLEAR_SURFACE_STENCIL);
+        check_object_unbound(&r,2);
         r.color_binding=&c[0];d.pgraph.surface_binding_dim.width=8;d.pgraph.surface_binding_dim.height=6;
         d.pgraph.rect_x=0|(2<<16);d.pgraph.rect_y=0|(1<<16);
+        prepare_object_binding(&r);
         pgraph_vk_clear_surface(&d,NV097_CLEAR_SURFACE_STENCIL);assert(r.framebuffer_cache_n==2);
+        check_object_unbound(&r,3);
         barrier(cmd,depth,ds,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
