@@ -19,6 +19,8 @@ code=r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <limits.h>
+#include "ui/libretro-cadence.h"
+unsigned libretro_doa3_accepted_fps(void) {return 0;}
 typedef int64_t gint64;
 typedef unsigned guint;
 typedef struct {int fd;} GPollFD;
@@ -64,5 +66,5 @@ int main(void){
 code=code.replace('/* PRODUCTION */','\n'.join(parts))
 with tempfile.TemporaryDirectory(prefix='frontend-clock-') as t:
  t=Path(t);(t/'test.c').write_text(code);binary=t/'test.exe'
- subprocess.run([cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=undefined','-fsanitize-undefined-trap-on-error',str(t/'test.c'),'-o',str(binary)],check=True)
+ subprocess.run([cc,'-I',str(root),'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=undefined','-fsanitize-undefined-trap-on-error',str(t/'test.c'),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True,timeout=30)

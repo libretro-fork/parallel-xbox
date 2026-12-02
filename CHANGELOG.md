@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Patch Manager > Unlocked FPS** for Dead or Alive 3 (original USA release). Choose OFF for stock timing or request 60, 90 or 120 Hz. The core checks the running executable before enabling the option.
+
 - Bare DSP NOP instructions now consume one clock in both engines, matching their parallel no-operation form and correcting NOP delay-loop and GP frame-timer progress. Source-frame budgets, EP watchdog handling and frontend cadence are unchanged.
 
 - Audio DSP pure ALU instructions without a parallel data move now use one core clock in both engines, avoiding false frame-budget overruns in MAC-heavy programs. The source-frame budget and frontend audio cadence are unchanged.

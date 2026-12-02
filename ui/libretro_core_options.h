@@ -92,10 +92,31 @@ struct retro_core_option_v2_category option_cats_us[] = {
         "Sega Chihiro",
         "The Sega Chihiro arcade games: free play, the gun games' aim and the racing games' force feedback."
     },
+    {
+        "patch_manager",
+        "Patch Manager",
+        "Game-specific patches for the running title."
+    },
     { NULL, NULL, NULL },
 };
 
 struct retro_core_option_v2_definition option_defs_us[] = {
+    {
+        "xemu_doa3_unlocked_fps",
+        "Dead or Alive 3 - Unlocked FPS",
+        "Unlocked FPS",
+        "Choose a target frame rate for Dead or Alive 3 (USA). Higher rates adjust vblank, the round timer and character animation. OFF uses the original timing.",
+        NULL,
+        "patch_manager",
+        {
+            { "disabled", "OFF" },
+            { "60", "60" },
+            { "90", "90" },
+            { "120", "120" },
+            { NULL, NULL },
+        },
+        "disabled"
+    },
     {
         "xemu_memory",
         "System Memory (MB)",

@@ -17,6 +17,8 @@ code = r'''
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include "ui/libretro-cadence.h"
+unsigned libretro_doa3_accepted_fps(void) {return 0;}
 static int32_t lr_audio_rem;
 #define LR_DSP_FENCE_FRAME 7
 static bool pending;
@@ -35,7 +37,7 @@ static void libretro_audio_read_end(size_t n) { assert(n<=available);consumed+=n
 /* PRODUCTION */
 int main(void) {
     for(int phase=0;phase<5;phase++) {
-        lr_audio_rem=phase;consumed=callbacks=total=0;
+        lr_audio_rem=phase*3;consumed=callbacks=total=0;
         for(size_t frame=0;frame<10000;frame++) {
             expected=((frame+1)*4004+phase)/5-(frame*4004+phase)/5;
             available=802;
@@ -43,7 +45,7 @@ int main(void) {
             pending=true;lr_present_audio(true);
             assert(callbacks==frame+1 && consumed==total);
         }
-        assert(total==8008000 && lr_audio_rem==phase);
+        assert(total==8008000 && lr_audio_rem==phase*3);
     }
     puts("audio pull: 50000 runs, exact 800/801 cadence and consecutive stereo samples passed");
 }
@@ -52,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix='frame-audio-pull-') as tmp:
     tmp = Path(tmp)
     (tmp / 'test.c').write_text(code)
     subprocess.run([sys.argv[2] if len(sys.argv)>2 else 'cc', '-O2', '-std=gnu11',
-                    '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
+                    '-I', str(repo), '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
                     '-fsanitize-undefined-trap-on-error', str(tmp / 'test.c'),
                     '-o', str(tmp / 'test')], check=True)
     subprocess.run([str(tmp / 'test')], check=True, timeout=15)

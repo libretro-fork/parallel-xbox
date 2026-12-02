@@ -1,0 +1,295 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <assert.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "ui/libretro-cadence.h"
+#define RETRO_API
+#include "libretro-common/include/libretro.h"
+#define LRLOG_INFO(...) ((void)0)
+#define LRLOG_WARN(...) ((void)0)
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+typedef int retro_atomic_int_t;
+#define retro_atomic_load_acquire_int(p) (*(p))
+#define retro_atomic_load_relaxed_int(p) (*(p))
+#define retro_atomic_store_release_int(p, v) (*(p) = (v))
+#define retro_atomic_fetch_add_int(p, v) (*(p) += (v))
+#define retro_atomic_thread_fence_seq_cst() ((void)0)
+typedef int QEMUTimer;
+typedef int QemuConsole;
+typedef struct CPUState {
+    int exit_request;
+    bool stop;
+} CPUState;
+static CPUState cpu;
+static CPUState *first_cpu = &cpu;
+static QemuConsole console;
+static int64_t virtual_now, service_now, last_vblank;
+static unsigned request, env_calls, prepare_calls, vblanks, finishes,
+    title_polls;
+static unsigned declared_max_width, declared_max_height, opt_surface_scale;
+static int guest_title_id = 1;
+static bool env_accept = true, guard = true, bql, lr_quiet, running = true;
+static uint64_t lr_gpu_completed_at_slice;
+#define LR_DSP_FENCE_FRAME 7
+#define QEMU_CLOCK_VIRTUAL 0
+#define QEMU_TIMER_ATTR_ALL 0
+static bool runstate_is_running(void)
+{
+    return running;
+}
+static QemuConsole *nv2a_get_vga_console(void)
+{
+    return &console;
+}
+static void qemu_libretro_handle_requests(void)
+{
+}
+static void main_loop_wait(bool nonblocking)
+{
+    assert(nonblocking);
+}
+static void qemu_clock_run_timers(int clock)
+{
+    assert(clock == 0);
+}
+static int64_t qemu_clock_get_ns(int clock)
+{
+    assert(clock == 0);
+    return virtual_now;
+}
+static void timer_mod_ns(QEMUTimer *timer, int64_t target)
+{
+    assert(target > virtual_now);
+}
+static void lr_dsp_ownership_fence(unsigned reason)
+{
+    assert(reason == 7);
+}
+static void graphic_hw_update(QemuConsole *con)
+{
+    assert(bql && con == &console);
+    vblanks++;
+    last_vblank = virtual_now;
+}
+static int64_t qemu_clock_deadline_ns_all(int clock, int attr)
+{
+    return -1;
+}
+static bool lr_vcpu_runnable(CPUState *c)
+{
+    return true;
+}
+static bool cpu_work_list_empty(CPUState *c)
+{
+    return true;
+}
+static uint64_t nv2a_libretro_guest_completed(void)
+{
+    return 0;
+}
+static void lr_vcpu_run_slice(CPUState *c, int64_t until)
+{
+    assert(until > 0);
+    virtual_now += until;
+}
+static void lr_idle_wait(CPUState *c, int64_t now, int64_t until)
+{
+    assert(!"unexpected idle");
+}
+static void lr_finish_frame(void)
+{
+    finishes++;
+}
+static void poll_guest_title(void)
+{
+    title_polls++;
+}
+static void xemu_max_geometry(unsigned scale, unsigned *w, unsigned *h)
+{
+    *w = 640;
+    *h = 480;
+}
+static bool wants_widescreen(void)
+{
+    return false;
+}
+static bool environ_cb(unsigned cmd, void *data)
+{
+    assert(!bql && cmd == RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO);
+    struct retro_system_av_info *av = data;
+    assert(av->timing.sample_rate == 48000);
+    env_calls++;
+    return env_accept;
+}
+static unsigned libretro_doa3_requested_fps(void)
+{
+    assert(!bql);
+    return request;
+}
+static bool libretro_doa3_prepare_guest(unsigned fps)
+{
+    assert(bql);
+    prepare_calls++;
+    return !fps || guard;
+}
+static void g_libretro_advance_time_ns(int64_t delta)
+{
+    assert(delta > 0);
+    service_now += delta;
+}
+static bool doa3_restore_rate;
+static int doa3_reset_pending;
+#define retro_atomic_store_relaxed_int(p,v) (*(p)=(v))
+static void invalidate_doa3_patch(void) { doa3_restore_rate=true; }
+/* GLOBALS */
+/* FUNCTIONS */
+static uint64_t expected_ns9, expected_samples15, callbacks;
+static void callback(void)
+{
+    lr_update_cadence();
+    unsigned fps = libretro_doa3_accepted_fps();
+    int64_t before = virtual_now;
+    unsigned old_guest = lr_guest_grid_fps;
+    bql = true;
+    lr_run_frame();
+    bql = false;
+    LRFrameCadence cadence = lr_cadence(fps);
+    /* The frame accumulator preserves its fraction through mode transitions. */
+    assert(virtual_now - before == cadence.ns9 / 9 ||
+           virtual_now - before == cadence.ns9 / 9 + 1);
+    expected_ns9 += cadence.ns9;
+    lr_advance_service_clock();
+    assert(service_now == (int64_t)(expected_ns9 / 9));
+    expected_samples15 += cadence.samples15;
+    int samples = lr_audio_frames_this_run();
+    static uint64_t sample_sum;
+    sample_sum += samples;
+    assert(sample_sum == expected_samples15 / 15);
+    assert(finishes == ++callbacks);
+    if (lr_guest_grid_fps == fps)
+        assert(last_vblank == virtual_now - LR_VBLANK_LEAD_NS);
+    assert(libretro_doa3_effective_fps() ==
+           (request == fps && guard ? request : 0));
+    (void)old_guest;
+}
+static void mode(unsigned fps)
+{
+    request = fps;
+    libretro_doa3_invalidate_cadence();
+}
+static void states(void)
+{
+    const unsigned modes[] = { 0, 60, 90, 120 };
+    for (unsigned m = 0; m < 4; m++)
+        for (int n = 0; n < 9; n++)
+            for (int a = 0; a < 15; a++) {
+                LRFrameState s = { 0 };
+                s.end_vt = 1000000000;
+                s.run_fps = modes[m];
+                s.guest_fps = modes[m];
+                s.frame_rem9 = n;
+                s.audio_rem15 = a;
+                s.vblank_rem9 = (n + 1) % 9;
+                s.vblank_next_vt = s.end_vt + 100;
+                assert(lr_frame_pre_load(&s) == 0 && !s.cadence_loaded);
+                assert(lr_frame_cadence_post_load(&s, 1) == 0 &&
+                       s.cadence_loaded);
+                assert(lr_frame_post_load(&s, 1) == 0);
+                assert(lr_frame_rem == n && lr_audio_rem == a &&
+                       lr_vblank_next_vt == s.vblank_next_vt &&
+                       lr_frame_grid_fps == modes[m]);
+            }
+    /* Legacy decoding over active high-rate state clears optional state. */
+    for (int n = 0; n < 3; n++)
+        for (int a = 0; a < 5; a++) {
+            LRFrameState s = { .end_vt = 1000000000,
+                               .frame_rem = n,
+                               .audio_rem = a,
+                               .cadence_loaded = true };
+            lr_frame_pre_load(&s);
+            assert(!s.cadence_loaded);
+            assert(lr_frame_post_load(&s, 1) == 0);
+            assert(!lr_frame_grid_fps && !lr_guest_grid_fps &&
+                   !libretro_doa3_effective_fps());
+            assert(lr_frame_rem == n * 3 && lr_audio_rem == a * 3);
+            lr_frame_pre_save(NULL);
+            assert(!lr_frame_cadence_needed(&lr_frame_state));
+        }
+    LRFrameState bad = { .run_fps = 119 };
+    assert(lr_frame_cadence_post_load(&bad, 1) == -EINVAL);
+    bad = (LRFrameState){ .run_fps = 120, .guest_fps = 90 };
+    assert(lr_frame_cadence_post_load(&bad, 1) == -EINVAL);
+    bad = (LRFrameState){ .audio_rem15 = 15 };
+    assert(lr_frame_cadence_post_load(&bad, 1) == -EINVAL);
+    bad = (LRFrameState){ .vblank_rem9 = -1 };
+    assert(lr_frame_cadence_post_load(&bad, 1) == -EINVAL);
+    bad = (LRFrameState){ .end_vt = INT64_MAX };
+    assert(lr_frame_post_load(&bad, 1) == -EINVAL);
+}
+int main(void)
+{
+    const unsigned modes[] = { 0, 60, 90, 120, 90, 60, 0, 120, 0 };
+    for (unsigned m = 0; m < sizeof(modes) / sizeof(modes[0]); m++) {
+        mode(modes[m]);
+        unsigned old = vblanks;
+        for (unsigned n = 0; n < 1200; n++)
+            callback();
+        assert(vblanks == old + 1200);
+        assert(libretro_guest_vblank_interval_ns() ==
+               (modes[m] ? lr_cadence(modes[m]).ns9 / 9 : 16666666));
+    }
+    /* Refusal is coalesced, never accelerates a native callback into 120 Hz. */
+    env_accept = false;
+    mode(120);
+    unsigned attempts = env_calls;
+    for (unsigned n = 0; n < 100; n++) {
+        callback();
+    }
+    assert(env_calls == attempts + 1 && !libretro_doa3_accepted_fps());
+    mode(0);
+    callback();
+    request = 120;
+    callback();
+    assert(env_calls == attempts + 2);
+    env_accept = true;
+    mode(120);
+    callback();
+    assert(libretro_doa3_accepted_fps() == 120);
+    /* A rejected switch or title exit retains 120 callbacks, native guest
+     * vblank. */
+    env_accept = false;
+    mode(90);
+    unsigned old = vblanks;
+    int64_t start = virtual_now;
+    for (unsigned n = 0; n < 1200; n++)
+        callback();
+    int64_t duration = virtual_now - start;
+    unsigned expected =
+        (unsigned)(((duration + LR_VBLANK_LEAD_NS + 1) * 9 - 1) /
+                   lr_cadence(0).ns9);
+    assert(vblanks - old == expected && libretro_doa3_accepted_fps() == 120 &&
+           !libretro_doa3_effective_fps());
+    request = 0;
+    guest_title_id++;
+    callback();
+    assert(!libretro_doa3_effective_fps() &&
+           libretro_doa3_accepted_fps() == 120);
+    env_accept = true;
+    mode(120);
+    guard = false;
+    callback();
+    assert(!libretro_doa3_effective_fps());
+    guard = true;
+    callback();
+    assert(libretro_doa3_effective_fps() == 120);
+    states();
+    printf("Title cadence: %" PRIu64
+           " callbacks; exact time/audio, four modes, AV refusals, guard/title "
+           "transitions and 540 optional/15 legacy state phases PASS\n",
+           callbacks);
+}

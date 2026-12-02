@@ -1,0 +1,271 @@
+/* Exercise the actual data-only helper. Optional argv[1] is a private USA XBE;
+ * no game bytes are embedded in, or required for, the ordinary unit fixture. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../../xemu-doa3-fps.h"
+
+static uint8_t memory[0xd00000];
+static unsigned writes;
+static uint32_t failed_read;
+static bool read_memory(void *opaque, uint32_t address, void *data, unsigned size)
+{
+    (void)opaque;
+    if (address == failed_read || size > sizeof(memory) ||
+        address > sizeof(memory) - size) return false;
+    memcpy(data, memory + address, size);
+    return true;
+}
+static void write_memory(void *opaque, uint32_t address,
+                         const void *data, unsigned size)
+{
+    (void)opaque;
+    assert(address <= sizeof(memory) - size);
+    writes++;
+    memcpy(memory + address, data, size);
+}
+static void store_u32(uint32_t address, uint32_t value)
+{
+    for (unsigned i = 0; i < 4; i++) memory[address + i] = value >> (8 * i);
+}
+static void set_tuple(unsigned rate, uint32_t step)
+{
+    memory[0x2fd55c] = memory[0x480d5e] = rate;
+    store_u32(0x2fd558, step);
+    store_u32(0x30a420, step);
+    memory[0x48e613] = rate != 60;
+    memory[0x85ceae] = 0;
+}
+static bool apply(unsigned fps)
+{
+    return doa3_fps_apply_verified(read_memory, write_memory, NULL, fps);
+}
+static void load_private_xbe(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    assert(file && !fseek(file, 0, SEEK_END));
+    long length = ftell(file);
+    assert(length > 0x1000 && !fseek(file, 0, SEEK_SET));
+    uint8_t *xbe = malloc(length);
+    assert(xbe && fread(xbe, 1, length, file) == (size_t)length);
+    fclose(file);
+    assert(!memcmp(xbe, "XBEH", 4));
+    memcpy(memory + 0x10000, xbe, 0x1000);
+    uint32_t sections = doa3_fps_u32(xbe + 0x120) - 0x10000;
+    uint32_t count = doa3_fps_u32(xbe + 0x11c);
+    assert(count <= 64 && sections <= (size_t)length - count * 56);
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *section = xbe + sections + 56 * i;
+        uint32_t address = doa3_fps_u32(section + 4);
+        uint32_t offset = doa3_fps_u32(section + 12);
+        uint32_t size = doa3_fps_u32(section + 16);
+        assert(size <= sizeof(memory) && address <= sizeof(memory) - size);
+        assert(size <= (size_t)length && offset <= (size_t)length - size);
+        memcpy(memory + address, xbe + offset, size);
+    }
+    free(xbe);
+}
+int main(int argc, char **argv)
+{
+    assert(argc == 1 || argc == 2);
+    /* Independent published FNV-1a vectors; checks unsigned wrap and byte order. */
+    assert(doa3_fps_fingerprint((const uint8_t *)"", 0) == UINT64_C(0xcbf29ce484222325));
+    assert(doa3_fps_fingerprint((const uint8_t *)"hello", 5) == UINT64_C(0xa430d84680aabd0b));
+    const uint8_t encoded[] = {0x78, 0x56, 0x34, 0x12};
+    assert(doa3_fps_u32(encoded) == 0x12345678);
+    assert(!doa3_fps_supported(read_memory, NULL));
+    assert(!doa3_fps_apply(read_memory, write_memory, NULL, 120) && !writes);
+    unsigned checks = 0;
+    const unsigned modes[] = {0, 60, 90, 120};
+    for (unsigned repeat = 0; repeat < 256; repeat++) {
+        for (unsigned from = 0; from < 4; from++) {
+            for (unsigned to = 0; to < 4; to++) {
+                /* Recreate state with no host backup, as on a fresh process. */
+                set_tuple(60, 0x3f800000);
+                assert(apply(modes[from]) && apply(modes[to]));
+                unsigned fps = modes[to] ? modes[to] : 60;
+                uint32_t step = fps == 60 ? 0x3f800000 :
+                                fps == 90 ? 0x3f2aaaab : 0x3f000000;
+                assert(memory[0x2fd55c] == fps && memory[0x480d5e] == fps);
+                assert(memory[0x48e613] == (fps != 60));
+                assert(doa3_fps_u32(memory + 0x2fd558) == step);
+                assert(doa3_fps_u32(memory + 0x30a420) == step);
+                unsigned before = writes;
+                uint8_t prior[6] = {memory[0x2fd55c], memory[0x480d5e],
+                    memory[0x48e613], memory[0x85ceae], memory[0x2fd55b], memory[0x30a423]};
+                assert(doa3_fps_ready_verified(read_memory, NULL) && writes == before);
+                assert(prior[0] == memory[0x2fd55c] && prior[1] == memory[0x480d5e] &&
+                    prior[2] == memory[0x48e613] && prior[3] == memory[0x85ceae] &&
+                    prior[4] == memory[0x2fd55b] && prior[5] == memory[0x30a423]);
+                assert(apply(modes[to]) && writes == before);
+                checks++;
+            }
+        }
+    }
+    const uint32_t data[] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae};
+    for (unsigned i = 0; i < 6; i++) {
+        set_tuple(60, 0x3f800000);
+        failed_read = data[i];
+        unsigned before = writes;
+        assert(!apply(120) && writes == before);
+        failed_read = 0;
+        checks++;
+    }
+    set_tuple(50, 0x3f99999a);
+    unsigned before = writes;
+    assert(!apply(120) && writes == before);
+    set_tuple(60, 0x3f800000);
+    store_u32(0x30a420, 0x3e800000);
+    assert(!apply(120) && writes == before);
+    set_tuple(60, 0x3f800000);
+    memory[0x480d5e] = 50;
+    assert(!apply(120) && writes == before);
+    set_tuple(60, 0x3f800000);
+    assert(!apply(75) && writes == before);
+    for (unsigned rate = 90; rate <= 120; rate += 30) {
+        set_tuple(rate, rate == 90 ? 0x3f2aaaab : 0x3f000000);
+        store_u32(0x30a420, 0x3e800001);
+        before = writes;
+        assert(!apply(rate) && writes == before + 5);
+        assert(memory[0x2fd55c] == 60 && memory[0x480d5e] == 60);
+        assert(memory[0x48e613] == 0);
+        assert(doa3_fps_u32(memory + 0x2fd558) == 0x3f800000);
+        assert(doa3_fps_u32(memory + 0x30a420) == 0x3e800001);
+        before = writes;
+        assert(!apply(rate) && writes == before);
+    }
+    set_tuple(120, 0x3f000000);
+    memory[0x48e613] = 0;
+    before = writes;
+    assert(apply(120) && writes == before + 1 && memory[0x48e613] == 1);
+    memory[0x48e613] = 2;
+    before = writes;
+    assert(!apply(60) && writes == before);
+    set_tuple(60, 0x3f800000);
+    memory[0x48e613] = 1;
+    assert(!apply(120) && writes == before);
+    unsigned phases = 0;
+    for (unsigned from = 60; from <= 120; from += 30) {
+        for (unsigned phase = 0; phase < from; phase++) {
+            for (unsigned to = 60; to <= 120; to += 30) {
+                set_tuple(from, from == 60 ? 0x3f800000 :
+                                from == 90 ? 0x3f2aaaab : 0x3f000000);
+                memory[0x85ceae] = phase;
+                memory[0x484c33] = 40;
+                assert(apply(to));
+                unsigned result = memory[0x85ceae];
+                assert(result == phase * to / from && result < to);
+                /* Fractional elapsed time may lose less than one destination
+                 * tick; seconds must not advance or reset during conversion. */
+                assert(phase * to >= result * from);
+                assert(phase * to - result * from < from);
+                assert(memory[0x484c33] == 40);
+                phases++;
+            }
+        }
+    }
+    for (unsigned to = 0; to <= 120; to += 30) {
+        if (to == 30) continue;
+        set_tuple(60, 0x3f800000);
+        memory[0x480d5e] = 120;
+        memory[0x85ceae] = 119;
+        before = writes;
+        assert(doa3_fps_ready_verified(read_memory, NULL) && writes == before);
+        assert(memory[0x85ceae] == 119 && memory[0x480d5e] == 120);
+        assert(apply(to));
+        assert(memory[0x480d5e] == (to ? to : 60));
+        assert(memory[0x85ceae] == 119 * (to ? to : 60) / 120);
+    }
+    /* Do not generalize observed normal scene-reset recovery to arbitrary
+     * mismatches, malformed phase, PAL or an intentional special speed. */
+    const unsigned bad_denominators[] = {0, 50, 75, 255};
+    for (unsigned i = 0; i < 4; i++) {
+        set_tuple(60, 0x3f800000);
+        memory[0x480d5e] = bad_denominators[i];
+        before = writes;
+        assert(!apply(120) && writes == before);
+    }
+    set_tuple(60, 0x3f800000);
+    memory[0x480d5e] = 120;
+    memory[0x85ceae] = 120;
+    before = writes;
+    assert(!apply(120) && writes == before);
+    set_tuple(120, 0x3f000000);
+    memory[0x480d5e] = 90;
+    assert(!apply(60) && writes == before);
+    set_tuple(60, 0x3f800000);
+    memory[0x480d5e] = 120;
+    store_u32(0x30a420, 0x3e800000);
+    assert(!apply(120) && writes == before);
+    unsigned normal_requests = 0;
+    for (unsigned from = 90; from <= 120; from += 30) {
+        for (unsigned phase = 0; phase < from; phase++) {
+            for (unsigned target = 0; target < 4; target++) {
+                set_tuple(from, from == 90 ? 0x3f2aaaab : 0x3f000000);
+                memory[0x85ceae] = phase;
+                store_u32(0x30a420, 0x3f800000);
+                before = writes;
+                assert(doa3_fps_ready_verified(read_memory, NULL) && writes == before);
+                assert(doa3_fps_u32(memory + 0x30a420) == 0x3f800000);
+                unsigned next_rate = modes[target] ? modes[target] : 60;
+                uint32_t next_step = next_rate == 60 ? 0x3f800000 :
+                                     next_rate == 90 ? 0x3f2aaaab : 0x3f000000;
+                assert(apply(modes[target]));
+                assert(memory[0x2fd55c] == next_rate && memory[0x480d5e] == next_rate);
+                assert(memory[0x48e613] == (next_rate != 60));
+                assert(doa3_fps_u32(memory + 0x2fd558) == next_step);
+                assert(doa3_fps_u32(memory + 0x30a420) == next_step);
+                assert(memory[0x85ceae] == phase * next_rate / from);
+                /* Reasserting the selected high mode repairs just desired;
+                 * no timer/rate/flag writes or second phase rescale. */
+                if (next_rate == from) assert(writes == before + 1);
+                before = writes;
+                assert(apply(modes[target]) && writes == before);
+                normal_requests++;
+            }
+        }
+    }
+    const uint32_t special[] = {0, 0x3e800000, 0x3f000001, 0x3f99999a, 0x7fc00000};
+    for (unsigned i = 0; i < sizeof(special) / sizeof(special[0]); i++) {
+        set_tuple(90, 0x3f2aaaab);
+        memory[0x85ceae] = 89;
+        store_u32(0x30a420, special[i]);
+        before = writes;
+        assert(!doa3_fps_ready_verified(read_memory, NULL) && writes == before);
+        assert(!apply(90));
+        assert(doa3_fps_u32(memory + 0x30a420) == special[i]);
+        assert(memory[0x2fd55c] == 60 && memory[0x480d5e] == 60);
+        assert(memory[0x85ceae] == 59 && memory[0x48e613] == 0);
+    }
+    printf("PASS %u exact normal-speed requests including userOFF and special-speed preservation\n", normal_requests);
+    printf("PASS %u exact elapsed-phase conversions plus observed119/120 repair and malformed refusals\n", phases);
+    printf("PASS %u mode/read controls plus fingerprint, special-state and unwind checks\n", checks);
+    if (argc == 2) {
+        load_private_xbe(argv[1]);
+        assert(doa3_fps_supported(read_memory, NULL));
+        set_tuple(60, 0x3f800000);
+        assert(doa3_fps_apply(read_memory, write_memory, NULL, 120));
+        assert(doa3_fps_apply(read_memory, write_memory, NULL, 0));
+        const struct { uint32_t address, size; } spans[] = {
+            {0x10000, 4}, {0x10104, 32}, {0x10178, 12},
+            {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75},
+        };
+        unsigned mutations = 0;
+        for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {
+            for (unsigned j = 0; j < spans[i].size; j++) {
+                uint32_t address = spans[i].address + j;
+                memory[address] ^= 1;
+                before = writes;
+                assert(!doa3_fps_supported(read_memory, NULL));
+                assert(!doa3_fps_apply(read_memory, write_memory, NULL, 120));
+                assert(writes == before);
+                memory[address] ^= 1;
+                mutations++;
+            }
+        }
+        assert(doa3_fps_supported(read_memory, NULL));
+        printf("PASS private original USA build plus %u independently mutated guard bytes\n", mutations);
+    }
+    return 0;
+}

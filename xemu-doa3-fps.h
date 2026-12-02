@@ -1,0 +1,164 @@
+/* Private USA timing experiment. No executable patches or host state. */
+#ifndef XEMU_DOA3_FPS_H
+#define XEMU_DOA3_FPS_H
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+typedef bool (*Doa3Read)(void *, uint32_t, void *, unsigned);
+/* write is infallible after all six writable RAM ranges were reserved by caller. */
+typedef void (*Doa3Write)(void *, uint32_t, const void *, unsigned);
+/* FNV-1a is a compact build discriminator, not a cryptographic signature.
+ * No copyrighted executable bytes are distributed in this helper. */
+static uint64_t doa3_fps_fingerprint(const uint8_t *bytes, unsigned size)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (unsigned i = 0; i < size; i++) {
+        hash ^= bytes[i];
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+static uint32_t doa3_fps_u32(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 |
+           (uint32_t)bytes[3] << 24;
+}
+
+static bool doa3_fps_supported(Doa3Read read, void *opaque)
+{
+    static const struct {
+        uint32_t address, value;
+    } identity[] = {
+        {0x10000, 0x48454258}, {0x10104, 0x00010000}, {0x10108, 0x00000a3c},
+        {0x1010c, 0x00c21500}, {0x10110, 0x00000178}, {0x10114, 0x3bd9b3c1},
+        {0x10118, 0x00010178}, {0x1011c, 0x0000000e}, {0x10120, 0x00010348},
+        {0x10178, 0x000001d0}, {0x1017c, 0x3bdae28a}, {0x10180, 0x54430001},
+    };
+    static const struct {
+        uint32_t address, size;
+        uint64_t hash;
+    } spans[] = {
+        {0x70a9e, 59, UINT64_C(0xdfae3974b3c90c8f)},
+        {0x84484, 118, UINT64_C(0x24a7df6c25f936f6)},
+        {0xa06d0, 20, UINT64_C(0xeb4f4614e8491c71)},
+        {0xb90e0, 75, UINT64_C(0xb243f72ee63423e8)},
+    };
+    uint8_t bytes[128];
+    for (unsigned i = 0; i < sizeof(identity) / sizeof(identity[0]); i++) {
+        if (!read(opaque, identity[i].address, bytes, 4) ||
+            doa3_fps_u32(bytes) != identity[i].value)
+            return false;
+    }
+    for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {
+        if (!read(opaque, spans[i].address, bytes, spans[i].size) ||
+            doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash)
+            return false;
+    }
+    return true;
+}
+
+static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque,
+                                    unsigned fps)
+{
+    const uint32_t address[6] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae};
+    const unsigned size[6] = {1, 1, 4, 4, 1, 1};
+    uint8_t current[6][4] = {{0}};
+    uint32_t step, desired;
+    if (fps != 0 && fps != 60 && fps != 90 && fps != 120)
+        return false;
+    for (unsigned i = 0; i < 6; i++)
+        if (!read(opaque, address[i], current[i], size[i]))
+            return false;
+    /* Explicit little endian: shared CPU fixture also runs on AArch64. */
+    step = (uint32_t)current[2][0] | (uint32_t)current[2][1] << 8 |
+           (uint32_t)current[2][2] << 16 | (uint32_t)current[2][3] << 24;
+    desired = (uint32_t)current[3][0] | (uint32_t)current[3][1] << 8 |
+              (uint32_t)current[3][2] << 16 | (uint32_t)current[3][3] << 24;
+    unsigned old = current[0][0];
+    uint32_t old_step = old == 60    ? 0x3f800000
+                        : old == 90  ? 0x3f2aaaab
+                        : old == 120 ? 0x3f000000
+                                     : 0;
+    unsigned timer_rate = current[1][0];
+    unsigned phase = current[5][0];
+    bool complete = timer_rate == old;
+    /* Observed scene transition: ordinary60/1 was restored but the round
+     * timer retained our90/120 denominator. Its original domain is50/60.
+     * Only this precise normal tuple admits a mismatched denominator. */
+    bool scene_reset = old == 60 && step == 0x3f800000 && desired == step &&
+                       current[4][0] == 0 && (timer_rate == 90 || timer_rate == 120);
+    if (!old_step || step != old_step || (!complete && !scene_reset) || current[4][0] > 1 ||
+        (old == 60 && current[4][0] != 0) || phase >= timer_rate)
+        return false;
+    /* Original844A3..844C3 explicitly recognizes desired1.0 as ordinary
+     * speed: it installs1.0, restores rate60 and clears fractional sampling.
+     * A coherent tagged tuple with flag1 can intercept that normal request
+     * without interpreting arbitrary nonunit slow-motion commands. */
+    bool normal_request =
+        old != 60 && complete && current[4][0] == 1 && desired == 0x3f800000;
+    if (desired != step && !normal_request) {
+        /* A scene changed its desired speed. Relinquish only recognizable
+         * experiment fields; preserve its new desired value exactly. */
+        if (old != 60) {
+            static const uint8_t normal[4] = {0, 0, 0x80, 0x3f};
+            uint8_t rate = 60;
+            write(opaque, address[0], &rate, 1);
+            write(opaque, address[1], &rate, 1);
+            write(opaque, address[2], normal, 4);
+            uint8_t fractional = 0;
+            write(opaque, address[4], &fractional, 1);
+            uint8_t scaled_phase = phase * 60 / timer_rate;
+            write(opaque, address[5], &scaled_phase, 1);
+        }
+        return false;
+    }
+    if (!fps)
+        fps = 60;
+    uint32_t next = fps == 60 ? 0x3f800000 : fps == 90 ? 0x3f2aaaab : 0x3f000000;
+    uint8_t encoded[4] = {next, next >> 8, next >> 16, next >> 24};
+    uint8_t rate = fps;
+    uint8_t fractional = fps != 60;
+    if (old == fps && timer_rate == fps) {
+        if (normal_request)
+            write(opaque, address[3], encoded, 4);
+        /* Also repair older private experiment saves which set the rate/step
+         * without enabling the ordinary fractional pose evaluator. */
+        if (current[4][0] != fractional)
+            write(opaque, address[4], &fractional, 1);
+        return true;
+    }
+    write(opaque, address[0], &rate, 1);
+    write(opaque, address[1], &rate, 1);
+    write(opaque, address[2], encoded, 4);
+    write(opaque, address[3], encoded, 4);
+    /* Original84484 sets this whenever desired step differs from1.0;92EB0
+     * otherwise rounds the animation sample and repeats half-rate poses. */
+    write(opaque, address[4], &fractional, 1);
+    /* B90E0 increments elapsed subsecond ticks, then resets at denominator.
+     * Floor preserves elapsed fraction within one new tick and never produces
+     * an out-of-range phase or changes the displayed whole-second counter. */
+    uint8_t scaled_phase = phase * fps / timer_rate;
+    write(opaque, address[5], &scaled_phase, 1);
+    return true;
+}
+static void doa3_fps_discard_write(void *opaque, uint32_t address, const void *data,
+                                   unsigned size)
+{
+    (void)opaque;
+    (void)address;
+    (void)data;
+    (void)size;
+}
+
+static inline bool doa3_fps_ready_verified(Doa3Read read, void *opaque)
+{
+    return doa3_fps_apply_verified(read, doa3_fps_discard_write, opaque, 60);
+}
+
+static inline bool doa3_fps_apply(Doa3Read read, Doa3Write write, void *opaque, unsigned fps)
+{
+    return doa3_fps_supported(read, opaque) &&
+           doa3_fps_apply_verified(read, write, opaque, fps);
+}
+#endif

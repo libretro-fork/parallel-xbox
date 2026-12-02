@@ -1,5 +1,7 @@
 # The core's tests
 
+`test-doa3-fps.py` checks the guarded USA guest timing helper without game files; optional `--xbe PATH` validates a private original executable and every guarded-byte mutation. See the [90 and 120 Hz fight measurements and coverage limits](../../docs/doa3-rate-experiment.md).
+
 The [shader/PSO recovery plan](../../docs/cold-first-play-recovery.md) records
 the current cold-play regression and the GitHub workflow. It separates CPU
 compilation, real software-Vulkan PSO correctness and physical-GPU first-play

@@ -109,6 +109,12 @@ extern "C" {
 // Get current XBE info
 struct xbe *xemu_get_xbe_info(void);
 bool xemu_get_xbe_title_id(uint32_t *title_id);
+/* Exact USA build only. Caller owns BQL with guest CPU stopped. false means
+ * decline; restore baseline frontend/vblank cadence, never keep fast mode. */
+void xemu_doa3_fps_invalidate(void);
+bool xemu_doa3_fps_supported(void);
+bool xemu_doa3_fps_ready(void);
+bool xemu_doa3_apply_fps(unsigned accepted_fps);
 
 #ifdef __cplusplus
 }

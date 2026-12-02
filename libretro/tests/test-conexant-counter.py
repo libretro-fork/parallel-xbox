@@ -30,12 +30,14 @@ parts.append(function(nv2a,'nv2a_vga_gfx_update'))
 frame=(repo/'ui/libretro.c').read_text(errors='surrogateescape')
 start=frame.index('        if (!runstate_is_running()) {',frame.index('static void lr_run_frame('))
 end=frame.index('        /* the guest runs to the vblank',start)
-dispatch='static void dispatch_frame_vblank(bool *done,int64_t vblank_at,int64_t target) {\n'
-dispatch+='bool vblank_done=*done;int64_t now;void *con=&gpu.vga;do {\n'+frame[start:end]+'\n} while(0);*done=vblank_done;\n}'
-code=Path(__file__).with_suffix('.c').read_text().replace('/* DECLARATIONS */',declarations).replace('/* PRODUCTION */','\n'.join(parts)).replace('/* FRAME DISPATCH */',dispatch)
+dispatch='static int64_t lr_vblank_next_vt;static int32_t lr_vblank_rem;\n'
+dispatch+='static void dispatch_frame_vblank(bool *done,int64_t vblank_at,int64_t target) {\n'
+dispatch+='if(!*done) { lr_vblank_next_vt=vblank_at; lr_vblank_rem=0; }\n'
+dispatch+='int64_t old=lr_vblank_next_vt; unsigned guest_fps=0;int64_t now;void *con=&gpu.vga;do {\n'+frame[start:end]+'\n} while(0);*done|=lr_vblank_next_vt!=old;\n}'
+code=Path(__file__).with_suffix('.c').read_text().replace('/* DECLARATIONS */','#include \"ui/libretro-cadence.h\"\n'+declarations).replace('/* PRODUCTION */','\n'.join(parts)).replace('/* FRAME DISPATCH */',dispatch)
 with tempfile.TemporaryDirectory(prefix='conexant-counter-') as directory:
     folder=Path(directory);(folder/'test.c').write_text(code)
     subprocess.run([sys.argv[2] if len(sys.argv)>2 else 'cc','-O2','-std=gnu11','-Wall','-Wextra','-Werror',
-                    '-Wno-unused-parameter','-fsanitize=undefined','-fsanitize-undefined-trap-on-error',
+                    '-I',str(repo),'-Wno-unused-parameter','-fsanitize=undefined','-fsanitize-undefined-trap-on-error',
                     str(folder/'test.c'),'-o',str(folder/'test')],check=True)
     subprocess.run([str(folder/'test')],check=True,timeout=30)

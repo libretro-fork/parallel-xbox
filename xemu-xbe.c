@@ -172,3 +172,119 @@ bool xemu_get_xbe_title_id(uint32_t *title_id)
     *title_id = le32_to_cpu(titleid);
     return true;
 }
+
+/* Timing experiment for the exact USA1.0 executable. The caller owns BQL and
+ * keeps the libretro guest CPU stopped for this entire operation. Data only:
+ * no translated instructions, guest pointers or host backup survive the call. */
+#include "xemu-doa3-fps.h"
+
+typedef struct Doa3FpsMemory {
+    uint8_t *ram[6];
+    MemoryRegion *region[6];
+    hwaddr offset[6];
+} Doa3FpsMemory;
+
+static bool doa3_guest_read(void *opaque, uint32_t address, void *data, unsigned size)
+{
+    (void)opaque;
+    unsigned done = 0;
+    while (done < size) {
+        hwaddr physical;
+        if (virt_to_phys(address + done, &physical))
+            return false;
+        unsigned n = MIN(size - done, TARGET_PAGE_SIZE - (physical & ~TARGET_PAGE_MASK));
+        if (dma_memory_read(&address_space_memory, physical, (uint8_t *)data + done, n,
+                            MEMTXATTRS_UNSPECIFIED) != MEMTX_OK)
+            return false;
+        done += n;
+    }
+    return true;
+}
+
+static bool doa3_fps_validated;
+
+void xemu_doa3_fps_invalidate(void)
+{
+    doa3_fps_validated = false;
+}
+
+bool xemu_doa3_fps_supported(void)
+{
+    doa3_fps_validated = doa3_fps_supported(doa3_guest_read, NULL);
+    return doa3_fps_validated;
+}
+
+static bool doa3_fps_quick_guard(void)
+{
+    /* Identity and the three executing seams. Full comparison at title polls
+     * and after reset/load/unload invalidation; 32 bytes on ordinary frames. */
+    static const struct {
+        uint32_t address, value;
+    } guard[] = {
+        {0x10000, 0x48454258}, {0x10114, 0x3bd9b3c1}, {0x10180, 0x54430001},
+        {0x70aa6, 0xd55805c7}, {0x84484, 0xd55805d9}, {0x8448a, 0xa4201dd8},
+        {0xa070b, 0xffdf6be8}, {0xb90e0, 0x85ceaea0},
+    };
+    for (unsigned i = 0; i < ARRAY_SIZE(guard); i++) {
+        uint32_t value;
+        if (!doa3_guest_read(NULL, guard[i].address, &value, sizeof(value)) ||
+            le32_to_cpu(value) != guard[i].value) {
+            doa3_fps_validated = false;
+            return false;
+        }
+    }
+    return true;
+}
+
+static void doa3_guest_write(void *opaque, uint32_t address, const void *data, unsigned size)
+{
+    static const uint32_t addresses[] = {0x2fd55c, 0x480d5e, 0x2fd558,
+                                         0x30a420, 0x48e613, 0x85ceae};
+    Doa3FpsMemory *memory = opaque;
+    for (unsigned i = 0; i < ARRAY_SIZE(addresses); i++) {
+        if (address != addresses[i])
+            continue;
+        memcpy(memory->ram[i], data, size);
+        memory_region_set_dirty(memory->region[i], memory->offset[i], size);
+        return;
+    }
+    g_assert_not_reached();
+}
+
+bool xemu_doa3_apply_fps(unsigned accepted_fps)
+{
+    static const uint32_t address[] = {0x2fd55c, 0x480d5e, 0x2fd558,
+                                       0x30a420, 0x48e613, 0x85ceae};
+    static const unsigned size[] = {1, 1, 4, 4, 1, 1};
+    Doa3FpsMemory memory;
+    if ((!doa3_fps_validated && !xemu_doa3_fps_supported()) || !doa3_fps_quick_guard())
+        return false;
+    /* Reserve all six writable RAM ranges first. No partial tuple on map failure,
+     * no MMIO writes, no allocation; mappings are lent only while CPU is stopped. */
+    for (unsigned i = 0; i < ARRAY_SIZE(address); i++) {
+        hwaddr physical, length = size[i], offset;
+        if (virt_to_phys(address[i], &physical))
+            return false;
+        MemoryRegion *region = address_space_translate(
+            &address_space_memory, physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
+        if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
+            memory_region_is_ram_device(region) || length < size[i])
+            return false;
+        memory.region[i] = region;
+        memory.offset[i] = offset;
+        memory.ram[i] = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
+        for (unsigned j = 0; j < i; j++)
+            if ((uintptr_t)memory.ram[i] < (uintptr_t)memory.ram[j] + size[j] &&
+                (uintptr_t)memory.ram[j] < (uintptr_t)memory.ram[i] + size[i])
+                return false;
+    }
+    return doa3_fps_apply_verified(doa3_guest_read, doa3_guest_write, &memory, accepted_fps);
+}
+
+bool xemu_doa3_fps_ready(void)
+{
+    /* Polling already established identity. Use the same classifier/reads,
+     * with writes discarded; no mode or guest state is changed. */
+    return doa3_fps_validated && doa3_fps_quick_guard() &&
+           doa3_fps_ready_verified(doa3_guest_read, NULL);
+}

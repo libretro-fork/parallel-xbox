@@ -28,6 +28,7 @@
 #include "migration/vmstate.h"
 #include "libretro-crosshair.h"
 #include "ui/xemu-widescreen.h"
+#include "ui/libretro-cadence.h"
 #include "system/blockdev.h"
 #include "system/block-backend.h"
 #include "block/libretro-disk.h"
@@ -1118,6 +1119,52 @@ static int opt_aspect = 0; /* 0 auto, 1 4:3, 2 16:9 */
  * has them now: read on the emulation thread, which holds the BQL the
  * guest's memory and the EEPROM device need (poll_guest_title) */
 static retro_atomic_int_t guest_title_id;
+static unsigned opt_doa3_fps;
+static int doa3_patch_visible = -1;
+static retro_atomic_int_t doa3_supported, doa3_available, doa3_reset_pending;
+/* Owned by the BQL frame runner, including state load and shutdown. */
+static bool doa3_restore_rate;
+
+static unsigned libretro_doa3_requested_fps(void)
+{
+    return retro_atomic_load_acquire_int(&doa3_available) ? opt_doa3_fps : 0;
+}
+
+/* Called before the next guest CPU slice and before scheduling its vblank. */
+static bool libretro_doa3_prepare_guest(unsigned fps)
+{
+    if (!fps && !doa3_restore_rate) {
+        return true;
+    }
+    if (!retro_atomic_load_acquire_int(&doa3_supported)) {
+        return fps == 0;
+    }
+    if (!xemu_doa3_apply_fps(fps)) {
+        retro_atomic_store_release_int(&doa3_available, 0);
+        return false;
+    }
+    doa3_restore_rate = fps > 60;
+    return true;
+}
+
+static void invalidate_doa3_patch(void)
+{
+    xemu_doa3_fps_invalidate();
+    doa3_restore_rate = true;
+    retro_atomic_store_release_int(&doa3_available, 0);
+    retro_atomic_store_release_int(&doa3_supported, 0);
+}
+
+static void update_doa3_patch_visibility(void)
+{
+    bool visible = retro_atomic_load_acquire_int(&doa3_supported) != 0;
+    if (doa3_patch_visible != (int)visible) {
+        struct retro_core_option_display display = {"xemu_doa3_unlocked_fps", visible};
+        environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+        doa3_patch_visible = visible;
+    }
+}
+
 static retro_atomic_int_t guest_video_flags;
 
 /* The EEPROM's video settings (user section, 0x94), and their Widescreen
@@ -1180,7 +1227,13 @@ static void poll_guest_title(void)
     extern bool smbus_storage_peek(uint32_t offset, void *buf, uint32_t len);
     uint32_t flags = 0, title_id = 0;
 
-    retro_atomic_store_relaxed_int(&guest_title_id, (int)(xemu_get_xbe_title_id(&title_id) ? title_id : 0));
+    if (!xemu_get_xbe_title_id(&title_id)) {
+        title_id = 0;
+    }
+    bool supported = title_id == 0x54430001 && xemu_doa3_fps_supported();
+    retro_atomic_store_relaxed_int(&guest_title_id, (int)title_id);
+    retro_atomic_store_release_int(&doa3_supported, supported);
+    retro_atomic_store_release_int(&doa3_available, supported && xemu_doa3_fps_ready());
     if (smbus_storage_peek(EEPROM_VIDEO_FLAGS, &flags, sizeof(flags))) {
         retro_atomic_store_relaxed_int(&guest_video_flags, (int)(le32_to_cpu(flags)));
     }
@@ -1274,6 +1327,18 @@ static void update_variables(void)
     get_option_string("xemu_bios_path", opt_bios_path, sizeof(opt_bios_path));
     get_option_string("xemu_hdd_path", opt_hdd_path, sizeof(opt_hdd_path));
     get_option_string("xemu_eeprom_path", opt_eeprom_path, sizeof(opt_eeprom_path));
+
+    opt_doa3_fps = 0;
+    var.key = "xemu_doa3_unlocked_fps";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        if (!strcmp(var.value, "60"))
+            opt_doa3_fps = 60;
+        else if (!strcmp(var.value, "90"))
+            opt_doa3_fps = 90;
+        else if (!strcmp(var.value, "120"))
+            opt_doa3_fps = 120;
+    }
 
     var.key = "xemu_renderer";
     var.value = NULL;
@@ -1631,6 +1696,32 @@ static void populate_config(const char *dvd_path)
  * from the one thread. Between commands the thread does not hold the BQL.
  */
 
+/* The option/patch owner supplies these in this translation unit. */
+static unsigned libretro_doa3_requested_fps(void);
+static bool libretro_doa3_prepare_guest(unsigned fps);
+static retro_atomic_int_t lr_accepted_fps, lr_effective_fps, lr_guest_candidate_fps;
+static retro_atomic_int_t lr_cadence_epoch;
+static unsigned lr_frame_grid_fps, lr_guest_grid_fps;
+static bool lr_frame_rebase;
+static int64_t lr_vblank_next_vt;
+static int32_t lr_vblank_rem;
+unsigned libretro_doa3_accepted_fps(void)
+{
+    return (unsigned)retro_atomic_load_acquire_int(&lr_accepted_fps);
+}
+unsigned libretro_doa3_effective_fps(void)
+{
+    return (unsigned)retro_atomic_load_acquire_int(&lr_effective_fps);
+}
+void libretro_doa3_invalidate_cadence(void)
+{
+    retro_atomic_fetch_add_int(&lr_cadence_epoch, 1);
+}
+int64_t libretro_guest_vblank_interval_ns(void)
+{
+    unsigned fps = libretro_doa3_effective_fps();
+    return fps ? lr_cadence(fps).ns9 / 9 : 16666666LL;
+}
 
 #define LR_FRAME_NS_NUM 50050000LL /* 1001/60 s = 50050000/3 ns */
 #define LR_FRAME_NS_DEN 3
@@ -1646,10 +1737,10 @@ static int64_t lr_frame_end_vt; /* QEMU_CLOCK_VIRTUAL end of the last frame */
 /* where the frame loop next has something to do (the vblank, then the
  * frame's end): a waiting guest's time moves on no further */
 static int64_t lr_next_stop_vt;
-static int lr_frame_rem;
+static int32_t lr_frame_rem; /* ninths of a nanosecond */
 static int lr_title_poll;
 /* Where the 800/801 cadence of a frame's samples is (lr_audio_frames_this_run) */
-static int32_t lr_audio_rem;
+static int32_t lr_audio_rem; /* fifteenths of a sample */
 
 /* The frame grid and the samples' cadence go with a state: a load puts the
  * frame loop where it was at the save, a frame's end. Without it, Run-Ahead
@@ -1662,37 +1753,115 @@ typedef struct LRFrameState {
     int64_t end_vt;
     int32_t frame_rem;
     int32_t audio_rem;
+    uint32_t run_fps, guest_fps;
+    int32_t frame_rem9, audio_rem15, vblank_rem9;
+    int64_t vblank_next_vt;
+    bool cadence_loaded; /* decoder bookkeeping, never serialized */
 } LRFrameState;
 static LRFrameState lr_frame_state;
 
 static int lr_frame_pre_save(void *opaque)
 {
     lr_frame_state.end_vt = lr_frame_end_vt;
-    lr_frame_state.frame_rem = lr_frame_rem;
-    lr_frame_state.audio_rem = lr_audio_rem;
+    lr_frame_state.frame_rem = lr_frame_rem / 3;
+    lr_frame_state.audio_rem = lr_audio_rem / 3;
+    lr_frame_state.run_fps = lr_frame_grid_fps;
+    lr_frame_state.guest_fps = lr_guest_grid_fps;
+    lr_frame_state.frame_rem9 = lr_frame_rem;
+    lr_frame_state.audio_rem15 = lr_audio_rem;
+    lr_frame_state.vblank_rem9 = lr_vblank_rem;
+    lr_frame_state.vblank_next_vt = lr_vblank_next_vt;
     return 0;
 }
 
-static int lr_frame_post_load(void *opaque, int version_id)
+static int lr_frame_pre_load(void *opaque)
 {
-    lr_frame_end_vt = lr_frame_state.end_vt;
-    lr_frame_rem = lr_frame_state.frame_rem;
-    lr_audio_rem = lr_frame_state.audio_rem;
+    LRFrameState *state = opaque;
+    state->cadence_loaded = false;
     return 0;
 }
+static bool lr_frame_cadence_needed(void *opaque)
+{
+    LRFrameState *state = opaque;
+    if (state->run_fps || state->guest_fps || state->frame_rem9 % 3 || state->audio_rem15 % 3)
+        return true;
+    if (state->end_vt && state->vblank_next_vt) {
+        int32_t rem = state->frame_rem9;
+        int64_t next = state->end_vt + lr_cadence_step_ns(0, &rem) - LR_VBLANK_LEAD_NS;
+        if (next != state->vblank_next_vt || rem != state->vblank_rem9)
+            return true;
+    }
+    return false;
+}
+static int lr_frame_cadence_post_load(void *opaque, int version_id)
+{
+    LRFrameState *state = opaque;
+    (void)version_id;
+    if (!lr_cadence_valid(state->run_fps) || !lr_cadence_valid(state->guest_fps) ||
+        (state->guest_fps && state->guest_fps != state->run_fps) ||
+        state->vblank_next_vt < 0 ||
+        state->vblank_next_vt > INT64_MAX - 2 * LR_FRAME_NS_NUM || state->frame_rem9 < 0 ||
+        state->frame_rem9 >= 9 || state->audio_rem15 < 0 || state->audio_rem15 >= 15 ||
+        state->vblank_rem9 < 0 || state->vblank_rem9 >= 9)
+        return -EINVAL;
+    state->cadence_loaded = true;
+    return 0;
+}
+static int lr_frame_post_load(void *opaque, int version_id)
+{
+    LRFrameState *state = opaque;
+    (void)version_id;
+    if (state->end_vt < 0 || state->end_vt > INT64_MAX - 2 * LR_FRAME_NS_NUM)
+        return -EINVAL;
+    if (state->cadence_loaded) {
+        lr_frame_rem = state->frame_rem9;
+        lr_audio_rem = state->audio_rem15;
+        lr_frame_grid_fps = state->run_fps;
+        lr_guest_grid_fps = state->guest_fps;
+        lr_vblank_rem = state->vblank_rem9;
+        lr_vblank_next_vt = state->vblank_next_vt;
+    } else {
+        if (state->frame_rem < 0 || state->frame_rem >= 3 || state->audio_rem < 0 ||
+            state->audio_rem >= 5)
+            return -EINVAL;
+        lr_frame_rem = state->frame_rem * 3;
+        lr_audio_rem = state->audio_rem * 3;
+        lr_frame_grid_fps = lr_guest_grid_fps = 0;
+        lr_vblank_rem = lr_frame_rem;
+        lr_vblank_next_vt =
+            state->end_vt
+                ? state->end_vt + lr_cadence_step_ns(0, &lr_vblank_rem) - LR_VBLANK_LEAD_NS
+                : 0;
+    }
+    lr_frame_end_vt = state->end_vt;
+    lr_frame_rebase = false;
+    retro_atomic_store_release_int(&lr_effective_fps, (int)lr_guest_grid_fps);
+    return 0;
+}
+static const VMStateDescription vmstate_lr_frame_cadence = {
+    .name = "libretro-frame/cadence",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = lr_frame_cadence_needed,
+    .post_load = lr_frame_cadence_post_load,
+    .fields = (const VMStateField[]){
+        VMSTATE_UINT32(run_fps, LRFrameState), VMSTATE_UINT32(guest_fps, LRFrameState),
+        VMSTATE_INT32(frame_rem9, LRFrameState), VMSTATE_INT32(audio_rem15, LRFrameState),
+        VMSTATE_INT32(vblank_rem9, LRFrameState), VMSTATE_INT64(vblank_next_vt, LRFrameState),
+        VMSTATE_END_OF_LIST()}};
 
 static const VMStateDescription vmstate_lr_frame = {
     .name = "libretro-frame",
     .version_id = 1,
     .minimum_version_id = 1,
     .pre_save = lr_frame_pre_save,
+    .pre_load = lr_frame_pre_load,
     .post_load = lr_frame_post_load,
-    .fields = (const VMStateField[]) {
-        VMSTATE_INT64(end_vt, LRFrameState),
-        VMSTATE_INT32(frame_rem, LRFrameState),
-        VMSTATE_INT32(audio_rem, LRFrameState),
-        VMSTATE_END_OF_LIST()
-    },
+    .fields =
+        (const VMStateField[]){VMSTATE_INT64(end_vt, LRFrameState),
+                               VMSTATE_INT32(frame_rem, LRFrameState),
+                               VMSTATE_INT32(audio_rem, LRFrameState), VMSTATE_END_OF_LIST()},
+    .subsections = (const VMStateDescription *const[]){&vmstate_lr_frame_cadence, NULL},
 };
 
 static void lr_frame_timer_cb(void *opaque)
@@ -1832,6 +2001,13 @@ static void lr_run_frame(void)
     QemuConsole *con = nv2a_get_vga_console();
     int64_t now, target;
 
+    if (retro_atomic_load_acquire_int(&doa3_reset_pending)) {
+        retro_atomic_store_relaxed_int(&doa3_reset_pending, 0);
+        invalidate_doa3_patch();
+        lr_frame_rebase = true;
+        lr_vblank_next_vt = 0;
+        lr_vblank_rem = 0;
+    }
     if (!runstate_is_running()) {
         qemu_libretro_handle_requests();
         main_loop_wait(true);
@@ -1843,7 +2019,25 @@ static void lr_run_frame(void)
      * do not consume instruction time. This frame owner advances proven
      * idle intervals to the next guest deadline. Host device wait duration
      * does not advance guest time. */
+    qemu_libretro_handle_requests();
+    unsigned guest_fps = (unsigned)retro_atomic_load_acquire_int(&lr_guest_candidate_fps);
+    unsigned old_guest = libretro_doa3_effective_fps();
+    if ((guest_fps || old_guest != guest_fps || doa3_restore_rate) &&
+        !libretro_doa3_prepare_guest(guest_fps))
+        guest_fps = 0;
+    if (guest_fps != lr_guest_grid_fps) {
+        lr_guest_grid_fps = guest_fps;
+        lr_vblank_next_vt = 0;
+        lr_vblank_rem = 0;
+    }
+    retro_atomic_store_release_int(&lr_effective_fps, (int)guest_fps);
+    unsigned run_fps = libretro_doa3_accepted_fps();
     now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    if (lr_frame_rebase || lr_frame_grid_fps != run_fps) {
+        lr_frame_end_vt = now;
+        lr_frame_grid_fps = run_fps;
+        lr_frame_rebase = false;
+    }
     /* A first frame, or a clock that jumped (a state was loaded): the grid
      * starts here */
     if (!lr_frame_end_vt || now < lr_frame_end_vt - LR_FRAME_NS_NUM ||
@@ -1851,10 +2045,7 @@ static void lr_run_frame(void)
         lr_frame_end_vt = now;
         lr_frame_rem = 0;
     }
-    lr_frame_rem += LR_FRAME_NS_NUM % LR_FRAME_NS_DEN;
-    lr_frame_end_vt += LR_FRAME_NS_NUM / LR_FRAME_NS_DEN +
-                       lr_frame_rem / LR_FRAME_NS_DEN;
-    lr_frame_rem %= LR_FRAME_NS_DEN;
+    lr_frame_end_vt += lr_cadence_step_ns(run_fps, &lr_frame_rem);
     target = lr_frame_end_vt;
     timer_mod_ns(lr_frame_timer, target);
 
@@ -1865,9 +2056,15 @@ static void lr_run_frame(void)
      * next one, as on the Xbox. (With the vblank at the start of the run,
      * retro_run showed the frame drawn in the run before: a frame of lag.)
      * The game's next frame starts at the vblank either way. */
-    bool vblank_done = false;
-    const int64_t vblank_at = target - LR_VBLANK_LEAD_NS;
-    if (++lr_title_poll >= 60) {
+    if (!lr_vblank_next_vt) {
+        if (run_fps == guest_fps) {
+            lr_vblank_next_vt = target - LR_VBLANK_LEAD_NS;
+            lr_vblank_rem = lr_frame_rem;
+        } else
+            lr_vblank_next_vt =
+                now + lr_cadence_step_ns(guest_fps, &lr_vblank_rem) - LR_VBLANK_LEAD_NS;
+    }
+    if (++lr_title_poll >= (run_fps ? (int)run_fps : 60)) {
         lr_title_poll = 0;
         poll_guest_title();
     }
@@ -1888,8 +2085,8 @@ static void lr_run_frame(void)
             break;
         }
         now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-        if (!vblank_done && now >= vblank_at) {
-            vblank_done = true;
+        if (now >= lr_vblank_next_vt) {
+            lr_vblank_next_vt += lr_cadence_step_ns(guest_fps, &lr_vblank_rem);
             if (con) {
                 lr_dsp_ownership_fence(LR_DSP_FENCE_FRAME);
                 graphic_hw_update(con);
@@ -1899,7 +2096,7 @@ static void lr_run_frame(void)
             break;
         }
         /* the guest runs to the vblank, then to the frame's end */
-        until = (vblank_done ? target : vblank_at) - now;
+        until = MIN(target, lr_vblank_next_vt) - now;
         deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
                                               QEMU_TIMER_ATTR_ALL);
         if (deadline >= 0 && deadline < until) {
@@ -1986,6 +2183,11 @@ static bool lr_start_machine(void)
     snprintf(machine_image, sizeof(machine_image), "%s", opt_dvd_path);
 
     lr_frame_end_vt = 0;
+    lr_vblank_next_vt = 0;
+    lr_vblank_rem = 0;
+    lr_guest_grid_fps = 0;
+    retro_atomic_store_release_int(&lr_effective_fps, 0);
+    libretro_doa3_invalidate_cadence();
     lr_title_poll = 0;
     libretro_audio_discard();
     bql_unlock();
@@ -2007,6 +2209,10 @@ static bool lr_state(bool save)
          * what was queued is another session's */
         if (!ok) {
             libretro_audio_discard();
+            lr_frame_rebase = true;
+            lr_vblank_next_vt = 0;
+            lr_vblank_rem = 0;
+            libretro_doa3_invalidate_cadence();
         }
     }
     if (!ok) {
@@ -2071,11 +2277,18 @@ static bool lr_command(int cmd)
     case LR_CMD_SAVE:
     case LR_CMD_LOAD:
         bql_lock();
+        if (cmd == LR_CMD_LOAD)
+            invalidate_doa3_patch();
         ok = lr_state(cmd == LR_CMD_SAVE);
+        if (cmd == LR_CMD_LOAD) {
+            invalidate_doa3_patch();
+            poll_guest_title();
+        }
         bql_unlock();
         break;
     case LR_CMD_STOP:
         bql_lock();
+        invalidate_doa3_patch();
         lr_stop_machine();
         bql_unlock();
         break;
@@ -2305,6 +2518,8 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     /* Set core options v2 */
     bool categories_supported = false;
     libretro_set_core_options(environ_cb, &categories_supported);
+    doa3_patch_visible = -1;
+    update_doa3_patch_visibility();
 
     /* Get log interface */
     struct retro_log_callback log;
@@ -2434,8 +2649,46 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
     info->geometry.max_height   = declared_max_height;
     info->geometry.aspect_ratio = wants_widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
     /* NTSC: 60000/1001, the rate the emulator thread runs frames at */
-    info->timing.fps            = 60000.0 / 1001.0;
+    info->timing.fps = lr_cadence_fps(libretro_doa3_accepted_fps());
     info->timing.sample_rate    = 48000.0;
+}
+
+/* Frontend calls only, outside the BQL and before this run's budget/audio. */
+static void lr_update_cadence(void)
+{
+    static bool attempted;
+    static unsigned last_request, last_title;
+    static int last_epoch;
+    unsigned requested = libretro_doa3_requested_fps();
+    if (!lr_cadence_valid(requested))
+        requested = 0;
+    unsigned accepted = libretro_doa3_accepted_fps();
+    unsigned title = (unsigned)retro_atomic_load_relaxed_int(&guest_title_id);
+    int epoch = retro_atomic_load_acquire_int(&lr_cadence_epoch);
+    if (requested == accepted) {
+        attempted = false;
+    }
+    if (requested != accepted && (!attempted || last_request != requested ||
+                                  last_title != title || last_epoch != epoch)) {
+        struct retro_system_av_info av;
+        retro_get_system_av_info(&av);
+        av.timing.fps = lr_cadence_fps(requested);
+        attempted = true;
+        last_request = requested;
+        last_title = title;
+        last_epoch = epoch;
+        if (environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av)) {
+            retro_atomic_store_release_int(&lr_accepted_fps, (int)requested);
+            accepted = requested;
+            lr_frame_rebase = true;
+            LRLOG_INFO("[xemu] Frontend cadence %.9g Hz\n", av.timing.fps);
+        } else
+            LRLOG_WARN("[xemu] Frontend refused %.9g Hz; keeping %.9g Hz callbacks with "
+                       "native guest vblank\n",
+                       av.timing.fps, lr_cadence_fps(accepted));
+    }
+    retro_atomic_store_release_int(&lr_guest_candidate_fps,
+                                   (int)(requested == accepted ? requested : 0));
 }
 
 RETRO_API void retro_init(void)
@@ -2846,6 +3099,8 @@ RETRO_API void retro_unload_game(void)
         LRLOG_INFO("[xemu] The machine is stopped\n");
     }
 
+    retro_atomic_store_relaxed_int(&guest_title_id, 0);
+    update_doa3_patch_visibility();
     game_loaded = false;
     emu_initialized = false;
 }
@@ -2857,9 +3112,7 @@ static int lr_audio_frames_this_run(void)
     lr_dsp_ownership_fence(LR_DSP_FENCE_FRAME);
     int n;
 
-    lr_audio_rem += 4004;
-    n = lr_audio_rem / 5;
-    lr_audio_rem %= 5;
+    n = lr_cadence_step_audio(libretro_doa3_accepted_fps(), &lr_audio_rem);
     return n;
 }
 
@@ -3011,10 +3264,8 @@ static void lr_present_idle(void)
  * of guest-clock rewinds. Carry the NTSC fraction without host timestamps. */
 static void lr_advance_service_clock(void)
 {
-    static uint32_t remainder;
-    remainder += LR_FRAME_NS_NUM;
-    g_libretro_advance_time_ns(remainder / LR_FRAME_NS_DEN);
-    remainder %= LR_FRAME_NS_DEN;
+    static int32_t remainder;
+    g_libretro_advance_time_ns(lr_cadence_step_ns(libretro_doa3_accepted_fps(), &remainder));
 }
 
 /*
@@ -3047,6 +3298,7 @@ RETRO_API void retro_run(void)
     }
 
     if (!context_ready || !game_loaded) {
+        lr_update_cadence();
         lr_present_idle();
         return;
     }
@@ -3060,8 +3312,10 @@ RETRO_API void retro_run(void)
         emu_initialized = true;
     }
 
+    lr_update_cadence();
     lr_advance_service_clock();
     update_aspect();
+    update_doa3_patch_visibility();
 
     {
         extern void libretro_input_latch(bool use_bitmask);
@@ -3076,7 +3330,11 @@ RETRO_API void retro_run(void)
 RETRO_API void retro_reset(void)
 {
     LRLOG_INFO("[xemu] retro_reset\n");
+    libretro_doa3_invalidate_cadence();
     if (emu_initialized) {
+        retro_atomic_store_release_int(&doa3_available, 0);
+        retro_atomic_store_release_int(&doa3_supported, 0);
+        retro_atomic_store_release_int(&doa3_reset_pending, 1);
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
     }
 }

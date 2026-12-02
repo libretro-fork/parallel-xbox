@@ -20,6 +20,7 @@
  */
 
 #include "nv2a_int.h"
+#include "ui/libretro-cadence.h"
 
 uint64_t pcrtc_read(void *opaque, hwaddr addr, unsigned int size)
 {
@@ -42,14 +43,15 @@ uint64_t pcrtc_read(void *opaque, hwaddr addr, unsigned int size)
              * from the guest's time since its last vblank, 525 lines a
              * frame counted from the vblank interrupt; where the hardware
              * starts its count, and its vblank bit, are not modelled. */
+            int64_t interval = libretro_guest_vblank_interval_ns();
             int64_t into_frame = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
                                  d->vblank_vt;
             if (into_frame < 0) {
                 into_frame = 0;
-            } else if (into_frame >= NV2A_VBLANK_INTERVAL_NS) {
-                into_frame = NV2A_VBLANK_INTERVAL_NS - 1;
+            } else if (into_frame >= interval) {
+                into_frame = interval - 1;
             }
-            r = muldiv64(into_frame, 525, NV2A_VBLANK_INTERVAL_NS);
+            r = muldiv64(into_frame, 525, interval);
             break;
         }
         default:
