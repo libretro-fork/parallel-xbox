@@ -29,7 +29,7 @@ monitor = (root / "hw/xbox/mcpx/apu/monitor.c").read_text()
 monitor = re.sub(r'^#include "(?:apu_int.h|dsp/gp_ep.h)"\n', "", monitor, flags=re.M).replace('#include "monitor.h"', '#include "hw/xbox/mcpx/apu/monitor.h"')
 fixture = Path(__file__).with_suffix(".c").read_text().replace("/* MONITOR */", monitor).replace("/* FIFO */", fifo)
 faults = {
-    "outstanding-credit-drops-block": ("int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)\n{\n    if (mcpx_apu_monitor_aci_active()) return NULL;\n    return monitor_room(frames);\n}", "int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)\n{\n    return apu_ahead ? NULL : monitor_room(frames);\n}"),
+    "outstanding-credit-drops-block": ("int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)\n{\n    if (gp51_requested) return NULL;\n    if (mcpx_apu_monitor_aci_active()) return NULL;\n    return monitor_room(frames);\n}", "int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)\n{\n    return apu_ahead ? NULL : monitor_room(frames);\n}"),
     "lost-block-credit": ("    apu_ahead++;", "    /* lost block credit */"),
     "queue-full-stalls-guest": ("d->dsp_state.ep_monitor_drops++;", "d->dsp_state.ep_monitor_drops++; return;"),
 }

@@ -151,6 +151,13 @@ jobs:
         env:
           ACI_PCM_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
         run: python3 libretro/tests/test-aci-pcm.py . cc
+      - name: GP six-plane guest and frontend audio acceptance
+        env:
+          GP51_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+          GP51_PRESENT_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          python3 libretro/tests/test-gp51.py . cc
+          python3 libretro/tests/test-gp51-present.py . cc
       - name: ACI sound-engine clock ownership and control transitions
         env:
           ACI_CLOCK_OWNER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -242,6 +249,15 @@ jobs:
           ACI_PCM_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           ACI_PCM_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-aci-pcm.py . aarch64-linux-gnu-gcc
+      - name: GP six-plane guest and frontend acceptance on emulated ARM64
+        env:
+          GP51_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          GP51_RUNNER: qemu-aarch64
+          GP51_PRESENT_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          GP51_PRESENT_RUNNER: qemu-aarch64
+        run: |
+          python3 libretro/tests/test-gp51.py . aarch64-linux-gnu-gcc
+          python3 libretro/tests/test-gp51-present.py . aarch64-linux-gnu-gcc
       - name: ACI sound-engine clock ownership on emulated ARM64
         env:
           ACI_CLOCK_OWNER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error

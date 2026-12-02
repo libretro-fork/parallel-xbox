@@ -94,7 +94,7 @@ void error_report(const char *fmt, ...)
     } while (0)
 
 static uint8_t bytes[8 * 1024 * 1024];
-static int16_t samples[16384 * 2];
+static int16_t samples[16384 * 6];
 static MCPXAPUState source, target;
 static size_t save_output(const VMStateDescription *schema)
 {
@@ -184,6 +184,43 @@ static void source_tag_tests(const VMStateDescription *legacy)
     mcpx_apu_monitor_select_aci(false);
     puts("PASS actual source-tag streams:18 APU/raw/analog same/cross-source restores, legacy default, preference and timer phase");
 }
+static void surround_stream_tests(const VMStateDescription *legacy)
+{
+    const unsigned formats[][4] = {
+        {0,2,1,6}, {0,2,1,2}, {1,6,0,2}, {1,2,0,2},
+        {1,6,1,6}, {1,2,1,2}, {1,6,1,2}, {1,2,1,6}
+    };
+    for (unsigned f=0;f<sizeof(formats)/sizeof(*formats);f++) {
+        for (unsigned tail=0;tail<3;tail++) {
+            unsigned frames=tail==2?16384:tail?12000:1024;
+            CHECK(libretro_audio_configure_gp51(formats[f][0],formats[f][1]==6));
+            mcpx_apu_monitor_select_aci(MCPX_AUDIO_APU);
+            for(unsigned i=0;i<frames*formats[f][1];i++) samples[i]=(int16_t)(i*67+11);
+            mcpx_apu_monitor_restore(samples,frames,0);
+            if(frames==16384) CHECK(!mcpx_apu_monitor_begin(32));
+            source.next_tick_ns=1234567; source.tick_rem=2; source.ep_frame_div=123;
+            size_t n=save_output(&vmstate_mcpx_apu_output);
+            memset(target.saved_output.samples,0x5a,sizeof(target.saved_output.samples));
+            CHECK(read_output(&vmstate_mcpx_apu_output,n,4));
+            CHECK(target.saved_output.gp51==formats[f][0]);
+            CHECK(target.saved_output.channels==formats[f][1]);
+            CHECK(libretro_audio_configure_gp51(formats[f][2],formats[f][3]==6));
+            CHECK(!mcpx_apu_post_load(&target,1));
+            const int16_t *p;size_t available=libretro_audio_read_begin(&p);
+            if(formats[f][0]==formats[f][2] && formats[f][1]==formats[f][3]) {
+                CHECK(available==frames && !memcmp(p,samples,frames*formats[f][1]*2));
+            } else {
+                CHECK(available==64);
+                for(unsigned i=0;i<available*formats[f][3];i++) CHECK(!p[i]);
+            }
+            CHECK(restored_deadline==1234567 && !rearmed);
+            if(formats[f][0]) CHECK(!read_output(legacy,n,4));
+        }
+    }
+    CHECK(libretro_audio_configure_gp51(false,false));
+    puts("PASS actual GP51 streams:24 same/cross-source/layout restores, exact6-channel saturated tail, classic fallback and old-reader rejection");
+}
+
 int main(void)
 {
     Error *err = NULL;
@@ -266,6 +303,7 @@ int main(void)
     CHECK(!read_output(&vmstate_mcpx_apu_output, n, 4));
     CHECK(!target.saved_output.tail_loaded && fences && resets);
     source_tag_tests(&legacy);
+    surround_stream_tests(&legacy);
     mcpx_apu_monitor_finalize(&source);
     puts("PASS actual output VMState/QEMUFile:12 legacy v1-v4 loads, exact "
          "ordinary bytes/old reader,3 burst tails/old-reader "

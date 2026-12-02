@@ -28,6 +28,7 @@ typedef enum McpxApuDebugMonitorPoint {
     MCPX_APU_DEBUG_MON_VP,
     MCPX_APU_DEBUG_MON_GP,
     MCPX_APU_DEBUG_MON_EP,
+    MCPX_APU_DEBUG_MON_GP_SURROUND,
     MCPX_APU_DEBUG_MON_GP_OR_EP
 } McpxApuDebugMonitorPoint;
 

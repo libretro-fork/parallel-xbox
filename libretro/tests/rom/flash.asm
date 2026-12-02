@@ -377,7 +377,11 @@ ep_prog_end:
 %endif
 %ifdef DSP
 gp_prog:
+%ifdef GP51
+%include "gp51.inc"
+%else
 %include "gp.inc"
+%endif
 gp_prog_end:
 %endif
 pcm_data:

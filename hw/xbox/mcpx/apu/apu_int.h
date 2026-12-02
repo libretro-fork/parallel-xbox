@@ -126,10 +126,13 @@ typedef struct MCPXAPUState {
         bool loaded;                /* the subsection was in the state */
         bool aci;                   /* pre-codec PCM */
         bool analog;                /* post-codec PCM */
+        bool gp51;                  /* explicit GP monitor source */
+        bool surround_loaded;       /* decoder-only six-channel suffix */
+        uint8_t channels;           /* saved queue frame stride */
         bool tail_loaded;           /* decoder-only optional queue tail */
         uint32_t frames;
         uint32_t ahead;
-        int16_t samples[MCPX_APU_MONITOR_STATE_FRAMES * 2];
+        int16_t samples[MCPX_APU_MONITOR_STATE_FRAMES * 6];
     } saved_output;
 } MCPXAPUState;
 

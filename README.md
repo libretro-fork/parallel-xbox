@@ -568,3 +568,21 @@ final queue storage, where the analog mixer also runs. Queue pressure drops host
 output while guest descriptors and their independent clocks continue. A save
 restores its queued audio only when its source matches the current selection.
 Analog-tagged queues require a core that supports the analog source.
+
+## GP 5.1 monitor
+
+GP 5.1 Monitor is an optional diagnostic, disabled by default and applied on
+content load (restart required). It runs the GP DSP and overrides Audio Source.
+A frontend accepting the experimental multi-channel int16 callback receives six
+channels in FL/FR/FC/LFE/BL/BR order. A classic frontend instead receives the
+RetroArch-compatible stereo fold: center and backs at -3 dB, LFE omitted.
+This does not change the guest's speaker configuration, enable otherwise silent
+rear mixbins, or decode optical AC-3. It taps the GP before EP processing and
+therefore has different content and latency from the console's analog/optical
+outputs. No physical speaker delivery has been qualified here.
+
+Ordinary monitor-off saves remain compatible with previous builds. GP-monitor
+saves, including folded stereo, require a build that supports the new GP51
+subsection. Loading across six-channel/folded or GP/ordinary source choices
+keeps guest state and timing but discards the incompatible queued audio and
+starts with the normal silent preroll. The active user option wins over the save.

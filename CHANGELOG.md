@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an opt-in GP 5.1 diagnostic monitor, negotiated per content load with six-channel frontends and folded to stereo on classic frontends. Defaults are unchanged. Queued audio preserves its layout across saves, and declined frontend frames remain queued instead of being lost.
+
 - AC97 DMA follows each active sound-engine frame instead of advancing in 10-ms bursts. Stopped, trapped and halted engines retain fallback timing; active starts avoid the old startup prefill, and live codec-rate changes preserve elapsed source time and fractional phase.
 
 - AC97 playback repeats descriptor rings through LVI without halting. CIV writes and PIV reads follow the MCPX behavior; empty or inaccessible descriptor rings yield bounded work without stopping guest DMA.

@@ -229,19 +229,22 @@ void lr_dsp_ownership_read(uint64_t addr,uint64_t len)
 static int last_known_dsp_pref = -1;
 static int last_known_jit_pref = -1;
 static int last_known_aci_pref = -1;
+static int last_known_gp51_pref = -1;
 
 void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
 {
-    MCPXAudioSource aci = libretro_audio_aci_requested();
+    bool gp51 = libretro_audio_gp51_requested();
+    MCPXAudioSource aci = gp51 ? MCPX_AUDIO_APU : libretro_audio_aci_requested();
     if (last_known_dsp_pref == (int)g_config.audio.use_dsp &&
         last_known_jit_pref == (int)g_config.audio.use_dsp_jit &&
-        last_known_aci_pref == (int)aci) {
+        last_known_aci_pref == (int)aci && last_known_gp51_pref == (int)gp51) {
         return;
     }
     /* Drain the old engine before changing its monitor or JIT state. */
     lr_dsp_ownership_quiesce();
 
-    if (last_known_dsp_pref != (int)g_config.audio.use_dsp || last_known_aci_pref != (int)aci) {
+    if (last_known_dsp_pref != (int)g_config.audio.use_dsp || last_known_aci_pref != (int)aci ||
+        last_known_gp51_pref != (int)gp51) {
         if (g_config.audio.use_dsp) {
             d->monitor.point = MCPX_APU_DEBUG_MON_GP_OR_EP;
             d->gp.realtime = true;
@@ -252,6 +255,11 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
             d->ep.realtime = false;
         }
         if (aci) d->monitor.point = MCPX_APU_DEBUG_MON_AC97;
+        if (gp51) {
+            d->monitor.point = MCPX_APU_DEBUG_MON_GP_SURROUND;
+            d->gp.realtime = true;
+        }
+        last_known_gp51_pref = gp51;
         mcpx_apu_monitor_select_aci(aci);
         last_known_aci_pref = aci;
         last_known_dsp_pref = g_config.audio.use_dsp;
@@ -903,6 +911,7 @@ static void dsp_run_gp(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES
     bool gp_enabled = (gp_rst & NV_PAPU_GPRST_GPRST) &&
                       (gp_rst & NV_PAPU_GPRST_GPDSPRST);
     bool gp_out = (d->monitor.point == MCPX_APU_DEBUG_MON_GP) ||
+                  (d->monitor.point == MCPX_APU_DEBUG_MON_GP_SURROUND) ||
                   (d->monitor.point == MCPX_APU_DEBUG_MON_GP_OR_EP && !ep_enabled);
 
     /* Run GP */
@@ -913,7 +922,11 @@ static void dsp_run_gp(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES
         dsp_service_frames(d->gp.dsp, d->gp.realtime ?
                            DSP_GP_TIMER_FRAME_CYCLES : 1000);
 
-        if (gp_out) {
+        if (d->monitor.point == MCPX_APU_DEBUG_MON_GP_SURROUND) {
+            const uint32_t *planes = dsp_memory_ptr(d->gp.dsp, 'X', GP_DSP_MIXBUF_BASE,
+                                                   6 * NUM_SAMPLES_PER_FRAME);
+            mcpx_apu_monitor_gp51(planes);
+        } else if (gp_out) {
                 /* mixbins 0 and 1, straight into the frontend's queue */
             int16_t *out = mcpx_apu_monitor_begin(NUM_SAMPLES_PER_FRAME);
             if (out) {
@@ -1097,6 +1110,7 @@ void mcpx_apu_dsp_init(MCPXAPUState *d)
 {
     last_known_dsp_pref = -1;
     last_known_aci_pref = -1;
+    last_known_gp51_pref = -1;
     last_known_jit_pref = -1;
     ownership_start(d);
     d->gp.dsp = dsp_init(d, gp_scratch_walk, gp_fifo_walk, true);

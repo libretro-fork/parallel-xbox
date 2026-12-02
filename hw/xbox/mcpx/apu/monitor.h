@@ -53,6 +53,12 @@ static inline int16_t mcpx_apu_monitor_convert_mix(int64_t mix, int32_t gain)
     return q >= 32768 ? -32768 : (int16_t)-(int32_t)q;
 }
 
+/* Called with content stopped, once per load. No format switch in gameplay. */
+bool libretro_audio_configure_gp51(bool requested, bool native_channels);
+bool libretro_audio_gp51_requested(void);
+unsigned libretro_audio_channels(void);
+void mcpx_apu_monitor_gp51(const uint32_t *planes);
+
 /* Frontend publishes a request; the stopped/quiesced engine commits it. */
 typedef enum {
     MCPX_AUDIO_APU,

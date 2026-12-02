@@ -362,6 +362,16 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "hdtv"
     },
     {
+        "xemu_gp_surround",
+        "GP 5.1 Monitor (Restart Required)",
+        NULL,
+        "Opt-in diagnostic of the GP's six output blocks before EP processing. Runs GP DSP and overrides Audio Source. Uses negotiated FL/FR/FC/LFE/BL/BR output where supported; otherwise folds center and rear to stereo at -3 dB and omits LFE. Does not enable guest surround routing or decode AC-3.",
+        NULL,
+        "audio",
+        { { "disabled", "Disabled" }, { "enabled", "Enabled" }, { NULL, NULL } },
+        "disabled"
+    },
+    {
         "xemu_audio_source",
         "Audio Source",
         NULL,
