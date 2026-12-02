@@ -651,6 +651,9 @@ static int vp_dsp_execution_pre_load(void *opaque)
     dsp->core.cycle_count = 0;
     dsp->core.halt_requested = false;
     dsp->core.is_gp = dsp->is_gp;
+    dsp->timer_ctl = dsp->timer_period = dsp->timer_cycle_origin = 0;
+    dsp->timer_frame_cycles = dsp->timer_cycles_origin = dsp->timer_restart = 0;
+    dsp->timer_written = false;
     return 0;
 }
 
@@ -672,6 +675,28 @@ static const VMStateDescription vmstate_vp_dsp_execution = {
     }
 };
 
+static bool vp_dsp_timer_needed(void *opaque)
+{
+    return ((DSPState *)opaque)->timer_written;
+}
+
+static const VMStateDescription vmstate_vp_dsp_timer = {
+    .name = "mcpx-apu/dsp-state/gp-timer",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = vp_dsp_timer_needed,
+    .fields = (VMStateField[]) {
+        VMSTATE_UINT32(timer_ctl, DSPState),
+        VMSTATE_UINT32(timer_period, DSPState),
+        VMSTATE_UINT32(timer_cycle_origin, DSPState),
+        VMSTATE_UINT64(timer_frame_cycles, DSPState),
+        VMSTATE_UINT64(timer_cycles_origin, DSPState),
+        VMSTATE_UINT64(timer_restart, DSPState),
+        VMSTATE_BOOL(timer_written, DSPState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_vp_dsp_state = {
     .name = "mcpx-apu/dsp-state",
     .pre_load = vp_dsp_execution_pre_load,
@@ -686,6 +711,7 @@ const VMStateDescription vmstate_vp_dsp_state = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_vp_dsp_execution,
+        &vmstate_vp_dsp_timer,
         NULL
     }
 };

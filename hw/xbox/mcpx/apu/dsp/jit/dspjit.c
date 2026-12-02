@@ -342,6 +342,9 @@ struct Tr {
     bool loaded[2];     /* A/B are in their host registers */
     bool dirty[2];      /* ... and newer than the state's */
     uint32_t cyc;       /* the cycles of the instructions translated so far */
+    uint32_t insn_cycle_base;
+    bool rep_active;
+    uint32_t rep_cycles;
     bool wrote_memory;  /* the instruction being translated writes X or Y */
     int mode;           /* the scaling mode the block is for */
     bool loop_active;   /* LF is part of the block cache identity */
@@ -566,6 +569,19 @@ static void emit_stub_call_begin(Emitter *e)
     h_mov_rr(e, 1, H_ARG0, REG_CORE);
 }
 
+static void emit_io_position(Tr *t, const Stub *s)
+{
+    Emitter *e = &t->e;
+    if (t->rep_active) {
+        h_frame_ld32(e, T0, SLOT_REP_START);
+        h_sub_rr(e, 0, T0, REG_LC);
+        h_mul_rri(e, 0, T0, T0, t->rep_cycles);
+        h_st32(e, REG_CORE, OFF(jit_io_cycles), T0);
+    } else {
+        h_st32_imm(e, REG_CORE, OFF(jit_io_cycles), s->cyc_before);
+    }
+}
+
 static void emit_stub_call_end(Emitter *e)
 {
     h_stub_call_end(e);
@@ -592,6 +608,7 @@ static void emit_read_x(Tr *t, int addr, int out)
     Stub *s = stub_new(t, STUB_READ_X, j);
     s->reg = addr;
     s->reg2 = out;
+    s->cyc_before = t->insn_cycle_base;
     s->back = e->len;
 }
 
@@ -606,6 +623,7 @@ static void emit_write_x(Tr *t, int addr, int val)
     Stub *s = stub_new(t, STUB_WRITE_X, j);
     s->reg = addr;
     s->reg2 = val;
+    s->cyc_before = t->insn_cycle_base;
     s->back = e->len;
     t->wrote_memory = true;
 }
@@ -4471,10 +4489,12 @@ static void emit_stubs(Tr *t)
                 h_jmp_to(e, s->back);
                 h_patch(e, j, e->len);
             }
+            emit_io_position(t, s);
             emit_stub_call_begin(e);
             h_mov_rr(e, 0, H_ARG1, s->reg);
             h_call(e, (const void *)jit_read_x);
             emit_stub_call_end(e);
+            h_st32_imm(e, REG_CORE, OFF(jit_io_cycles), 0);
             h_mov_rr(e, 0, s->reg2, T0);
             break;
         }
@@ -4488,12 +4508,14 @@ static void emit_stubs(Tr *t)
                 h_jmp_to(e, s->back);
                 h_patch(e, j, e->len);
             }
+            emit_io_position(t, s);
             emit_stub_call_begin(e);
             /* the value first: H_ARG1 may be the address register on Win64 */
             h_mov_rr(e, 0, H_ARG2, s->reg2);
             h_mov_rr(e, 0, H_ARG1, s->reg);
             h_call(e, (const void *)jit_write_x);
             emit_stub_call_end(e);
+            h_st32_imm(e, REG_CORE, OFF(jit_io_cycles), 0);
             break;
         }
         case STUB_REFILL_BUDGET:
@@ -4656,6 +4678,9 @@ static void translate_begin(DspJit *jit, int mode)
     t->loaded[0] = t->loaded[1] = false;
     t->dirty[0] = t->dirty[1] = false;
     t->cyc = 0;
+    t->insn_cycle_base = 0;
+    t->rep_active = false;
+    t->rep_cycles = 0;
     t->wrote_memory = false;
     t->interrupt_retirement = false;
     t->end = 0;
@@ -4725,6 +4750,7 @@ retry:
             break;
         }
         cyc_before = t->cyc;
+        t->insn_cycle_base = cyc_before;
         t->end = at + in.len;
 
         if (insn_native(&in)) {
@@ -4889,6 +4915,7 @@ static dspjit_block_fn dspjit_translate_rep(DspJit *jit, int mode, uint32_t pc)
 
 retry:
     translate_begin(jit, mode);
+    t->rep_active = true;
     /* both accumulators in their registers for the whole loop, and LC;
      * its count at the start, for the cycles of the repeats done */
     acc_load(t, 0);
@@ -4908,6 +4935,7 @@ retry:
         emit_flags_flush(t);
     }
     cycles = t->cyc;
+    t->rep_cycles = cycles;
     t->cyc = 0;
     if (in.np == NP_MOVEM_P_WRITE || in.np == NP_MOVEC_SR || in.np == NP_MOVEC_SPECIAL ||
         in.np == NP_MOVEM_P_SPECIAL || in.np == NP_MOVEP_SPECIAL ||

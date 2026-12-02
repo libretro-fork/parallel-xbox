@@ -283,7 +283,8 @@ static void dsp_c_set_halt_requested(DSPState *dsp, bool halt)
 
 static uint32_t dsp_c_get_cycle_count(DSPState *dsp)
 {
-    return c_core(dsp)->cycle_count;
+    dsp_core_t *core = c_core(dsp);
+    return core->cycle_count + core->jit_io_cycles;
 }
 
 static void dsp_c_set_cycle_count(DSPState *dsp, uint32_t count)

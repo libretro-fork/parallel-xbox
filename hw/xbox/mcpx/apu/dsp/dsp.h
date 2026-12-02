@@ -107,6 +107,11 @@ struct DSPState {
     bool is_gp;
 
     void *backend;
+
+    /* GP timer source clock, independent of host pacing and EP workers. */
+    uint32_t timer_ctl, timer_period, timer_cycle_origin;
+    uint64_t timer_frame_cycles, timer_cycles_origin, timer_restart;
+    bool timer_written;
 };
 
 DSPState *dsp_init(void *rw_opaque, dsp_scratch_walk_func scratch_walk,
@@ -120,6 +125,9 @@ void dsp_run_until_halt(DSPState *dsp);
 
 void dsp_bootstrap(DSPState *dsp);
 void dsp_start_frame(DSPState *dsp);
+/* Measured B3 advance for one 32-sample SE frame; not a scheduler budget. */
+#define DSP_GP_TIMER_FRAME_CYCLES 88875u
+void dsp_timer_frame_tick(DSPState *dsp);
 
 uint32_t dsp_read_memory(DSPState *dsp, char space, uint32_t addr);
 void dsp_write_memory(DSPState *dsp, char space, uint32_t address,

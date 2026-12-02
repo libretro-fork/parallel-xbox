@@ -51,6 +51,10 @@ struct dsp_core_s {
         uint16_t jit_stop_flags;
     };
     uint32_t cycle_count;
+    /* Native blocks batch retirement. Only while an X callback is running,
+     * expose its instruction's preceding cycles without charging them twice.
+     * This transient call-stack position is never saved as VM state. */
+    uint32_t jit_io_cycles;
 
     /* DSP instruction Cycle counter */
     uint16_t instr_cycle;

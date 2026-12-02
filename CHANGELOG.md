@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The GP DSP frame timer now advances with sound-engine frames and guest instruction progress, including adjacent native-code reads. Timer state survives save/load; the EP watchdog timer retains its prior zero until its separate timing model is qualified.
+
 - Save states now restore the cycle count and halted or running state of each audio DSP. Earlier saves load with both DSPs running at cycle zero. Saves containing the new DSP fields require an updated core.
 
 - EP DSP programs now see their smaller X/Y RAM and the read-only encoder coefficient ROM. Both DSP engines keep the VP mixbuffer aliases on the GP only, including native memory fast paths. This does not add surround output support.

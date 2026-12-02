@@ -5906,3 +5906,26 @@ The existing DMA flat map only reaches Y:$0000-$07FF; its $2000-$27FF hole
 cannot alias the CPU ROM. Direct per-core DMA RAM-bound silicon probes remain
 unavailable here. Tests prove implementation consistency, not those probes.
 Backing arrays, savestate layout and immutable ROM ownership are unchanged.
+
+
+`test-dsp-frame-timer.py <repo> <cc>` links actual common peripheral callbacks,
+interpreter/JIT, VMState interpreter and bounded QEMUFile. Guest programs write
+B2/B0/B1 and store adjacent B3 samples in DSP RAM. Straight-line restart reads
+must be 4/8, same-phase free-running samples must advance 88875 each SE frame,
+and native REP96/REP512 reads must progress four cycles each, including native
+budget refills inside REP512. GP and EP traces, full
+DSP state and saved credit are compared across both engines; EP samples stay
+zero. Tests cover 24/32-bit wrapping, counter-reset rebasing, reset/registers,
+real cross-engine streams and legacy loads over an active timer. Ten isolated
+runtime/schema controls and a missing-GP-tick wiring control must fail explicit
+assertions, with no timeout counted as a pass. `DSP_GP_TIMER_CFLAGS`,
+`DSP_GP_TIMER_RUNNER` and `DSP_GP_TIMER_ARCH` select sanitizers or emulated ARM64.
+
+The 88875 source-frame increment follows the silicon frame-timer measurement
+reported by donor commit `02a6465a7494ee1a42dfdd78c0061dc40309523d`. These tests
+verify the adaptation against that reported contract, not a new console run.
+The existing scheduler can retire beyond one frame: the model carries its
+observed end forward rather than allowing time to go backwards. That overload
+policy is approximate and does not qualify scheduling cadence, uninterrupted
+hardware execution, non-FFFFFF timer periods or the EP watchdog. No host clock,
+sleep, new payload copy or midgame allocation supplies this clock.

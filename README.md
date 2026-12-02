@@ -252,6 +252,14 @@ frontend cadence. Existing savestates retain their queued PCM and queue lead;
 loading does not drop samples or add delay padding. Existing completion waits
 remain; this is not a claim that all core paths are nonblocking.
 
+The GP frame timer uses the sound engine's frame timeline and guest instruction
+position. Native blocks expose callback positions without changing their cycle
+budgets. Its 24-bit counter and register state survive save/load; older states
+start with the timer disabled. States containing the new timer fields require
+an updated core. The EP watchdog still reads zero. Only the resident programs'
+`FFFFFF` period is qualified; this adds no DSP scheduling or frontend pacing
+change.
+
 HRTF peak detection shares the history/input loads instead of scanning the
 linear buffer again. Unsigned magnitudes cover INT32_MIN without signed
 negation. A 6,424-frame wide-integer oracle checks every ring position, tap

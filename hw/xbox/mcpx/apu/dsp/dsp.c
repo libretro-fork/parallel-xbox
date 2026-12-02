@@ -40,12 +40,39 @@ static int g_gp_frame_count = 0;
  * Shared peripheral I/O helpers, used by both backends via callbacks.
  */
 
+/* The source SE timeline supplies idle time; retired instructions supply the
+ * position within the current frame. The existing scheduler can overrun a
+ * frame: carry its observed end forward instead of making B3 go backwards. */
+static uint64_t dsp_timer_cycles(DSPState *dsp)
+{
+    return dsp->timer_cycles_origin +
+           (uint32_t)(dsp_get_cycle_count(dsp) - dsp->timer_cycle_origin);
+}
+
+void dsp_timer_frame_tick(DSPState *dsp)
+{
+    assert(dsp->is_gp);
+    uint64_t previous = dsp_timer_cycles(dsp);
+    dsp->timer_frame_cycles += DSP_GP_TIMER_FRAME_CYCLES;
+    dsp->timer_cycles_origin = MAX(previous, dsp->timer_frame_cycles);
+    dsp->timer_cycle_origin = dsp_get_cycle_count(dsp);
+}
+
 uint32_t read_peripheral(DSPState *dsp, uint32_t address)
 {
     uint32_t v = 0xababa;
     switch (address) {
+    case 0xFFFFB0:
+        v = dsp->timer_ctl;
+        break;
+    case 0xFFFFB2:
+        v = dsp->timer_period;
+        break;
     case 0xFFFFB3:
-        v = 0; // core->num_inst; // ??
+        /* The EP watchdog requires a faithful continuous execution model.
+         * Preserve its prior zero until that separate clock is qualified. */
+        v = dsp->is_gp && (dsp->timer_ctl & 1) ?
+            (dsp_timer_cycles(dsp) - dsp->timer_restart) & 0xffffff : 0;
         break;
     case 0xFFFFC5:
         dsp_dma_poll(&dsp->dma);
@@ -78,6 +105,20 @@ uint32_t read_peripheral(DSPState *dsp, uint32_t address)
 void write_peripheral(DSPState *dsp, uint32_t address, uint32_t value)
 {
     switch (address) {
+    case 0xFFFFB0:
+        dsp->timer_written = true;
+        dsp->timer_ctl = value;
+        break;
+    case 0xFFFFB1:
+        dsp->timer_written = true;
+        dsp->timer_restart = dsp_timer_cycles(dsp);
+        break;
+    case 0xFFFFB2:
+        /* Only the resident programs' FFFFFF period is hardware-qualified.
+         * Retain other writes for readback without inventing reload rules. */
+        dsp->timer_written = true;
+        dsp->timer_period = value;
+        break;
     case 0xFFFFC4:
         if (value & 1) {
             dsp_set_halt_requested(dsp, true);
@@ -149,6 +190,10 @@ void dsp_reset(DSPState *dsp)
     /* A completion hidden by the old program's FREEZE must not reappear. */
     dsp->dma.eol_held = false;
     dsp->ops->reset(dsp);
+    dsp->timer_ctl = dsp->timer_period = 0;
+    dsp->timer_written = false;
+    dsp->timer_frame_cycles = dsp->timer_cycles_origin = dsp->timer_restart = 0;
+    dsp->timer_cycle_origin = dsp_get_cycle_count(dsp);
 }
 
 void dsp_step(DSPState *dsp)
@@ -212,7 +257,12 @@ uint32_t dsp_get_cycle_count(DSPState *dsp)
 
 void dsp_set_cycle_count(DSPState *dsp, uint32_t count)
 {
+    /* Counter resets are existing scheduling/debug operations, not a timer
+     * restart. Rebase the clock while preserving the observed instant. */
+    uint64_t current = dsp_timer_cycles(dsp);
     dsp->ops->set_cycle_count(dsp, count);
+    dsp->timer_cycles_origin = current;
+    dsp->timer_cycle_origin = count;
 }
 
 void dsp_invalidate_opcache(DSPState *dsp)

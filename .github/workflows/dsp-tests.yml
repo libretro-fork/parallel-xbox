@@ -83,6 +83,15 @@ jobs:
           python3 libretro/tests/test-ep-fifo-frame.py . cc 2>&1 | tee results/ep-fifo-frame.log
           python3 libretro/tests/test-ep-ramp.py . cc 2>&1 | tee results/ep-ramp.log
           python3 libretro/tests/test-gp-mixbuffer.py . cc 2>&1 | tee results/gp-mixbuffer.log
+      - name: Verify the DSP frame timer
+        if: matrix.suite == 'machines'
+        timeout-minutes: 10
+        env:
+          DSP_GP_TIMER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 libretro/tests/test-dsp-frame-timer.py . cc 2>&1 | tee results/dsp-frame-timer.log
       - name: Verify the DSP memory map and encoder coefficient ROM
         if: matrix.suite == 'machines'
         timeout-minutes: 10

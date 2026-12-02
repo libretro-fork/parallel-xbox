@@ -891,6 +891,7 @@ static void dsp_run_gp(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES
     if (gp_enabled) {
         dsp_start_frame(d->gp.dsp);
         dsp_set_halt_requested(d->gp.dsp, false);
+        dsp_timer_frame_tick(d->gp.dsp);
         dsp_set_cycle_count(d->gp.dsp, 0);
         if (d->gp.realtime) {
             dsp_run_until_halt(d->gp.dsp);
