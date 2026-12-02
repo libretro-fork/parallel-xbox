@@ -21,7 +21,7 @@ source = Path(os.environ.get('VP_THREADS_SOURCE',repo/'hw/xbox/mcpx/apu/vp/vp.c'
 header = (repo/'hw/xbox/mcpx/apu/vp/vp.h').read_text(encoding='utf-8')
 
 def function(name):
-    match = re.search(r'^(?:static\s+)?(?:inline\s+)?(?:void|int|int32_t|uint32_t|bool|hwaddr|VoicePitchRamp|uint64_t)\s*(?:__attribute__\(\(noinline\)\)\s*)?\n?\s*'
+    match = re.search(r'^(?:static\s+)?(?:inline\s+)?(?:void|unsigned|int|int32_t|uint32_t|bool|hwaddr|VoicePitchRamp|uint64_t)\s*(?:__attribute__\(\(noinline\)\)\s*)?\n?\s*'
                       + name + r'\([^;]*?\)\s*\{', source, re.M)
     assert match, name
     start = source.index('{', match.start())
