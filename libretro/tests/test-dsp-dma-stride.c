@@ -19,7 +19,7 @@ static struct {
  uint32_t memory[3][6144],expected[3][6144];
  uint8_t host[256],gold[256];
  Event trace[32],oracle[32];unsigned events,expected_events,width,maps,writebacks;
- bool direct,output,borrowed,in_run;
+ bool direct,output,borrowed,in_run,msb;
 } m;
 static bool oracle_address(uint32_t a,int *space,unsigned *address)
 {
@@ -94,10 +94,12 @@ static void sample(unsigned n,uint32_t a,unsigned host_address)
   if(mapped)v=m.expected[space][address];
   if(mapped)m.oracle[m.expected_events++]=(Event){space,address,v};
   if(m.width==1)v=reference_byte(v);
+  if(m.msb)v=(v&0xffffff)<<8;
   unsigned shift=m.width==2?8:0;
   for(unsigned b=0;b<m.width;b++)m.gold[host_address+b]=(v>>(shift+8*b))&255;
  } else {
   for(unsigned b=0;b<m.width;b++)v|=(uint32_t)m.host[host_address+b]<<(8*b);
+  if(m.msb)v>>=8;
   v=m.width==1?(v^128)*65536:m.width==2?v*256:v&0xffffff;
   if(mapped) {
    m.expected[space][address]=v;
@@ -109,13 +111,14 @@ static void sample(unsigned n,uint32_t a,unsigned host_address)
 static void run_case(unsigned encoded,int step,uint32_t base,bool interleaved,
                      bool direct,bool output,unsigned width,bool ring,unsigned linear_count)
 {
- memset(&m,0,sizeof(m));m.direct=direct;m.output=output;m.width=width;
+ bool msb=width==8;if(msb)width=4;
+ memset(&m,0,sizeof(m));m.direct=direct;m.output=output;m.width=width;m.msb=msb;
  m.dma=(DSPDMAState){.mem_opaque=&m,.mem_read=read_word,.mem_write=write_word,.mem_ptr=borrow,
   .rw_opaque=&m,.scratch_walk=walk};
  for(unsigned s=0;s<3;s++)for(unsigned i=0;i<6144;i++)m.memory[s][i]=(i*0x10307u+s*0x72531u)&0xffffff;
  for(unsigned i=0;i<sizeof(m.host);i++)m.host[i]=(i*29+7)&255;
  unsigned count=interleaved?12:linear_count;
- uint32_t header[]={NODE_POINTER_EOL,((width==1?0:width==2?1:6)<<10)|((ring?14:15)<<5)|(output?2:0)|16|interleaved|(encoded<<14),
+ uint32_t header[]={NODE_POINTER_EOL,((msb?2:width==1?0:width==2?1:6)<<10)|((ring?14:15)<<5)|(output?2:0)|16|interleaved|(encoded<<14),
   interleaved?66:count,base,ring?4:5,64,7};
  memcpy(m.memory[0]+16,header,sizeof(header));memcpy(m.expected,m.memory,sizeof(m.memory));memcpy(m.gold,m.host,sizeof(m.host));
  /* Independent cursor oracle: advance one item, or one channel at a time.
@@ -219,13 +222,31 @@ static void pair_overlaps(void)
   CHECK(t.n==4 && !memcmp(m.memory,m.expected,sizeof(m.memory)));cases++;
  }
 }
+static void msb_lanes(void)
+{
+ uint32_t word;uint8_t host[6];
+ DmaTransfer t={.mem=&word,.borrow_base=0x100,.borrow_words=1,.flat_addr=0x100,
+  .step=1,.item_size=4,.to_host=true};
+ for(unsigned lane=0;lane<3;lane++)for(unsigned value=0;value<256;value++) {
+  word=0xa5000000u|(value<<(lane*8));memset(host,0x5a,sizeof(host));t.n=0;
+  dma_msb_run(&t,host+1,4);
+  CHECK(host[0]==0x5a && host[5]==0x5a && host[1]==0);
+  for(unsigned b=0;b<3;b++)CHECK(host[2+b]==(b==lane?value:0));
+ }
+ t.to_host=false;
+ for(unsigned padding=0;padding<256;padding++) {
+  host[1]=padding;host[2]=0xef;host[3]=0xcd;host[4]=0xab;t.n=0;
+  dma_msb_run(&t,host+1,4);CHECK(word==0xabcdef);
+ }
+}
 static void overlapping_lends(void)
 {
  static const int steps[]={-1,0,2};
  for(unsigned step=0;step<3;step++)for(unsigned direct=0;direct<2;direct++)
- for(unsigned output=0;output<2;output++)for(unsigned width=1;width<=4;width*=2)for(unsigned offset=0;offset<2;offset++) {
+ for(unsigned output=0;output<2;output++)for(unsigned requested=1;requested<=8;requested*=2)for(unsigned offset=0;offset<2;offset++) {
+  bool msb=requested==8;unsigned width=msb?4:requested;
   memset(&m,0,sizeof(m));
-  for(unsigned i=0;i<6144;i++)m.memory[0][i]=(i*0x10307u+7)&0xffffff;
+  for(unsigned i=0;i<6144;i++)m.memory[0][i]=((i*0x10307u+7)&0xffffff)|(msb?0xa5000000:0);
   memcpy(m.expected,m.memory,sizeof(m.memory));
   m.dma=(DSPDMAState){.mem_opaque=&m,.mem_read=read_word,.mem_write=write_word};
   int stride=steps[step];uint32_t low=stride<0?0x1fd:0x200,span=stride<0?4:stride==0?1:7;
@@ -239,18 +260,20 @@ static void overlapping_lends(void)
    uint32_t v=0;
    if(output) {
     v=m.expected[0][cursor];
+    if(msb)v<<=8;
     if(width==1)gold[n]=reference_byte(v);
     else if(width==2) {uint16_t half=v>>8;memcpy(gold+n*2,&half,2);}
     else memcpy(gold+n*4,&v,4);
    } else {
     if(width==1)v=(uint32_t)(gold[n]^128)<<16;
     else if(width==2) {uint16_t half;memcpy(&half,gold+n*2,2);v=(uint32_t)half<<8;}
-    else {memcpy(&v,gold+n*4,4);v&=0xffffff;}
+    else {memcpy(&v,gold+n*4,4);v=msb?v>>8:v&0xffffff;}
     m.expected[0][cursor]=v;
    }
   }
   m.in_run=true;
-  dma_strided_run(&t,host,width);dma_strided_run(&t,host+width,3*width);
+  dsp_dma_run_func run=msb?dma_msb_run:dma_strided_run;
+  run(&t,host,width);run(&t,host+width,3*width);
   m.in_run=false;
   CHECK(t.n==4 && !memcmp(m.memory,m.expected,sizeof(m.memory)));
   cases++;
@@ -259,6 +282,7 @@ static void overlapping_lends(void)
 int main(void)
 {
  byte_quantizer();
+ msb_lanes();
  for(unsigned step=0;step<1024;step++)for(unsigned direct=0;direct<2;direct++)
  for(unsigned output=0;output<2;output++)for(unsigned interleave=0;interleave<2;interleave++)
   pair_case(step,0xc00,interleave,direct,output,false);
@@ -269,7 +293,7 @@ int main(void)
  for(unsigned ring=0;ring<2;ring++)pair_case(pair_steps[s],pair_edges[e],interleave,direct,output,ring);
  pair_overlaps();
  for(unsigned encoded=0;encoded<1024;encoded++)for(unsigned direct=0;direct<2;direct++)
- for(unsigned output=0;output<2;output++)for(unsigned width=1;width<=4;width*=2)for(unsigned interleave=0;interleave<2;interleave++)
+ for(unsigned output=0;output<2;output++)for(unsigned width=1;width<=8;width*=2)for(unsigned interleave=0;interleave<2;interleave++)
   run_case(encoded,encoded>=512?(int)encoded-1024:(int)encoded,3072,interleave,direct,output,width,false,4);
  static const struct { unsigned bits;int step;uint32_t base;unsigned count; } edges[]={
   {1,1,0x17fe,4},{1,1,0x1ffe,4},{1,1,0x27fe,4},{1,1,0x37fe,4},
@@ -277,7 +301,7 @@ int main(void)
   {1,1,0x4000,4},{0,0,0x5000,4},
  };
  for(unsigned v=0;v<sizeof(edges)/sizeof(*edges);v++)for(unsigned direct=0;direct<2;direct++)
- for(unsigned output=0;output<2;output++)for(unsigned width=1;width<=4;width*=2)for(unsigned ring=0;ring<2;ring++)
+ for(unsigned output=0;output<2;output++)for(unsigned width=1;width<=8;width*=2)for(unsigned ring=0;ring<2;ring++)
   run_case(edges[v].bits,edges[v].step,edges[v].base,false,direct,output,width,ring,edges[v].count);
  for(unsigned direct=0;direct<2;direct++)for(unsigned output=0;output<2;output++)for(unsigned ring=0;ring<2;ring++) {
   run_case(1023,-1,0x2808,true,direct,output,4,ring,4);

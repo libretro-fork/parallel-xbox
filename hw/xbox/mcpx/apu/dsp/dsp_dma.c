@@ -393,6 +393,40 @@ static void dma_strided_run(void *user, uint8_t *host, size_t bytes)
     }
 }
 
+/* Format 2 aligns the 24-bit word above a padding byte. Keep the whole item
+ * in a scalar before publishing, including when host and DSP lends overlap. */
+static void dma_msb_run(void *user, uint8_t *host, size_t bytes)
+{
+    DmaTransfer *t = user;
+    assert(bytes % 4 == 0);
+    for (size_t i = 0; i < bytes / 4; i++) {
+        uint32_t n = t->n++;
+        int64_t delta = t->interleave ?
+            (int64_t)(n / t->channels) + (int64_t)(n % t->channels) * t->step :
+            (int64_t)n * t->step;
+        uint32_t addr = t->flat_addr + (uint32_t)delta;
+        uint32_t index = addr - t->borrow_base;
+        int space = 0;
+        uint32_t offset = 0;
+        assert(!t->mem || index < t->borrow_words);
+        bool mapped = !t->mem && dma_map_span(addr, 1, &space, &offset);
+        uint8_t *slot = host + i * 4;
+        if (t->to_host) {
+            uint32_t value = t->mem ? t->mem[index] : mapped ?
+                t->s->mem_read(t->s->mem_opaque, space, offset) : 0;
+            slot[0] = 0;
+            slot[1] = value;
+            slot[2] = value >> 8;
+            slot[3] = value >> 16;
+        } else {
+            uint32_t value = (uint32_t)slot[1] | (uint32_t)slot[2] << 8 |
+                             (uint32_t)slot[3] << 16;
+            if (t->mem) t->mem[index] = value;
+            else if (mapped) t->s->mem_write(t->s->mem_opaque, space, offset, value);
+        }
+    }
+}
+
 /* Format 3 consumes intact word pairs. Capture one complete item before any
  * destination write: overlapping host/DSP lends must not tear its two words.
  * This is two scalar conversion values, never a staged transfer payload. */
@@ -621,6 +655,9 @@ static void dsp_dma_run(DSPDMAState *s)
         if (one_window && !zero_aperture && borrow && s->mem_ptr) {
             t.mem = s->mem_ptr(s->mem_opaque, mem_space, mem_address, span, !direction);
         }
+        /* Preserve regular P-window validation/lending above, then select
+         * the MSB conversion without changing the existing wider callback. */
+        if (format == 2) run = dma_msb_run;
 
         if (direction) {
             switch (buf_id) {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA format 2 now places 24-bit PCM in bits 8-31 of each host slot, with a zero padding byte. Input ignores that padding byte. Format 6 retains its existing LSB-aligned behavior; strides, overlaps and program-memory invalidation are preserved.
+
 - DSP DMA supports format-3 word pairs instead of asserting. Each 32-bit host slot packs one byte from the first DSP word and three from the second; signed strides count intact pairs. Boundary mapping, overlapping transfers and program-memory invalidation are preserved.
 
 - DSP DMA supports 8-bit unsigned PCM instead of asserting: outbound samples round and saturate signed 24-bit values, inbound bytes expand with the unsigned bias, and unmapped DSP silence becomes 0x80. Signed strides, circular buffers and program-memory invalidation are preserved.

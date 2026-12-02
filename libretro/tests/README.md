@@ -5488,10 +5488,8 @@ throughput or shader-stutter claim. Native DSP CI runs the new fixture under
 ASan/UBSan on both architectures. `DSP_DMA_STRIDE_CFLAGS` and
 `DSP_DMA_STRIDE_RUNNER` support local sanitizer and cross-host runs.
 
-Only existing single-word sample formats are handled here; the paired-word
-32-bit format and accurate 8-bit/format-2 conversion remain separate. Flat-map
-payload crossing does not yet generalize cross-window descriptor snapshots or
-change GP/EP RAM/ROM sizes. Fragmented host spans must still end on sample
+Subsequent tests below cover word pairs, byte PCM, format-2 alignment and
+cross-window descriptors. Per-core GP/EP RAM/ROM sizes remain unchanged. Fragmented host spans must still end on sample
 boundaries. Full savestate/gameplay and independent silicon-corpus qualification
 were not run.
 
@@ -5621,8 +5619,7 @@ The generic strided loop gains byte dispatch; its wider-format latency has not
 been benchmarked and no performance improvement is claimed. This implements
 format-0 semantics described by xemu PR #3047 commit 3354917fe0e using unsigned
 arithmetic instead of signed right shift. Independent silicon captures,
-full-game audio and savestate qualification were not run. Format 2 alignment
-remains separate work; paired-word format 3 is covered below. Cold-play remains BAD/open.
+full-game audio and savestate qualification were not run. Format-2 alignment and paired-word format 3 are covered below. Cold-play remains BAD/open.
 
 DMA format 3 packs a two-word DSP item into a four-byte host slot: bits 16-23
 of word zero, then bits 0-23 of word one in little-endian byte order. Input
@@ -5651,6 +5648,33 @@ replace a cached CLR with NOPs using incoming pairs, requiring all four P-write
 callbacks and executing the new instructions.
 
 This adapts the pair-item semantics at PR #3047 head d8afb73db3a to borrowed
-spans rather than the donor's whole-transfer buffers. Format 2 alignment remains
-open. Performance, independent silicon captures, full-game audio and savestate
+spans rather than the donor's whole-transfer buffers. Format-2 alignment is covered below. Performance, independent silicon captures, full-game audio and savestate
 qualification were not run; physical-GPU cold-play remains BAD/open.
+
+DMA format 2 now serializes a DSP word as [0, low byte, middle byte, high byte]
+and ignores the padding byte on input. A dedicated MSB callback retains the
+single-item scalar ordering and existing checked borrowed spans, including
+regular P-window validation. Format 6 and all pre-existing conversion callbacks
+are byte-identical to the parent. There are no new fields, migration changes,
+payload buffers, allocations, locks or waits. Renderer and cadence are unchanged.
+
+The stride corpus retains its original 33,800 cases and twenty-two faults and
+adds 8,296 MSB descriptor/overlap cases, explicit byte-lane tests with poisoned
+upper bits, every input padding byte and four required faults. All 42,096 cases,
+35,915,416 checks and twenty-six faults pass Windows UBSan-trap, Linux ASan/UBSan
+and static emulated ARM64 UBSan-trap. Both production engines execute new code
+after MSB DMA replaces a cached CLR with NOPs while ignoring poisoned padding;
+the backend span corpus now has 447,079 checks. Six existing DMA startup ROMs
+also pass both seeds and JIT schedulers: 24 runs / 2,400 frames.
+
+Existing format-2 rows in the zero/span fixtures now use explicit MSB packing
+and unpacking oracles. Tests whose purpose is raw instruction/descriptor
+round-trip ordering use format 6, preserving their original values, case counts
+and checks. No cases or fault controls were removed. The descriptor fault matcher
+accounts for the new callback's same hole-read expression.
+
+This adapts PR #3047's format-2 byte order without transfer-sized staging. The
+previous raw-copy path did not perform this conversion; the new per-item work
+is a correctness cost whose latency has not been measured. Further optimization,
+independent silicon captures, full-game audio and savestate qualification remain
+open. Physical-GPU cold-play remains BAD/open and unqualified.

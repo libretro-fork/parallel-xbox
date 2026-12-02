@@ -45,7 +45,7 @@ static void issue(Machine *m, bool output)
 {
     dsp_core_t *c = m->dsp->backend;
     uint32_t descriptor[] = { NODE_POINTER_EOL,
-        (2 << 10) | (15 << 5) | (output ? NODE_CONTROL_DIRECTION : 0) | (1 << 14),
+        (6 << 10) | (15 << 5) | (output ? NODE_CONTROL_DIRECTION : 0) | (1 << 14),
         3, 0x2800, output ? 32 : 0, 0x1234, 63 };
     memcpy(c->xram + 0x100, descriptor, sizeof(descriptor));
     payload_reads = payload_writes = 0;
@@ -118,6 +118,7 @@ static int descriptor_checks(unsigned *total)
                         for (unsigned i = 0; i < n; i++) {
                             unsigned index = path == 2 ? (i % 2) * 2 + i / 2 : i;
                             uint32_t v = words[index];
+                            if (formats[f] == 2) v <<= 8;
                             if (size == 2) { uint16_t short_v = v >> 8; memcpy(expected + i * size, &short_v, size); }
                             else memcpy(expected + i * size, &v, size);
                         }
@@ -139,7 +140,7 @@ static int descriptor_checks(unsigned *total)
                         else for (unsigned i = 0; i < n; i++) {
                             uint32_t v;
                             if (size == 2) { uint16_t short_v; memcpy(&short_v, expected + i * size, size); v = (uint32_t)short_v << 8; }
-                            else { memcpy(&v, expected + i * size, size); v &= 0xffffff; }
+                            else { memcpy(&v, expected + i * size, size); v = formats[f] == 2 ? v >> 8 : v & 0xffffff; }
                             REQUIRE(c->xram[0x40 + i] == v);
                         }
                     }
@@ -157,7 +158,7 @@ static int descriptor_checks(unsigned *total)
                 uint32_t data[7]; for (unsigned i = 0; i < 7; i++) data[i] = 0x100 + i * 17;
                 memcpy(m->scratch + 32 + 120, data, 8);
                 memcpy(m->scratch + 32, (uint8_t *)data + 8, 20);
-                uint32_t header[] = {NODE_POINTER_EOL, (2 << 10) | (14 << 5) | (wb ? 16 : 0) | (1 << 14),
+                uint32_t header[] = {NODE_POINTER_EOL, (6 << 10) | (14 << 5) | (wb ? 16 : 0) | (1 << 14),
                     7, node_address(header_space, header_addr), 120, 32, 127};
                 seed_header(c, header);
                 reset_header_counts();
@@ -178,7 +179,7 @@ static int descriptor_checks(unsigned *total)
             for (unsigned bank = 0; bank < 3; bank++) {
                 header_space = bank == 0 ? DSP_SPACE_X : bank == 1 ? DSP_SPACE_Y : DSP_SPACE_P;
                 uint32_t header[] = {bank == 2 ? NODE_POINTER_EOL : node_address(bank == 0 ? DSP_SPACE_Y : DSP_SPACE_P, 0x100),
-                    (2 << 10) | (15 << 5) | (1 << 14),3,0x40 + bank * 16,32 + bank * 16,0x1234,127};
+                    (6 << 10) | (15 << 5) | (1 << 14),3,0x40 + bank * 16,32 + bank * 16,0x1234,127};
                 seed_header(c, header);
                 for (unsigned i = 0; i < 3; i++) { uint32_t v = 0x200 + bank * 32 + i; memcpy(m->scratch + 32 + bank * 16 + i * 4, &v, 4); }
             }
@@ -195,7 +196,7 @@ static int descriptor_checks(unsigned *total)
         }
         /* A callback-only backend can still process zero/discard transfers. */
         header_space = DSP_SPACE_X; header_addr = 0x100;
-        uint32_t header[] = {NODE_POINTER_EOL,(2 << 10) | (15 << 5) | NODE_CONTROL_DIRECTION | (1 << 14),3,0x4000,5,32,127};
+        uint32_t header[] = {NODE_POINTER_EOL,(6 << 10) | (15 << 5) | NODE_CONTROL_DIRECTION | (1 << 14),3,0x4000,5,32,127};
         seed_header(c, header); memset(m->scratch + 5, 0x5a, 12);
         dma->mem_ptr = NULL;
         dma->mem_descriptor = NULL;
@@ -307,16 +308,18 @@ int main(void)
         c->pc = 0;c->registers[DSP_REG_A1] = 0x123456;
         REQUIRE(!run_frame(m, 10000, false));
         REQUIRE(c->registers[DSP_REG_A1] == 0x123456);
-        /* Byte silence and packed word pairs replace cached CLR with NOPs
+        /* Byte, pair and MSB-aligned input replace cached CLR with NOPs
          * through the same P-write invalidation path in both engines. */
-        for(unsigned paired=0;paired<2;paired++) {
+        for(unsigned kind=0;kind<3;kind++) {
+        bool paired=kind==1,msb=kind==2;
         c->pram[0]=0x200013;c->pram[1]=c->pram[2]=c->pram[3]=0;
         c->pram[4]=0x08f484;c->pram[5]=1;
         m->dsp->ops->invalidate_opcache(m->dsp);
         c->pc=0;c->registers[DSP_REG_A1]=0x123456;
         REQUIRE(!run_frame(m,10000,false));REQUIRE(c->registers[DSP_REG_A1]==0);
-        memset(m->scratch,paired?0:0x80,paired?8:4);
-        uint32_t byte_node[]={NODE_POINTER_EOL,(15<<5)|(1<<14)|(paired?3<<10:0),paired?2:4,0x2800,0,0,63};
+        memset(m->scratch,kind?0:0x80,msb?16:paired?8:4);
+        if(msb)for(unsigned i=0;i<4;i++)m->scratch[i*4]=0xa5;
+        uint32_t byte_node[]={NODE_POINTER_EOL,(15<<5)|(1<<14)|(msb?2<<10:paired?3<<10:0),paired?2:4,0x2800,0,0,63};
         memcpy(c->xram+0x100,byte_node,sizeof(byte_node));
         payload_reads=payload_writes=0;
         dsp_dma_write(dma,DMA_NEXT_BLOCK,0x100);

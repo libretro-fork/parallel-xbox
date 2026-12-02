@@ -106,10 +106,12 @@ static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,u
   if(direction) {
    uint32_t value=m.zero?0:m.memory[space][address+index];
    if(size==2)value>>=8;
+   if(format==2)value=(value&0xffffff)<<8;
    for(unsigned b=0;b<size;b++)m.gold[host_address+b]=(value>>(8*b))&255;
   } else if(!m.zero) {
    uint32_t value=0;
    for(unsigned b=0;b<size;b++)value|=(uint32_t)m.host[host_address+b]<<(8*b);
+   if(format==2)value>>=8;
    m.expected[space][address+index]=size==2?value<<8:value&0xFFFFFF;
   }
  }
@@ -151,7 +153,7 @@ static void chain_and_freeze(void)
  for(unsigned i=0;i<2;i++) {
   uint32_t *d=i?b:a;
   d[0]=i?NODE_POINTER_EOL:0x108;
-  d[1]=(2<<10)|(15<<5)|NODE_CONTROL_DIRECTION|16|(1<<14);
+  d[1]=(6<<10)|(15<<5)|NODE_CONTROL_DIRECTION|16|(1<<14);
   d[2]=4;d[3]=i?0x200:0x4000;d[4]=i?16:0;d[5]=128;d[6]=63;
  }
  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
