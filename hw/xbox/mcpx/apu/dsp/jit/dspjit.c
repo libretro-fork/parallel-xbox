@@ -615,7 +615,7 @@ static void emit_read_y(Tr *t, int addr, int out)
     Emitter *e = &t->e;
     size_t j;
 
-    h_cmp_ri(e, 0, addr, DSP_YRAM_SIZE);
+    h_cmp_ri(e, 0, addr, t->core->is_gp ? DSP_GP_YRAM_SIZE : DSP_EP_YRAM_SIZE);
     j = h_jcc(e, HC_AE);
     h_ld32_idx4(e, out, REG_CORE, addr, OFF(yram));
     Stub *s = stub_new(t, STUB_READ_Y, j);
@@ -632,7 +632,7 @@ static void emit_write_y(Tr *t, int addr, int val)
     /* Either peripheral bus can halt or invalidate program code. */
     t->wrote_memory = true;
 
-    h_cmp_ri(e, 0, addr, DSP_YRAM_SIZE);
+    h_cmp_ri(e, 0, addr, t->core->is_gp ? DSP_GP_YRAM_SIZE : DSP_EP_YRAM_SIZE);
     j = h_jcc(e, HC_AE);
     h_st32_idx4(e, REG_CORE, addr, OFF(yram), val);
     Stub *s = stub_new(t, STUB_WRITE_Y, j);
@@ -2103,15 +2103,15 @@ static bool pm_supported(const Insn *in)
 }
 
 /* X aliases start before the end of xram[]; they must use mapped access. */
-static bool single_ram_address(int space, uint32_t address)
+static bool single_ram_address(bool is_gp, int space, uint32_t address)
 {
     return (space == DSP_SPACE_X && address < DSP_XRAM_FAST) ||
-           (space == DSP_SPACE_Y && address < DSP_YRAM_SIZE);
+           (space == DSP_SPACE_Y && address < (is_gp ? DSP_GP_YRAM_SIZE : DSP_EP_YRAM_SIZE));
 }
 #ifdef DSPJIT_TEST
 int dspjit_test_single_ram_address(int space, uint32_t address)
 {
-    return single_ram_address(space, address);
+    return single_ram_address(true, space, address);
 }
 #endif
 
@@ -2125,7 +2125,7 @@ static void emit_pm_0(Tr *t, const Insn *in, const AluOp *a)
     Ea ea;
     emit_calc_ea(t, (inst >> 8) & 63, in->ext, EA1, &ea);
     if (ea.kind == EA_IMM) { ea.kind = EA_ABS; ea.abs = ea.imm; }
-    bool fixed_ram = ea.kind == EA_ABS && single_ram_address(space, ea.abs);
+    bool fixed_ram = ea.kind == EA_ABS && single_ram_address(t->core->is_gp, space, ea.abs);
     int ramoff = fixed_ram ? (space ? OFF(yram) : OFF(xram)) + ea.abs * 4 : 0;
     if (!fixed_ram) ea_addr_reg(t, &ea);
     emit_read_reg(t, DSP_REG_A + d, V1);
@@ -2154,7 +2154,7 @@ static void emit_pm_1(Tr *t, const Insn *in, const AluOp *a)
     Ea ea;
     emit_calc_ea(t, (inst >> 8) & 63, in->ext, EA1, &ea);
     if (!load && ea.kind == EA_IMM) { ea.kind = EA_ABS; ea.abs = ea.imm; }
-    bool fixed_ram = ea.kind == EA_ABS && single_ram_address(space, ea.abs);
+    bool fixed_ram = ea.kind == EA_ABS && single_ram_address(t->core->is_gp, space, ea.abs);
     int ramoff = fixed_ram ? (space ? OFF(yram) : OFF(xram)) + ea.abs * 4 : 0;
     if (load) {
         if (ea.kind == EA_IMM) h_mov_ri(e, V1, ea.imm);
@@ -2233,14 +2233,14 @@ static void emit_pm_2(Tr *t, const Insn *in, const AluOp *a)
 }
 
 /* A paired access is direct only when both banks contain ordinary RAM. */
-static bool paired_ram_address(uint32_t address)
+static bool paired_ram_address(bool is_gp, uint32_t address)
 {
-    return address < DSP_XRAM_FAST && address < DSP_YRAM_SIZE;
+    return address < DSP_XRAM_FAST && address < (is_gp ? DSP_GP_YRAM_SIZE : DSP_EP_YRAM_SIZE);
 }
 #ifdef DSPJIT_TEST
 int dspjit_test_paired_ram_address(uint32_t address)
 {
-    return paired_ram_address(address);
+    return paired_ram_address(true, address);
 }
 #endif
 
@@ -2265,7 +2265,7 @@ static void emit_pm_4x(Tr *t, const Insn *in, const AluOp *a)
         ea.kind = EA_ABS;
         ea.abs = ea.imm;
     }
-    bool fixed_ram = ea.kind == EA_ABS && paired_ram_address(ea.abs);
+    bool fixed_ram = ea.kind == EA_ABS && paired_ram_address(t->core->is_gp, ea.abs);
     int addr = fixed_ram ? 0 : ea_addr_reg(t, &ea);
 
     if (write) {
@@ -2405,7 +2405,7 @@ static void emit_pm_5(Tr *t, const Insn *in, const AluOp *a)
         ea.kind = EA_ABS;
         ea.abs = ea.imm;
     }
-    bool fixed_ram = ea.kind == EA_ABS && single_ram_address(memspace, ea.abs);
+    bool fixed_ram = ea.kind == EA_ABS && single_ram_address(t->core->is_gp, memspace, ea.abs);
     int ramoff = fixed_ram ? (memspace ? OFF(yram) : OFF(xram)) + ea.abs * 4 : 0;
 
     if (write) {
@@ -2899,7 +2899,7 @@ static void emit_nonparallel(Tr *t, const Insn *in, int kind)
     case NP_VSL: {
         unsigned d = (inst >> 16) & 1;
         Ea ea;
-        bool fixed_ram = ((inst >> 8) & 63) == 0x30 && paired_ram_address(in->ext);
+        bool fixed_ram = ((inst >> 8) & 63) == 0x30 && paired_ram_address(t->core->is_gp, in->ext);
         if (!fixed_ram) acc_spill_all(t, false);
         emit_calc_ea(t, (inst >> 8) & 63, in->ext, EA1, &ea);
         int addr = fixed_ram ? 0 : ea_addr_reg(t, &ea);
@@ -3090,7 +3090,7 @@ static void emit_nonparallel(Tr *t, const Insn *in, int kind)
             ea.abs = ((inst >> 8) & 63) + (form == 2 ? 0xFFFFC0 : 0);
         }
         /* Resolve ordinary RAM constants without changing mapped/device EAs. */
-        bool fixed_ram = ea.kind == EA_ABS && single_ram_address(space, ea.abs);
+        bool fixed_ram = ea.kind == EA_ABS && single_ram_address(t->core->is_gp, space, ea.abs);
         int ramoff = fixed_ram ? (space ? OFF(yram) : OFF(xram)) + ea.abs * 4 : 0;
         int addr = fixed_ram ? 0 : ea_addr_reg(t, &ea);
         if (fixed_ram) h_ld32(e, V1, REG_CORE, ramoff);
@@ -4461,14 +4461,16 @@ static void emit_stubs(Tr *t)
         }
 
         case STUB_READ_X: {
-            size_t j;
             /* the mixbuffer in line, the rest through the interpreter */
-            h_lea(e, 0, T0, s->reg, -DSP_MIXBUFFER_BASE);
-            h_cmp_ri(e, 0, T0, DSP_MIXBUFFER_SIZE);
-            j = h_jcc(e, HC_AE);
-            h_ld32_idx4(e, s->reg2, REG_CORE, T0, OFF(mixbuffer));
-            h_jmp_to(e, s->back);
-            h_patch(e, j, e->len);
+            if (t->core->is_gp) {
+                size_t j;
+                h_lea(e, 0, T0, s->reg, -DSP_MIXBUFFER_BASE);
+                h_cmp_ri(e, 0, T0, DSP_MIXBUFFER_SIZE);
+                j = h_jcc(e, HC_AE);
+                h_ld32_idx4(e, s->reg2, REG_CORE, T0, OFF(mixbuffer));
+                h_jmp_to(e, s->back);
+                h_patch(e, j, e->len);
+            }
             emit_stub_call_begin(e);
             h_mov_rr(e, 0, H_ARG1, s->reg);
             h_call(e, (const void *)jit_read_x);
@@ -4477,13 +4479,15 @@ static void emit_stubs(Tr *t)
             break;
         }
         case STUB_WRITE_X: {
-            size_t j;
-            h_lea(e, 0, T0, s->reg, -DSP_MIXBUFFER_BASE);
-            h_cmp_ri(e, 0, T0, DSP_MIXBUFFER_SIZE);
-            j = h_jcc(e, HC_AE);
-            h_st32_idx4(e, REG_CORE, T0, OFF(mixbuffer), s->reg2);
-            h_jmp_to(e, s->back);
-            h_patch(e, j, e->len);
+            if (t->core->is_gp) {
+                size_t j;
+                h_lea(e, 0, T0, s->reg, -DSP_MIXBUFFER_BASE);
+                h_cmp_ri(e, 0, T0, DSP_MIXBUFFER_SIZE);
+                j = h_jcc(e, HC_AE);
+                h_st32_idx4(e, REG_CORE, T0, OFF(mixbuffer), s->reg2);
+                h_jmp_to(e, s->back);
+                h_patch(e, j, e->len);
+            }
             emit_stub_call_begin(e);
             /* the value first: H_ARG1 may be the address register on Win64 */
             h_mov_rr(e, 0, H_ARG2, s->reg2);

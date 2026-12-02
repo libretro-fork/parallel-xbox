@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='dsp-y-memory-') as d:
   index=next(i for i,arg in enumerate(args) if arg.endswith('/interp/dsp_cpu.c'))
   args[index]=str(p/'dsp_cpu.c')
   for name,mutant in [
-   ('unmapped read floats high',original.replace('return address < DSP_YRAM_SIZE ? dsp->yram[address] : 0;', 'return address < DSP_YRAM_SIZE ? dsp->yram[address] : 0xffffff;')),
+   ('unmapped read floats high',original.replace('return ep_yrom[address - DSP_YROM_BASE];\n        return 0;', 'return ep_yrom[address - DSP_YROM_BASE];\n        return 0xffffff;')),
    ('unmapped write corrupts program RAM',original.replace('dsp->yram[address] = value;\n        }','dsp->yram[address] = value;\n        } else { dsp->pram[address % DSP_PRAM_SIZE] = value; }'))]:
    assert mutant!=original,name
    (p/'dsp_cpu.c').write_text(mutant);subprocess.run(args,cwd=r,check=True)

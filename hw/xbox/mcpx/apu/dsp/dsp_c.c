@@ -388,6 +388,7 @@ void dsp_c_init(DSPState *dsp)
     memset((uint8_t *)core + ram_begin, 0xCA, ram_end - ram_begin);
     memset((uint8_t *)core + ram_end, 0, sizeof(*core) - ram_end);
     core->opaque = dsp;
+    core->is_gp = dsp->is_gp;
     core->read_peripheral = c_read_peripheral;
     core->write_peripheral = c_write_peripheral;
 

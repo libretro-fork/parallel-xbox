@@ -115,6 +115,14 @@
 #define DSP_YRAM_SIZE 2048
 #define DSP_PRAM_SIZE 4096
 
+/* Populated words, separate from the unchanged backing/savestate arrays. */
+#define DSP_GP_XRAM_SIZE 4096
+#define DSP_GP_YRAM_SIZE 2048
+#define DSP_EP_XRAM_SIZE 3072
+#define DSP_EP_YRAM_SIZE 256
+#define DSP_YROM_BASE 0x0800
+#define DSP_YROM_SIZE 0x0800
+
 #define DSP_MIXBUFFER_BASE 0x001400
 #define DSP_MIXBUFFER_SIZE 1024
 

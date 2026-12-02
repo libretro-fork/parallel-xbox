@@ -83,6 +83,16 @@ jobs:
           python3 libretro/tests/test-ep-fifo-frame.py . cc 2>&1 | tee results/ep-fifo-frame.log
           python3 libretro/tests/test-ep-ramp.py . cc 2>&1 | tee results/ep-ramp.log
           python3 libretro/tests/test-gp-mixbuffer.py . cc 2>&1 | tee results/gp-mixbuffer.log
+      - name: Verify the DSP memory map and encoder coefficient ROM
+        if: matrix.suite == 'machines'
+        timeout-minutes: 10
+        env:
+          DSP_CORE_MAP_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 libretro/tests/test-dsp-core-map.py . cc 2>&1 | tee results/dsp-core-map.log
+          python3 libretro/tests/test-dsp-yrom.py . results/dsp-yrom.json 2>&1 | tee results/dsp-yrom.log
       - name: Run dspbootstrap
         if: matrix.suite == 'machines'
         timeout-minutes: 10

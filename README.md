@@ -191,6 +191,15 @@ This does not make upscaled/optimal images aliasable with guest RAM, or remove
 the snapshots needed when guest writes overlap unfinished GPU work. Persistent
 mapping and coherent memory do not replace CPU/GPU synchronization.
 
+The EP DSP has 3,072 populated X words, 256 Y RAM words and a read-only
+coefficient ROM at Y:$0800-$0FFF. The GP retains 4,096 X and 2,048 Y RAM
+words and its VP mixbuffer aliases. The ROM data is the hardware capture
+reported by upstream PR #3047; identified mathematical sections are checked
+independently. No extra user-supplied encoder ROM file is required. The DMA
+flat address map does not expose the CPU ROM aperture. This memory correction
+does not by itself provide surround encoding or output; EP Y bus mirrors
+reported by the donor remain unqualified and are not implemented here.
+
 GP executes on the CPU owner; eligible EP ticks use a separate worker on
 lock-free atomic targets. The worker owns its reachable guest-RAM pages until
 completion. CPU writes, conflicting DMA and GPU imported-memory commands

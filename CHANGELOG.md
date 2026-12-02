@@ -4,6 +4,8 @@
 
 - Save states now restore the cycle count and halted or running state of each audio DSP. Earlier saves load with both DSPs running at cycle zero. Saves containing the new DSP fields require an updated core.
 
+- EP DSP programs now see their smaller X/Y RAM and the read-only encoder coefficient ROM. Both DSP engines keep the VP mixbuffer aliases on the GP only, including native memory fast paths. This does not add surround output support.
+
 - DSP input and output FIFOs now preserve byte positions across ring wraps. Invalid nonempty FIFO transfers stay pending and can be stopped by guest software.
 
 - Added Vulkan regression coverage for clears that update selected color channels. It checks untouched channels and records how often the classic renderer creates a pipeline during a clear.

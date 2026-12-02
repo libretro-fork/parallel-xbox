@@ -5872,3 +5872,37 @@ reference sections rather than adding settings or unused GLib service mocks. Leg
 default is running at zero elapsed cycles, with GP/EP identity derived from the
 device, rather than inheriting the destination's prior state. This does not
 reconstruct information absent from those old streams or change DSP scheduling.
+
+### Per-core DSP data memory and EP Y coefficient ROM
+
+test-dsp-core-map.py CHECKOUT CC builds the actual interpreter and native
+JIT. Independent literal oracles cover GP/EP RAM ends, primary ROM boundaries
+and known words, GP-only mixbuffer aliases, mutable-lend rejection and actual
+incoming/outgoing DMA descriptors. Native programs exercise indirect and
+absolute X/Y moves, long paired X/Y loads and stores, parallel classes 0/1/5/8,
+VSL and memory bit operations. Ten deliberate faults cover scalar RAM
+read/write/lend bounds, ROM indexing, scalar and native mixbuffer bypasses,
+and variable/absolute/paired native RAM shortcuts. Linux uses ASan/UBSan by
+default; Windows uses UBSan traps. ARM64 supports DSP_CORE_MAP_CFLAGS and
+DSP_CORE_MAP_RUNNER=qemu-aarch64.
+
+test-dsp-yrom.py CHECKOUT [REPORT.json] checks all 2,048 capture words by
+LE32 SHA-256, then independently computes 1,492 identified entries from CRC,
+trigonometric, log-add and KBD window equations and small standard tables.
+1,491 match exactly. Captured Y:$091D is one LSB below the reconstructed
+rounding result, as documented by the donor. The remaining 556 entries retain
+the upstream capture provenance; they are not replaced with guessed filters
+or coefficients. No reconstruction result silently alters a capture.
+
+The capture source is upstream PR #3047 commit
+684bd93011d842abecfce2bcf902acb76f25cd7a. Its message reports CPU probes at
+EP X:$0800/$0C00, Y:$0040/$0100/$0F13 and Y:$0F10-$0F17. The raw xbtest
+capture and its claimed fresh hardware verification were unavailable in this
+checkout. Formula agreement is not a new silicon qualification. The header's
+EP Y13-bit mirror claim is not implemented by that commit's memory map;
+this adaptation likewise confines ROM mapping to the primary aperture.
+GP unmapped X floating-high behavior is preserved pending separate evidence.
+The existing DMA flat map only reaches Y:$0000-$07FF; its $2000-$27FF hole
+cannot alias the CPU ROM. Direct per-core DMA RAM-bound silicon probes remain
+unavailable here. Tests prove implementation consistency, not those probes.
+Backing arrays, savestate layout and immutable ROM ownership are unchanged.
