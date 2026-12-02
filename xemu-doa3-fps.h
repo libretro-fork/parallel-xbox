@@ -136,8 +136,28 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
      * Only this precise normal tuple admits a mismatched denominator. */
     bool scene_reset = old == 60 && step == 0x3f800000 && desired == step &&
                        current[4][0] == 0 && (timer_rate == 90 || timer_rate == 120);
-    if (!old_step || step != old_step || (!complete && !scene_reset) || current[4][0] > 1 ||
-        (old == 60 && current[4][0] != 0) || phase >= timer_rate)
+    /* Scene setup can restore native rate/effective speed without clearing
+     * desired speed. The task then copies our old desired step back into the
+     * native tuple. Only our two matching movement operands establish ownership;
+     * original16 saves and genuine unrelated special-speed requests stay opaque.
+     * Accept both the pre-copyback and observed state3 post-copyback forms. */
+    uint32_t owned_step = current[6][0] == 29 ? 0x3f2aaaab
+                          : current[6][0] == 38 ? 0x3f000000 : 0;
+    bool owned_scene_reset = old == 60 && timer_rate == 60 && owned_step &&
+        desired == owned_step &&
+        ((step == 0x3f800000 && current[4][0] == 0) ||
+         (step == owned_step && current[4][0] == 1));
+    /* The same scene write can replace the denominator but retain a final
+     * high-rate subtick (observed98 after120 ->60). Only an out-of-native-range
+     * phase and our matching operand pair prove its former domain. In-range
+     * phases retain the native interpretation; arbitrary replay speeds do not
+     * acquire ownership from a timer value alone. */
+    unsigned owned_rate = current[6][0] == 29 ? 90 : current[6][0] == 38 ? 120 : 0;
+    if (owned_scene_reset && phase >= timer_rate && phase < owned_rate)
+        timer_rate = owned_rate;
+    if (!old_step || (!owned_scene_reset && step != old_step) ||
+        (!complete && !scene_reset) || current[4][0] > 1 ||
+        (old == 60 && current[4][0] != 0 && !owned_scene_reset) || phase >= timer_rate)
         return false;
     /* Original844A3..844C3 explicitly recognizes desired1.0 as ordinary
      * speed: it installs1.0, restores rate60 and clears fractional sampling.
@@ -145,7 +165,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
      * without interpreting arbitrary nonunit slow-motion commands. */
     bool normal_request =
         old != 60 && complete && current[4][0] == 1 && desired == 0x3f800000;
-    if (desired != step && !normal_request) {
+    if (desired != step && !normal_request && !owned_scene_reset) {
         /* A scene changed its desired speed. Relinquish only recognizable
          * experiment fields; preserve its new desired value exactly. */
         if (old != 60) {
@@ -173,7 +193,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
     uint8_t rate = fps;
     uint8_t fractional = fps != 60;
     uint8_t dash_window = doa3_dash_window(fps);
-    if (old == fps && timer_rate == fps) {
+    if (old == fps && timer_rate == fps && !owned_scene_reset) {
         if (normal_request)
             write(opaque, address[3], encoded, 4);
         /* Also repair older private experiment saves which set the rate/step

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dead or Alive 3 recovers the selected gameplay speed when a scene resets the Xbox to 60 Hz but leaves the unlocked frame step active. This also repairs affected save states on load.
+
 - Dead or Alive 3 now gives players the stock amount of time to double-tap forward or back at 90 and 120 FPS, including when holding the second press to run forward.
 
 - Dead or Alive 3 now keeps the selected frontend refresh rate between scenes. Encoded movies use native Xbox vblank timing and gameplay resumes at the selected rate after the movie.

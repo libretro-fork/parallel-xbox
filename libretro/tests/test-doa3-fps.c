@@ -257,6 +257,92 @@ int main(int argc, char **argv)
     memory[0x480d5e] = 120;
     store_u32(0x30a420, 0x3e800000);
     assert(!apply(120) && writes == before);
+    unsigned recovered = 0;
+    const unsigned selected_rates[] = {0, 60, 90, 120};
+    for (unsigned source = 90; source <= 120; source += 30) {
+        uint32_t stale = source == 90 ? 0x3f2aaaab : 0x3f000000;
+        for (unsigned copied = 0; copied < 2; copied++) {
+            for (unsigned selection = 0; selection < 4; selection++) {
+                unsigned selected = selected_rates[selection];
+                for (unsigned phase = 0; phase < 60; phase++) {
+                    set_tuple(60, copied ? stale : 0x3f800000);
+                    store_u32(0x30a420, stale);
+                    memory[0x48e613] = copied;
+                    memory[0x85ceae] = phase;
+                    memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
+                    assert(doa3_fps_ready_verified(read_memory, NULL));
+                    unsigned actual = selected ? selected : 60;
+                    assert(apply(selected));
+                    assert(memory[0x2fd55c] == actual && memory[0x480d5e] == actual);
+                    assert(memory[0x85ceae] == phase * actual / 60);
+                    assert(doa3_fps_u32(memory + 0x2fd558) ==
+                           (actual == 60 ? 0x3f800000 : actual == 90 ? 0x3f2aaaab : 0x3f000000));
+                    assert(doa3_fps_u32(memory + 0x30a420) == doa3_fps_u32(memory + 0x2fd558));
+                    assert(memory[0x3393bf] == doa3_dash_window(actual));
+                    recovered++;
+                }
+            }
+        }
+        /* Pre-dash saves lack provenance. Other special-speed commands and
+         * inconsistent ownership must never become normal-speed requests. */
+        for (unsigned fault = 0; fault < 5; fault++) {
+            set_tuple(60, stale);
+            memory[0x48e613] = 1;
+            memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
+            if (fault == 0) memory[0x3393bf] = memory[0x3393cb] = 16;
+            if (fault == 1) memory[0x3393cb] = 16;
+            if (fault == 2) store_u32(0x30a420, 0x3e800000);
+            if (fault == 3) memory[0x85ceae] = source;
+            if (fault == 4) memory[0x480d5e] = 50;
+            writes = 0;
+            assert(!apply(120) && writes == 0);
+        }
+    }
+    unsigned retained_phases = 0;
+    for (unsigned source = 90; source <= 120; source += 30) {
+        uint32_t stale = source == 90 ? 0x3f2aaaab : 0x3f000000;
+        for (unsigned copied = 0; copied < 2; copied++) {
+            for (unsigned selection = 0; selection < 4; selection++) {
+                unsigned selected = selected_rates[selection];
+                unsigned actual = selected ? selected : 60;
+                for (unsigned phase = 60; phase < source; phase++) {
+                    set_tuple(60, copied ? stale : 0x3f800000);
+                    store_u32(0x30a420, stale);
+                    memory[0x48e613] = copied;
+                    memory[0x85ceae] = phase;
+                    memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
+                    writes = 0;
+                    assert(doa3_fps_ready_verified(read_memory, NULL) && writes == 0);
+                    assert(apply(selected));
+                    assert(memory[0x2fd55c] == actual && memory[0x480d5e] == actual);
+                    assert(memory[0x85ceae] == phase * actual / source);
+                    assert(memory[0x85ceae] < actual);
+                    assert(doa3_fps_u32(memory + 0x2fd558) ==
+                           (actual == 60 ? 0x3f800000 : actual == 90 ? 0x3f2aaaab : 0x3f000000));
+                    assert(doa3_fps_u32(memory + 0x30a420) == doa3_fps_u32(memory + 0x2fd558));
+                    assert(memory[0x3393bf] == doa3_dash_window(actual));
+                    retained_phases++;
+                }
+            }
+        }
+        /* A phase alone cannot identify patch ownership or special speed. */
+        for (unsigned fault = 0; fault < 6; fault++) {
+            set_tuple(60, stale);
+            memory[0x48e613] = 1;
+            memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
+            memory[0x85ceae] = source - 1;
+            if (fault == 0) memory[0x3393bf] = memory[0x3393cb] = 16;
+            if (fault == 1) memory[0x3393cb] = 16;
+            if (fault == 2) store_u32(0x30a420, 0x3e800000);
+            if (fault == 3) memory[0x85ceae] = source;
+            if (fault == 4) memory[0x480d5e] = 50;
+            if (fault == 5) store_u32(0x2fd558, 0x3e800000);
+            writes = 0;
+            assert(!apply(0) && writes == 0);
+        }
+    }
+    printf("PASS %u retained high-rate phases and12 ownership refusals\n", retained_phases);
+    printf("PASS %u owned scene-reset transitions and10 provenance controls\n", recovered);
     unsigned normal_requests = 0;
     for (unsigned from = 90; from <= 120; from += 30) {
         for (unsigned phase = 0; phase < from; phase++) {
