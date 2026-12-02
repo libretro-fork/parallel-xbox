@@ -244,11 +244,11 @@ ShaderModuleInfo *pgraph_vk_create_shader_module_from_spirv(PGRAPHVkState *r,
 
 /* Unlinked stage objects share exactly the renderer's descriptor layout and
  * supported vertex push range. Source words are a synchronous creation lend. */
-ShaderModuleInfo *pgraph_vk_create_shader_object_from_spirv(PGRAPHVkState *r,
-                                     VkShaderStageFlagBits stage,
-                                     ShaderSource *source, bool optional)
+VkResult pgraph_vk_create_shader_object_handle(const VkShaderObjectCreateContext *context,
+    VkShaderStageFlagBits stage, const ShaderSource *source, VkShaderEXT *object)
 {
-    assert(source); /* immutable native_kind may outlive optional route publication */
+    assert(context && source && object);
+    *object = VK_NULL_HANDLE;
     VkPushConstantRange push = { .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
         .offset = 0, .size = NV2A_VERTEXSHADER_ATTRIBUTES * 4 * sizeof(float) };
     VkShaderCreateInfoEXT ci = {
@@ -256,24 +256,21 @@ ShaderModuleInfo *pgraph_vk_create_shader_object_from_spirv(PGRAPHVkState *r,
         .stage = stage,
         .nextStage = stage == VK_SHADER_STAGE_VERTEX_BIT ?
             VK_SHADER_STAGE_FRAGMENT_BIT |
-              (r->shader_objects.features.geometryShader ? VK_SHADER_STAGE_GEOMETRY_BIT : 0) :
+              (context->geometry_shader ? VK_SHADER_STAGE_GEOMETRY_BIT : 0) :
             stage == VK_SHADER_STAGE_GEOMETRY_BIT ? VK_SHADER_STAGE_FRAGMENT_BIT : 0,
         .codeType = VK_SHADER_CODE_TYPE_SPIRV_EXT,
         .codeSize = source->num_words * sizeof(uint32_t), .pCode = source->words,
-        .pName = "main", .setLayoutCount = 1, .pSetLayouts = &r->descriptor_set_layout,
-        .pushConstantRangeCount = r->use_push_constants_for_uniform_attrs ? 1 : 0,
+        .pName = "main", .setLayoutCount = 1, .pSetLayouts = &context->layout,
+        .pushConstantRangeCount = context->push_constants ? 1 : 0,
         .pPushConstantRanges = &push,
     };
-    VkShaderEXT object = VK_NULL_HANDLE;
-    VkResult status = vkCreateShadersEXT(r->device, 1, &ci, NULL, &object);
-    if (status != VK_SUCCESS || object == VK_NULL_HANDLE) {
-        if (object) vkDestroyShaderEXT(r->device, object, NULL);
-        fprintf(stderr, "nv2a: shader-object stage %u unavailable (%d); ordinary route retained\n",
-                stage, status);
-        pgraph_vk_shader_source_unref(source);
-        if (!optional) r->shader_objects.failed = true;
-        return NULL;
-    }
+    return vkCreateShadersEXT(context->device, 1, &ci, NULL, object);
+}
+
+ShaderModuleInfo *pgraph_vk_adopt_shader_object_from_spirv(PGRAPHVkState *r,
+    VkShaderStageFlagBits stage, ShaderSource *source, VkShaderEXT object)
+{
+    assert(source && object);
     ShaderModuleInfo *info = alloc_shader_module_info(source->layouts);
     assert(r->next_shader_module_identity != UINT64_MAX);
     info->identity = ++r->next_shader_module_identity;
@@ -283,6 +280,27 @@ ShaderModuleInfo *pgraph_vk_create_shader_object_from_spirv(PGRAPHVkState *r,
     pgraph_vk_shader_source_unref(source);
     r->shader_objects.live_objects++;
     return info;
+}
+
+ShaderModuleInfo *pgraph_vk_create_shader_object_from_spirv(PGRAPHVkState *r,
+    VkShaderStageFlagBits stage, ShaderSource *source, bool optional)
+{
+    const VkShaderObjectCreateContext context = {
+        .device = r->device, .layout = r->descriptor_set_layout,
+        .generation = r->shader_objects.generation,
+        .push_constants = r->use_push_constants_for_uniform_attrs,
+        .geometry_shader = r->shader_objects.features.geometryShader,
+    };
+    VkShaderEXT object = VK_NULL_HANDLE;
+    VkResult status = pgraph_vk_create_shader_object_handle(&context, stage, source, &object);
+    if (status != VK_SUCCESS || object == VK_NULL_HANDLE) {
+        if (object) vkDestroyShaderEXT(context.device, object, NULL);
+        fprintf(stderr, "nv2a: shader-object stage %u unavailable (%d); ordinary route retained\n", stage, status);
+        pgraph_vk_shader_source_unref(source);
+        if (!optional) r->shader_objects.failed = true;
+        return NULL;
+    }
+    return pgraph_vk_adopt_shader_object_from_spirv(r, stage, source, object);
 }
 
 /* Optional startup preparation is all-or-nothing. Compilation/native creation
