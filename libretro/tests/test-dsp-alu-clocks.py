@@ -93,6 +93,8 @@ for name in ('read_peripheral', 'write_peripheral', 'dsp_start_frame_impl'):
 
 fixture = Path(__file__).with_suffix(".c").read_text()
 mutations = {
+ 'NOP-native-old-clock': ('hw/xbox/mcpx/apu/dsp/jit/dspjit.c', 't->cyc += dsp56k_base_cycles(in->inst);', 't->cyc += in->inst == 0 ? 2 : dsp56k_base_cycles(in->inst);', 1),
+ 'NOP-old-clock': ('hw/xbox/mcpx/apu/dsp/interp/dsp_cpu.c', 'dsp->instr_cycle = dsp56k_base_cycles(dsp->cur_inst);', 'dsp->instr_cycle = dsp->cur_inst == 0 ? 2 : dsp56k_base_cycles(dsp->cur_inst);', 1),
  'fallback-old-clock': ('hw/xbox/mcpx/apu/dsp/jit/dspjit.c', 'h_st16_imm(e, REG_CORE, OFF(instr_cycle), dsp56k_base_cycles(in->inst));', 'h_st16_imm(e, REG_CORE, OFF(instr_cycle), 2);', 1),
  'interpreter-old-clock': ('hw/xbox/mcpx/apu/dsp/interp/dsp_cpu.c', 'dsp->instr_cycle = dsp56k_base_cycles(dsp->cur_inst);', 'dsp->instr_cycle = 2;', 1),
  'native-old-clock': ('hw/xbox/mcpx/apu/dsp/jit/dspjit.c', 't->cyc += dsp56k_base_cycles(in->inst);', 't->cyc += 2;', 1),
@@ -149,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix="dsp-alu-clocks-") as directory:
         obj = tmp / 'fixture.o'
         subprocess.run(compiler + common + ['-c', str(test), '-o', str(obj)], cwd=root, check=True)
         subprocess.run(compiler + selected + [str(obj), '-pthread', '-Wl,--gc-sections', *portable_link, *sanitizers, '-o', str(exe)], cwd=root, check=True)
-        result = subprocess.run(runner + [str(exe)], capture_output=True, timeout=60)
+        result = subprocess.run(runner + [str(exe)], cwd=root, capture_output=True, timeout=60)
         if name == 'production':
             sys.stdout.buffer.write(result.stdout)
             if result.returncode:

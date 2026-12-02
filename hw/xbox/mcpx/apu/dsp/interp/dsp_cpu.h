@@ -167,12 +167,12 @@ static inline bool dsp56k_is_parallel(uint32_t instruction)
 void dsp56k_add_interrupt(dsp_core_t* dsp, uint16_t inter);
 void dsp56k_raise_illegal(dsp_core_t *dsp);
 
-/* DSP56300FM Table A-1: a parallel ALU operation without a data move
- * has single-clock throughput. Other addressing/control timing retains
+/* DSP56300FM Table A-1: NOP and a parallel ALU operation without a data
+ * move have single-clock throughput. Other addressing/control timing retains
  * the existing model until its individual penalties are qualified. */
 static inline unsigned dsp56k_base_cycles(uint32_t instruction)
 {
-    return (instruction & 0xffff00u) == 0x200000u ? 1 : 2;
+    return instruction == 0 || (instruction & 0xffff00u) == 0x200000u ? 1 : 2;
 }
 
 /* For the JIT (../jit/dspjit.c): an instruction decoded the interpreter's

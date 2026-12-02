@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bare DSP NOP instructions now consume one clock in both engines, matching their parallel no-operation form and correcting NOP delay-loop and GP frame-timer progress. Source-frame budgets, EP watchdog handling and frontend cadence are unchanged.
+
 - Audio DSP pure ALU instructions without a parallel data move now use one core clock in both engines, avoiding false frame-budget overruns in MAC-heavy programs. The source-frame budget and frontend audio cadence are unchanged.
 
 - Native DSP regression checks now recognize architectural WAIT/STOP parking while continuing to reject interpreter fallback and active nonhalting programs.

@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #define DSP_FRAME_CONTINUATION_HELPERS_ONLY
 #include "test-dsp-frame-continuation.c"
-static Machine *repeat_program(bool jit, unsigned count)
+static Machine *repeat_program(bool jit, unsigned count, uint32_t opcode)
 {
     Machine *m = new_device(jit, true);
     DSPState *d = m->dsp;
     dsp_reset(d);
     uint32_t words[] = { 0x0600a0 | ((count & 255) << 8) | (count >> 8),
-                         0x2000d2,
+                         opcode,
                          0x56f000,
                          0xffffb3,
                          0x547000,
@@ -21,13 +21,13 @@ static Machine *repeat_program(bool jit, unsigned count)
     write_peripheral(d, 0xffffb1, 1);
     return m;
 }
-static void clocks(void)
+static void clocks(uint32_t opcode)
 {
     const unsigned counts[] = { 1, 64, 512, 1025, 4095 };
     for (unsigned jit = 0; jit < 2; jit++) {
         uint32_t first_cycles = 0, first_timer = 0;
         for (unsigned n = 0; n < ARRAY_SIZE(counts); n++) {
-            Machine *m = repeat_program(jit, counts[n]);
+            Machine *m = repeat_program(jit, counts[n], opcode);
             DSPState *d = m->dsp;
             dsp_run_until_halt(d);
             CHECK(dsp_get_halt_requested(d));
@@ -48,11 +48,12 @@ static void clocks(void)
         }
     }
 }
-static void streams(void)
+static void streams(uint32_t opcode)
 {
     for (unsigned src = 0; src < 2; src++)
         for (unsigned dst = 0; dst < 2; dst++) {
-            Machine *a = repeat_program(src, 4095), *b = new_device(dst, true);
+            Machine *a = repeat_program(src, 4095, opcode),
+                    *b = new_device(dst, true);
             dsp_run(a->dsp, 1000);
             CHECK(!dsp_get_halt_requested(a->dsp));
             CHECK(((dsp_core_t *)a->dsp->backend)->loop_rep);
@@ -105,7 +106,7 @@ static void sine_budget(void)
             dsp_service_frames(m->dsp, 88875);
             CHECK(dsp_get_halt_requested(m->dsp) == (passes[n] < 20));
             if (passes[n] < 20)
-                CHECK(dsp_get_cycle_count(m->dsp) == 28 + 4684 * passes[n]);
+                CHECK(dsp_get_cycle_count(m->dsp) == 28 + 4683 * passes[n]);
             else
                 CHECK(dsp_get_cycle_count(m->dsp) >= 88875 &&
                       dsp_get_cycle_count(m->dsp) <= 88880);
@@ -120,9 +121,15 @@ int main(void)
           dsp56k_base_cycles(0x200100) == 2);
     reserved_retries();
     sine_budget();
-    clocks();
-    streams();
-    puts("PASS pure ALU one-clock REP1/64/512/1025/4095, in-block B3 and "
-         "source rebasing,4 mid-REP cross-engine streams");
+    CHECK(dsp56k_base_cycles(0) == 1);
+    clocks(0x2000d2);
+    streams(0x2000d2);
+    clocks(0);
+    streams(0);
+    clocks(0x200000);
+    streams(0x200000);
+    puts("PASS bare/parallel NOP and pure ALU one-clock REP1/64/512/1025/4095, "
+         "in-block B3 and "
+         "source rebasing,12 mid-REP cross-engine streams");
     return 0;
 }
