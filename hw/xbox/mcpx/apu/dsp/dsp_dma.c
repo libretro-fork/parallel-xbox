@@ -516,37 +516,32 @@ static void dma_fragment_run(void *user, uint8_t *host, size_t bytes)
     }
 }
 
-/* the scratch space as a ring: the transfer walked over it, wrapping */
-static void scratch_circular_walk(
-    DSPDMAState *s,
-    uint32_t     scratch_base,
-    uint32_t    *scratch_offset,
-    uint32_t     scratch_size,
-    uint32_t     transfer_size,
-    bool         direction,
-    DmaTransfer *t,
-    dsp_dma_run_func run)
+/* Scratch descriptor addresses and the published cursor are DSP words.
+ * Keep arithmetic in the scratch address space before the SGE lookup.
+ * A zero ring size selects a linear buffer, whose offset is byte precise. */
+static void dma_scratch_walk(DSPDMAState *s, uint32_t base, uint32_t *offset,
+                             uint32_t ring_size, size_t bytes, bool direction,
+                             DmaTransfer *t, dsp_dma_run_func run)
 {
-    /* MCPX counts whole 32-bit ring units. An offset already outside the
-     * ring remains a linear address; only reaching the end from inside wraps.
-     * Keep this translation in the walker, before lending any host memory. */
-    const uint64_t ring_end = ((uint64_t)scratch_size + 3) & ~UINT64_C(3);
-    *scratch_offset &= ~3u;
-
-    while (transfer_size > 0) {
-        uint32_t chunk_size = transfer_size;
-        bool wraps = false;
-        if (*scratch_offset < ring_end) {
-            uint64_t remaining = ring_end - *scratch_offset;
-            if (remaining <= transfer_size) {
-                chunk_size = (uint32_t)remaining;
-                wraps = true;
-            }
+    const uint32_t address_space = 1u << 24;
+    const uint32_t ring_end = (MIN(ring_size, address_space) + 3u) & ~3u;
+    *offset &= address_space - 1;
+    if (ring_size) {
+        *offset &= ~3u;
+    }
+    while (bytes) {
+        uint32_t address = (base + *offset) & (address_space - 1);
+        /* Outside the ring, the cursor advances to the end of its word.
+         * Crossing zero can put the next byte back inside the ring. */
+        uint32_t end = *offset < ring_end ? ring_end : address_space;
+        size_t chunk = MIN(bytes, end - *offset);
+        chunk = MIN(chunk, address_space - address);
+        s->scratch_walk(s->rw_opaque, address, chunk, direction, run, t);
+        *offset += chunk;
+        if (*offset == end) {
+            *offset = 0;
         }
-        s->scratch_walk(s->rw_opaque, scratch_base + *scratch_offset,
-                        chunk_size, direction, run, t);
-        *scratch_offset = wraps ? 0 : *scratch_offset + chunk_size;
-        transfer_size -= chunk_size;
+        bytes -= chunk;
     }
 }
 
@@ -654,8 +649,6 @@ static void dsp_dma_run(DSPDMAState *s)
             continue;
         }
 
-        /* Linear scratch ignores the circular-buffer base register. */
-        size_t scratch_addr = scratch_offset;
         /* Bound the actually visited words, including negative and zero
          * strides. No signed overflow or speculative cross-window pointer. */
         int64_t low = 0, high = 0;
@@ -717,15 +710,14 @@ static void dsp_dma_run(DSPDMAState *s)
                 s->fifo_walk(s->rw_opaque, buf_id, transfer_size, true, run, &t);
                 break;
             case 0xE:
-                scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, true, &t, run);
+                dma_scratch_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, true, &t, run);
                 break;
             case 0x8:
             case 0x9:
             case 0xA:
             case 0xB:
             case 0xF:
-                s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, true, run, &t);
-                scratch_offset += transfer_size;
+                dma_scratch_walk(s, 0, &scratch_offset, 0, transfer_size, true, &t, run);
                 break;
             default:
                 fprintf(stderr, "Unknown DSP DMA buffer: 0x%x\n", buf_id);
@@ -734,10 +726,9 @@ static void dsp_dma_run(DSPDMAState *s)
             }
         } else {
             if (buf_id == 0xe) {
-                scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, false, &t, run);
+                dma_scratch_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, false, &t, run);
             } else if (buf_id == 0xf || (buf_id >= 0x8 && buf_id <= 0xb)) {
-                s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, false, run, &t);
-                scratch_offset += transfer_size;
+                dma_scratch_walk(s, 0, &scratch_offset, 0, transfer_size, false, &t, run);
             } else {
                 fprintf(stderr, "Unhandled DSP DMA buffer: 0x%x\n", buf_id);
                 assert(!"Unhandled dsp dma buffer");

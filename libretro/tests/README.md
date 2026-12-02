@@ -5794,3 +5794,38 @@ and produced a silent WAV on both engines. All four 300-frame runs delivered
 one-frame run-ahead capture matched ordinary execution byte for byte for
 each ROM. These are synthetic audio workloads. Physical-GPU cold gameplay
 and renderer throughput remain unqualified.
+
+### Scratch DMA address and writeback carry
+
+Dead or Alive 3 with DSP enabled reached the first fight on 55bf745fdfe and
+stopped at the SGE page bound on its immediate successor a88f3bf06bf. On
+a1f16d026 the GP was reading a 128-byte circular scratch transfer with
+base 0x40100, offset 0xff7d80, and size field 0x2b7f. Full host-width
+addition requested page 0x1037 from a table ending at page 0x608. Using
+the low 24 address bits reached page 0x37. Limiting only the address still
+failed later when cursor writeback exceeded the width of a DSP word.
+
+The walker splits host lends at the ring end, at cursor rollover, and at
+the end of the effective scratch address space. A transfer starting outside
+the ring advances linearly until cursor rollover. A transfer starting inside
+the ring wraps at its rounded end. The original host-memory bounds and
+24-bit DSP write checks remain active. The observed title supports this
+address interpretation, while independent silicon traces for carries
+across the 16 MiB boundary remain unavailable.
+
+The sparse address oracle exercises 262 consecutive 128-byte transfers
+starting at the captured offset, plus address rollover before or after
+cursor rollover, linear aliases and fragmented sample lends. The expanded
+DMA fixture covers 14,821 cases and 15 required negative controls.
+
+With the correction, the private Windows harness on an RTX 5090 reached
+600 live fight callbacks from boot in each of six runs: Vulkan and OpenGL,
+each with empty core caches, saved seeds only, and persistent caches.
+The driver cache was uncontrolled. The harness emitted the expected
+800/801 audio cadence on every run. Separate fresh-process restores
+verified all 128 MiB of guest RAM and matched the saved-run fight image
+byte for byte within each renderer. A Vulkan capture initially selected
+a duplicate callback and produced no image. A repeat captured the next
+presented frame. These checks cover one title and scene. Timing was not
+isolated, and draw-side creation and wait counts were not instrumented.
+The cold-first-play regression remains BAD/open.

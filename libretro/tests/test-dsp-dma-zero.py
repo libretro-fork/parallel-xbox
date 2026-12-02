@@ -11,16 +11,21 @@ flags = ['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root)]
 flags += shlex.split(os.environ.get('DSP_DMA_ZERO_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
 runner = shlex.split(os.environ.get('DSP_DMA_ZERO_RUNNER',''))
 mutations = {
- 'ring-alignment': ('*scratch_offset &= ~3u;', '*scratch_offset &= ~0u;'),
- 'ring-rounding': ('((uint64_t)scratch_size + 3) & ~UINT64_C(3)', '(uint64_t)scratch_size'),
- 'ring-outside': ('*scratch_offset < ring_end', 'true'),
- 'linear-base': ('size_t scratch_addr = scratch_offset;', 'size_t scratch_addr = scratch_base + scratch_offset;'),
- 'linear-writeback-out': ('scratch_offset += transfer_size;\n                break;', 'scratch_offset += 0;\n                break;'),
- 'linear-writeback-in': ('scratch_offset += transfer_size;\n            } else', 'scratch_offset += 0;\n            } else'),
+ 'ring-alignment': ('*offset &= ~3u;', '*offset &= ~0u;'),
+ 'ring-rounding': ('(MIN(ring_size, address_space) + 3u) & ~3u', 'MIN(ring_size, address_space)'),
+ 'ring-outside': ('*offset < ring_end', '(ring_size || *offset < ring_end)'),
+ 'linear-base': ('dma_scratch_walk(s, 0, &scratch_offset, 0, transfer_size, true, &t, run);','dma_scratch_walk(s, scratch_base, &scratch_offset, 0, transfer_size, true, &t, run);'),
+ 'linear-writeback-out': ('dma_scratch_walk(s, 0, &scratch_offset, 0, transfer_size, true, &t, run);','{ uint32_t ignored=scratch_offset; dma_scratch_walk(s, 0, &ignored, 0, transfer_size, true, &t, run); }'),
+ 'linear-writeback-in': ('dma_scratch_walk(s, 0, &scratch_offset, 0, transfer_size, false, &t, run);','{ uint32_t ignored=scratch_offset; dma_scratch_walk(s, 0, &ignored, 0, transfer_size, false, &t, run); }'),
  'forced-zero': ('bool zero_aperture = low >= 0x4000 && high < 0x8000;', 'bool zero_aperture = true;'),
  'spurious-hole-read': ('else if (mapped) value = t->s->mem_read(t->s->mem_opaque, space, offset);', 'else value = t->s->mem_read(t->s->mem_opaque, space, offset);'),
  'wrong-fill': ('memset(host, 0, bytes);','memset(host, 0xA5, bytes);'),
  'mapped-hole': ('if (addr < 0x1800) {\n        *space = DSP_SPACE_X;', 'if (addr < 0x2800) {\n        *space = DSP_SPACE_X;'),
+ 'scratch-address-width': ('uint32_t address = (base + *offset) & (address_space - 1);','uint32_t address = base + *offset;'),
+ 'physical-carry-chunk': ('chunk = MIN(chunk, address_space - address);','(void)address;'),
+ 'offset-carry-reset': ('if (*offset == end) {','if (*offset == end && end != address_space) {'),
+ 'initial-modulo': ('*offset &= ~3u;','*offset &= ~3u;\n        *offset %= ring_end;'),
+ 'signed-offset-sum': ('uint32_t address = (base + *offset) & (address_space - 1);','uint32_t address = base + (*offset & 0x800000 ? *offset - address_space : *offset);'),
 }
 with tempfile.TemporaryDirectory(prefix='dsp-dma-zero-') as temporary:
  path=Path(temporary)

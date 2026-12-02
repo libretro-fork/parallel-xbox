@@ -46,7 +46,7 @@ static uint32_t *mem_ptr(void *opaque,int space,uint32_t address,uint32_t count,
 }
 static void span(unsigned address,size_t len,bool dir,dsp_dma_run_func fn,void *user)
 {
- REQUIRE(address+len<=sizeof(m.host) && dir==m.to_host);
+ REQUIRE(len && address+len<=sizeof(m.host) && dir==m.to_host);
  m.walks++;
  while(len) {
   size_t n=MIN(len,(m.walks%3+1)*m.size);
@@ -224,6 +224,158 @@ static void scratch_vectors(void)
   cases++;
  }
 }
+/* A sparse host address oracle: no 16 MiB allocation or modulo backing store
+ * can hide a wrong physical address. Each lent byte is checked independently. */
+static struct {
+    uint32_t address[256];
+    unsigned used, total, format, width;
+    bool fragmented;
+} high;
+static unsigned high_pattern(uint32_t address)
+{
+    return (address ^ (address >> 8) ^ (address >> 16) ^ 0x5d) & 255;
+}
+static void high_scratch(void *opaque, uint32_t address, size_t len, bool dir,
+                         dsp_dma_run_func fn, void *user)
+{
+    REQUIRE(opaque == &m && dir == m.to_host && len && high.used + len <= high.total);
+    REQUIRE(address < 0x1000000 && len <= 0x1000000 - address);
+    for (size_t i = 0; i < len; i++)
+        REQUIRE(address + i == high.address[high.used + i]);
+    while (len) {
+        unsigned n = high.fragmented ? 1 + high.used % 13 : 32;
+        if (n > len)
+            n = len;
+        uint8_t bytes[34];
+        memset(bytes, 0xa5, sizeof(bytes));
+        if (!dir)
+            for (unsigned b = 0; b < n; b++)
+                bytes[b + 1] = high_pattern(address + b);
+        fn(user, bytes + 1, n);
+        REQUIRE(bytes[0] == 0xa5 && bytes[n + 1] == 0xa5);
+        if (dir)
+            for (unsigned b = 0; b < n; b++) {
+                unsigned at = high.used + b, index = at / high.width,
+                         lane = at % high.width;
+                uint32_t value = m.expected[0][0x200 + index];
+                unsigned wanted = high.format == 1 ? (value >> (8 + lane * 8)) & 255
+                                  : high.format == 2
+                                      ? (lane ? (value >> ((lane - 1) * 8)) & 255 : 0)
+                                      : (value >> (lane * 8)) & 255;
+                REQUIRE(bytes[b + 1] == wanted);
+            }
+        high.used += n;
+        address += n;
+        len -= n;
+    }
+}
+static uint32_t high_transfer(uint32_t base, uint32_t offset, uint32_t field,
+                              unsigned bytes, unsigned buffer, unsigned format,
+                              bool direct, bool dir, bool fragmented)
+{
+    init(0x200, 0, direct, dir, format == 1 ? 2 : 4);
+    uint32_t *node = m.memory[0] + 0x100;
+    node[0] = NODE_POINTER_EOL;
+    node[1] = (format << 10) | (buffer << 5) | (dir ? 2 : 0) | 16 | (1 << 14);
+    node[2] = bytes / m.size;
+    node[3] = 0x200;
+    node[4] = offset;
+    node[5] = base;
+    node[6] = field;
+    memcpy(m.expected, m.memory, sizeof(m.memory));
+    high.used = 0;
+    high.total = bytes;
+    high.format = format;
+    high.width = m.size;
+    high.fragmented = fragmented;
+    const uint64_t address_space = 16777216;
+    bool circular = buffer == 14;
+    uint32_t cursor = offset % address_space;
+    uint64_t ring = (((uint64_t)field + 1 + 3) / 4) * 4;
+    if (circular)
+        cursor -= cursor % 4;
+    for (unsigned i = 0; i < bytes; i++) {
+        high.address[i] = ((circular ? base : 0) + (uint64_t)cursor) % address_space;
+        cursor++;
+        if (cursor == address_space)
+            cursor = 0;
+        if (circular && cursor == ring)
+            cursor = 0;
+    }
+    if (!dir)
+        for (unsigned i = 0; i < bytes / m.size; i++) {
+            uint32_t value = 0;
+            if (format == 1) {
+                value = (high_pattern(high.address[2 * i]) +
+                         high_pattern(high.address[2 * i + 1]) * 256) *
+                        256;
+            } else {
+                unsigned skip = format == 2;
+                for (unsigned b = 0; b < 3; b++)
+                    value |= high_pattern(high.address[4 * i + b + skip]) << (8 * b);
+            }
+            m.expected[0][0x200 + i] = value;
+        }
+    m.expected[0][0x104] = cursor;
+    m.s.scratch_walk = high_scratch;
+    dsp_dma_write(&m.s, DMA_NEXT_BLOCK, 0x100);
+    dsp_dma_write(&m.s, DMA_CONTROL, DMA_CONTROL_ACTION_START);
+    REQUIRE(high.used == bytes && !m.s.error);
+    REQUIRE(m.memory[0][0x104] < 0x1000000);
+    REQUIRE(!memcmp(m.memory, m.expected, sizeof(m.memory)));
+    completion();
+    cases++;
+    return m.memory[0][0x104];
+}
+static void high_scratch_vectors(void)
+{
+    static const struct {
+        uint32_t base, offset, field;
+        unsigned bytes;
+    } vectors[] = {
+        {0xffe000, 0x1ff0, 0x7fff, 128}, /* physical address carries before cursor */
+        {0x40100, 0xfffff0, 15, 128}, /* cursor carries, then re-enters small ring */
+        {0, 0xfffff0, 15, 128},       /* both carries coincide */
+        {0xfffffc, 0, 3, 128}, /* repeated ring wraps at top of address space */
+        {0xffffff, 0, 3, 128}, /* physical split inside every 32-bit sample */
+        {0x1234, 0xfffff0, 0xffffff, 128}, /* maximum encoded ring */
+        {0x100, 0x800000, 0x7f,
+         128},                  /* distinguishes signed32 offset from bus wrap */
+        {0x200, 0x100, 7, 128}, /* outside ring stays linear, never initial modulo */
+    };
+    static const unsigned formats[] = {1, 2, 6}, aliases[] = {8, 9, 10, 11, 15};
+    for (unsigned direct = 0; direct < 2; direct++)
+        for (unsigned dir = 0; dir < 2; dir++)
+            for (unsigned fragmented = 0; fragmented < 2; fragmented++)
+                for (unsigned f = 0; f < 3; f++) {
+                    for (unsigned v = 0; v < sizeof(vectors) / sizeof(*vectors); v++)
+                        high_transfer(vectors[v].base, vectors[v].offset,
+                                      vectors[v].field, vectors[v].bytes, 14,
+                                      formats[f], direct, dir, fragmented);
+                    for (unsigned a = 0; a < 5; a++) {
+                        REQUIRE(high_transfer(0xabcdef, 0xfffffd, 0, 128, aliases[a],
+                                              formats[f], direct, dir,
+                                              fragmented) == 125);
+                        REQUIRE(high_transfer(0xabcdef, 0xfffff0, 0, 128, aliases[a],
+                                              formats[f], direct, dir,
+                                              fragmented) == 112);
+                    }
+                    /* The captured GP node's cursor is exactly -3 ring lengths in 24
+                     * bits. Its 261st +128 writeback reaches zero; the next kick is
+                     * inside the ring. */
+                    uint32_t offset = 0xff7d80;
+                    for (unsigned kick = 0; kick < 262; kick++) {
+                        offset = high_transfer(0x40100, offset, 0x2b7f, 128, 14,
+                                               formats[f], direct, dir, fragmented);
+                        REQUIRE(high.address[0] ==
+                                (kick < 261 ? 0x37e80 + kick * 128 : 0x40100));
+                        if (kick == 260)
+                            REQUIRE(offset == 0);
+                        if (kick == 261)
+                            REQUIRE(offset == 128);
+                    }
+                }
+}
 int main(void)
 {
  static const unsigned offsets[]={0x4000,0x4001,0x7FFF,0x200,0x1A00,0x2A00};
@@ -237,7 +389,7 @@ int main(void)
  }
  static const unsigned unmapped_offsets[]={0x2000,0x27FF,0x3800,0x3FFF,0x8000,0xBFFF,0xC000,0xFFFFFF};
  for(unsigned i=0;i<8;i++)unmapped(unmapped_offsets[i]);
- chain_and_freeze();scratch_vectors();
+ chain_and_freeze();scratch_vectors();high_scratch_vectors();
  printf("DMA zero: %u transfers/mapped-hole cases; %u checks passed\n",cases,checks);
  return 0;
 }
