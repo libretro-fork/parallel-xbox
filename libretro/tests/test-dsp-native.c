@@ -5549,7 +5549,9 @@ static void check_native_rep_cold_cache(Machine *a, Machine *b, unsigned mode)
             c->interrupt_pipeline_count = irq ? 5 : 0;
             if (!engine) {for (unsigned i = 0; i < 2; i++) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}}
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, op >= 2 ? 19 : op == 1 ? 7 : 3);}
-            /* A parked iteration only continues here for WAIT with an\n             * already accepted interrupt pipeline; STOP always stays parked. */\n            bool twice = op < 2 || (op == 2 && irq);
+            /* A parked iteration only continues here for WAIT with an
+             * already accepted interrupt pipeline; STOP always stays parked. */
+            bool twice = op < 2 || (op == 2 && irq);
             if (c->pc != (twice ? 0x41u : 0x40u) || c->loop_rep != !twice ||
                 c->is_idle || c->registers[DSP_REG_LC] != (twice ? 9u : 1u) ||
                 c->cycle_count != (op >= 2 ? (twice ? 20u : 10u) : op == 1 ? 8u : 4u))
