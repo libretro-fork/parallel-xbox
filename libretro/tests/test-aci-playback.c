@@ -20,7 +20,7 @@ typedef uint64_t hwaddr;
 /* CONSTANTS */
 /* REGISTERS */
 /* PACING */
-typedef struct { bool irq; unsigned irq_calls; } PCIDevice;
+typedef struct { bool irq; unsigned irq_calls; bool se_running; } PCIDevice;
 typedef struct { int64_t deadline; bool armed; } QEMUTimer;
 typedef struct { unsigned unused; } MemoryRegion;
 typedef struct { unsigned reads, last_address; bool invalid; uint8_t data[0x4000]; } AddressSpace;
@@ -54,6 +54,13 @@ static int dma_memory_read(AddressSpace *as, uint32_t address, void *out, unsign
 MCPXAudioSource mcpx_apu_monitor_aci_active(void) { return MCPX_AUDIO_APU; }
 int16_t *mcpx_apu_monitor_aci_begin(size_t frames) { (void)frames; abort(); }
 void mcpx_apu_monitor_aci_end(int16_t *out, size_t frames) { (void)out; (void)frames; abort(); }
+#define MCPX_ACI_DEVICE(p) ((MCPXACIState *)(p))
+static bool mcpx_apu_sound_engine_active(PCIDevice *apu)
+{
+    return apu->se_running;
+}
+static void aci_service_po(MCPXACIState *s, int64_t deadline_ns);
+static void aci_service_so(MCPXACIState *s, int64_t deadline_ns);
 /* PRODUCTION */
 static void put32(AddressSpace *as, unsigned address, uint32_t value)
 {
@@ -229,6 +236,86 @@ static void writable_civ_and_short_rings(void)
     puts("PASS: writable CIV all streams/widths, old PIV read alias, 1/2/3-entry rings and empty same-call progress");
 }
 
+static void active_clock_and_rate(void)
+{
+    MCPXACIState s; AddressSpace as; QEMUTimer po, so;
+    PCIDevice apu = {.se_running=true};
+    const unsigned rates[] = {8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000};
+    for (unsigned ri=0;ri<ARRAY_SIZE(rates);ri++) {
+        init(&s,&as,&po,&so,rates[ri]);
+        s.apu=&apu;
+        start(&s,PO_INDEX); start(&s,SO_INDEX);
+        REQUIRE(s.po_credit==0 && s.so_credit==0);
+        for (unsigned tick=1;tick<=59;tick++) {
+            int64_t deadline=(tick*INT64_C(2000000)+2)/3;
+            now=deadline+10000000; /* A late host callback catches up old ticks. */
+            unsigned before_po=position(&s,PO_INDEX), before_so=position(&s,SO_INDEX);
+            mcpx_aci_service(&s.dev,deadline);
+            REQUIRE(position(&s,PO_INDEX)==(uint64_t)deadline*rates[ri]/NANOSECONDS_PER_SECOND*4);
+            REQUIRE(position(&s,SO_INDEX)==tick*128);
+            REQUIRE(position(&s,PO_INDEX)-before_po<=128);
+            REQUIRE(position(&s,SO_INDEX)-before_so==128);
+            int64_t po_last=s.po_last_ns, so_last=s.so_last_ns;
+            po_tick(&s); so_tick(&s); /* Timers survive but cannot double-clock. */
+            REQUIRE(position(&s,PO_INDEX)-before_po<=128);
+            REQUIRE(s.po_last_ns==po_last && s.so_last_ns==so_last);
+            REQUIRE(po.armed && so.armed);
+        }
+        /* A restored future anchor must not be rewound by an older callback. */
+        int64_t last=s.po_last_ns;
+        mcpx_aci_service(&s.dev,last-1);
+        REQUIRE(s.po_last_ns==last);
+    }
+    init(&s,&as,&po,&so,48000); s.apu=&apu;
+    start(&s,PO_INDEX); start(&s,SO_INDEX);
+    uint64_t numerator=0;
+    unsigned rate=48000;
+    int64_t previous=0;
+    for (unsigned tick=1;tick<=59;tick++) {
+        now=(tick*INT64_C(2000000)+2)/3;
+        numerator+=(now-previous)*rate;
+        mcpx_aci_service(&s.dev,now);
+        REQUIRE(position(&s,PO_INDEX)==numerator/NANOSECONDS_PER_SECOND*4);
+        if(tick==13 || tick==34 || tick==46) {
+            now+=12345; /* A real write between frame deadlines. */
+            numerator+=(now-((tick*INT64_C(2000000)+2)/3))*rate;
+            rate=tick==13?8000:tick==34?44100:48000;
+            po_open(&s,rate);
+            REQUIRE(position(&s,PO_INDEX)==numerator/NANOSECONDS_PER_SECOND*4);
+            REQUIRE(s.po_rem==(int64_t)(numerator%NANOSECONDS_PER_SECOND));
+        }
+        previous=now;
+    }
+    /* Existing fallback cap is owed once at a cadence handoff, not refilled.
+     * Treat an old saved credit/remainder exactly like the live ledger. */
+    apu.se_running=false;
+    init(&s,&as,&po,&so,44100); s.apu=&apu;
+    start(&s,PO_INDEX); start(&s,SO_INDEX);
+    s.po_credit=200; s.so_credit=202;
+    s.po_rem=123; s.so_rem=456;
+    now=12345;
+    mcpx_aci_service(&s.dev,now);
+    REQUIRE(s.po_credit==0 && s.so_credit==0);
+    REQUIRE(s.po_rem==(12345*INT64_C(44100)+123)%NANOSECONDS_PER_SECOND);
+    REQUIRE(s.so_rem==(12345*INT64_C(48000)+456)%NANOSECONDS_PER_SECOND);
+    unsigned consumed_po=position(&s,PO_INDEX), consumed_so=position(&s,SO_INDEX);
+    int64_t rem_po=s.po_rem, rem_so=s.so_rem;
+    apu.se_running=true;
+    mcpx_aci_service(&s.dev,now);
+    REQUIRE(position(&s,PO_INDEX)==consumed_po && position(&s,SO_INDEX)==consumed_so);
+    REQUIRE(s.po_rem==rem_po && s.so_rem==rem_so);
+    now+=1000000;
+    mcpx_aci_service(&s.dev,now);
+    REQUIRE(position(&s,PO_INDEX)-consumed_po==176);
+    REQUIRE(position(&s,SO_INDEX)-consumed_so==192);
+    apu.se_running=false;
+    unsigned before=position(&s,PO_INDEX);
+    po_tick(&s); REQUIRE(position(&s,PO_INDEX)==before);
+    now+=1000000; po_tick(&s);
+    REQUIRE(position(&s,PO_INDEX)-before==176);
+    puts("PASS: active SE starts without cap, 8 rates/59 phases, fallback exclusion, live rate settlement and preserved old credit ledger");
+}
+
 static void state_and_time(void)
 {
     MCPXACIState s; AddressSpace as; QEMUTimer po,so;
@@ -367,7 +454,7 @@ static void restored_registers(void)
 }
 int main(void)
 {
-    independent_clocks(); completion_and_resume(); ring_and_empty(); writable_civ_and_short_rings(); state_and_time();
+    independent_clocks(); completion_and_resume(); ring_and_empty(); writable_civ_and_short_rings(); active_clock_and_rate(); state_and_time();
     register_widths(); restored_registers();
     printf("ACI playback: %u checks passed\n",checks); return 0;
 }

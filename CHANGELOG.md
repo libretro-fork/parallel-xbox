@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AC97 DMA follows each active sound-engine frame instead of advancing in 10-ms bursts. Stopped, trapped and halted engines retain fallback timing; active starts avoid the old startup prefill, and live codec-rate changes preserve elapsed source time and fractional phase.
+
 - AC97 playback repeats descriptor rings through LVI without halting. CIV writes and PIV reads follow the MCPX behavior; empty or inaccessible descriptor rings yield bounded work without stopping guest DMA.
 
 - AC97 playback now advances through odd-length PCM descriptors. A saved state with one pending stereo sample requires a core with partial-frame support.

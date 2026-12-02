@@ -117,3 +117,56 @@ This result qualifies that combined candidate only. Continuous playback also
 supplies twelve additional valid stereo frames at the end of callback 96.
 The full-core mixer test verifies these frames for both raw and analog output. Shader/PSO, pinned LKG and physical cold-play gates
 remain unqualified by these CPU/audio checks.
+
+## Sound-engine clock ownership
+
+The fork adapts the interface intent of upstream 7d03128222f595e83becc8c9fecf64228b55e483.
+That commit defines mcpx_aci_frame but has no caller, so it is infrastructure
+provenance rather than a complete end-to-end clock qualification. This fork
+already has one emulation-thread virtual-time owner. The board links APU and
+ACI explicitly, and either device exit disconnects both ends. No ACI worker,
+mutex, bottom half, audio backend, payload buffer or gameplay allocation is added.
+Descriptor and payload reads retain the normal guarded DMA/page-ownership checks.
+The default APU monitor and frontend entitlement remain unchanged.
+
+While SE runs, each APU source frame services PO and SO at its logical scheduled
+deadline. Catch-up callbacks never credit every missed frame from the same late
+host timestamp. The existing timer grid rounds down its rational 1/3-ns phase;
+source accounting rounds that phase upward by at most one nanosecond. This
+keeps exact 48-kHz source boundaries at 32 stereo samples when start is exactly
+on a boundary. A guest starting the bus master later in a boundary naturally
+has a shorter first interval; that is not a missing-frame error.
+
+The 10-ms fallback timers keep their saved deadlines and remain armed, but do
+not consume while SE is active. OFF, HALTED and TRAPPED switch to fallback.
+Only a change of effective active predicate settles the old cadence; no-op
+control writes neither consume early nor rearm APU. Catch-up is guarded against
+nested device writes during a frame. Such writes settle the current logical
+source deadline rather than a later global timestamp.
+
+New bus-master starts under active SE get zero integer startup credit. Stopped-SE
+starts retain historical prefill. Existing saved fallback credit is settled once
+at a real cadence transition rather than discarded or refilled; clock anchors,
+rate remainder and an odd pending PCM word survive. Positive codec-rate changes
+settle at the old rate before changing rate, keeping the fractional remainder.
+Long delayed/refilled PO intervals saturate before multiplying nanoseconds by rate.
+
+No wire fields or timer versions change: APU controls/source phase and ACI's
+existing last_ns/remainder/credit ledger determine ownership after restore.
+Board pointers and the re-entrancy guard are runtime-only. The existing bounded
+credit saturation policy still discards excess time/remainder at a full window;
+a cadence switch does not add a separate reset. Independent Windows
+whole-core tests passed active-start, OFF/ON/OFF, HALTED/TRAPPED restore and live
+48k-to-8k-to-44.1k-to-48k rates. Four bidirectional old/new active 44.1k and HALTED
+restores had no RAM differences at load and resumed on the receiving core's
+cadence. This intentionally changes DMA update granularity, including after an
+old core loads a new save. It does not qualify shader/LKG/cold-play recovery.
+
+The extracted ACI walker checks eight rates over 59 active ticks, precise late
+catch-up, fallback exclusion, positive-rate writes between ticks and restored
+credit/remainders. The separate test-aci-clock-owner fixture runs the production
+APU dispatcher/control-write branch with observed DSP/ACI endpoints, including
+no-op writes and nested device transitions; it does not pretend those endpoints
+are a whole-core machine. Native and architecture sanitizer gates apply to both.
+
+The expanded walker runs 401,031 assertions and 26 targeted negative controls.

@@ -350,10 +350,11 @@ void xbox_init_common(MachineState *machine,
     pci_realize_and_unref(nvnet, pci_bus, &error_fatal);
 
     /* APU! */
-    mcpx_apu_init(pci_bus, PCI_DEVFN(5, 0), ram_memory);
+    PCIDevice *apu = mcpx_apu_init(pci_bus, PCI_DEVFN(5, 0), ram_memory);
 
     /* ACI! */
-    pci_create_simple(pci_bus, PCI_DEVFN(6, 0), "mcpx-aci");
+    PCIDevice *aci = pci_create_simple(pci_bus, PCI_DEVFN(6, 0), "mcpx-aci");
+    mcpx_apu_connect_aci(apu, aci);
 
     /* GPU! */
     nv2a_init(agp_bus, PCI_DEVFN(0, 0), ram_memory);

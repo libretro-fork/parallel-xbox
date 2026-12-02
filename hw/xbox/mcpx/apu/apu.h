@@ -22,6 +22,9 @@
 #ifndef HW_MCPX_APU_H
 #define HW_MCPX_APU_H
 
-void mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram);
+PCIDevice *mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram);
+
+void mcpx_apu_connect_aci(PCIDevice *apu, PCIDevice *aci);
+bool mcpx_apu_sound_engine_active(PCIDevice *apu);
 
 #endif

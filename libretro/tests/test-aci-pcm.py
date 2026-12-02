@@ -16,7 +16,7 @@ constants=aci[aci.index('#define SR_FIFOE'):aci.index('/* codec registers */')]
 registers=aci[aci.index('/* codec registers */'):aci.index('/* PCM out pacing:')]
 pacing=aci[aci.index('#define PO_PERIOD_NS'):aci.index('typedef struct BD {')]
 types=aci[aci.index('typedef struct BD {'):aci.index('#define MCPX_ACI_DEVICE')]
-names=['po_open','po_set_active','po_earn','po_take','so_set_active','so_earn','so_take','advance_bd','fetch_bd','update_sr','voice_set_active','reset_bm_regs','reset_bus_masters','playback_payload','transfer_playback','transfer_po','transfer_so','po_tick','so_tick','nabm_writeb','nabm_writew','nabm_writel']
+names=['aci_sound_engine_active','po_open','po_set_active','po_earn','po_take','so_set_active','so_earn','so_take','advance_bd','fetch_bd','update_sr','voice_set_active','reset_bm_regs','reset_bus_masters','playback_payload','transfer_playback','transfer_po','transfer_so','aci_service_po','aci_service_so','mcpx_aci_service','po_tick','so_tick','nabm_writeb','nabm_writew','nabm_writel']
 names=['mixer_store','mixer_load']+names+['set_volume','record_select','mixer_reset','nam_writew']
 production='\n'.join(function(aci,n)for n in names)
 selection='\n'.join(re.findall(r'^static int last_known_\w+ = -1;',gp,re.M))+'\n'+function(gp,'mcpx_apu_update_dsp_preference')

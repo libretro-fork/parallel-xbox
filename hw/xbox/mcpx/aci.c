@@ -29,8 +29,9 @@
  * The analog path applies the guest codec levels there. Guest DMA clocks and
  * descriptor progress are independent of selection and host queue pressure.
  *
- * PCM credit follows the codec rate in virtual time, every 10 ms, with at most
- * 1024 frames of credit. SO has an independent 48-kHz carrier clock and consumes
+ * PCM credit follows the codec rate at active sound-engine frame deadlines,
+ * with a 10-ms fallback while SE is stopped and at most 1024 frames of credit.
+ * SO has an independent 48-kHz carrier clock and consumes
  * 16-bit DMA units without interpreting encoded payload. PI/MC stay register-only.
  */
 
@@ -38,6 +39,8 @@
 #include "libretro/dsp-ownership.h"
 #include "apu/monitor.h"
 #include "aci-gain.h"
+#include "aci.h"
+#include "apu/apu.h"
 #include "hw/hw.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
@@ -196,6 +199,7 @@ typedef struct MCPXACIState {
     PCIDevice dev;
 
     AddressSpace *as;
+    PCIDevice *apu; /* Board-wired timer owner; not migration state. */
     uint32_t glob_cnt;
     uint32_t glob_sta;
     uint32_t cas;               /* codec access semaphore */
@@ -226,10 +230,22 @@ typedef struct MCPXACIState {
 #define MCPX_ACI_DEVICE(obj) \
     OBJECT_CHECK(MCPXACIState, (obj), "mcpx-aci")
 
+static bool aci_sound_engine_active(MCPXACIState *s)
+{
+    return s->apu && mcpx_apu_sound_engine_active(s->apu);
+}
+
+static void aci_service_po(MCPXACIState *s, int64_t deadline_ns);
+static void aci_service_so(MCPXACIState *s, int64_t deadline_ns);
+
 /* --- PCM out pacing ------------------------------------------------------ */
 
 static void po_open(MCPXACIState *s, int freq)
 {
+    /* Settle elapsed source time at the old rate before changing it. */
+    if (s->po_active && freq != s->po_freq) {
+        aci_service_po(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    }
     if (freq <= 0) {
         s->po_open = false;
         s->po_active = false;
@@ -261,9 +277,9 @@ static void po_set_active(MCPXACIState *s, bool on)
         timer_del(s->po_timer);
         return;
     }
-    /* a freshly started voice has an empty buffer to fill */
+    /* Only the stopped-SE fallback retains the historical startup prefill. */
     now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    s->po_credit = s->po_cap;
+    s->po_credit = aci_sound_engine_active(s) ? 0 : s->po_cap;
     s->po_last_ns = now;
     s->po_rem = 0;
     timer_mod(s->po_timer, now + PO_PERIOD_NS);
@@ -280,6 +296,12 @@ static void po_earn(MCPXACIState *s, int64_t now)
         return;
     }
     if (s->po_credit >= s->po_cap) {
+        s->po_rem = 0;
+        return;
+    }
+    if (ns >= ((s->po_cap / PO_FRAME_BYTES) * NANOSECONDS_PER_SECOND +
+               s->po_freq - 1) / s->po_freq) {
+        s->po_credit = s->po_cap;
         s->po_rem = 0;
         return;
     }
@@ -311,7 +333,7 @@ static void so_set_active(MCPXACIState *s, bool on)
         timer_del(s->so_timer);
         return;
     }
-    s->so_credit = SO_CAP_BYTES;
+    s->so_credit = aci_sound_engine_active(s) ? 0 : SO_CAP_BYTES;
     s->so_last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->so_rem = 0;
     timer_mod(s->so_timer, s->so_last_ns + PO_PERIOD_NS);
@@ -581,18 +603,56 @@ static void transfer_so(MCPXACIState *s, int elapsed)
     transfer_playback(s, SO_INDEX, elapsed);
 }
 
+static void aci_service_po(MCPXACIState *s, int64_t deadline_ns)
+{
+    if (!s->po_active || deadline_ns < s->po_last_ns) {
+        return;
+    }
+    po_earn(s, deadline_ns);
+    if (s->po_credit >= (int64_t)sizeof(uint16_t)) {
+        transfer_po(s, s->po_credit);
+    }
+}
+
+static void aci_service_so(MCPXACIState *s, int64_t deadline_ns)
+{
+    if (!s->so_active || deadline_ns < s->so_last_ns) {
+        return;
+    }
+    so_earn(s, deadline_ns);
+    if (s->so_credit >= SO_DMA_UNIT_BYTES) {
+        transfer_so(s, s->so_credit);
+    }
+}
+
+void mcpx_aci_service(PCIDevice *dev, int64_t deadline_ns)
+{
+    if (!dev) {
+        return;
+    }
+    MCPXACIState *s = MCPX_ACI_DEVICE(dev);
+    /* Stay on the emulator's timer owner. Guarded DMA retains the existing
+     * per-page EP worker fences; no pointer escapes either transfer. */
+    aci_service_po(s, deadline_ns);
+    aci_service_so(s, deadline_ns);
+}
+
+void mcpx_aci_attach_apu(PCIDevice *dev, PCIDevice *apu)
+{
+    MCPX_ACI_DEVICE(dev)->apu = apu;
+}
+
 static void po_tick(void *opaque)
 {
     MCPXACIState *s = opaque;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-
     if (!s->po_active) {
         return;
     }
-    po_earn(s, now);
-    if (s->po_credit >= (int64_t)sizeof(uint16_t)) {
-        transfer_po(s, s->po_credit);
+    if (!aci_sound_engine_active(s)) {
+        aci_service_po(s, now);
     }
+    /* Keep the fallback timer's own phase alive while SE owns consumption. */
     if (s->po_active) {
         timer_mod(s->po_timer, now + PO_PERIOD_NS);
     }
@@ -605,9 +665,8 @@ static void so_tick(void *opaque)
     if (!s->so_active) {
         return;
     }
-    so_earn(s, now);
-    if (s->so_credit >= SO_DMA_UNIT_BYTES) {
-        transfer_so(s, s->so_credit);
+    if (!aci_sound_engine_active(s)) {
+        aci_service_so(s, now);
     }
     if (s->so_active) {
         timer_mod(s->so_timer, now + PO_PERIOD_NS);
@@ -1058,6 +1117,9 @@ static void mcpx_aci_realize(PCIDevice *dev, Error **errp)
 static void mcpx_aci_exit(PCIDevice *dev)
 {
     MCPXACIState *d = MCPX_ACI_DEVICE(dev);
+    if (d->apu) {
+        mcpx_apu_connect_aci(d->apu, NULL);
+    }
 
     timer_free(d->po_timer);
     d->po_timer = NULL;

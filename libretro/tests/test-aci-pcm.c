@@ -77,6 +77,7 @@ static void lr_dsp_ownership_quiesce(void)
 /* PACING */
 typedef struct {
     bool irq;
+    bool se_running;
 } PCIDevice;
 typedef struct {
     bool armed;
@@ -147,6 +148,13 @@ static int dma_memory_read(AddressSpace *as, uint32_t addr, void *out,
     memcpy(out, as->data + addr, size);
     return MEMTX_OK;
 }
+#define MCPX_ACI_DEVICE(p) ((MCPXACIState *)(p))
+static bool mcpx_apu_sound_engine_active(PCIDevice *apu)
+{
+    return apu->se_running;
+}
+static void aci_service_po(MCPXACIState *s, int64_t deadline_ns);
+static void aci_service_so(MCPXACIState *s, int64_t deadline_ns);
 /* PRODUCTION */
 static AddressSpace memory;
 static void put32(unsigned addr, uint32_t value)

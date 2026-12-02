@@ -90,7 +90,10 @@ typedef struct MCPXAPUState {
     QEMUTimer *tick_timer;
     int64_t next_tick_ns;
     int tick_rem;
+    bool tick_running; /* Re-entrant device writes cannot dispatch a frame twice. */
+    int64_t tick_deadline_ns;
 
+    PCIDevice *aci; /* Board link, cleared on either device exit. */
     MemoryRegion *ram;
     uint8_t *ram_ptr;
     MemoryRegion mmio;

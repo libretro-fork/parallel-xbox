@@ -22,6 +22,7 @@
 #include "apu_int.h"
 #include "monitor.h"
 #include "libretro/dsp-ownership.h"
+#include "hw/xbox/mcpx/aci.h"
 
 MCPXAPUState *g_state; /* for monitor.c */
 
@@ -66,6 +67,23 @@ static uint64_t mcpx_apu_read(void *opaque, hwaddr addr, unsigned int size)
     return r;
 }
 
+static void apu_catch_up(MCPXAPUState *d, int64_t now);
+
+static bool apu_controls_running(uint32_t sectl, uint32_t fectl)
+{
+    return GET_MASK(sectl, NV_PAPU_SECTL_XCNTMODE) !=
+               NV_PAPU_SECTL_XCNTMODE_OFF &&
+           !(fectl & (NV_PAPU_FECTL_FEMETHMODE_TRAPPED |
+                      NV_PAPU_FECTL_FEMETHMODE_HALTED));
+}
+
+bool mcpx_apu_sound_engine_active(PCIDevice *dev)
+{
+    MCPXAPUState *d = MCPX_APU_DEVICE(dev);
+    return apu_controls_running(apu_reg_r(d, NV_PAPU_SECTL),
+                                apu_reg_r(d, NV_PAPU_FECTL));
+}
+
 static void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
                            unsigned int size)
 {
@@ -86,9 +104,25 @@ static void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
         update_irq(d);
         break;
     case NV_PAPU_FECTL:
-    case NV_PAPU_SECTL:
+    case NV_PAPU_SECTL: {
+        uint32_t sectl = apu_reg_r(d, NV_PAPU_SECTL);
+        uint32_t fectl = apu_reg_r(d, NV_PAPU_FECTL);
+        bool old_running = apu_controls_running(sectl, fectl);
+        if (addr == NV_PAPU_SECTL) {
+            sectl = val;
+        } else {
+            fectl = val;
+        }
+        if (old_running != apu_controls_running(sectl, fectl)) {
+            /* Complete old-mode frames before switching cadence. A device
+             * write from inside a frame settles only that logical deadline. */
+            int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            apu_catch_up(d, now);
+            mcpx_aci_service(d->aci, d->tick_running ? d->tick_deadline_ns : now);
+        }
         apu_reg_w(d, addr, val);
         break;
+    }
     case NV_PAPU_FEMEMDATA:
         /* 'magic write'
          * This value is expected to be written to FEMEMADDR on completion of
@@ -148,7 +182,7 @@ static void apu_tick_advance(MCPXAPUState *d)
     d->tick_rem %= APU_TICK_NS_DEN;
 }
 
-static void apu_step(MCPXAPUState *d)
+static void apu_step(MCPXAPUState *d, int64_t deadline_ns)
 {
     mcpx_apu_update_dsp_preference(d);
     int xcntmode = GET_MASK(apu_reg_r(d, NV_PAPU_SECTL),
@@ -176,22 +210,33 @@ static void apu_step(MCPXAPUState *d)
     }
 
     se_frame(d);
+    mcpx_aci_service(d->aci, deadline_ns);
     if (retro_atomic_load_relaxed_int(&d->set_irq)) {
         update_irq(d);
         retro_atomic_store_relaxed_int(&d->set_irq, 0);
     }
 }
 
+static void apu_catch_up(MCPXAPUState *d, int64_t now)
+{
+    if (d->tick_running) {
+        return;
+    }
+    d->tick_running = true;
+    while (d->next_tick_ns <= now) {
+        /* Timer expiry rounds down the 1/3 ns source grid. Round source
+         * accounting up so an exact 48 kHz frame earns all 32 samples. */
+        d->tick_deadline_ns = d->next_tick_ns + (d->tick_rem != 0);
+        apu_tick_advance(d);
+        apu_step(d, d->tick_deadline_ns);
+    }
+    d->tick_running = false;
+    timer_mod_ns(d->tick_timer, d->next_tick_ns);
+}
+
 static void apu_tick_cb(void *opaque)
 {
-    MCPXAPUState *d = opaque;
-    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-
-    while (d->next_tick_ns <= now) {
-        apu_step(d);
-        apu_tick_advance(d);
-    }
-    timer_mod_ns(d->tick_timer, d->next_tick_ns);
+    apu_catch_up(opaque, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
 }
 
 bool lr_dsp_is_tick_callback(void (*cb)(void *)) {return cb==apu_tick_cb;}
@@ -622,6 +667,7 @@ static void mcpx_apu_realize(PCIDevice *dev, Error **errp)
 
 static void mcpx_apu_exitfn(PCIDevice *dev)
 {
+    mcpx_apu_connect_aci(dev, NULL);
     MCPXAPUState *d = MCPX_APU_DEVICE(dev);
 
     timer_free(d->tick_timer);
@@ -957,7 +1003,7 @@ static void mcpx_apu_register(void)
 }
 type_init(mcpx_apu_register);
 
-void mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram)
+PCIDevice *mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram)
 {
     PCIDevice *dev = pci_create_simple(bus, devfn, "mcpx-apu");
     MCPXAPUState *d = MCPX_APU_DEVICE(dev);
@@ -966,4 +1012,17 @@ void mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram)
 
     d->ram = ram;
     d->ram_ptr = memory_region_get_ram_ptr(d->ram);
+    return dev;
+}
+
+void mcpx_apu_connect_aci(PCIDevice *dev, PCIDevice *aci)
+{
+    MCPXAPUState *d = MCPX_APU_DEVICE(dev);
+    if (d->aci) {
+        mcpx_aci_attach_apu(d->aci, NULL);
+    }
+    d->aci = aci;
+    if (aci) {
+        mcpx_aci_attach_apu(aci, dev);
+    }
 }

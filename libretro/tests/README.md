@@ -6007,3 +6007,13 @@ require their corresponding assertion. `test-aci-pcm.py` additionally compares
 36,192 exact stereo frames through one-, two- and three-entry rings, alongside
 the existing raw/analog/source ownership cases. Neither fixture models physical
 AC97 hardware; provenance and whole-core evidence are in `docs/aci-pcm-output.md`.
+
+## ACI sound-engine clock ownership
+
+`python3 libretro/tests/test-aci-clock-owner.py . cc` executes the real APU
+catch-up/control-write path with observed DSP and ACI service endpoints. Five
+faults must fail exact expressions: no-op early service, global-now catch-up,
+missing re-entry guard, lost source-grid rounding and nested global timestamp.
+`ACI_CLOCK_OWNER_CFLAGS` and `ACI_CLOCK_OWNER_RUNNER` select sanitizer/architecture
+execution. The real ACI walker suite covers startup credits, eight sample rates,
+late logical deadlines, fallback exclusion, live rate changes and old ledgers.
