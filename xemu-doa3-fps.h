@@ -27,6 +27,8 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
 
 #include "xemu-doa3-camera.h"
 
+#include "xemu-doa3-wave.h"
+
 /* Common forward/back dash recipes return actions3/4. Opcode0 loads a
  * 16-tick timeout through1B6A0. Existing PAL conversion isfloor((5*n+3)/6),
  * so29/38 encode24/32 high-rate ticks: the same16/60-second interval. */
@@ -153,6 +155,12 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
         {0x137976, 79, UINT64_C(0x8a89fa55ef3ba759)},
         {0x137b70, 92, UINT64_C(0xdc96f7b29263eec2)},
         {0x133560, 126, UINT64_C(0x788419f38935f365)},
+        /* Active water caller, integration and coefficient initialization. */
+        {0x105340, 128, UINT64_C(0x98704d8681c257ac)},
+        {0x1053c0, 41, UINT64_C(0xbc8affbc9da2b6f6)},
+        {0xda770, 128, UINT64_C(0xe031bc05420b45d3)},
+        {0xda7f0, 18, UINT64_C(0x610a398ce117be1b)},
+        {0x105b20, 46, UINT64_C(0x8297657d1eea0f3d)},
         /* Battle phase dispatch/table, task loop, announcement60-yield wait,
          * and its final transition to interactive phase1. */
         {0x794fe, 47, UINT64_C(0x015815e3701d6d0f)},
@@ -183,7 +191,8 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
             return false;
     }
     Doa3FishClock fish;
-    return doa3_dash_recipes_supported(read, opaque) && doa3_fish_values(read, opaque, &fish);
+    return doa3_dash_recipes_supported(read, opaque) && doa3_fish_values(read, opaque, &fish) &&
+           doa3_wave_supported(read, opaque);
 }
 
 /* The actual game getter9DDA0 returns this movie-session flag. It is set

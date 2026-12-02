@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -31,3 +32,6 @@ with tempfile.TemporaryDirectory(prefix="doa3-fps-") as temporary:
     command += shlex.split(os.environ.get("CFLAGS", ""))
     subprocess.run(command + [str(source), "-o", str(executable)], check=True)
     subprocess.run([str(executable)] + ([str(args.xbe.resolve())] if args.xbe else []), check=True)
+
+subprocess.run([sys.executable, str(source.with_name("test-doa3-wave-owner.py"))], check=True)
+subprocess.run([sys.executable, str(source.with_name("test-doa3-wave-dynamics.py"))], check=True)

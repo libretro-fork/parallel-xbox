@@ -21,12 +21,14 @@
 
 #include "xemu-xbe.h"
 #include "qemu/osdep.h"
+#include <math.h>
 #include "hw/hw.h"
 #include "hw/i386/pc.h"
 #include "hw/pci/pci.h"
 #include "system/hw_accel.h"
 #include "cpu.h"
 #include "exec/target_page.h"
+#include "libretro/dsp-ownership.h"
 
 static int virt_to_phys(vaddr vaddr, hwaddr *phys_addr)
 {
@@ -178,7 +180,7 @@ bool xemu_get_xbe_title_id(uint32_t *title_id)
  * use normal code stores; no mapping or host backup survives the call. */
 #include "xemu-doa3-fps.h"
 
-enum { DOA3_FPS_RANGES = 13 + DOA3_CAMERA_WRITES };
+enum { DOA3_FPS_RANGES = 15 + 2 * DOA3_CAMERA_WRITES };
 typedef struct Doa3FpsMemory {
     unsigned count;
     uint32_t address[DOA3_FPS_RANGES];
@@ -256,6 +258,7 @@ static void doa3_guest_write(void *opaque, uint32_t address, const void *data,
                               MEMTXATTRS_UNSPECIFIED, data, size);
       g_assert(result == MEMTX_OK);
     } else {
+      lr_dsp_ownership_callback(NULL, memory->region[i], memory->offset[i], size, true);
       memcpy(memory->ram[i], data, size);
       memory_region_set_dirty(memory->region[i], memory->offset[i], size);
     }
@@ -264,90 +267,228 @@ static void doa3_guest_write(void *opaque, uint32_t address, const void *data,
   g_assert_not_reached();
 }
 
-bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay) {
-  static const uint32_t address[] = {
-      0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae, 0x3393bf,
-      0x3393cb, 0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
-  static const unsigned size[] = {1, 1, 4, 4, 1, 1, 1, 1, 72, 12, 2, 2, 2};
-  Doa3FpsMemory memory = {0};
-  Doa3CameraPlan camera;
-  if (accepted_fps != 0 && accepted_fps != 60 && accepted_fps != 90 &&
-      accepted_fps != 120)
-    return false;
-  if ((!doa3_fps_validated && !xemu_doa3_fps_supported()) ||
-      !doa3_fps_quick_guard())
-    return false;
-  /* The read-only classifier agrees with apply while this stopped guest
-   * lend remains owned. A special request must restore camera operands. */
-  bool ready = doa3_fps_ready_verified(doa3_guest_read, NULL);
-  if (!doa3_camera_plan(doa3_guest_read, NULL, ready ? accepted_fps : 0,
-                        &camera))
-    return false;
-  memory.count = ARRAY_SIZE(address) + camera.count;
-  g_assert(memory.count <= DOA3_FPS_RANGES);
-  for (unsigned i = 0; i < memory.count; i++) {
-    if (i < ARRAY_SIZE(address)) {
-      memory.address[i] = address[i];
-      memory.size[i] = size[i];
-    } else {
-      const Doa3CameraWrite *w = &camera.writes[i - ARRAY_SIZE(address)];
-      memory.address[i] = w->address;
-      memory.size[i] = w->size;
-      memory.code[i] = w->code;
+/* A temporary page lend for an actual41x41 wave field. Only a timestep
+ * transition maps/scans the grid. It lives inside this stopped-CPU call;
+ * neither a guest pointer nor a mapped page survives it. */
+#define DOA3_WAVE_PAGES 21
+static_assert(DOA3_WAVE_BYTES + TARGET_PAGE_SIZE - 1 <= DOA3_WAVE_PAGES * TARGET_PAGE_SIZE,
+              "bounded wave page lend");
+typedef struct Doa3WavePage {
+    uint8_t *host;
+    MemoryRegion *region;
+    hwaddr offset;
+    uint32_t address;
+    unsigned length;
+} Doa3WavePage;
+typedef struct Doa3WaveMemory {
+    Doa3WavePage page[DOA3_WAVE_PAGES];
+    unsigned pages;
+    uint32_t base;
+} Doa3WaveMemory;
+static uint8_t *doa3_wave_pointer(Doa3WaveMemory *memory, unsigned index)
+{
+    uint32_t address = memory->base + index * DOA3_WAVE_STRIDE + 4;
+    unsigned page = (address / TARGET_PAGE_SIZE) - (memory->base / TARGET_PAGE_SIZE);
+    g_assert(page < memory->pages);
+    Doa3WavePage *lend = &memory->page[page];
+    g_assert(address >= lend->address && address + 4 <= lend->address + lend->length);
+    return lend->host + address - lend->address;
+}
+static bool doa3_wave_reserve(Doa3WaveMemory *memory, const Doa3WaveClock *clock,
+                               unsigned rate)
+{
+    memory->pages = 0;
+    memory->base = clock->base;
+    if (!clock->active || clock->rate == rate) return true;
+    if (clock->base & 3) return false;
+    unsigned done = 0;
+    while (done < DOA3_WAVE_BYTES) {
+        if (memory->pages == DOA3_WAVE_PAGES) return false;
+        uint32_t address = clock->base + done;
+        hwaddr physical, offset;
+        unsigned n = MIN(DOA3_WAVE_BYTES - done,
+                         TARGET_PAGE_SIZE - (address & (TARGET_PAGE_SIZE - 1)));
+        if (virt_to_phys(address, &physical)) return false;
+        hwaddr length = n;
+        MemoryRegion *region = address_space_translate(&address_space_memory,
+            physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
+        if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
+            memory_region_is_ram_device(region) || length < n) return false;
+        Doa3WavePage *page = &memory->page[memory->pages++];
+        page->host = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
+        page->region = region;
+        page->offset = offset;
+        page->address = address;
+        page->length = n;
+        for (unsigned prior = 0; prior + 1 < memory->pages; prior++)
+            if ((uintptr_t)page->host < (uintptr_t)memory->page[prior].host + memory->page[prior].length &&
+                (uintptr_t)memory->page[prior].host < (uintptr_t)page->host + n) return false;
+        done += n;
     }
-    hwaddr physical, length = memory.size[i], offset;
-    if (virt_to_phys(memory.address[i], &physical))
-      return false;
-    MemoryRegion *region =
-        address_space_translate(&address_space_memory, physical, &offset,
-                                &length, true, MEMTXATTRS_UNSPECIFIED);
-    if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-        memory_region_is_ram_device(region) || length < memory.size[i])
-      return false;
-    memory.physical[i] = physical;
-    memory.region[i] = region;
-    memory.offset[i] = offset;
-    memory.ram[i] = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
-    for (unsigned j = 0; j < i; j++)
-      if ((uintptr_t)memory.ram[i] <
-              (uintptr_t)memory.ram[j] + memory.size[j] &&
-          (uintptr_t)memory.ram[j] < (uintptr_t)memory.ram[i] + memory.size[i])
+    for (unsigned i = 0; i < memory->pages; i++)
+        lr_dsp_ownership_callback(NULL, memory->page[i].region, memory->page[i].offset,
+                                  memory->page[i].length, true);
+    /* Validate the conversion before any guest write. No payload snapshot:
+     * the unchanged, CPU-stopped source remains its owner until conversion. */
+    for (unsigned i = 0; i < DOA3_WAVE_POINTS; i++) {
+        float value;
+        memcpy(&value, doa3_wave_pointer(memory, i), sizeof(value));
+        if (!isfinite(value) || !isfinite(doa3_wave_velocity(value, clock->rate, rate)))
+            return false;
+    }
+    return true;
+}
+static void doa3_wave_convert(Doa3WaveMemory *memory, unsigned from, unsigned to)
+{
+    if (!memory->pages) return;
+    for (unsigned i = 0; i < DOA3_WAVE_POINTS; i++) {
+        float value;
+        uint8_t *target = doa3_wave_pointer(memory, i);
+        memcpy(&value, target, sizeof(value));
+        value = doa3_wave_velocity(value, from, to);
+        memcpy(target, &value, sizeof(value));
+    }
+    for (unsigned i = 0; i < memory->pages; i++)
+        memory_region_set_dirty(memory->page[i].region, memory->page[i].offset,
+                                memory->page[i].length);
+}
+
+static bool doa3_read_ram(void *opaque, uint32_t address, void *data, unsigned size);
+
+static bool doa3_range_add(Doa3FpsMemory *memory, uint32_t address,
+                             unsigned size, bool code)
+{
+    for (unsigned i = 0; i < memory->count; i++)
+        if (memory->address[i] == address)
+            return memory->size[i] == size && memory->code[i] == code;
+    if (memory->count == DOA3_FPS_RANGES) return false;
+    unsigned index = memory->count++;
+    memory->address[index] = address;
+    memory->size[index] = size;
+    memory->code[index] = code;
+    return true;
+}
+
+bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay)
+{
+    LR_DSP_EXTERNAL_GUARD;
+    static const uint32_t address[] = {
+        0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae, 0x3393bf,
+        0x3393cb, 0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
+    static const unsigned size[] = {1, 1, 4, 4, 1, 1, 1, 1, 72, 12, 2, 2, 2};
+    Doa3FpsMemory memory = {0};
+    Doa3CameraPlan camera, restoration_camera;
+    const Doa3CameraPlan *native_camera = &camera;
+    Doa3WaveClock wave;
+    Doa3WaveMemory wave_memory = {0};
+    if ((accepted_fps != 0 && accepted_fps != 60 && accepted_fps != 90 && accepted_fps != 120) ||
+        round_delay > 2) return false;
+    if ((!doa3_fps_validated && !xemu_doa3_fps_supported()) || !doa3_fps_quick_guard())
         return false;
-  }
-  MemoryRegion *wait_region = NULL;
-  hwaddr wait_offset = 0;
-  if (round_delay) {
-    hwaddr pa, len = 4;
-    if (round_delay > 2 || virt_to_phys(0x5e5a2c, &pa))
-      return false;
-    wait_region =
-        address_space_translate(&address_space_memory, pa, &wait_offset, &len,
-                                true, MEMTXATTRS_UNSPECIFIED);
-    if (!memory_region_is_ram(wait_region) ||
-        memory_region_is_rom(wait_region) ||
-        memory_region_is_ram_device(wait_region) || len < 4)
-      return false;
-  }
-  Doa3FishClock fish;
-  if (!doa3_fish_values(doa3_guest_read, NULL, &fish))
-    return false;
-  bool accepted = doa3_fps_apply_verified(doa3_guest_read, doa3_guest_write,
-                                          &memory, accepted_fps);
-  doa3_fish_apply(doa3_guest_write, &memory, accepted ? accepted_fps : 0,
-                  &fish);
-  for (unsigned i = 0; i < camera.count; i++) {
-    uint8_t bytes[4];
-    for (unsigned j = 0; j < 4; j++)
-      bytes[j] = camera.writes[i].value >> (8 * j);
-    doa3_guest_write(&memory, camera.writes[i].address, bytes,
-                     camera.writes[i].size);
-  }
-  if (wait_region && (accepted || round_delay == 1)) {
-    uint8_t *ram = memory_region_get_ram_ptr(wait_region);
-    stl_le_p(ram + wait_offset, round_delay);
-    memory_region_set_dirty(wait_region, wait_offset, 4);
-  }
-  return accepted;
+    bool wave_ok = doa3_wave_values(doa3_read_ram, NULL, &wave);
+    bool ready = doa3_fps_ready_verified(doa3_guest_read, NULL);
+    unsigned selected = wave_ok ? accepted_fps : 0;
+    unsigned anticipated_rate = ready && (selected == 90 || selected == 120) ? selected : 60;
+    bool wave_change = wave_ok &&
+        ((wave.active && wave.rate != anticipated_rate) ||
+         wave.interval != (wave.active ? anticipated_rate / 6 : 10));
+    if (!doa3_camera_plan(doa3_guest_read, NULL, ready ? selected : 0, &camera)) return false;
+    if (wave_change && ready && selected) {
+        if (!doa3_camera_plan(doa3_guest_read, NULL, 0, &restoration_camera)) return false;
+        native_camera = &restoration_camera;
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(address); i++)
+        if (!doa3_range_add(&memory, address[i], size[i], false)) return false;
+    /* Reserve both immutable camera plans. A later optional wave refusal
+     * must restore camera ownership too, without creating a partial plan. */
+    for (unsigned plan = 0; plan < (native_camera == &camera ? 1u : 2u); plan++) {
+        const Doa3CameraPlan *owner = plan ? native_camera : &camera;
+        for (unsigned i = 0; i < owner->count; i++) {
+            const Doa3CameraWrite *write = &owner->writes[i];
+            if (!doa3_range_add(&memory, write->address, write->size, write->code)) return false;
+        }
+    }
+    unsigned wave_ranges = memory.count;
+    if (wave_change && wave.active && wave.rate != anticipated_rate &&
+        !doa3_range_add(&memory, 0x87cd0c, 12, false)) return false;
+    if (wave_change && wave.interval != (wave.active ? anticipated_rate / 6 : 10) &&
+        !doa3_range_add(&memory, 0x1048af, 4, true)) return false;
+    for (unsigned i = 0; i < memory.count; i++) {
+        hwaddr physical, length = memory.size[i], offset;
+        bool mapped = !virt_to_phys(memory.address[i], &physical);
+        MemoryRegion *region = mapped ? address_space_translate(&address_space_memory,
+            physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED) : NULL;
+        bool valid = mapped && memory_region_is_ram(region) && !memory_region_is_rom(region) &&
+                     !memory_region_is_ram_device(region) && length >= memory.size[i];
+        if (valid) {
+            memory.physical[i] = physical;
+            memory.region[i] = region;
+            memory.offset[i] = offset;
+            memory.ram[i] = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
+            for (unsigned j = 0; j < i; j++)
+                if (memory.size[j] && (uintptr_t)memory.ram[i] < (uintptr_t)memory.ram[j] + memory.size[j] &&
+                    (uintptr_t)memory.ram[j] < (uintptr_t)memory.ram[i] + memory.size[i]) valid = false;
+        }
+        if (!valid) {
+            if (i < wave_ranges) return false;
+            wave_ok = false;
+            memory.size[i] = 0;
+        }
+    }
+    MemoryRegion *wait_region = NULL;
+    hwaddr wait_offset = 0;
+    if (round_delay) {
+        hwaddr physical, length = 4;
+        if (virt_to_phys(0x5e5a2c, &physical)) return false;
+        wait_region = address_space_translate(&address_space_memory, physical, &wait_offset,
+                                               &length, true, MEMTXATTRS_UNSPECIFIED);
+        if (!memory_region_is_ram(wait_region) || memory_region_is_rom(wait_region) ||
+            memory_region_is_ram_device(wait_region) || length < 4) return false;
+    }
+    Doa3FishClock fish;
+    if (!doa3_fish_values(doa3_guest_read, NULL, &fish)) return false;
+    selected = wave_ok ? accepted_fps : 0;
+    bool expected = doa3_fps_apply_verified(doa3_guest_read, doa3_fps_discard_write, NULL, selected);
+    unsigned wave_rate = expected && (selected == 90 || selected == 120) ? selected : 60;
+    if (wave_ok && !doa3_wave_reserve(&wave_memory, &wave, wave_rate)) wave_ok = false;
+    if (wave_ok) {
+        for (unsigned p = 0; p < wave_memory.pages; p++) {
+            for (unsigned i = 0; i < memory.count; i++)
+                if (memory.size[i] && (uintptr_t)wave_memory.page[p].host <
+                        (uintptr_t)memory.ram[i] + memory.size[i] &&
+                    (uintptr_t)memory.ram[i] < (uintptr_t)wave_memory.page[p].host + wave_memory.page[p].length)
+                    wave_ok = false;
+            if (wait_region) {
+                uintptr_t wait = (uintptr_t)memory_region_get_ram_ptr(wait_region) + wait_offset;
+                if ((uintptr_t)wave_memory.page[p].host < wait + 4 &&
+                    wait < (uintptr_t)wave_memory.page[p].host + wave_memory.page[p].length) wave_ok = false;
+            }
+        }
+    }
+    if (!wave_ok) {
+        selected = 0;
+        expected = doa3_fps_apply_verified(doa3_guest_read, doa3_fps_discard_write, NULL, 0);
+    }
+    bool accepted = doa3_fps_apply_verified(doa3_guest_read, doa3_guest_write, &memory, selected);
+    g_assert(accepted == expected);
+    doa3_fish_apply(doa3_guest_write, &memory, accepted ? selected : 0, &fish);
+    const Doa3CameraPlan *owner = accepted && selected ? &camera : native_camera;
+    for (unsigned i = 0; i < owner->count; i++) {
+        uint8_t bytes[4];
+        for (unsigned b = 0; b < 4; b++) bytes[b] = owner->writes[i].value >> (8 * b);
+        doa3_guest_write(&memory, owner->writes[i].address, bytes, owner->writes[i].size);
+    }
+    if (wave_ok) {
+        doa3_wave_convert(&wave_memory, wave.rate, wave_rate);
+        doa3_wave_apply_controls(doa3_guest_write, &memory, wave_rate, &wave);
+    }
+    if (wait_region && (accepted || round_delay == 1 || !wave_ok)) {
+        uint8_t *ram = memory_region_get_ram_ptr(wait_region);
+        lr_dsp_ownership_callback(NULL, wait_region, wait_offset, 4, true);
+        stl_le_p(ram + wait_offset, wave_ok ? round_delay : 1);
+        memory_region_set_dirty(wait_region, wait_offset, 4);
+    }
+    return accepted && wave_ok;
 }
 
 bool xemu_doa3_fps_ready(void)
@@ -389,6 +530,7 @@ static bool doa3_read_ram(void *opaque, uint32_t address, void *data, unsigned s
         &offset, &len, false, MEMTXATTRS_UNSPECIFIED);
     if (!memory_region_is_ram(mr) || memory_region_is_ram_device(mr) || len < size)
         return false;
+    lr_dsp_ownership_callback(NULL, mr, offset, size, false);
     memcpy(data, (uint8_t *)memory_region_get_ram_ptr(mr) + offset, size);
     return true;
 }

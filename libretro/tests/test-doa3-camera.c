@@ -5,6 +5,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#define TARGET_PAGE_SIZE 4096u
+#define TARGET_PAGE_MASK (~(hwaddr)(TARGET_PAGE_SIZE-1))
+#define MIN(a,b) ((a)<(b)?(a):(b))
 #include "xemu-doa3-fps.h"
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define g_assert(x) assert(x)
@@ -50,7 +54,7 @@ static MemoryRegion *address_space_translate(int *space, hwaddr physical,
                                              hwaddr *offset, hwaddr *length,
                                              bool write, int attrs)
 {
-    assert(write && physical + *length <= sizeof(memory));
+    assert(physical + *length <= sizeof(memory));
     *offset = physical;
     return &ram_region;
 }
@@ -70,6 +74,10 @@ static uint8_t *memory_region_get_ram_ptr(MemoryRegion *region)
 {
     return memory;
 }
+static void lr_dsp_ownership_callback(void *opaque,MemoryRegion *region,hwaddr address,
+                                       hwaddr length,bool write)
+{ (void)opaque;(void)region;(void)address;(void)length;(void)write; }
+#define LR_DSP_EXTERNAL_GUARD ((void)0)
 static void memory_region_set_dirty(MemoryRegion *region, hwaddr offset,
                                     unsigned size)
 {
@@ -116,6 +124,7 @@ static uint32_t camera;
 static void initialize(unsigned attacker, unsigned index)
 {
     memset(memory, 0, sizeof(memory));
+    store(0x1048af,10);
     code_writes = data_writes = invalidations = maps = 0;
     failed_map = -1;
     failed_read = 0;
@@ -235,9 +244,16 @@ int main(int argc, char **argv)
         code_writes = data_writes = invalidations = maps = 0;
         failed_map = i;
         assert(!xemu_doa3_apply_fps(0, 0));
-        assert(!code_writes && !data_writes && !invalidations);
-        verify_patch(true);
-        assert(memory[0x2fd55c] == 120);
+        if (i < 3) {
+            /* RAM-only optional wave observations failed before mapping the
+             * complete native camera plan: restore all known owners safely. */
+            verify_patch(false);
+            assert(memory[0x2fd55c] == 60);
+        } else {
+            assert(!code_writes && !data_writes && !invalidations);
+            verify_patch(true);
+            assert(memory[0x2fd55c] == 120);
+        }
         cases++;
     }
     for (unsigned i = 0; i < 30; i++) {

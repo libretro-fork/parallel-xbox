@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "../../xemu-doa3-fps.h"
 
 static uint8_t memory[0xd00000];
@@ -280,6 +281,61 @@ int main(int argc, char **argv)
     }
     memory[0x484d74] = 0;
     printf("PASS aquarium path clocks, saved tables, phase continuity and idempotent OFF\n");
+    Doa3WaveClock wave;
+    store_u32(0x1048af, 10);
+    memory[0x48e611] = 0;
+    memory[0x484d74] = 0;
+    assert(doa3_wave_values(read_memory, NULL, &wave) && !wave.active);
+    const uint32_t arena_words[8] = {0x20, 0x8800, 0x18850, 0x2401c,
+                                    0x28630, 0x3c160, 0x3de40, 0x40554};
+    const uint32_t arena = 0x900000;
+    for (unsigned i = 0; i < 8; i++) store_u32(arena + i * 4, arena_words[i]);
+    store_u32(0x488a3c, arena);
+    store_u32(arena + 0x40554, DOA3_WAVE_POINTS);
+    store_u32(0x87cd08, 0x3e970a3d);
+    memory[0x484d74] = 0x40;
+    memory[0x8774d0] = 1;
+    for (unsigned from = 0; from < 3; from++) {
+        for (unsigned to = 0; to < 4; to++) {
+            for (unsigned i = 0; i < 3; i++)
+                store_u32(0x87cd0c + i * 4, doa3_wave_coefficients[from][i]);
+            store_u32(0x1048af, 10 + from * 5);
+            assert(doa3_wave_values(read_memory, NULL, &wave) && wave.active);
+            assert(wave.rate == 60 + from * 30 && wave.base == arena + 0x28630);
+            unsigned selected = to ? 30 + to * 30 : 0;
+            doa3_wave_apply_controls(write_memory, NULL, selected, &wave);
+            assert(doa3_wave_values(read_memory, NULL, &wave));
+            unsigned rate = selected ? selected : 60;
+            assert(wave.rate == rate && wave.interval == rate / 6);
+            unsigned before = writes;
+            doa3_wave_apply_controls(write_memory, NULL, selected, &wave);
+            assert(writes == before);
+            float value = doa3_wave_velocity(-1.5f, 60 + from * 30, rate);
+            assert(isfinite(value));
+            assert(fabs((double)value * rate - -1.5 * (60 + from * 30)) < 0.00001);
+        }
+    }
+    for (unsigned fault = 0; fault < 6; fault++) {
+        for (unsigned i = 0; i < 3; i++) store_u32(0x87cd0c + i * 4, doa3_wave_coefficients[0][i]);
+        store_u32(0x1048af, 10);
+        store_u32(arena + 0x40554, DOA3_WAVE_POINTS);
+        if (fault == 0) store_u32(0x1048af, 11);
+        if (fault == 1) store_u32(0x87cd10, 0x7fc00000);
+        if (fault == 2) store_u32(arena + 0x40554, DOA3_WAVE_POINTS + 1);
+        if (fault == 3) failed_read = arena;
+        if (fault == 4) failed_read = 0x1048af;
+        if (fault == 5) failed_read = 0x87cd08;
+        assert(!doa3_wave_values(read_memory, NULL, &wave));
+        failed_read = 0;
+    }
+    memory[0x484d74] = 0;
+    store_u32(0x1048af, 10);
+    wave.active = false;
+    wave.interval = 20;
+    store_u32(0x1048af, 20);
+    doa3_wave_apply_controls(write_memory, NULL, 120, &wave);
+    assert(doa3_fps_u32(memory + 0x1048af) == 10);
+    printf("PASS bounded wave metadata, saved coefficients, OFF and velocity-domain controls\n");
     unsigned checks = 0;
     const unsigned modes[] = {0, 60, 90, 120};
     for (unsigned repeat = 0; repeat < 256; repeat++) {
@@ -573,6 +629,8 @@ int main(int argc, char **argv)
             {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75}, {0x9dda0, 6}, {0x9dd5f, 35},
             {0x9e1a7, 59}, {0x9e24e, 49}, {0x9e340, 59},
             {0x339c6c, 4}, {0x339c90, 4}, {0x3393b8, 23},
+            {0x1048a0, 136}, {0x105340, 128}, {0x1053c0, 41},
+            {0xda770, 128}, {0xda7f0, 18}, {0x105b20, 46},
             {0x3a1220, 72}, {0x3a140c, 12}, {0x3a1268, 96},
             {0x137810, 126}, {0x137976, 79}, {0x137b70, 92}, {0x133560, 126},
         };

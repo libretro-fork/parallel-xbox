@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dead or Alive 3 preserves the wave speed and ambient ripple interval on the lower Lost World stage at 90 and 120 FPS.
+
 - Dead or Alive 3 now tracks Hayabusa's airborne throw at the original camera speed at 120 FPS. At 90 FPS, this shot temporarily uses native guest timing.
 
 - Dead or Alive 3 now renders the supported Get Ready and KO waits at the selected FPS while preserving their native duration. Aquarium swimmers now follow their paths at the original speed at 90 and 120 FPS.
@@ -598,8 +600,6 @@
 - Scale vertex-program point sizes with internal resolution in both renderers, matching fixed-function and register-sized points. This keeps particles using shader-provided sizes from shrinking relative to the scene above 1x. Sprite coordinates and fog behavior are unchanged.
 
 ## Unreleased
-
-- Dead or Alive 3 now tracks Hayabusa's airborne throw at the original camera speed at 120 FPS. At 90 FPS, this shot temporarily uses native guest timing.
 
 - OpenGL recycles eligible single-level 2D RGBA8 conversion textures through the existing 16-texture/4 MiB pool after flip completion. Matching scaled storage can be reused without another allocation or guest-RAM upload. Depth, cubemap, bordered, mipmapped and oversized storage keep their existing lifetimes; no new fences, waits or shader variants are added.
 
@@ -1427,8 +1427,6 @@
 
 ## Unreleased
 
-- Dead or Alive 3 now tracks Hayabusa's airborne throw at the original camera speed at 120 FPS. At 90 FPS, this shot temporarily uses native guest timing.
-
 - DSP: compile the remaining instruction forms recorded in the OutRun 2 startup fallback audit, including control-register and peripheral transfers. Preserve scaling, stack and repeat-count changes, with 45,632 focused headless regression boundaries and production-block fixtures. This does not establish zero fallback for every game.
 
 - Vulkan image allocation pressure now reclaims deferred images whose draw, display and upload work has finished, instead of failing while reusable memory is waiting in the retirement list. Driver image-creation memory errors receive one reclamation retry, with allocation-stage diagnostics if recovery fails. Headless regression tests protect live and in-flight images.
@@ -1484,8 +1482,6 @@
 What changed in the libretro core of this fork, newest first. Changes that come with a merge of upstream xemu are in upstream's own history; a merge is noted here with the upstream version it brought in.
 
 ## Unreleased
-
-- Dead or Alive 3 now tracks Hayabusa's airborne throw at the original camera speed at 120 FPS. At 90 FPS, this shot temporarily uses native guest timing.
 
 - Vulkan: specialize compressed-volume CPU reordering for 8/16-byte BC blocks, reducing runtime copy-size dispatch while retaining direct VRAM and generic fallback behavior.
 

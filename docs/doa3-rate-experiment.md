@@ -11,7 +11,7 @@ For 90 Hz the animation step is 2/3. For 120 Hz it is 1/2. Enabling fractional
 sampling allows the game to blend adjacent poses. OFF restores the original
 60 Hz game fields and the core's 60000/1001 Hz NTSC display timing.
 
-Before each change, the core checks all eight writable RAM locations while the
+Before each change, the core checks the writable guest RAM locations while the
 guest CPU is stopped. It recognizes high-rate settings restored from a save and
 the partial reset the game performs when changing scenes. Rate changes rescale
 the elapsed ticks within the current second. When the game asks for ordinary

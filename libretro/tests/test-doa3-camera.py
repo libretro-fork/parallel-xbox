@@ -21,7 +21,8 @@ def function(name):
         end += 1
     return s[m.start():end]
 header = (root / 'xemu-doa3-camera.h').read_text()
-fixture = Path(__file__).with_suffix('.c').read_text().replace('/* DECLARATIONS */', decl).replace('/* PRODUCTION */', '\n'.join((function(n) for n in ('doa3_guest_write', 'xemu_doa3_apply_fps', 'xemu_doa3_get_throw_camera'))))
+extras=s[s.index('#define DOA3_WAVE_PAGES'):s.index('bool xemu_doa3_apply_fps')]
+fixture = Path(__file__).with_suffix('.c').read_text().replace('/* DECLARATIONS */', decl).replace('/* PRODUCTION */', function('doa3_guest_write')+'\n'+extras+'\n'+function('doa3_read_ram')+'\n'+function('xemu_doa3_apply_fps')+'\n'+function('xemu_doa3_get_throw_camera'))
 with tempfile.TemporaryDirectory(prefix='doa3-camera-') as tmp:
     tmp = Path(tmp)
     test = tmp / 'test.c'
