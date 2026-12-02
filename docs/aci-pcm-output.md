@@ -82,3 +82,38 @@ macOS whole-core payload output, physical DAC fidelity, variable-rate PCM,
 encoded S/PDIF/AC3/DTS and multichannel frontend negotiation remain unqualified.
 Cold-first-play stays BAD/open. No shader/PSO threshold, cache default or accepted
 baseline changes.
+
+## MCPX descriptor rings
+
+The walker follows the hardware observations reported by upstream commit
+23ea3c76099da29e9d0f239ae895b7a16691a317 (xbtest aci/pcm-out). This is donor
+provenance, not a new independent silicon capture. LVI closes a ring of LVI+1
+entries; completing LVI asserts LVBCI and continues at zero, without DCH/CELV.
+CIV accepts writes while stopped or running, invalidating the old descriptor;
+starting uses current CIV. All PIV MMIO reads mirror CIV, including states with
+an older saved prefetch index. Empty descriptors consume no source time and
+are skipped within the same service call, bounded to 32 consecutive entries.
+Failed descriptor reads are treated deterministically as empty; that error
+policy is defensive and has no separate silicon qualification. Empty LVI
+completion updates the shared PCI interrupt through the ordinary arbiter.
+
+No state fields or migration hooks change. Existing saved prefetched descriptors,
+source clocks, aggregate status and PCI interrupt levels remain intact at load.
+A legacy halted list resumes through the ring successor on a subsequent LVI
+write. The CPU fixture checks that transition explicitly.
+
+The extracted production walker passes 397,617 checks, including short rings,
+CIV writes across four banks, all MMIO widths, empty/failed descriptor bounds,
+and legacy interrupt/prefetch preservation. Eighteen deliberate faults must
+fail their exact assertions. The real final-queue fixture compares another
+36,192 consecutive stereo frames through one-, two- and three-entry PCM rings,
+with an inaccessible payload immediately beyond LVI.
+
+Independent Linux whole-core qualification layered this ring change on the
+odd-sample candidate: a 2,400-frame LVI=0 buffer supplied 76,812 exact consecutive
+stereo frames without rewriting LVI; 13 W1C observations reported status 0x0c,
+CIV=PIV=0 and progressing PICB. Fresh-process restore retained exact audio/RAM.
+This result qualifies that combined candidate only. Continuous playback also
+supplies twelve additional valid stereo frames at the end of callback 96.
+The full-core mixer test verifies these frames for both raw and analog output. Shader/PSO, pinned LKG and physical cold-play gates
+remain unqualified by these CPU/audio checks.

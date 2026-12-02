@@ -1841,7 +1841,7 @@ Timer queues have one frontend/emulation-thread owner, enforced using the libret
 
 The POSIX core now uses direct GSource descriptor registration/check/dispatch. The unused synchronous fdmon wait/TLS poll-array copies, epoll upgrade backend and userspace busy-poll state are removed. Descriptor readiness, nested callback lifetime and native Windows socket behavior remain covered by the AIO tests.
 
-`test-posix-aio-source.py CHECKOUT [CC]` compiles production POSIX registration/readiness/dispatch with the core’s compatibility GSource and nonblocking pipes. Under ASan/UBSan it checks 100 nested callback replacements/deletions, no-data readiness, writable and HUP events, and 96 ready descriptors. `POSIX_AIO_CFLAGS`, `POSIX_AIO_BINARY` and `POSIX_AIO_SKIP_RUN` support other builds; a Windows compiler is skipped because this integration needs a POSIX host.
+`test-posix-aio-source.py CHECKOUT [CC]` compiles production POSIX registration/readiness/dispatch with the coreâ€™s compatibility GSource and nonblocking pipes. Under ASan/UBSan it checks 100 nested callback replacements/deletions, no-data readiness, writable and HUP events, and 96 ready descriptors. `POSIX_AIO_CFLAGS`, `POSIX_AIO_BINARY` and `POSIX_AIO_SKIP_RUN` support other builds; a Windows compiler is skipped because this integration needs a POSIX host.
 
 `test-qcow2-workspace.py CHECKOUT [CC]` uses production QCOW2 code and disposable compressed images to count full-cluster copies during partial write/zero and inject data-write failures. It verifies original data after failure, changed ranges and untouched neighbors after success, cache invalidation, and external qemu-img comparison/check. `QCOW_WORKSPACE_BASELINE=REV` compares old production copy counts; `QCOW_WORKSPACE_CLUSTER_SIZE`, `QCOW_WORKSPACE_CFLAGS`, `QCOW_WORKSPACE_BINARY`, `QCOW_WORKSPACE_FIXTURE_DIR` and `QCOW_WORKSPACE_SKIP_RUN` control cluster size, sanitizers and native builds. qemu-img is required. Injected allocation-stage failures may leave pre-existing permitted orphan clusters; the failure fixture checks data equivalence, while successful images receive qemu-img structural checks.
 
@@ -2108,7 +2108,7 @@ Native test harness maintenance also includes the out-of-line voice-signature he
 
 The frame suite distinguishes an arbitrary RAM spin (`SPIN`, no idle proof) from the exact supported timer-counter loop (`PROVEN_WAIT`). Both retain strict audio cadence; only the proven wait is required to exceed 4x real time. The ROM pins the exact supported instruction encodings and masks PIC lines before enabling interrupts.
 
-Standalone shader-generation and POSIX AIO fixtures use `glib_fixture.py` to link the core’s compatibility implementation. They do not query `pkg-config glib-2.0` or link upstream GLib. The Windows/Wine CI job installs native graphics-test headers because these source-extraction fixtures run on the Linux host.
+Standalone shader-generation and POSIX AIO fixtures use `glib_fixture.py` to link the coreâ€™s compatibility implementation. They do not query `pkg-config glib-2.0` or link upstream GLib. The Windows/Wine CI job installs native graphics-test headers because these source-extraction fixtures run on the Linux host.
 
 Texture conversion partition guard:
 
@@ -5997,3 +5997,13 @@ return to unity. Swapping the raw and analog captures fails at the first
 attenuated frame.
 
 The AC97 PCM fixture pairs samples across separate 3-word and 5-word buffers and checks the guest cursor and final queue contents. Two faults reproduce the stalled last word and the lost left channel. A pending left sample has its own optional save subsection. A whole-core fresh-process comparison changed that stored word in a separate control state and verified that only the first resumed left sample changed.
+
+## MCPX ACI descriptor ring checks
+
+`python3 libretro/tests/test-aci-playback.py . cc` checks the production LVI-closed
+walker, writable CIV and PIV read alias, short rings, bounded empty/failed reads,
+interrupt publication and legacy prefetched-state preservation. All 18 faults
+require their corresponding assertion. `test-aci-pcm.py` additionally compares
+36,192 exact stereo frames through one-, two- and three-entry rings, alongside
+the existing raw/analog/source ownership cases. Neither fixture models physical
+AC97 hardware; provenance and whole-core evidence are in `docs/aci-pcm-output.md`.

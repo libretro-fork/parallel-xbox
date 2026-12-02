@@ -16,7 +16,7 @@ types = source[source.index('typedef struct BD {'):source.index('#define MCPX_AC
 production = '\n'.join(function(name) for name in (
     'static uint16_t mixer_load(MCPXACIState *s, uint32_t i)\n{', 'static void po_open(', 'static void po_set_active(', 'static void po_earn(', 'static uint32_t po_take(',
     'static void so_set_active(', 'static void so_earn(', 'static uint32_t so_take(',
-    'static void fetch_bd(', 'static void update_sr(', 'static void voice_set_active(',
+    'static void advance_bd(', 'static void fetch_bd(', 'static void update_sr(', 'static void voice_set_active(',
     'static void reset_bm_regs(', 'static void reset_bus_masters(', 'static void playback_payload(', 'static void transfer_playback(',
     'static void transfer_po(', 'static void transfer_so(', 'static void po_tick(', 'static void so_tick(',
     'static uint32_t nabm_readb(', 'static uint32_t nabm_readw(', 'static uint32_t nabm_readl(',
@@ -36,16 +36,24 @@ compiler = shlex.split(sys.argv[2] if len(sys.argv) > 2 else 'cc')
 flags = ['-I', str(root), '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror'] + shlex.split(os.environ.get('ACI_PLAYBACK_CFLAGS', '-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
 runner = shlex.split(os.environ.get('ACI_PLAYBACK_RUNNER', ''))
 mutations = {
+    'start-advances-CIV': ('            } else {\n                fetch_bd(s, r);\n                r->sr &= ~SR_DCH;', '            } else {\n                advance_bd(r);\n                fetch_bd(s, r);\n                r->sr &= ~SR_DCH;', b'r->civ==0 && r->picb==1 && r->piv==0'),
+    'empty-IRQ-unpublished': ('            update_sr(s, r, new_sr);\n            /* No source time', '            r->sr = new_sr;\n            /* No source time', b's.dev.irq && (r->sr&SR_LVBCI)'),
+    'linear-list': ('r->civ = r->civ == r->lvi ? 0 : (r->civ + 1) % 32;', 'r->civ = (r->civ + 1) % 32;', b'r->civ==0 && r->picb==1'),
+    'ignored-CIV': ('r->civ = val % 32;', 'r->civ = r->civ;', b'r->civ==(civ+1)%32 && !r->bd_valid'),
+    'old-PIV-byte': ('        val = r->civ;\n        break;\n    case PI_CR:', '        val = r->piv;\n        break;\n    case PI_CR:', b'nabm_read(&s,base+10,1)==civ'),
+    'old-PIV-dword': ('return r->picb | (r->civ << 16)', 'return r->picb | (r->piv << 16)', b'((nabm_read(&s,base+8,4)>>16)&255)==civ'),
+    'skip-empty-delay': ('if (++empty_descriptors >= 32)', 'if (++empty_descriptors >= 1)', b's.dev.irq && (r->sr&SR_LVBCI)'),
+    'invalid-descriptor-data': ('memset(b, 0, sizeof(b));', '(void)b;', b'as.reads-before<=32 && s.so_credit==credit'),
     'missing-spdif-clock': ('so_set_active(s, on);', '(void)on;', b'so.armed && !po.armed'),
     'shared-pcm-credit': ('index == SO_INDEX ? so_take(s, temp) : po_take(s, temp)', 'po_take(s, temp)', b'position(&s,SO_INDEX)-begin==192000'),
     'legacy-clock': ('if (version < 3) {', 'if (version < 0) {', b's.so_active && s.so_credit==SO_CAP_BYTES'),
-    'odd-descriptor-stall': ('got -= got % SO_DMA_UNIT_BYTES;', 'got -= got % SO_FRAME_BYTES;', b'r->civ==2 && r->picb==0'),
+    'odd-descriptor-stall': ('got -= got % SO_DMA_UNIT_BYTES;', 'got -= got % SO_FRAME_BYTES;', b'(r->sr&(SR_BCIS|SR_LVBCI|SR_DCH|SR_CELV))==(SR_BCIS|SR_LVBCI)'),
     'reserved-status': ('r->sr &= SR_VALID_MASK;', '(void)r->sr;', b'r->sr == (3u |'),
     'status-update-reserved-bits': ('r->sr = new_sr & SR_VALID_MASK;', 'r->sr = new_sr;', b'r->sr == 0x1f'),
     'mmio-list-alignment': ('r->bdbar = val & ~7u;', 'r->bdbar = val & ~3u;', b'nabm_read(&s, base, 4) == (value & 0xfffffff8u)'),
     'restored-list-alignment': ('r->bdbar &= ~7u;', 'r->bdbar &= ~3u;', b'r->bdbar == 0x1000'),
-    'prefetched-descriptor-discarded': ('r->bdbar &= ~7u;', 'r->bdbar &= ~7u; r->bd_valid = 0;', b'r->bd_valid == 1'),
-    'restored-irq-republished': ('r->bdbar &= ~7u;\n            r->sr &= SR_VALID_MASK;', 'r->bdbar &= ~7u;\n            update_sr(s, r, r->sr);', b's.dev.irq_calls == irq_before'),
+    'prefetched-descriptor-discarded': ('r->bdbar &= ~7u;', 'r->bdbar &= ~7u; r->bd_valid = 0;', b'legacy->piv==2 && legacy->bd_valid==1 && s.dev.irq_calls==irq_calls'),
+    'restored-irq-republished': ('r->bdbar &= ~7u;\n            r->sr &= SR_VALID_MASK;', 'r->bdbar &= ~7u;\n            update_sr(s, r, r->sr);', b'legacy->piv==2 && legacy->bd_valid==1 && s.dev.irq_calls==irq_calls'),
 }
 with tempfile.TemporaryDirectory(prefix='aci-playback-') as temporary:
     path = Path(temporary)

@@ -352,11 +352,23 @@ static uint32_t so_take(MCPXACIState *s, uint32_t n)
 
 /* --- Bus masters --------------------------------------------------------- */
 
+/* MCPX closes the descriptor ring at LVI, rather than halting there.
+ * xbtest aci/pcm-out behavior documented by upstream 23ea3c76099. */
+static void advance_bd(AC97BusMasterRegs *r)
+{
+    r->civ = r->civ == r->lvi ? 0 : (r->civ + 1) % 32;
+    r->piv = r->civ;
+}
+
 static void fetch_bd(MCPXACIState *s, AC97BusMasterRegs *r)
 {
     uint8_t b[8];
 
-    dma_memory_read(s->as, r->bdbar + r->civ * 8, b, 8, MEMTXATTRS_UNSPECIFIED);
+    if (dma_memory_read(s->as, r->bdbar + r->civ * 8, b, 8,
+                        MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+        /* An inaccessible descriptor is empty for this bounded service pass. */
+        memset(b, 0, sizeof(b));
+    }
     r->bd_valid = 1;
     r->bd.addr = ldl_le_p(&b[0]) & ~3;
     r->bd.ctl_len = ldl_le_p(&b[4]);
@@ -493,7 +505,7 @@ static void playback_payload(MCPXACIState *s, unsigned index,
 static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
 {
     AC97BusMasterRegs *r = &s->bm_regs[index];
-    int stop = 0;
+    unsigned empty_descriptors = 0;
 
     if (r->sr & SR_DCH) {
         if (r->cr & CR_RPBM) {
@@ -507,7 +519,7 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
         return;
     }
 
-    while ((elapsed >> 1) && !stop) {
+    while (elapsed >> 1) {
         uint32_t temp;
 
         if (!r->bd_valid) {
@@ -515,16 +527,21 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
         }
 
         if (!r->picb) {
+            uint32_t new_sr = r->sr & ~SR_CELV;
             if (r->civ == r->lvi) {
-                r->sr |= SR_DCH; /* CELV? */
-                break;
+                new_sr |= SR_LVBCI;
             }
-            r->sr &= ~SR_CELV;
-            r->civ = r->piv;
-            r->piv = (r->piv + 1) % 32;
+            update_sr(s, r, new_sr);
+            /* No source time elapses for empty entries. Bound a malformed or
+             * inaccessible all-empty ring independently of earned credit. */
+            if (++empty_descriptors >= 32) {
+                return;
+            }
+            advance_bd(r);
             fetch_bd(s, r);
-            return;
+            continue;
         }
+        empty_descriptors = 0;
 
         temp = MIN((uint32_t)r->picb << 1, (uint32_t)elapsed);
         temp = index == SO_INDEX ? so_take(s, temp) : po_take(s, temp);
@@ -544,13 +561,10 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
             }
 
             if (r->civ == r->lvi) {
-                new_sr |= SR_LVBCI | SR_DCH | SR_CELV;
-                stop = 1;
-            } else {
-                r->civ = r->piv;
-                r->piv = (r->piv + 1) % 32;
-                fetch_bd(s, r);
+                new_sr |= SR_LVBCI;
             }
+            advance_bd(r);
+            fetch_bd(s, r);
 
             update_sr(s, r, new_sr);
         }
@@ -794,7 +808,7 @@ static uint32_t nabm_readb(MCPXACIState *s, uint32_t addr)
     case PO_PIV:
     case MC_PIV:
     case SO_PIV:
-        val = r->piv;
+        val = r->civ;
         break;
     case PI_CR:
     case PO_CR:
@@ -854,7 +868,7 @@ static uint32_t nabm_readl(MCPXACIState *s, uint32_t addr)
     case PO_PICB:
     case MC_PICB:
     case SO_PICB:
-        return r->picb | (r->piv << 16) | (r->cr << 24);
+        return r->picb | (r->civ << 16) | (r->cr << 24);
     case GLOB_CNT:
         return s->glob_cnt;
     case GLOB_STA:
@@ -875,11 +889,18 @@ static void nabm_writeb(MCPXACIState *s, uint32_t addr, uint32_t val)
     case SO_LVI:
         if ((r->cr & CR_RPBM) && (r->sr & SR_DCH)) {
             r->sr &= ~(SR_DCH | SR_CELV);
-            r->civ = r->piv;
-            r->piv = (r->piv + 1) % 32;
+            advance_bd(r);
             fetch_bd(s, r);
         }
         r->lvi = val % 32;
+        break;
+    case PI_CIV:
+    case PO_CIV:
+    case MC_CIV:
+    case SO_CIV:
+        r->civ = val % 32;
+        r->piv = r->civ;
+        r->bd_valid = 0;
         break;
     case PI_CR:
     case PO_CR:
@@ -893,8 +914,6 @@ static void nabm_writeb(MCPXACIState *s, uint32_t addr, uint32_t val)
                 voice_set_active(s, r - s->bm_regs, false);
                 r->sr |= SR_DCH;
             } else {
-                r->civ = r->piv;
-                r->piv = (r->piv + 1) % 32;
                 fetch_bd(s, r);
                 r->sr &= ~SR_DCH;
                 voice_set_active(s, r - s->bm_regs, true);

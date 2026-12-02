@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AC97 playback repeats descriptor rings through LVI without halting. CIV writes and PIV reads follow the MCPX behavior; empty or inaccessible descriptor rings yield bounded work without stopping guest DMA.
+
 - AC97 playback now advances through odd-length PCM descriptors. A saved state with one pending stereo sample requires a core with partial-frame support.
 
 - ACI bus-master status writes ignore reserved bits and descriptor-list bases are aligned to eight bytes. Loading an older state normalizes these registers while retaining any prefetched descriptor, playback position and saved interrupt state.
@@ -84,7 +86,7 @@
 
 - OpenGL keeps helper lanes alive until texture sampling is complete, correcting mip selection at emulated depth-clip boundaries. Old GL program binaries are invalidated. Vulkan behavior is unchanged; shader-stutter recovery remains open.
 
-- Keep hash-interception regression fixtures compatible with RetroArch�s XXH3 dispatch macros. Explicitly undefine the public macro before installing each test wrapper, retaining strict compiler warnings, real-hash helper calls and all numerical, collision, ownership and failure controls. Runtime hashing is unchanged.
+- Keep hash-interception regression fixtures compatible with RetroArch’s XXH3 dispatch macros. Explicitly undefine the public macro before installing each test wrapper, retaining strict compiler warnings, real-hash helper calls and all numerical, collision, ownership and failure controls. Runtime hashing is unchanged.
 
 - Make GLSL and direct SPIR-V dynamic fixed-function local/spot light cutoffs reject NaN distances and ranges, matching the ordinary static path while retaining the inclusive boundary. Explicit NaN checks avoid an NVIDIA compiler transformation that defeats an inverted ordered comparison. GPU truth-table tests retain both paths and reject five incorrect guards. Refresh the GL binary-cache revision so old generated code cannot bypass the corrected cutoff. This is a correctness fix; broad prepared-lighting equivalence and performance qualification remain open.
 
@@ -1367,13 +1369,13 @@
 
 - Adopt formatted shader-string buffers directly instead of allocating and copying a second buffer during shader generation.
 
-- Run shader-generation and POSIX AIO fixtures against the coreï¿½s compatibility API instead of upstream GLib. Remove the host GLib development dependency from CI, and supply native graphics-test dependencies to the Windows/Wine job.
+- Run shader-generation and POSIX AIO fixtures against the coreÃ¯Â¿Â½s compatibility API instead of upstream GLib. Remove the host GLib development dependency from CI, and supply native graphics-test dependencies to the Windows/Wine job.
 
-- Match each utility vertex shaderï¿½s builtin interface in the test-only geometry capture stage, retaining strict Vulkan validation for clear-shader comparisons.
+- Match each utility vertex shaderÃ¯Â¿Â½s builtin interface in the test-only geometry capture stage, retaining strict Vulkan validation for clear-shader comparisons.
 
 - Build signed-texture guest ROM fixtures with an x86 cross compiler on ARM CI hosts, independently of the native core compiler.
 
-- Preserve geometry input-array extents when parsing point output layouts in the core shader compiler; triangle and quad point modes retain all input vertices. Validate every generated reference moduleï¿½s input extents independently of GPU behavior.
+- Preserve geometry input-array extents when parsing point output layouts in the core shader compiler; triangle and quad point modes retain all input vertices. Validate every generated reference moduleÃ¯Â¿Â½s input extents independently of GPU behavior.
 
 - Separate the unproven RAM-spin cadence fixture from the exact supported wait-proof fixture, retaining the 4x fast-forward requirement for proven waits.
 
@@ -1399,7 +1401,7 @@
 
 - Avoid redundant idle-counter work when a translated block reaches its first store through a straight-line prefix without earlier side effects. Preserve checks on conditional paths, helper calls and guest accesses, and keep instruction deadlines unchanged.
 
-- Remove the unused standalone CPU host-pacing budget, busy-wait loop and stall-credit accounting. Translated blocks retain the frame engineï¿½s instruction budget; lock-contention diagnostics remain available.
+- Remove the unused standalone CPU host-pacing budget, busy-wait loop and stall-credit accounting. Translated blocks retain the frame engineÃ¯Â¿Â½s instruction budget; lock-contention diagnostics remain available.
 
 - Make the frame engine the sole owner of guest time: remove QEMU idle warps, host-clock alignment/sleeps, adaptive rate timers and CPU timing-option parsing. Initialize the fixed Xbox instruction clock directly, preserving the existing guest rate, interrupt handling and saved-state wire layout. Add halted-device-wait and direct-clock-initialization regression coverage.
 
@@ -2022,7 +2024,7 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 - Vulkan bordered cubemap base uploads now skip the same four-texel source border as OpenGL. Higher mip copies fit their destination levels and compressed rows retain block alignment. Copy skips remain separate from allocation/flush spans. Higher mip source origins retain the existing Vulkan policy pending an Xbox layout reference.
 
-- Vulkan shader preparation reuses identical immutable SPIR-V modules across queued states, avoiding repeated generation/compilation and array-wrapper reconstruction. Temporary reflection borrows the input words; both parser metadata and the moduleï¿½s input reference are released after extracting persistent layouts. A 64-entry worker memo retains at most 4 MiB of CPU payload and is cleared after quiescence; no GPU cache or VRAM reservation is added. GArray/GByteArray references use retro atomics, and ownership-transfer arrays no longer allocate a discarded dummy buffer. Ready-table removal moves slot indices instead of shader-key records, preserving FIFO eviction; module teardown releases its packed uniform storage.
+- Vulkan shader preparation reuses identical immutable SPIR-V modules across queued states, avoiding repeated generation/compilation and array-wrapper reconstruction. Temporary reflection borrows the input words; both parser metadata and the moduleÃ¯Â¿Â½s input reference are released after extracting persistent layouts. A 64-entry worker memo retains at most 4 MiB of CPU payload and is cleared after quiescence; no GPU cache or VRAM reservation is added. GArray/GByteArray references use retro atomics, and ownership-transfer arrays no longer allocate a discarded dummy buffer. Ready-table removal moves slot indices instead of shader-key records, preserving FIFO eviction; module teardown releases its packed uniform storage.
 
 - Retail Xbox games queue their learned shader seeds from the first flip instead of waiting 15 seconds to name the disc. This gives the existing workers boot time to prepare known shaders and avoids delaying seed loading into play. Chihiro retains its detected-title priority and fallback delay.
 

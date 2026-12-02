@@ -23,7 +23,7 @@ typedef uint64_t hwaddr;
 typedef struct { bool irq; unsigned irq_calls; } PCIDevice;
 typedef struct { int64_t deadline; bool armed; } QEMUTimer;
 typedef struct { unsigned unused; } MemoryRegion;
-typedef struct { unsigned reads, last_address; uint8_t data[0x4000]; } AddressSpace;
+typedef struct { unsigned reads, last_address; bool invalid; uint8_t data[0x4000]; } AddressSpace;
 /* TYPES */
 static int64_t now;
 static unsigned checks;
@@ -41,6 +41,11 @@ static uint32_t ldl_le_p(const void *pointer)
 static int dma_memory_read(AddressSpace *as, uint32_t address, void *out, unsigned size, int attrs)
 {
     (void)attrs;
+    if (as->invalid) {
+        as->reads++;
+        memset(out, 0xa5, size); /* Failed reads may have modified the lend. */
+        return 1;
+    }
     REQUIRE(size == 8 && address >= 0x1000 && address + size <= sizeof(as->data));
     as->reads++; as->last_address = address;
     memcpy(out, as->data + address, size);
@@ -109,19 +114,20 @@ static void completion_and_resume(void)
     init(&s,&as,&po,&so,48000);
     /* Odd descriptor lengths are 16-bit units, and can split a stereo frame. */
     for(unsigned i=0;i<32;i++) put32(&as,0x2000+8*i+4,BD_IOC|1);
-    nabm_writeb(&s,SO_LVI,2); start(&s,SO_INDEX); tick(&s,10);
+    nabm_writeb(&s,SO_LVI,2); start(&s,SO_INDEX);
+    s.so_credit=6; transfer_so(&s,6);
     AC97BusMasterRegs *r=&s.bm_regs[SO_INDEX];
-    REQUIRE(r->civ==2 && r->picb==0 && r->piv==3);
-    REQUIRE((r->sr&(SR_BCIS|SR_LVBCI|SR_DCH|SR_CELV))==(SR_BCIS|SR_LVBCI|SR_DCH|SR_CELV));
+    REQUIRE(r->civ==0 && r->picb==1 && r->piv==0);
+    REQUIRE((r->sr&(SR_BCIS|SR_LVBCI|SR_DCH|SR_CELV))==(SR_BCIS|SR_LVBCI));
     REQUIRE(s.dev.irq && (s.glob_sta&GS_SOINT));
-    REQUIRE(as.reads==3);
+    REQUIRE(as.reads==4);
     nabm_writew(&s,SO_SR,SR_INT_MASK); REQUIRE(!s.dev.irq);
-    nabm_writeb(&s,SO_LVI,4); tick(&s,20);
-    REQUIRE(r->civ==4 && r->picb==0 && as.reads==5);
+    nabm_writeb(&s,SO_LVI,4); s.so_credit=4; transfer_so(&s,4);
+    REQUIRE(r->civ==2 && r->picb==1 && as.reads==6);
     REQUIRE(s.dev.irq);
     nabm_writeb(&s,SO_CR,CR_RR); REQUIRE(!s.so_active && !so.armed && !s.dev.irq);
     REQUIRE(r->sr==SR_DCH && r->picb==0 && r->bdbar==0);
-    puts("PASS: odd descriptors, IOC/end-of-list IRQs, W1C, LVI resume and reset");
+    puts("PASS: odd descriptors, IOC/end-of-list IRQs, W1C, LVI ring continuation and reset");
 }
 static void ring_and_empty(void)
 {
@@ -130,15 +136,99 @@ static void ring_and_empty(void)
     AC97BusMasterRegs *r=&s.bm_regs[SO_INDEX];
     r->civ=31; r->piv=0; r->lvi=1; r->bd_valid=0;
     put32(&as,0x2000+31*8+4,BD_IOC|2); put32(&as,0x2004,BD_IOC|2); put32(&as,0x200c,BD_IOC|2);
-    tick(&s,10); REQUIRE(r->civ==1 && r->piv==2 && r->picb==0);
+    s.so_credit=12; transfer_so(&s,12);
+    REQUIRE(r->civ==0 && r->piv==0 && r->picb==2);
     init(&s,&as,&po,&so,48000);
     for(unsigned i=0;i<32;i++) put32(&as,0x2000+8*i+4,0);
     start(&s,SO_INDEX);
-    for(unsigned ms=10;ms<=400;ms+=10) tick(&s,ms);
-    REQUIRE(r->civ==31 && r->picb==0 && (r->sr&SR_DCH));
-    REQUIRE(as.reads<=32 && s.so_credit>=0 && s.so_credit<=SO_CAP_BYTES);
+    for(unsigned ms=10;ms<=400;ms+=10) {
+        unsigned before=as.reads;
+        tick(&s,ms);
+        REQUIRE(as.reads-before<=32);
+        REQUIRE(r->picb==0 && !(r->sr&SR_DCH));
+    }
+    REQUIRE(s.dev.irq && (r->sr&SR_LVBCI));
+    REQUIRE(s.so_credit>=0 && s.so_credit<=SO_CAP_BYTES);
     puts("PASS: ring wrap and bounded zero-length descriptor handling");
 }
+static void writable_civ_and_short_rings(void)
+{
+    MCPXACIState s; AddressSpace as; QEMUTimer po,so;
+    for(unsigned index=0;index<LAST_INDEX;index++) {
+        if(index!=PI_INDEX && index!=PO_INDEX && index!=MC_INDEX && index!=SO_INDEX) continue;
+        init(&s,&as,&po,&so,48000);
+        unsigned base=index*16;
+        nabm_writel(&s,base,0x2000);
+        AC97BusMasterRegs *r=&s.bm_regs[index];
+        for(unsigned civ=0;civ<32;civ++) {
+            nabm_writeb(&s,base+4,civ+32);
+            REQUIRE(r->civ==civ && !r->bd_valid);
+            r->piv=(civ+7)%32; /* Old migrated PIV must not leak on MMIO. */
+            REQUIRE(nabm_read(&s,base+10,1)==civ);
+            REQUIRE(((nabm_read(&s,base+8,4)>>16)&255)==civ);
+            start(&s,index);
+            REQUIRE(r->civ==civ && r->bd_valid && r->picb==4800);
+            nabm_writeb(&s,base+4,(civ+1)%32);
+            REQUIRE(r->civ==(civ+1)%32 && !r->bd_valid);
+            nabm_writeb(&s,base+11,0);
+        }
+        nabm_writew(&s,base+4,0x0201);
+        REQUIRE(r->civ==1 && r->lvi==2);
+        nabm_writel(&s,base+4,0x001c0100);
+        REQUIRE(r->civ==0 && r->lvi==1);
+    }
+    for(unsigned length=1;length<=3;length++) {
+        init(&s,&as,&po,&so,48000);
+        nabm_writeb(&s,SO_LVI,length-1);
+        for(unsigned i=0;i<32;i++) put32(&as,0x2000+8*i+4,BD_IOC|2);
+        start(&s,SO_INDEX);
+        s.so_credit=length*12; transfer_so(&s,length*12);
+        AC97BusMasterRegs *r=&s.bm_regs[SO_INDEX];
+        REQUIRE(r->civ==0 && r->piv==0 && r->picb==2);
+        REQUIRE(!(r->sr&(SR_DCH|SR_CELV)) && (r->sr&SR_LVBCI));
+        nabm_writeb(&s,SO_SR,SR_INT_MASK);
+        s.so_credit=length*4; transfer_so(&s,length*4);
+        REQUIRE(r->civ==0 && s.dev.irq);
+    }
+    /* Skip an empty IOC descriptor, including LVI, in the same service call;
+     * LVBCI is a real interrupt source even with IOCE disabled. */
+    init(&s,&as,&po,&so,48000);
+    put32(&as,0x2004,0); put32(&as,0x200c,2);
+    nabm_writeb(&s,SO_LVI,1); nabm_writeb(&s,SO_CIV,1);
+    nabm_writeb(&s,SO_CR,CR_RPBM|CR_LVBIE);
+    s.so_credit=8; transfer_so(&s,8);
+    REQUIRE(s.bm_regs[SO_INDEX].civ==0 && s.dev.irq);
+    REQUIRE(!(s.bm_regs[SO_INDEX].sr&SR_BCIS));
+    REQUIRE(s.so_credit==0);
+    init(&s,&as,&po,&so,48000);
+    as.invalid=true;
+    nabm_writeb(&s,SO_LVI,0);
+    start(&s,SO_INDEX);
+    unsigned before=as.reads;
+    int64_t credit=s.so_credit;
+    transfer_so(&s,SO_CAP_BYTES);
+    REQUIRE(as.reads-before<=32 && s.so_credit==credit);
+    REQUIRE(s.bm_regs[SO_INDEX].picb==0 && s.dev.irq);
+    /* A legacy state can retain the former ICH end-of-list halt and PIV.
+     * Loading itself preserves that guest-visible IRQ/prefetch state. A later
+     * LVI write resumes using the hardware ring successor, not saved PIV. */
+    init(&s,&as,&po,&so,48000);
+    AC97BusMasterRegs *legacy=&s.bm_regs[SO_INDEX];
+    legacy->civ=legacy->lvi=1; legacy->piv=2;
+    legacy->cr=CR_RPBM|CR_IOCE;
+    legacy->sr=SR_DCH|SR_CELV|SR_BCIS;
+    legacy->bd_valid=1; legacy->picb=0;
+    s.glob_sta|=GS_SOINT; s.dev.irq=true;
+    unsigned irq_calls=s.dev.irq_calls;
+    REQUIRE(mcpx_aci_post_load(&s,3)==0);
+    REQUIRE(legacy->piv==2 && legacy->bd_valid==1 && s.dev.irq_calls==irq_calls);
+    REQUIRE(nabm_read(&s,SO_PIV,1)==1);
+    nabm_writeb(&s,SO_LVI,3);
+    REQUIRE(legacy->civ==0 && legacy->lvi==3 && legacy->picb==4800);
+    REQUIRE(legacy->sr==SR_BCIS && s.dev.irq && s.dev.irq_calls==irq_calls);
+    puts("PASS: writable CIV all streams/widths, old PIV read alias, 1/2/3-entry rings and empty same-call progress");
+}
+
 static void state_and_time(void)
 {
     MCPXACIState s; AddressSpace as; QEMUTimer po,so;
@@ -277,7 +367,7 @@ static void restored_registers(void)
 }
 int main(void)
 {
-    independent_clocks(); completion_and_resume(); ring_and_empty(); state_and_time();
+    independent_clocks(); completion_and_resume(); ring_and_empty(); writable_civ_and_short_rings(); state_and_time();
     register_widths(); restored_registers();
     printf("ACI playback: %u checks passed\n",checks); return 0;
 }

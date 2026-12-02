@@ -282,6 +282,38 @@ static void payload_and_clock_tests(MCPXAPUState *d)
     puts("ACI_PCM_VALUES_PASS 48048 frontend frames, descriptor crossings, "
          "queue wrap and exact snapshot");
 }
+static void short_ring_payload_tests(MCPXAPUState *d)
+{
+    MCPXACIState s;
+    QEMUTimer po, so;
+    select_source(d, MCPX_AUDIO_AC97_PCM);
+    for (unsigned length = 1; length <= 3; length++) {
+        drain();
+        setup(&s, &po, &so, 48000);
+        nabm_writeb(&s, PO_LVI, length - 1);
+        /* An ordinary automatic walk must never reach the descriptor beyond
+         * LVI, even when it has a valid length and inaccessible payload. */
+        put32(0x1000 + length * 8, 0xfffff000);
+        uint64_t consumed = 0;
+        for (unsigned tick = 1; tick <= 24; tick++) {
+            now = tick * 10 * SCALE_MS;
+            po_tick(&s);
+            const int16_t *p;
+            size_t frames = libretro_audio_read_begin(&p);
+            CHECK(frames == (tick == 1 ? 1024 : 480));
+            for (unsigned frame = 0; frame < frames; frame++, consumed++) {
+                CHECK(p[frame * 2] == sample(consumed, 0));
+                CHECK(p[frame * 2 + 1] == sample(consumed, 1));
+            }
+            libretro_audio_read_end(frames);
+            CHECK(s.bm_regs[PO_INDEX].civ < length);
+            CHECK(!(s.bm_regs[PO_INDEX].sr & SR_DCH));
+        }
+        CHECK(consumed == 12064);
+    }
+    puts("ACI_RING_PCM_PASS 36192 exact stereo frames across 1/2/3-entry rings");
+}
+
 static void policy_tests(MCPXAPUState *d)
 {
     MCPXACIState s;
@@ -455,6 +487,7 @@ int main(void)
     CHECK(!e);
     ownership_tests(&d);
     payload_and_clock_tests(&d);
+    short_ring_payload_tests(&d);
     policy_tests(&d);
     analog_tests(&d);
     split_frame_test(&d);
