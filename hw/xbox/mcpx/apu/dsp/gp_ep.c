@@ -460,7 +460,7 @@ static void scatter_gather_walk(MCPXAPUState *d, hwaddr sge_base,
         }
         fn(user, &d->ram_ptr[paddr], bytes_to_copy);
         if (dir) {
-            memory_region_set_dirty(d->ram, paddr, bytes_to_copy);
+            memory_region_set_stream_dirty(d->ram, paddr, bytes_to_copy);
         }
 
         len -= bytes_to_copy;

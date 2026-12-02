@@ -277,6 +277,7 @@ ${cc} -O2 -std=c99 -Wall -I"$here/../.." -o "$work/bin/vramranges" "$here/test-v
 python3 "$here/test-texture-dirty.py" "$here/../.." "$cc"
 python3 "$here/test-texture-aux-retirement.py" "$here/../.." "$cc"
 python3 "$here/test-dirty-page-runs.py" "$here/../.." "$cc"
+python3 "$here/test-apu-stream-dirty.py" "$here/../.." "$cc"
 python3 "$here/test-gl-vertex-sparse.py" "$here/../.." "$cc"
 python3 "$here/test-inline-vertex-storage.py" "$here/../.." "$cc"
 python3 "$here/test-gl-report-storage.py" "$here/../.." "$cc"

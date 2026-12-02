@@ -83,6 +83,16 @@ jobs:
           python3 libretro/tests/test-ep-fifo-frame.py . cc 2>&1 | tee results/ep-fifo-frame.log
           python3 libretro/tests/test-ep-ramp.py . cc 2>&1 | tee results/ep-ramp.log
           python3 libretro/tests/test-gp-mixbuffer.py . cc 2>&1 | tee results/gp-mixbuffer.log
+      - name: Verify APU RAM dirty publication and bitmap ownership
+        if: matrix.suite == 'machines'
+        timeout-minutes: 5
+        env:
+          STREAM_DIRTY_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 libretro/tests/test-apu-stream-dirty.py . cc 2>&1 | tee results/apu-stream-dirty.log
+          python3 libretro/tests/test-apu-stream-dirty.py . cc --real-block-size --skip-faults --trials 0 2>&1 | tee results/apu-stream-dirty-real-block.log
       - name: Verify DSP power parking, interrupt wake and saved streams
         if: matrix.suite == 'machines'
         timeout-minutes: 10

@@ -27,7 +27,7 @@ static void lr_dsp_ownership_ram(uint64_t addr,uint64_t len){guard(addr,len,true
 static void lr_dsp_ownership_read(uint64_t addr,uint64_t len){guard(addr,len,false);}
 static uint32_t ldl_le_p(const void*p){uint32_t v;memcpy(&v,p,4);return v;}
 static uint32_t ldl_le_phys(void *space,uint64_t addr){assert(space==&address_space_memory);physical_reads++;lr_dsp_ownership_read(addr,4);return ldl_le_p(ram+addr);}
-static void memory_region_set_dirty(void *p,uint64_t addr,size_t len){assert(p==ram && addr+len<sizeof(ram));dirty++;}
+static void memory_region_set_stream_dirty(void *p,uint64_t addr,size_t len){assert(p==ram && addr+len<sizeof(ram));dirty++;}
 /* PRODUCTION WALK */
 static void transfer(void *p,uint8_t *data,size_t len){assert(data>=ram && data+len<ram+sizeof(ram));assert(pending==expect_pending);chunks++;}
 int main(void){

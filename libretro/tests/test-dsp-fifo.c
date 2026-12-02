@@ -97,7 +97,7 @@ static uint64_t memory_region_get_ram_addr(void *p)
     CHECK(p == ram);
     return 0x100000;
 }
-static void memory_region_set_dirty(void *p, hwaddr addr, size_t bytes)
+static void memory_region_set_stream_dirty(void *p, hwaddr addr, size_t bytes)
 {
     CHECK(p == ram && addr + bytes <= sizeof(ram));
     dirty++;

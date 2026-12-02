@@ -1819,6 +1819,17 @@ void memory_region_set_dirty(MemoryRegion *mr, hwaddr addr,
                                         memory_region_get_dirty_log_mask(mr));
 }
 
+void memory_region_set_stream_dirty(MemoryRegion *mr, hwaddr addr, hwaddr size)
+{
+    if (mr->alias) {
+        memory_region_set_dirty(mr, addr, size);
+        return;
+    }
+    assert(mr->ram_block);
+    physical_memory_set_stream_dirty(memory_region_get_ram_addr(mr) + addr,
+                                     size, memory_region_get_dirty_log_mask(mr));
+}
+
 void memory_region_set_client_dirty(MemoryRegion *mr, hwaddr addr,
                                     hwaddr size, unsigned client)
 {

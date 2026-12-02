@@ -1748,6 +1748,9 @@ void memory_region_set_log(MemoryRegion *mr, bool log, unsigned client);
 void memory_region_set_dirty(MemoryRegion *mr, hwaddr addr,
                              hwaddr size);
 
+/* Mark a completed streaming RAM write. */
+void memory_region_set_stream_dirty(MemoryRegion *mr, hwaddr addr, hwaddr size);
+
 bool memory_region_test_and_clear_dirty(MemoryRegion *mr, hwaddr addr,
                                         hwaddr size, unsigned client);
 

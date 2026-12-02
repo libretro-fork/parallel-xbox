@@ -27,6 +27,9 @@ void physical_memory_set_dirty_flag(ram_addr_t addr, unsigned client);
 void physical_memory_set_dirty_range(ram_addr_t start, ram_addr_t length,
                                      uint8_t mask);
 
+void physical_memory_set_stream_dirty(ram_addr_t start, ram_addr_t length,
+                                      uint8_t mask);
+
 void physical_memory_dirty_bits_cleared(ram_addr_t start, ram_addr_t length);
 
 bool physical_memory_test_and_clear_dirty(ram_addr_t start,

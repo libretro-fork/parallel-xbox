@@ -10,10 +10,11 @@
 #include <retro_atomic.h>
 #define NUM_SAMPLES_PER_FRAME 32
 #define MCPX_HW_MAX_VOICES 256
-#define MCPX_APU_MONITOR_STATE_FRAMES 2048
+#define MCPX_APU_MONITOR_LEGACY_STATE_FRAMES 2048
+#define MCPX_APU_MONITOR_STATE_FRAMES 16384
 #define MIN(a,b) ((a)<(b)?(a):(b))
 typedef struct {struct {struct {int64_t pitch;} filters[256];}vp;
- struct {uint32_t frames;bool loaded;int16_t samples[4096];}saved_output;} MCPXAPUState;
+ struct {uint32_t frames;bool loaded,tail_loaded;int16_t samples[MCPX_APU_MONITOR_STATE_FRAMES * 2];}saved_output;} MCPXAPUState;
 typedef int Error;
 static void error_setg(Error **err,const char *text){(void)err;(void)text;abort();}
 static void mcpx_apu_dsp_post_silence(MCPXAPUState *d);
@@ -34,6 +35,12 @@ static void post_load_tests(void){
  }
  MCPXAPUState d={0};d.saved_output.frames=2049;
  assert(mcpx_apu_output_post_load(&d,4)==-EINVAL&&!d.saved_output.loaded);
+ d.saved_output.tail_loaded=true;
+ d.saved_output.frames=MCPX_APU_MONITOR_STATE_FRAMES;
+ assert(mcpx_apu_output_post_load(&d,4)==0 && d.saved_output.loaded);
+ d.saved_output.loaded=false;
+ d.saved_output.frames++;
+ assert(mcpx_apu_output_post_load(&d,4)==-EINVAL && !d.saved_output.loaded);
  assert(float_conversions==7);
  printf("PASS: %u legacy/current queued-PCM restores unchanged; oversized state rejected\n",cases);
 }

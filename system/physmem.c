@@ -1207,6 +1207,43 @@ void physical_memory_set_dirty_range(ram_addr_t start, ram_addr_t length,
     }
 }
 
+/* APU scatter/gather writes normally finish within one physical page. */
+void physical_memory_set_stream_dirty(ram_addr_t start, ram_addr_t length,
+                                      uint8_t mask)
+{
+    mask &= DIRTY_CLIENTS_ALL;
+    if (!(mask & (mask - 1)) || !length ||
+        length > TARGET_PAGE_SIZE - (start & (TARGET_PAGE_SIZE - 1))) {
+        physical_memory_set_dirty_range(start, length, mask);
+        return;
+    }
+
+    unsigned long page = start >> TARGET_PAGE_BITS;
+    unsigned long idx = page / DIRTY_MEMORY_BLOCK_SIZE;
+    unsigned long offset = page % DIRTY_MEMORY_BLOCK_SIZE;
+    unsigned long bit = 1UL << (offset % BITS_PER_LONG);
+
+    /* A consumer may clear an already-set bit and immediately read RAM.
+     * Publish the RAM store before observing any consumer's bitmap. */
+    retro_atomic_thread_fence_seq_cst();
+    WITH_RCU_READ_LOCK_GUARD() {
+        for (unsigned client = 0; client < DIRTY_MEMORY_NUM; client++) {
+            if (!(mask & (1u << client))) {
+                continue;
+            }
+            DirtyMemoryBlocks *blocks =
+                retro_atomic_load_acquire_ptr(&ram_list.dirty_memory[client]);
+            unsigned long *word = &blocks->blocks[idx][BIT_WORD(offset)];
+            if (!(bitmap_word_read(word) & bit)) {
+                set_bit_atomic(offset, blocks->blocks[idx]);
+            }
+        }
+    }
+    if (xen_enabled()) {
+        xen_hvm_modified_memory(start, length);
+    }
+}
+
 /* Note: start and end must be within the same ram block.  */
 bool physical_memory_test_and_clear_dirty(ram_addr_t start,
                                               ram_addr_t length,

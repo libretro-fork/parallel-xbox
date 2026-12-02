@@ -71,7 +71,7 @@ static size_t memory_region_size(void *region)
     return sizeof(ram);
 }
 static MCPXAPUState *active;
-static void memory_region_set_dirty(void *region, hwaddr addr, size_t bytes)
+static void memory_region_set_stream_dirty(void *region, hwaddr addr, size_t bytes)
 {
     assert(region == ram && addr + bytes <= sizeof(ram));
     active->dirty++;

@@ -16,7 +16,7 @@ static uint32_t ldl_le_phys(void *space,hwaddr addr)
 {CHECK(space==&address_space_memory && addr+4<=sizeof(guest));return ldl_le_p(guest+addr);}
 static uint64_t memory_region_size(void *ram) {CHECK(ram==guest);return sizeof(guest);}
 static uint64_t memory_region_get_ram_addr(void *ram) {CHECK(ram==guest);return 0x100000;}
-static void memory_region_set_dirty(void *ram,hwaddr addr,size_t bytes)
+static void memory_region_set_stream_dirty(void *ram,hwaddr addr,size_t bytes)
 {CHECK(ram==guest && addr+bytes<=sizeof(guest));dirty_pages++;}
 static void lr_dsp_ownership_ram(hwaddr addr,size_t bytes)
 {CHECK(addr>=0x100000 && addr+bytes<=0x100000+sizeof(guest));write_guards++;}
