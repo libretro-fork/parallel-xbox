@@ -8701,6 +8701,8 @@ static void emu_rts(dsp_core_t* dsp)
 static void emu_stop(dsp_core_t* dsp)
 {
     DPRINTF("Dsp: STOP instruction\n");
+    dsp->power_state = DSP_POWER_STOP;
+    dsp->instr_cycle = 10;
 }
 
 static void emu_sub_x(dsp_core_t* dsp, uint32_t x, uint32_t d)
@@ -8809,6 +8811,8 @@ static void emu_tcc(dsp_core_t* dsp)
 static void emu_wait(dsp_core_t* dsp)
 {
     DPRINTF("Dsp: WAIT instruction\n");
+    dsp->power_state = DSP_POWER_WAIT;
+    dsp->instr_cycle = 10;
 }
 
 

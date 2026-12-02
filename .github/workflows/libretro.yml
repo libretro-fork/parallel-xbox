@@ -196,6 +196,10 @@ jobs:
         env:
           DSP_EXEC_MIGRATION_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
         run: python3 libretro/tests/test-dsp-execution-migration.py . cc
+      - name: DSP WAIT/STOP, interrupt wake and power migration under sanitizers
+        env:
+          DSP_POWER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-dsp-power.py . cc
       - name: GP frame timer under ASan and UBSan
         env:
           DSP_GP_TIMER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -211,6 +215,11 @@ jobs:
         run: |
           python3 libretro/tests/test-ep-output-stream.py . cc
           python3 libretro/tests/test-ep-output-state.py . cc
+      - name: DSP WAIT/STOP on emulated ARM64
+        env:
+          DSP_POWER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          DSP_POWER_RUNNER: qemu-aarch64
+        run: python3 libretro/tests/test-dsp-power.py . aarch64-linux-gnu-gcc
       - name: GP frame timer on emulated ARM64
         env:
           DSP_GP_TIMER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error

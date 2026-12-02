@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Audio DSP WAIT and STOP instructions now park both the interpreter and native JIT instead of running past them. WAIT resumes for an eligible DSP interrupt; STOP requires reset. Parking stays distinct from a guest frame-complete write, and new saves preserve the power state.
+
 - EP audio now preserves consecutive full output blocks produced in one DSP kick. Save states retain the complete queued audio after bursts; states using the extended queue need an updated core. Guest DMA behavior and DSP scheduling are unchanged.
 
 - The GP mixbuffer now alternates its two banks on each sound-engine tick. Frames with no playing voice preserve the program's words; active voices, including digitally silent ones, replace the selected bank. Both DSP engines and saved states retain the same bank contents.

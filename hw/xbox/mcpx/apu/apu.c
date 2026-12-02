@@ -694,6 +694,7 @@ static int vp_dsp_execution_pre_load(void *opaque)
     DSPState *dsp = opaque;
     dsp->core.cycle_count = 0;
     dsp->core.halt_requested = false;
+    dsp->core.power_state = DSP_POWER_RUNNING;
     dsp->core.is_gp = dsp->is_gp;
     dsp->timer_ctl = dsp->timer_period = dsp->timer_cycle_origin = 0;
     dsp->timer_frame_cycles = dsp->timer_cycles_origin = dsp->timer_restart = 0;
@@ -715,6 +716,30 @@ static const VMStateDescription vmstate_vp_dsp_execution = {
     .fields = (VMStateField[]) {
         VMSTATE_UINT32(core.cycle_count, DSPState),
         VMSTATE_BOOL(core.halt_requested, DSPState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+/* New streams preserve architectural parking; legacy streams default RUN in
+ * the base pre-load hook. C4 host completion remains a separate saved field. */
+static bool vp_dsp_power_needed(void *opaque)
+{
+    return ((DSPState *)opaque)->core.power_state != DSP_POWER_RUNNING;
+}
+
+static int vp_dsp_power_post_load(void *opaque, int version_id)
+{
+    return ((DSPState *)opaque)->core.power_state <= DSP_POWER_STOP ? 0 : -EINVAL;
+}
+
+static const VMStateDescription vmstate_vp_dsp_power = {
+    .name = "mcpx-apu/dsp-state/power",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = vp_dsp_power_needed,
+    .post_load = vp_dsp_power_post_load,
+    .fields = (VMStateField[]) {
+        VMSTATE_UINT8(core.power_state, DSPState),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -755,6 +780,7 @@ const VMStateDescription vmstate_vp_dsp_state = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_vp_dsp_execution,
+        &vmstate_vp_dsp_power,
         &vmstate_vp_dsp_timer,
         NULL
     }

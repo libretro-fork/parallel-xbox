@@ -138,4 +138,11 @@
 #define DSP_INTER_STACK_ERROR   2
 #define DSP_INTER_TRAP          3
 
+/* Architectural power state, independent of the MCPX C4 frame-complete flag. */
+enum DspPowerState {
+    DSP_POWER_RUNNING = 0,
+    DSP_POWER_WAIT = 1,
+    DSP_POWER_STOP = 2,
+};
+
 #endif

@@ -5273,7 +5273,7 @@ static void check_native_cold_control(Machine *a, Machine *b, unsigned mode)
             }
             if (!engine) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
-            if (c->pc != pc || c->cycle_count != (op == 1 ? 4u : 2u) || c->is_idle ||
+            if (c->pc != pc || c->cycle_count != (op >= 2 ? 10u : op == 1 ? 4u : 2u) || c->is_idle ||
                 memcmp(expected, c->registers, sizeof(expected)) || memcmp(stack, c->stack, sizeof(stack))) {
                 fprintf(stderr, "cold control engine=%u mode=%u op=%x endpoint=%u LC=%x irq=%u flags=%u PC=%x/%x cycles=%u\n",
                         engine, mode, ops[op], endpoint, counts[lc], irq, flags, c->pc, pc, c->cycle_count); exit(1);
@@ -5498,7 +5498,7 @@ static void check_native_rep_cold(Machine *a, Machine *b, unsigned mode)
             if (!endpoint) expected[DSP_REG_LC] = ended ? 9 : (counts[count] - 1) & 0xffff;
             if (!engine) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
-            if (c->is_idle || c->pc_on_rep || c->cycle_count != (op == 1 ? 4u : 2u) ||
+            if (c->is_idle || c->pc_on_rep || c->cycle_count != (op >= 2 ? 10u : op == 1 ? 4u : 2u) ||
                 (!endpoint && (c->pc != (ended ? 0x41u : 0x40u) || c->loop_rep != !ended ||
                 memcmp(expected, c->registers, sizeof(expected))))) {
                 fputs("REP cold-control independent retirement oracle failed\n", stderr); exit(1);
@@ -5543,13 +5543,17 @@ static void check_native_rep_cold_cache(Machine *a, Machine *b, unsigned mode)
             c->registers[DSP_REG_LC] = 2; c->registers[DSP_REG_LCSAVE] = 9;
             c->registers[DSP_REG_SR] = (mode << DSP_SR_S0) | (lf << DSP_SR_LF);
             c->cycle_count = 0; c->num_inst = 0;
+            c->power_state = DSP_POWER_RUNNING;
             c->interrupt_counter = 0; memset(c->interrupt_is_pending, 0, sizeof(c->interrupt_is_pending));
             c->interrupt_state = irq ? DSP_INTERRUPT_DISABLED : DSP_INTERRUPT_NONE;
             c->interrupt_pipeline_count = irq ? 5 : 0;
             if (!engine) {for (unsigned i = 0; i < 2; i++) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}}
-            else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, op == 1 ? 7 : 3);}
-            if (c->pc != 0x41 || c->loop_rep || c->is_idle || c->registers[DSP_REG_LC] != 9 ||
-                c->cycle_count != (op == 1 ? 8u : 4u)) exit(1);
+            else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, op >= 2 ? 19 : op == 1 ? 7 : 3);}
+            /* A parked iteration only continues here for WAIT with an\n             * already accepted interrupt pipeline; STOP always stays parked. */\n            bool twice = op < 2 || (op == 2 && irq);
+            if (c->pc != (twice ? 0x41u : 0x40u) || c->loop_rep != !twice ||
+                c->is_idle || c->registers[DSP_REG_LC] != (twice ? 9u : 1u) ||
+                c->cycle_count != (op >= 2 ? (twice ? 20u : 10u) : op == 1 ? 8u : 4u))
+                exit(1);
         }
         if (dspjit_test_fallback_count() || compare_machines(a, b)) exit(1);
         cases++;

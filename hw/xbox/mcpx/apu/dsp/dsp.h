@@ -78,6 +78,7 @@ typedef struct DspCoreState {
     uint32_t cycle_count;
     uint16_t instr_cycle;
     bool halt_requested;
+    uint8_t power_state;
     bool is_gp;
 
     uint32_t loop_rep;
@@ -139,6 +140,8 @@ void dsp_write_memory(DSPState *dsp, char space, uint32_t address,
 uint32_t *dsp_memory_ptr(DSPState *dsp, char space, uint32_t addr, uint32_t count);
 
 /* Accessor functions for backend-independent state access */
+uint8_t dsp_get_power_state(DSPState *dsp);
+bool dsp_is_parked(DSPState *dsp);
 bool dsp_get_halt_requested(DSPState *dsp);
 void dsp_set_halt_requested(DSPState *dsp, bool idle);
 uint32_t dsp_get_cycle_count(DSPState *dsp);

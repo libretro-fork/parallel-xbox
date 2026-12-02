@@ -358,6 +358,7 @@ static int compare_machines(Machine *a, Machine *b)
     bad |= compare("P", sa->pram, sb->pram, sizeof(sa->pram), 4);
     bad |= compare("mixbuffer", sa->mixbuffer, sb->mixbuffer, sizeof(sa->mixbuffer), 4);
     bad |= compare("cycle_count", &sa->cycle_count, &sb->cycle_count, 4, 4);
+    bad |= compare("power", &sa->power_state, &sb->power_state, 1, 1);
     bad |= compare("halt", &sa->halt_requested, &sb->halt_requested, 1, 1);
     bad |= compare("loop_rep", &sa->loop_rep, &sb->loop_rep, 4, 4);
     bad |= compare("pc_on_rep", &sa->pc_on_rep, &sb->pc_on_rep, 4, 4);

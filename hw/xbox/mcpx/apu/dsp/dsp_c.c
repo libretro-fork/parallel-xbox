@@ -126,6 +126,10 @@ static void dsp_c_run(DSPState *dsp, int cycles)
 
     if (dsp->save_cycles <= 0)
         return;
+    if (!dsp56k_power_resume(core)) {
+        dsp->save_cycles = 0;
+        return;
+    }
 
     if (core->jit) {
         dspjit_run(core->jit, dsp->save_cycles);
@@ -136,6 +140,10 @@ static void dsp_c_run(DSPState *dsp, int cycles)
         dsp->save_cycles -= core->instr_cycle;
         core->cycle_count += core->instr_cycle;
 
+        if (core->power_state != DSP_POWER_RUNNING) {
+            dsp->save_cycles = 0;
+            break;
+        }
         if (core->is_idle) {
             break;
         }
@@ -154,7 +162,7 @@ static void dsp_c_run_until_halt(DSPState *dsp)
     } else {
         do {
             dsp_c_run(dsp, 1000);
-        } while (!core->is_idle);
+        } while (!core->is_idle && core->power_state == DSP_POWER_RUNNING);
     }
 }
 
@@ -271,6 +279,16 @@ static uint32_t *dsp_c_memory_ptr(DSPState *dsp, char space, uint32_t addr,
     return dsp56k_memory_ptr(c_core(dsp), space_id, addr, count, space_id == DSP_SPACE_P);
 }
 
+uint8_t dsp_get_power_state(DSPState *dsp)
+{
+    return c_core(dsp)->power_state;
+}
+
+bool dsp_is_parked(DSPState *dsp)
+{
+    return dsp_get_power_state(dsp) != DSP_POWER_RUNNING;
+}
+
 static bool dsp_c_get_halt_requested(DSPState *dsp)
 {
     return c_core(dsp)->is_idle;
@@ -312,6 +330,7 @@ static void dsp_c_sync_to_vm(DSPState *dsp)
     vm->cycle_count = core->cycle_count;
     vm->instr_cycle = core->instr_cycle;
     vm->halt_requested = core->is_idle;
+    vm->power_state = core->power_state;
     vm->is_gp = core->is_gp;
     vm->loop_rep = core->loop_rep;
     vm->pc_on_rep = core->pc_on_rep;
@@ -354,6 +373,7 @@ static void dsp_c_sync_from_vm(DSPState *dsp)
     core->cycle_count = vm->cycle_count;
     core->instr_cycle = vm->instr_cycle;
     core->is_idle = vm->halt_requested;
+    core->power_state = vm->power_state;
     core->is_gp = vm->is_gp;
     core->loop_rep = vm->loop_rep;
     core->pc_on_rep = vm->pc_on_rep;

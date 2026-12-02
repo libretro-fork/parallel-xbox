@@ -50,6 +50,7 @@ struct dsp_core_s {
         };
         uint16_t jit_stop_flags;
     };
+    uint32_t power_state;
     uint32_t cycle_count;
     /* Native blocks batch retirement. Only while an X callback is running,
      * expose its instruction's preceding cycles without charging them twice.
@@ -136,6 +137,7 @@ struct dsp_core_s {
 };
 
 /* Functions */
+bool dsp56k_power_resume(dsp_core_t *dsp);
 void dsp56k_reset_cpu(dsp_core_t* dsp);		/* Set dsp_core to use */
 void dsp56k_clear_opcache(dsp_core_t *dsp);
 #ifdef DSPJIT_TEST

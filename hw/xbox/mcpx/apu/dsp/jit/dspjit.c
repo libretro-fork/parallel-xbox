@@ -3706,12 +3706,17 @@ static bool emit_control(Tr *t, const Insn *in)
     if (!strcmp(name, "wait") || !strcmp(name, "stop") ||
         !strcmp(name, "reset") || !strcmp(name, "ill")) {
         acc_spill_all(t, false);
-        /* Match the current MCPX model: WAIT/STOP do not halt, and RESET
-         * has no peripheral side effects. All four still retire normally. */
+        /* Power instructions retire once and end the block. The dispatcher
+         * checks architectural power independently of the MCPX C4 flag. */
         h_st32_imm(e, REG_CORE, OFF(pc), in->at);
         h_st32_imm(e, REG_CORE, OFF(cur_inst), in->inst);
         h_st32_imm(e, REG_CORE, OFF(cur_inst_len), in->len);
-        h_st16_imm(e, REG_CORE, OFF(instr_cycle), !strcmp(name, "reset") ? 4 : 2);
+        h_st16_imm(e, REG_CORE, OFF(instr_cycle),
+                     !strcmp(name, "reset") ? 4 :
+                     (!strcmp(name, "wait") || !strcmp(name, "stop")) ? 10 : 2);
+        if (!strcmp(name, "wait") || !strcmp(name, "stop"))
+            h_st32_imm(e, REG_CORE, OFF(power_state),
+                      !strcmp(name, "wait") ? DSP_POWER_WAIT : DSP_POWER_STOP);
         if (!strcmp(name, "ill")) {
             /* Share exception delivery and the interpreter's debug policy. */
             h_mov_rr(e, 1, H_ARG0, REG_CORE);
@@ -5244,6 +5249,10 @@ void dspjit_run(DspJit *jit, int cycles)
 
     core->jit_cycles = cycles;
     while ((core->jit_cycles > 0 || jit->run_until_halt) && !core->is_idle) {
+        if (!dsp56k_power_resume(core)) {
+            core->jit_cycles = 0;
+            break;
+        }
         while (core->jit_cycles <= 0) {
             core->jit_cycles += 1000;
         }

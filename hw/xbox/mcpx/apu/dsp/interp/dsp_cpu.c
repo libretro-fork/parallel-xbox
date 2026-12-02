@@ -448,6 +448,7 @@ void dsp56k_reset_cpu(dsp_core_t* dsp)
 
     /* Misc */
     dsp->jit_code_changed = false;
+    dsp->power_state = DSP_POWER_RUNNING;
     dsp->loop_rep = 0;
 
 
@@ -556,8 +557,31 @@ void dsp56k_clear_opcache(dsp_core_t *dsp)
     dsp->pram_opcache_words = 0;
 }
 
+/* WAIT can wake only for an eligible architectural interrupt; a frame
+ * source tick or clearing the host C4 flag is not an interrupt. STOP needs
+ * reset. A saved accepted entry pipeline must not be stranded by WAIT. */
+bool dsp56k_power_resume(dsp_core_t *dsp)
+{
+    if (dsp->power_state == DSP_POWER_RUNNING) return true;
+    if (dsp->power_state == DSP_POWER_STOP) return false;
+    bool wake = dsp->interrupt_state == DSP_INTERRUPT_DISABLED &&
+                dsp->interrupt_pipeline_count != 0;
+    unsigned mask = (dsp->registers[DSP_REG_SR] >> DSP_SR_I0) & 3;
+    for (unsigned i = 0; i < 4 && !wake; i++) {
+        int level = dsp->interrupt_ipl[i];
+        wake = dsp->interrupt_is_pending[i] &&
+               (level == 3 || level >= (int)mask);
+    }
+    if (wake) dsp->power_state = DSP_POWER_RUNNING;
+    return wake;
+}
+
 void dsp56k_execute_instruction(dsp_core_t* dsp)
 {
+    if (!dsp56k_power_resume(dsp)) {
+        dsp->instr_cycle = 0;
+        return;
+    }
     /* Decode and execute current instruction */
     dsp->cur_inst = read_memory_p(dsp, dsp->pc);
 
@@ -672,6 +696,7 @@ void dsp56k_raise_illegal(dsp_core_t *dsp)
 
 static void dsp_postexecute_interrupts(dsp_core_t* dsp)
 {
+    if (dsp->power_state == DSP_POWER_STOP) return;
     uint32_t index, instr, i;
     int32_t ipl_to_raise, ipl_sr;
 
@@ -795,6 +820,10 @@ static void dsp_postexecute_interrupts(dsp_core_t* dsp)
 
     dsp->interrupt_instr_fetch = dsp_interrupt[index].vectorAddr;
     dsp->interrupt_pipeline_count = 5;
+    /* Unlike the pinned donor, do not park after accepting and removing
+     * the only wake interrupt. Entry now owns it in the pipeline. */
+    if (dsp->power_state == DSP_POWER_WAIT)
+        dsp->power_state = DSP_POWER_RUNNING;
     dsp->interrupt_state = DSP_INTERRUPT_DISABLED;
     dsp->interrupt_ipl_to_raise = ipl_to_raise;
 
