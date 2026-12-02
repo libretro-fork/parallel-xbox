@@ -1,22 +1,29 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "hw/xbox/mcpx/aci-gain.h"
+#include "hw/xbox/mcpx/apu/monitor.h"
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+typedef uint64_t hwaddr;
 #define SCALE_MS 1000000LL
 #define NANOSECONDS_PER_SECOND 1000000000LL
 #define QEMU_CLOCK_VIRTUAL 0
 #define MEMTXATTRS_UNSPECIFIED 0
+#define MEMTX_OK 0
+#define HOST_BIG_ENDIAN 0
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
 /* CONSTANTS */
 /* REGISTERS */
 /* PACING */
-typedef struct { bool irq; } PCIDevice;
+typedef struct { bool irq; unsigned irq_calls; } PCIDevice;
 typedef struct { int64_t deadline; bool armed; } QEMUTimer;
 typedef struct { unsigned unused; } MemoryRegion;
-typedef struct { unsigned reads; uint8_t data[0x4000]; } AddressSpace;
+typedef struct { unsigned reads, last_address; uint8_t data[0x4000]; } AddressSpace;
 /* TYPES */
 static int64_t now;
 static unsigned checks;
@@ -24,20 +31,24 @@ static unsigned checks;
 static int64_t qemu_clock_get_ns(int clock) { (void)clock; return now; }
 static void timer_del(QEMUTimer *t) { t->armed = false; }
 static void timer_mod(QEMUTimer *t, int64_t deadline) { t->armed = true; t->deadline = deadline; }
-static void pci_irq_assert(PCIDevice *d) { d->irq = true; }
-static void pci_irq_deassert(PCIDevice *d) { d->irq = false; }
+static void pci_irq_assert(PCIDevice *d) { d->irq = true; d->irq_calls++; }
+static void pci_irq_deassert(PCIDevice *d) { d->irq = false; d->irq_calls++; }
 static uint32_t ldl_le_p(const void *pointer)
 {
     const uint8_t *p = pointer;
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
-static void dma_memory_read(AddressSpace *as, uint32_t address, void *out, unsigned size, int attrs)
+static int dma_memory_read(AddressSpace *as, uint32_t address, void *out, unsigned size, int attrs)
 {
     (void)attrs;
     REQUIRE(size == 8 && address >= 0x1000 && address + size <= sizeof(as->data));
-    as->reads++;
+    as->reads++; as->last_address = address;
     memcpy(out, as->data + address, size);
+    return MEMTX_OK;
 }
+MCPXAudioSource mcpx_apu_monitor_aci_active(void) { return MCPX_AUDIO_APU; }
+int16_t *mcpx_apu_monitor_aci_begin(size_t frames) { (void)frames; abort(); }
+void mcpx_apu_monitor_aci_end(int16_t *out, size_t frames) { (void)out; (void)frames; abort(); }
 /* PRODUCTION */
 static void put32(AddressSpace *as, unsigned address, uint32_t value)
 {
@@ -158,8 +169,115 @@ static void state_and_time(void)
     REQUIRE(s.so_credit==SO_CAP_BYTES && s.so_rem==0);
     puts("PASS: backwards virtual time, legacy state clock initialization and version-3 clock preservation");
 }
+/* Literal hardware register expectations are independent of SR_VALID_MASK and
+ * the production width dispatch. Byte/word BDBAR writes remain unsupported
+ * and ignored, matching the donor; its dword view is tested through MMIO. */
+static void register_widths(void)
+{
+    const unsigned banks[] = {0, 1, 2, 7};
+    MCPXACIState s; AddressSpace as; QEMUTimer po, so;
+    init(&s, &as, &po, &so, 48000);
+    for (unsigned bank = 0; bank < ARRAY_SIZE(banks); bank++) {
+        unsigned base = banks[bank] * 16;
+        AC97BusMasterRegs *r = &s.bm_regs[banks[bank]];
+        r->cr = 0;
+        update_sr(&s, r, 0xffff);
+        REQUIRE(r->sr == 0x1f);
+        for (unsigned initial = 0; initial < 32; initial++) {
+            for (unsigned value = 0; value < 256; value++) {
+                uint16_t word = value | ((value ^ 0x5a) << 8);
+                const unsigned widths[] = {1, 2, 4};
+                for (unsigned wi = 0; wi < ARRAY_SIZE(widths); wi++) {
+                    r->cr = 0;
+                    r->civ = 9;
+                    r->lvi = 13;
+                    r->sr = initial;
+                    if (widths[wi] == 4) {
+                        /* CIV/LVI/SR combined dword: only SR's top word is W1C. */
+                        nabm_write(&s, base + 4, ((uint32_t)word << 16) | 0x0d09, 4);
+                    } else {
+                        nabm_write(&s, base + 6, word, widths[wi]);
+                    }
+                    unsigned expected = initial & ~(value & 0x1c);
+                    REQUIRE(r->sr == expected);
+                    REQUIRE(nabm_read(&s, base + 6, 1) == expected);
+                    REQUIRE(nabm_read(&s, base + 6, 2) == expected);
+                    REQUIRE(nabm_read(&s, base + 4, 4) == (expected << 16 | 0x0d09));
+                }
+            }
+        }
+        for (unsigned low = 0; low < 16; low++) {
+            uint32_t value = 0x12345670 | low;
+            nabm_write(&s, base, value, 4);
+            REQUIRE(nabm_read(&s, base, 4) == (value & 0xfffffff8u));
+            uint32_t old = r->bdbar;
+            for (unsigned byte = 0; byte < 4; byte++)
+                nabm_write(&s, base + byte, 0xff, 1);
+            nabm_write(&s, base, 0xffff, 2);
+            nabm_write(&s, base + 2, 0xffff, 2);
+            REQUIRE(r->bdbar == old);
+        }
+    }
+    puts("PASS: four-bank SR byte/word/composite-dword W1C, RO/reserved bits, BDBAR alignment and ignored narrow writes");
+}
+static void restored_registers(void)
+{
+    const unsigned banks[] = {0, 1, 2, 7};
+    for (unsigned version = 2; version <= 3; version++) {
+        for (unsigned pending = 0; pending < 16; pending++) {
+            MCPXACIState s; AddressSpace as; QEMUTimer po, so;
+            init(&s, &as, &po, &so, 48000);
+            s.glob_sta = GS_MD3 | GS_RCS | GS_PIINT | GS_POINT | GS_MINT | GS_SOINT;
+            /* Even inconsistent legacy aggregates must not pulse the line. */
+            s.dev.irq = (pending & 1) != 0;
+            s.so_credit = 2; s.so_rem = 123; s.so_last_ns = 765;
+            for (unsigned i = 0; i < ARRAY_SIZE(banks); i++) {
+                AC97BusMasterRegs *r = &s.bm_regs[banks[i]];
+                r->bdbar = 0x1007 + i * 0x100;
+                r->sr = 0xffe3 | ((pending & (1u << i)) ? 8 : 0);
+                r->cr = 0x10; /* IOC enable without starting the carrier. */
+                r->civ = 5; r->piv = 6; r->lvi = 17; r->picb = 27;
+                r->bd_valid = 1; r->bd = (BD){0x80abcd, 0x12345678};
+            }
+            uint32_t saved_global = s.glob_sta;
+            bool saved_irq = s.dev.irq;
+            unsigned irq_before = s.dev.irq_calls;
+            REQUIRE(mcpx_aci_post_load(&s, version) == 0);
+            REQUIRE(s.dev.irq_calls == irq_before);
+            for (unsigned i = 0; i < ARRAY_SIZE(banks); i++) {
+                AC97BusMasterRegs *r = &s.bm_regs[banks[i]];
+                REQUIRE(r->bdbar == 0x1000 + i * 0x100);
+                REQUIRE(r->sr == (3u | ((pending & (1u << i)) ? 8u : 0u)));
+                REQUIRE(r->civ == 5 && r->piv == 6 && r->lvi == 17 && r->picb == 27);
+                REQUIRE(r->bd_valid == 1 && r->bd.addr == 0x80abcd && r->bd.ctl_len == 0x12345678);
+                REQUIRE(nabm_read(&s, banks[i] * 16, 4) == 0x1000 + i * 0x100);
+                /* Future descriptor fetches use the normalized list address. */
+                fetch_bd(&s, r);
+                REQUIRE(as.last_address == 0x1000 + i * 0x100 + 5 * 8);
+            }
+            REQUIRE(s.glob_sta == saved_global);
+            REQUIRE(s.dev.irq == saved_irq);
+            if (version == 3)
+                REQUIRE(s.so_credit == 2 && s.so_rem == 123 && s.so_last_ns == 765);
+        }
+    }
+    /* Version 1 serializes PCI only: the running session's link is retained. */
+    MCPXACIState live; AddressSpace as; QEMUTimer po, so;
+    init(&live, &as, &po, &so, 48000);
+    live.bm_regs[PO_INDEX].sr = 0x0b;
+    live.bm_regs[PO_INDEX].cr = 0x10;
+    live.glob_sta = GS_RCS | GS_POINT;
+    AC97BusMasterRegs before[LAST_INDEX];
+    memcpy(before, live.bm_regs, sizeof(before));
+    uint32_t global_before = live.glob_sta;
+    REQUIRE(mcpx_aci_post_load(&live, 1) == 0);
+    REQUIRE(!memcmp(before, live.bm_regs, sizeof(before)));
+    REQUIRE(live.glob_sta == global_before);
+    puts("PASS: v2/v3 reserved-register normalization, prefetched descriptor preservation, future aligned fetch and saved IRQ preservation without transient publication");
+}
 int main(void)
 {
     independent_clocks(); completion_and_resume(); ring_and_empty(); state_and_time();
+    register_widths(); restored_registers();
     printf("ACI playback: %u checks passed\n",checks); return 0;
 }

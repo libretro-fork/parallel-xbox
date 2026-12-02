@@ -284,6 +284,7 @@ static bool opt_dsp_jit = true;
 static bool opt_hrtf = true;
 static int  opt_vp_workers = 0;
 static int  opt_audio_volume = 100;
+static MCPXAudioSource opt_audio_source;
 static int  opt_network_backend = 0; /* 0=disabled, 1=nat */
 
 /* ========================================================================= */
@@ -1462,6 +1463,18 @@ static void update_variables(void)
             }
         }
     }
+
+    var.key = "xemu_audio_source";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        if (!strcmp(var.value, "ac97_analog"))
+            opt_audio_source = MCPX_AUDIO_AC97_ANALOG;
+        else if (!strcmp(var.value, "ac97_pcm"))
+            opt_audio_source = MCPX_AUDIO_AC97_PCM;
+        else
+            opt_audio_source = MCPX_AUDIO_APU;
+    }
+    libretro_audio_request_aci(opt_audio_source);
 
     var.key = "xemu_audio_volume";
     var.value = NULL;

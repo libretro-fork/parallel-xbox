@@ -3645,6 +3645,28 @@ The fixture checks the state-field wiring and post-load behavior, not an
 actual serialized save-file round trip. S/PDIF transport progress does not
 add AC-3 encoding or establish Dolby-enabled real-game compatibility.
 `ACI_PLAYBACK_CFLAGS` and `ACI_PLAYBACK_RUNNER` select sanitizer/cross runs.
+The same fixture checks 395,499 playback/register boundaries. For every stream
+and initial valid status, byte and word SR writes and CIV/LVI/SR dword writes
+ignore reserved bits, preserve read-only bits and acknowledge only W1C bits;
+byte/word/composite dword readback agrees. BDBAR dword writes clear all three
+low bits, preserving bit 3. Existing narrow BDBAR writes remain ignored; narrow
+BDBAR reads remain outside the supported register interface rather than gaining
+unprobed behavior.
+
+Version 2/3 loads normalize restored SR and BDBAR without changing the state
+wire format/version. Prefetched descriptor data, validity, CIV/PIV/LVI and PICB
+remain intact; future descriptor fetches use the aligned list. Saved global/PCI IRQ state and v3 clock state are preserved without publishing
+transient per-stream interrupt levels. Version 1 has no restored link registers and retains the running
+session's register values. This models post-load callbacks and does not claim
+a serialized save-file round trip. Six additional exact-marker mutations
+reject missing status/alignment normalization, prefetched-descriptor loss and
+transient restored IRQ republishing; all ten controls require their specific
+failure expression.
+
+The reserved-status and list-alignment behavior follows hardware observations
+in xemu commit 1fb20c27f1d:
+https://github.com/xemu-project/xemu/commit/1fb20c27f1d
+
 Reference timing/unit evidence: Linux nForce AC97 driver and NVIDIA notes:
 https://github.com/torvalds/linux/blob/master/sound/pci/intel8x0.c
 https://download.nvidia.com/XFree86/nforce/1.0-0269/ReleaseNotes.html
@@ -5941,3 +5963,35 @@ The startup rule is explicitly fork compatibility. The first bootstrap START is 
 Reset-held DSPs use the canonical representable phase; releasing bootstrap begins initialization. The optional frame-start state contains owed count and acknowledgement phase only when a legacy visible bit cannot reconstruct them. Ordinary representable states keep exact old bytes; unresolved startup and queued hidden starts require an updated reader. Legacy loads reconstruct at most their visible start, since older files contain no historical missed count. Actual QEMUFile/VMState tests cover all engine/GP/EP pairs, legacy loads over live state, held old-reader load followed by first bootstrap, and observed/blind startup restore. Twelve executable faults must fail by explicit assertions. Set DSP_FRAME_CONTINUATION_CFLAGS and DSP_FRAME_CONTINUATION_RUNNER for sanitized/emulated hosts.
 
 Bank flipping and VP fill retain their current ordering before DSP service. This change does not qualify late-frame input-bank identity or the final GP-to-EP ring slice; those remain separate investigations.
+
+## Explicit ACI PCM payload qualification
+
+test-aci-pcm.py CHECKOUT [CC] executes production ACI clocks/descriptors, monitor
+selection and the real mirrored SPSC. It checks 48,048 exact frontend frames over
+descriptor boundaries/wrap, final-storage DMA writes, fenced old-lend retirement,
+APU/EP/silence exclusion, unsupported-rate/SO isolation, queue-full guest progress,
+DMA-error silence and host gain. Twelve executable faults require their matching
+assertion expressions. ACI_PCM_CFLAGS and ACI_PCM_RUNNER select sanitizers or
+emulated ARM64. The output-state fixture additionally exercises 18 actual nested
+source-tag streams, legacy defaults and same/cross-source restore policy.
+
+rom/aci-payload.c/.inc/.sh and flash.asm -DACI_PAYLOAD make a real guest fixture:
+PO/SO descriptor lists contain independent known 9,600-byte PCM/non-PCM buffers.
+Master and PCM-out start at unity. PO is 48 kHz and SO has its separate 48-kHz
+carrier clock. SECTL is off so the default monitor is silent. Over one guest
+second both engines advance 96,000 16-bit units. RAM markers 0x300008--0x30002c
+record status, positions, deltas, source hashes and codec rate. Save after 100 ms
+(status 3) and resume past 1100 ms (status 0) for fresh-process continuation.
+The parent Windows whole-core captures verify every L/R sample with the opt-in,
+all 32 buffers (76,800 stereo frames), matching fresh restores, source switches and
+unsupported 44.1-kHz clock isolation; these are synthetic guest qualifications, not
+evidence of a particular commercial title's analog dependency.
+
+
+The full-core test in run.sh captures 96 callbacks per AC97 source. The ROM
+records both DMA positions bracketing each mixer write and its readback in
+six 12-byte records starting at 0x310000. The Python checker uses those
+positions to compare all 76,876 frontend stereo frames, including preroll,
+independent channel levels, clipping, master and PCM mute, and the final
+return to unity. Swapping the raw and analog captures fails at the first
+attenuated frame.

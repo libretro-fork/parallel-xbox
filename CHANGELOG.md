@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- ACI bus-master status writes ignore reserved bits and descriptor-list bases are aligned to eight bytes. Loading an older state normalizes these registers while retaining any prefetched descriptor, playback position and saved interrupt state.
+
+- AC97 Analog plays the 48 kHz stereo output with the guest's master and PCM-out mixer levels, including independent channel attenuation, boost and mute.
+
+- Added an explicit AC97 PCM audio source for raw 48-kHz stereo playback. APU remains the default. The PCM source keeps frontend pacing and guest DMA progress independent, preserves queued samples across matching-source saves, and prevents other monitor producers from mixing into it. Other rates and encoded S/PDIF remain silent; this raw tap bypasses guest codec volume/mute.
+
 - Audio DSPs now retain queued frame starts and continue unfinished work within source-frame cycle budgets, keeping frontend audio cadence fixed. Startup supports the fork's polling firmware and blind initialization clears. Saves with backlog or unresolved startup phase require an updated core; ordinary representable states keep their previous format.
 
 - Audio DSP WAIT and STOP instructions now park both the interpreter and native JIT instead of running past them. WAIT resumes for an eligible DSP interrupt; STOP requires reset. Parking stays distinct from a guest frame-complete write, and new saves preserve the power state.

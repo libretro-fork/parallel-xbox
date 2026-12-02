@@ -24,18 +24,20 @@
  */
 
 /*
- * The core plays nothing that goes through here: the game's sound goes
- * from the APU to the frontend (apu/monitor.c). What the guest can see of
- * the PCM out bus master is how fast it takes samples: its position, its
- * buffer-complete status and interrupt. So the samples are never read
- * from guest memory; the bus master is credited 48 kHz (or the codec's
- * rate) worth of bytes in virtual time, every 10 ms, at most 1024 frames
- * ahead, and its position moves by what it takes. PCM in, mic in and
- * S/PDIF out keep their registers and never move, as before.
+ * The default source remains the APU monitor. A separate explicit 48-kHz
+ * stereo source reads PO samples directly into the final monitor queue.
+ * The analog path applies the guest codec levels there. Guest DMA clocks and
+ * descriptor progress are independent of selection and host queue pressure.
+ *
+ * PCM credit follows the codec rate in virtual time, every 10 ms, with at most
+ * 1024 frames of credit. SO has an independent 48-kHz carrier clock and consumes
+ * 16-bit DMA units without interpreting encoded payload. PI/MC stay register-only.
  */
 
 #include "qemu/osdep.h"
 #include "libretro/dsp-ownership.h"
+#include "apu/monitor.h"
+#include "aci-gain.h"
 #include "hw/hw.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
@@ -50,6 +52,7 @@
 #define SR_DCH   1              /* ro */
 #define SR_WCLEAR_MASK (SR_FIFOE | SR_BCIS | SR_LVBCI)
 #define SR_RO_MASK (SR_DCH | SR_CELV)
+#define SR_VALID_MASK (SR_RO_MASK | SR_WCLEAR_MASK)
 #define SR_INT_MASK (SR_FIFOE | SR_BCIS | SR_LVBCI)
 
 #define CR_IOCE  16             /* rw */
@@ -292,7 +295,7 @@ static uint32_t po_take(MCPXACIState *s, uint32_t n)
 }
 
 /* S/PDIF has its own carrier clock; PCM-out may be stopped or use a
- * different codec rate. Payload comes from the APU, not this DMA walker. */
+ * different codec rate. Encoded payload is not interpreted by this walker. */
 static void so_set_active(MCPXACIState *s, bool on)
 {
     if (s->so_active == on) {
@@ -366,7 +369,7 @@ static void update_sr(MCPXACIState *s, AC97BusMasterRegs *r, uint32_t new_sr)
                    ((new_sr & SR_LVBCI) && (r->cr & CR_LVBIE)) ||
                    ((new_sr & SR_FIFOE) && (r->cr & CR_FEIE));
 
-    r->sr = new_sr;
+    r->sr = new_sr & SR_VALID_MASK;
     if (pending) {
         s->glob_sta |= mask;
     } else {
@@ -412,8 +415,43 @@ static void reset_bus_masters(MCPXACIState *s)
     reset_bm_regs(s, &s->bm_regs[SO_INDEX]);
 }
 
-/* Playback: the bus master takes what it may of the current buffer, up to
- * max bytes; the samples themselves are never read */
+/* Borrow final queue storage synchronously for either PCM source;
+ * no guest pointer or descriptor snapshot escapes this guarded timer. The
+ * default monitor and encoded SO stream never read a payload here. */
+static uint16_t mixer_load(MCPXACIState *s, uint32_t i);
+
+static void playback_payload(MCPXACIState *s, unsigned index,
+                             uint32_t address, uint32_t bytes)
+{
+    if (index != PO_INDEX || s->po_freq != 48000 ||
+        !mcpx_apu_monitor_aci_active()) return;
+    int16_t *out = mcpx_apu_monitor_aci_begin(bytes / PO_FRAME_BYTES);
+    if (!out) return; /* Host queue pressure cannot stall guest DMA. */
+    if (dma_memory_read(s->as, address, out, bytes,
+                        MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+        memset(out, 0, bytes);
+    }
+#if HOST_BIG_ENDIAN
+    for (unsigned i = 0; i < bytes / 2; i++)
+        out[i] = (int16_t)lduw_le_p((uint8_t *)out + i * 2);
+#endif
+    if (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG) {
+        uint16_t master = mixer_load(s, AC97_Master_Volume_Mute);
+        uint16_t pcm = mixer_load(s, AC97_PCM_Out_Volume_Mute);
+        uint64_t left = aci_channel_gain(master, pcm, 8);
+        uint64_t right = aci_channel_gain(master, pcm, 0);
+        if (left != (UINT64_C(1) << 36) || right != (UINT64_C(1) << 36)) {
+            for (unsigned i = 0; i < bytes / 2; i += 2) {
+                out[i] = aci_apply_gain(out[i], left);
+                out[i + 1] = aci_apply_gain(out[i + 1], right);
+            }
+        }
+    }
+    mcpx_apu_monitor_aci_end(out, bytes / PO_FRAME_BYTES);
+}
+
+/* Playback advances by its source-clock credit. The explicit 48-kHz PCM
+ * tap reads into final queue storage; default/other streams skip payload. */
 static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
 {
     AC97BusMasterRegs *r = &s->bm_regs[index];
@@ -455,6 +493,7 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
         if (!temp) {
             break;
         }
+        playback_payload(s, index, r->bd.addr, temp);
         r->bd.addr += temp;
         elapsed -= temp;
         r->picb -= temp >> 1;
@@ -542,7 +581,7 @@ static uint16_t mixer_load(MCPXACIState *s, uint32_t i)
     return s->mixer_data[i + 0] | (s->mixer_data[i + 1] << 8);
 }
 
-/* the volumes are kept for the guest to read back; nothing is played */
+/* The analog PCM path reads the masked mixer registers at each transfer. */
 static void set_volume(MCPXACIState *s, int index, uint32_t val)
 {
     switch (index) {
@@ -830,7 +869,6 @@ static void nabm_writeb(MCPXACIState *s, uint32_t addr, uint32_t val)
     case PO_SR:
     case MC_SR:
     case SO_SR:
-        r->sr |= val & ~(SR_RO_MASK | SR_WCLEAR_MASK);
         update_sr(s, r, r->sr & ~(val & SR_WCLEAR_MASK));
         break;
     }
@@ -845,7 +883,6 @@ static void nabm_writew(MCPXACIState *s, uint32_t addr, uint32_t val)
     case PO_SR:
     case MC_SR:
     case SO_SR:
-        r->sr |= val & ~(SR_RO_MASK | SR_WCLEAR_MASK);
         update_sr(s, r, r->sr & ~(val & SR_WCLEAR_MASK));
         break;
     default:
@@ -864,7 +901,7 @@ static void nabm_writel(MCPXACIState *s, uint32_t addr, uint32_t val)
     case PO_BDBAR:
     case MC_BDBAR:
     case SO_BDBAR:
-        r->bdbar = val & ~3;
+        r->bdbar = val & ~7u;
         break;
     case GLOB_CNT:
         /* TODO: Handle WR or CR being set (warm/cold reset requests) */
@@ -993,6 +1030,22 @@ static const VMStateDescription vmstate_aci_bm_regs = {
 static int mcpx_aci_post_load(void *opaque, int version)
 {
     MCPXACIState *s = opaque;
+    if (version >= 2) {
+        /* Earlier models admitted reserved status bits and BDBAR bit 2.
+         * Normalize restored register values without replaying or discarding
+         * a descriptor already prefetched before the save. The wire format
+         * is unchanged; v1 carries no bus-master registers to normalize.
+         * Neither correction changes pending sources: retain migrated global
+         * status/PCI IRQ state rather than republishing partial aggregates. */
+        static const unsigned streams[] = {
+            PI_INDEX, PO_INDEX, MC_INDEX, SO_INDEX,
+        };
+        for (unsigned i = 0; i < ARRAY_SIZE(streams); i++) {
+            AC97BusMasterRegs *r = &s->bm_regs[streams[i]];
+            r->bdbar &= ~7u;
+            r->sr &= SR_VALID_MASK;
+        }
+    }
     if (version < 3) {
         timer_del(s->so_timer);
         s->so_active = false;
