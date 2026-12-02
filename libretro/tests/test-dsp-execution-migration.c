@@ -104,7 +104,8 @@ static Machine *new_device(bool jit, bool gp)
         dsp_jit_init(d);
     else
         dsp_c_init(d);
-    d->ops->reset(d);
+    /* Construct the canonical held device, including shared wrapper phase. */
+    dsp_reset(d);
     m->dsp = d;
     return m;
 }

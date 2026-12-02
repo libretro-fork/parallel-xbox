@@ -84,6 +84,13 @@ uint32_t read_peripheral(DSPState *dsp, uint32_t address)
             v |= INTERRUPT_DMA_EOL;
             dsp_dma_completion_seen(&dsp->dma);
         }
+        /* Fork compatibility: stock programs poll START before their first
+         * C4, whereas resident initialization also blindly clears C5. An
+         * observed bootstrap START permits its ACK to consume that notice.
+         * A DMA-status read can also observe it; this is not silicon intent. */
+        if (v & INTERRUPT_START_FRAME) {
+            dsp->frame_start_ready = true;
+        }
         break;
     case 0xFFFFD4:
         v = dsp_dma_read(&dsp->dma, DMA_NEXT_BLOCK);
@@ -122,10 +129,19 @@ void write_peripheral(DSPState *dsp, uint32_t address, uint32_t value)
     case 0xFFFFC4:
         if (value & 1) {
             dsp_set_halt_requested(dsp, true);
+            dsp->frame_start_ready = true;
+            if (dsp->frame_starts_pending) {
+                dsp->interrupts |= INTERRUPT_START_FRAME;
+            }
         }
         break;
-    case 0xFFFFC5:
+    case 0xFFFFC5: {
+        bool start_asserted = dsp->interrupts & value & INTERRUPT_START_FRAME;
         dsp->interrupts &= ~value;
+        if (start_asserted && dsp->frame_start_ready &&
+            dsp->frame_starts_pending) {
+            dsp->frame_starts_pending--;
+        }
         if (value & DMA_INTERRUPT_ERROR) {
             dsp->dma.error = false;
         }
@@ -133,6 +149,7 @@ void write_peripheral(DSPState *dsp, uint32_t address, uint32_t value)
             dsp->dma.eol = false;
         }
         break;
+    }
     case 0xFFFFD4:
         dsp_dma_write(&dsp->dma, DMA_NEXT_BLOCK, value);
         break;
@@ -150,7 +167,13 @@ void write_peripheral(DSPState *dsp, uint32_t address, uint32_t value)
 
 void dsp_start_frame_impl(DSPState *dsp)
 {
-    dsp->interrupts |= INTERRUPT_START_FRAME;
+    if (dsp->frame_starts_pending != UINT64_MAX) {
+        dsp->frame_starts_pending++;
+    }
+    if (dsp_get_halt_requested(dsp) || dsp_is_parked(dsp) ||
+        (!dsp->frame_start_ready && dsp->frame_starts_pending == 1)) {
+        dsp->interrupts |= INTERRUPT_START_FRAME;
+    }
 }
 
 DSPState *dsp_init(void *rw_opaque, dsp_scratch_walk_func scratch_walk,
@@ -190,6 +213,10 @@ void dsp_reset(DSPState *dsp)
     /* A completion hidden by the old program's FREEZE must not reappear. */
     dsp->dma.eol_held = false;
     dsp->ops->reset(dsp);
+    dsp->frame_starts_pending = 0;
+    /* While held in reset no program initialization is in flight. */
+    dsp->frame_start_ready = true;
+    dsp->frame_latch_present = true;
     dsp->timer_ctl = dsp->timer_period = 0;
     dsp->timer_written = false;
     dsp->timer_frame_cycles = dsp->timer_cycles_origin = dsp->timer_restart = 0;
@@ -206,6 +233,34 @@ void dsp_run(DSPState *dsp, int cycles)
     dsp->ops->run(dsp, cycles);
 }
 
+void dsp_service_frames(DSPState *dsp, unsigned cycles)
+{
+    /* Old host offers are not source-time credit. Normalize their unused
+     * positive balance once; retain signed instruction debt across slices. */
+    dsp->save_cycles = MIN(dsp->save_cycles, 0);
+    while (cycles) {
+        if (dsp_get_halt_requested(dsp)) {
+            if (!(dsp->interrupts & INTERRUPT_START_FRAME)) {
+                break;
+            }
+            dsp_set_halt_requested(dsp, false);
+        }
+        unsigned quantum = MIN(cycles, 1000u);
+        dsp->ops->run(dsp, quantum);
+        unsigned unused = MAX(dsp->save_cycles, 0);
+        unsigned charged = quantum - MIN(quantum, unused);
+        /* Reclaim an unused current offer once. Negative overshoot stays as
+         * debt for the next offer instead of charging the same work twice. */
+        dsp->save_cycles = MIN(dsp->save_cycles, 0);
+        if (dsp_is_parked(dsp) || !charged) {
+            /* An architecturally parked engine can refund the entire offer.
+             * Do not turn zero work into a host retry loop or a fake C4. */
+            break;
+        }
+        cycles -= charged;
+    }
+}
+
 void dsp_run_until_halt(DSPState *dsp)
 {
     dsp->ops->run_until_halt(dsp);
@@ -213,6 +268,8 @@ void dsp_run_until_halt(DSPState *dsp)
 
 void dsp_bootstrap(DSPState *dsp)
 {
+    /* Only releasing a program begins its pre-C4 initialization phase. */
+    dsp->frame_start_ready = false;
     dsp->ops->bootstrap(dsp);
 }
 

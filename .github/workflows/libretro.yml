@@ -200,6 +200,10 @@ jobs:
         env:
           DSP_POWER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
         run: python3 libretro/tests/test-dsp-power.py . cc
+      - name: DSP counted frames and bounded continuation under sanitizers
+        env:
+          DSP_FRAME_CONTINUATION_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-dsp-frame-continuation.py . cc
       - name: GP frame timer under ASan and UBSan
         env:
           DSP_GP_TIMER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -220,6 +224,11 @@ jobs:
           DSP_POWER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           DSP_POWER_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-dsp-power.py . aarch64-linux-gnu-gcc
+      - name: DSP counted frames and bounded continuation on emulated ARM64
+        env:
+          DSP_FRAME_CONTINUATION_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          DSP_FRAME_CONTINUATION_RUNNER: qemu-aarch64
+        run: python3 libretro/tests/test-dsp-frame-continuation.py . aarch64-linux-gnu-gcc
       - name: GP frame timer on emulated ARM64
         env:
           DSP_GP_TIMER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error

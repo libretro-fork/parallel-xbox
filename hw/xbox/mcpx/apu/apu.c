@@ -699,6 +699,9 @@ static int vp_dsp_execution_pre_load(void *opaque)
     dsp->timer_ctl = dsp->timer_period = dsp->timer_cycle_origin = 0;
     dsp->timer_frame_cycles = dsp->timer_cycles_origin = dsp->timer_restart = 0;
     dsp->timer_written = false;
+    dsp->frame_starts_pending = 0;
+    dsp->frame_start_ready = true;
+    dsp->frame_latch_present = false;
     return 0;
 }
 
@@ -766,9 +769,49 @@ static const VMStateDescription vmstate_vp_dsp_timer = {
     }
 };
 
+static int vp_dsp_frame_post_load(void *opaque, int version_id)
+{
+    DSPState *dsp = opaque;
+    if (!dsp->frame_latch_present) {
+        /* A legacy level latch records at most this one owed start. It
+         * cannot describe historical missed ticks; do not invent them. */
+        dsp->frame_starts_pending = !!(dsp->interrupts & 2);
+    }
+    dsp->frame_latch_present = true;
+    return 0;
+}
+
+static int vp_dsp_frame_subsection_post_load(void *opaque, int version_id)
+{
+    ((DSPState *)opaque)->frame_latch_present = true;
+    return 0;
+}
+
+/* Omit only when the legacy level latch reconstructs the exact phase. */
+static bool vp_dsp_frame_needed(void *opaque)
+{
+    DSPState *dsp = opaque;
+    return !dsp->frame_start_ready ||
+           dsp->frame_starts_pending != !!(dsp->interrupts & 2);
+}
+
+static const VMStateDescription vmstate_vp_dsp_frames = {
+    .name = "mcpx-apu/dsp-state/frame-start",
+    .needed = vp_dsp_frame_needed,
+    .post_load = vp_dsp_frame_subsection_post_load,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (VMStateField[]) {
+        VMSTATE_UINT64(frame_starts_pending, DSPState),
+        VMSTATE_BOOL(frame_start_ready, DSPState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_vp_dsp_state = {
     .name = "mcpx-apu/dsp-state",
     .pre_load = vp_dsp_execution_pre_load,
+    .post_load = vp_dsp_frame_post_load,
     .version_id = 1,
     .minimum_version_id = 1,
     .fields = (VMStateField[]) {
@@ -782,6 +825,7 @@ const VMStateDescription vmstate_vp_dsp_state = {
         &vmstate_vp_dsp_execution,
         &vmstate_vp_dsp_power,
         &vmstate_vp_dsp_timer,
+        &vmstate_vp_dsp_frames,
         NULL
     }
 };

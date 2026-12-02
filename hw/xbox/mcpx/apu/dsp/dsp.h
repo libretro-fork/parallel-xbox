@@ -104,6 +104,9 @@ struct DSPState {
     int save_cycles;
 
     uint32_t interrupts;
+    uint64_t frame_starts_pending;
+    /* Normal ACK phase: C4 completed, or fork bootstrap START observed. */
+    bool frame_start_ready, frame_latch_present;
 
     bool is_gp;
 
@@ -123,6 +126,7 @@ void dsp_reset(DSPState *dsp);
 void dsp_step(DSPState *dsp);
 void dsp_run(DSPState *dsp, int cycles);
 void dsp_run_until_halt(DSPState *dsp);
+void dsp_service_frames(DSPState *dsp, unsigned cycles);
 
 void dsp_bootstrap(DSPState *dsp);
 void dsp_start_frame(DSPState *dsp);

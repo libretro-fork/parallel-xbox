@@ -22,6 +22,7 @@ static unsigned checks, cases;
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define DPRINTF(...) ((void)0)
 #define TARGET_PAGE_SIZE 4096
+#define INTERRUPT_START_FRAME (1 << 1)
 #define INTERRUPT_DMA_EOL (1 << 7)
 typedef uint64_t hwaddr;
 enum {

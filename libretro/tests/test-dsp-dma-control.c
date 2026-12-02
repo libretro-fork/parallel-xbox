@@ -9,6 +9,7 @@
 #include "hw/xbox/mcpx/apu/dsp/dsp.h"
 #include "hw/xbox/mcpx/apu/dsp/dsp_dma_regs.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
+#define INTERRUPT_START_FRAME (1 << 1)
 #define INTERRUPT_DMA_EOL (1 << 7)
 static unsigned checks, walks, resets, payload_maps, memory_writes;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"DMA control line %u: %s\n",__LINE__,#x); exit(1); } checks++; } while(0)

@@ -92,6 +92,15 @@ jobs:
           set -euo pipefail
           mkdir -p results
           python3 libretro/tests/test-dsp-power.py . cc 2>&1 | tee results/dsp-power.log
+      - name: Verify counted DSP frames and bounded continuation
+        if: matrix.suite == 'machines'
+        timeout-minutes: 10
+        env:
+          DSP_FRAME_CONTINUATION_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 libretro/tests/test-dsp-frame-continuation.py . cc 2>&1 | tee results/dsp-frame-continuation.log
       - name: Verify the DSP frame timer
         if: matrix.suite == 'machines'
         timeout-minutes: 10

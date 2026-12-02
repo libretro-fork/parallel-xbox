@@ -902,14 +902,10 @@ static void dsp_run_gp(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES
     /* Run GP */
     if (gp_enabled) {
         dsp_start_frame(d->gp.dsp);
-        dsp_set_halt_requested(d->gp.dsp, false);
         dsp_timer_frame_tick(d->gp.dsp);
         dsp_set_cycle_count(d->gp.dsp, 0);
-        if (d->gp.realtime) {
-            dsp_run_until_halt(d->gp.dsp);
-        } else {
-            dsp_run(d->gp.dsp, 1000);
-        }
+        dsp_service_frames(d->gp.dsp, d->gp.realtime ?
+                           DSP_GP_TIMER_FRAME_CYCLES : 1000);
 
         if (gp_out) {
                 /* mixbins 0 and 1, straight into the frontend's queue */
@@ -941,15 +937,13 @@ static void dsp_run_ep(MCPXAPUState *d, int frame_div)
 
     /* The FIFO callback publishes each complete output block independently.
      * No borrowed queue pointer can escape across worker service calls. */
-    if (ep_enabled && frame_div % 8 == 0) {
-        dsp_start_frame(d->ep.dsp);
-        dsp_set_halt_requested(d->ep.dsp, false);
-        dsp_set_cycle_count(d->ep.dsp, 0);
-        if (d->ep.realtime) {
-            dsp_run_until_halt(d->ep.dsp);
-        } else {
-            dsp_run(d->ep.dsp, 1000);
+    if (ep_enabled) {
+        if (frame_div % 8 == 0) {
+            dsp_start_frame(d->ep.dsp);
         }
+        dsp_set_cycle_count(d->ep.dsp, 0);
+        dsp_service_frames(d->ep.dsp, d->ep.realtime ?
+                           DSP_GP_TIMER_FRAME_CYCLES : 1000);
     }
 
     if (ep_out) {
