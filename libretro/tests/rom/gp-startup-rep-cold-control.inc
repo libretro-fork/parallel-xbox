@@ -1,4 +1,4 @@
-; Repeated WAIT/RESET/STOP follow the current interpreter model, retire LC and preserve lazy caller state.
+; Repeated WAIT parks without completing the repeat; the power suite covers wake and repeated STOP separately.
         dd 0x0A8581 ; P:000
         dd 0x000000 ; P:001
         dd 0x08F485 ; P:002

@@ -14,13 +14,13 @@
  *                     FIFOs (default 1); 0: zeros
  *     --x ADDR=VALUE  an X word set after the random fill (the test ROM's
  *                     pass count at X:0, say); --y likewise
- *     --max-cycles C  a frame that has not halted after C cycles fails
+ *     --max-cycles C  a frame that has not halted or parked after C cycles fails
  *                     (default 50000000; chunked path only)
- *     --until-halt    renew the JIT's 1000-cycle budgets internally
+ *     --until-halt    renew the JIT's budgets until C4 or a power park
  *     --baseline-jit compare against the old chunked JIT, including carry
  *
  * Exit 0 when every frame matched, 1 on a difference or a frame that did
- * not halt, 2 when the host has no JIT (nothing to compare).
+ * not halt or park, 2 when the host has no JIT (nothing to compare).
  *
  * Built by the core's Makefile (make dspdiff) with the core's own DSP
  * sources; libretro/tests/run.sh runs it on the test ROM's GP program.
@@ -387,7 +387,8 @@ static int compare_machines(Machine *a, Machine *b)
     return bad;
 }
 
-/* dsp_thread_frame's frame: until the program halts */
+/* A program slice ends at C4 or an architectural WAIT/STOP park. Source
+ * events and host halt clearing do not wake a parked DSP. */
 static int run_frame(Machine *m, uint32_t max_cycles, bool until_halt)
 {
     DSPState *dsp = m->dsp;
@@ -398,13 +399,14 @@ static int run_frame(Machine *m, uint32_t max_cycles, bool until_halt)
     dsp->ops->set_cycle_count(dsp, 0);
     if (until_halt) {
         dsp->ops->run_until_halt(dsp);
-        return dsp->ops->get_halt_requested(dsp) ? 0 : -1;
+        return dsp->ops->get_halt_requested(dsp) || dsp_is_parked(dsp) ? 0 : -1;
     }
     do {
         dsp->ops->run(dsp, 1000);
         cycles += 1000;
-    } while (!dsp->ops->get_halt_requested(dsp) && cycles < max_cycles);
-    return dsp->ops->get_halt_requested(dsp) ? 0 : -1;
+    } while (!dsp->ops->get_halt_requested(dsp) && !dsp_is_parked(dsp) &&
+             cycles < max_cycles);
+    return dsp->ops->get_halt_requested(dsp) || dsp_is_parked(dsp) ? 0 : -1;
 }
 
 int main(int argc, char **argv)
@@ -529,7 +531,7 @@ int main(int argc, char **argv)
         int ra = run_frame(a, max_cycles, false);
         int rb = run_frame(b, max_cycles, until_halt);
         if (ra || rb) {
-            fprintf(stderr, "dspdiff: frame %d: the program did not halt within %u cycles (interpreter %s, jit %s)\n",
+            fprintf(stderr, "dspdiff: frame %d: the program did not halt or park within %u cycles (interpreter %s, jit %s)\n",
                     frame, max_cycles, ra ? "running" : "halted", rb ? "running" : "halted");
             return 1;
         }

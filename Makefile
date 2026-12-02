@@ -367,6 +367,13 @@ dspnativeprograms: $(DSPAUDIT)
 	$(DSP_PROGRAM_RUNNER) $(DSPAUDIT) --frames 1 $(CORE_DIR)/libretro/tests/rom/native-audit-fallback.inc
 	@status=0; $(DSP_PROGRAM_RUNNER) $(DSPAUDIT) --require-native --frames 1 $(CORE_DIR)/libretro/tests/rom/native-audit-fallback.inc || status=$$?; \
 		test "$$status" -eq 1 || { echo "native audit failed to reject fallback"; exit 1; }
+	@status=0; $(DSP_PROGRAM_RUNNER) $(DSPAUDIT) --require-native --max-cycles 10000 --frames 1 $(CORE_DIR)/libretro/tests/rom/native-audit-nonhalt.inc || status=$$?; \
+		test "$$status" -eq 1 || { echo "native audit accepted an active nonhalting loop"; exit 1; }
+	@for mode in wait stop; do \
+		for execution in "" "--until-halt" "--baseline-jit" "--until-halt --baseline-jit"; do \
+			$(DSP_PROGRAM_RUNNER) $(DSPAUDIT) --require-native $$execution --frames 100 $(CORE_DIR)/libretro/tests/rom/native-audit-$$mode.inc || exit $$?; \
+		done; \
+	done
 	@for rom in $(CORE_DIR)/libretro/tests/rom/gp*.inc; do \
 		case "$$rom" in */gpu.inc) continue;; esac; \
 		for seed in 1 2; do \

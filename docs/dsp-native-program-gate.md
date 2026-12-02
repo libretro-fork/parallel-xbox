@@ -1,0 +1,7 @@
+# Native program completion gate
+
+The WAIT/STOP backport made architectural power parking separate from the C4 frame-complete latch. The differential program harness still required C4 alone, so a valid WAIT firmware state spun through its 50-million-cycle limit. The first affected glob entry was gp-startup-cold-control, after gp-startup-bitcall-decode. Removing continuous execution would not fix the chunked interpreter baseline, which used the same incomplete completion predicate.
+
+The harness now accepts C4 or an architectural power park in both run modes. It still compares the power-state byte, PC, cycles, registers and memory between engines. Source-frame events and host C4 clearing do not wake WAIT/STOP. No emulated power behavior changes. The existing dedicated power regression covers eligible IRQ wake and STOP reset behavior.
+
+The full native program glob remains intact and retains continuous execution, two seeds and both interpreter and chunked-JIT baselines. Explicit WAIT and STOP controls run all four execution/baseline combinations for 100 frames. A fallback-only instruction after each park makes accidental continuation fail the native audit. The existing executed-fallback negative is retained, and a bounded active self-loop must still fail completion. Continuous run-until-halt has no outer deadline in this harness, so the active-loop negative intentionally uses the bounded chunked path.

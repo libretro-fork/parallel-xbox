@@ -1,4 +1,4 @@
-; WAIT/RESET/STOP preserve the current MCPX no-halt model, lazy accumulator flags and instruction cycle retirement.
+; WAIT parks before the following RESET/STOP forms; dedicated power tests cover wake and STOP separately.
         dd 0x0A8581 ; P:000
         dd 0x000000 ; P:001
         dd 0x08F485 ; P:002
