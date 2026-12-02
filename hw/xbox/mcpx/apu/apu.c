@@ -642,8 +642,39 @@ const VMStateDescription vmstate_vp_dsp_core_state = {
     }
 };
 
+/* Base v1 predates these execution fields. Default an old stream as a
+ * fresh DSP destination would, rather than inheriting the live program's
+ * halt/cycle phase. Device identity comes from the immutable DSP instance. */
+static int vp_dsp_execution_pre_load(void *opaque)
+{
+    DSPState *dsp = opaque;
+    dsp->core.cycle_count = 0;
+    dsp->core.halt_requested = false;
+    dsp->core.is_gp = dsp->is_gp;
+    return 0;
+}
+
+static bool vp_dsp_execution_needed(void *opaque)
+{
+    DSPState *dsp = opaque;
+    return dsp->core.cycle_count || dsp->core.halt_requested;
+}
+
+static const VMStateDescription vmstate_vp_dsp_execution = {
+    .name = "mcpx-apu/dsp-state/execution",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = vp_dsp_execution_needed,
+    .fields = (VMStateField[]) {
+        VMSTATE_UINT32(core.cycle_count, DSPState),
+        VMSTATE_BOOL(core.halt_requested, DSPState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_vp_dsp_state = {
     .name = "mcpx-apu/dsp-state",
+    .pre_load = vp_dsp_execution_pre_load,
     .version_id = 1,
     .minimum_version_id = 1,
     .fields = (VMStateField[]) {
@@ -652,6 +683,10 @@ const VMStateDescription vmstate_vp_dsp_state = {
         VMSTATE_INT32(save_cycles, DSPState),
         VMSTATE_UINT32(interrupts, DSPState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_vp_dsp_execution,
+        NULL
     }
 };
 

@@ -5851,3 +5851,24 @@ eight required mutations. Historical 873b366e90 passed the same readback
 with five applicable mutations. An RTX 5090 also passed the current corpus
 with Vulkan validation disabled. The software GPU workflow archives the
 compiled variants and their output under `masked-clear/`.
+
+
+`test-dsp-execution-migration.py <repo> <cc>` links the production VMState
+interpreter, scalar serializers, bounded QEMUFile, GLib error allocation and both
+DSP engines. It extracts the actual APU DSP descriptors and compares them with a frozen
+base-v1 DSP descriptor. The fixture checks GP and EP phase/credit roundtrips across both
+engines, legacy loads over fresh/live destinations, and ordinary firmware polling
+resumption. Default streams retain baseline bytes; optional execution bytes have
+an independent big-endian oracle and truncated tails must fail. Five isolated
+schema controls must fail explicit assertions; timeouts are failures. Only unused
+JSON metadata and diagnostic output are stubbed.
+
+`DSP_EXEC_MIGRATION_CFLAGS` selects sanitizer/static flags,
+`DSP_EXEC_MIGRATION_RUNNER` supplies an emulator such as `qemu-aarch64`, and
+`DSP_EXEC_MIGRATION_ARCH` can override the inferred Makefile architecture. The
+runner builds production dependencies once per invocation and recompiles the
+fixture for controls. Native Windows builds use LTO to discard unrelated COFF
+reference sections rather than adding settings or unused GLib service mocks. Legacy streams never saved halted/cycle phase: their stable
+default is running at zero elapsed cycles, with GP/EP identity derived from the
+device, rather than inheriting the destination's prior state. This does not
+reconstruct information absent from those old streams or change DSP scheduling.
