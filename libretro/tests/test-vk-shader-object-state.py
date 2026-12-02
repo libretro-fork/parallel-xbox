@@ -26,11 +26,13 @@ vsh_regs=(r/'hw/xbox/nv2a/pgraph/vsh_regs.h').read_text()
 polygon_enum=re.search(r'enum ShaderPolygonMode \{.*?\};',vsh_regs,re.S)[0]
 polygon_map=polygon_enum+'\n'+polygon_map
 template=Path(__file__).with_suffix('.c').read_text().replace('/* POLYGON_MAP */',polygon_map)
+scope_comparison = ('r->shader_objects.rendering != r->shader_objects.draw' if 'r->shader_objects.rendering != r->shader_objects.draw' in draw else 'r->shader_objects.rendering != (r->shader_objects.draw && !pg->clearing)')
+
 def wiring(text):
     create=function(text,'create_pipeline');so=create[:create.index('// FIXME:')]
     assert so.index('pgraph_vk_bind_shaders(pg);')<so.index('pgraph_clear_dirty_reg_map(pg);')<so.index('return;')
     pre=function(text,'begin_pre_draw')
-    assert 'r->shader_objects.rendering != (r->shader_objects.draw && !pg->clearing)' in pre
+    assert scope_comparison in pre
     assert 'r->framebuffer_dirty || render_pass_dirty || scope_changed' in pre
     descriptor=pre.index('pgraph_vk_update_descriptor_sets(pg);')
     assert 'pgraph_vk_ensure_command_buffer(pg);' in pre[descriptor:]
@@ -51,7 +53,7 @@ wiring_controls=[
  ('dirty map omitted','pgraph_clear_dirty_reg_map(pg);','/* omitted dirty map */',True),
  ('dirty map cleared before uniform consumption','pgraph_vk_bind_shaders(pg);','pgraph_clear_dirty_reg_map(pg); pgraph_vk_bind_shaders(pg);',True),
  ('identical RP handle conceals mode change','r->framebuffer_dirty || render_pass_dirty || scope_changed','r->framebuffer_dirty || render_pass_dirty',False),
- ('scope compares capability rather than active draw','r->shader_objects.rendering != (r->shader_objects.draw && !pg->clearing)','r->shader_objects.rendering != r->shader_objects.enabled',False),
+ ('scope compares capability rather than active draw',scope_comparison,'r->shader_objects.rendering != r->shader_objects.enabled',False),
  ('descriptor rotation leaves command buffer absent',recording_recheck,recording_recheck.replace('pgraph_vk_ensure_command_buffer(pg);','/* omitted recording recheck */'),False),
  ('draw blend state gated by ordinary capability','r->dyn_blend || r->shader_objects.draw','r->dyn_blend',False),
  ('draw depth state gated by ordinary capability','r->dyn_cull_front || r->shader_objects.draw','r->dyn_cull_front',False),

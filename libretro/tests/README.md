@@ -5941,3 +5941,20 @@ The startup rule is explicitly fork compatibility. The first bootstrap START is 
 Reset-held DSPs use the canonical representable phase; releasing bootstrap begins initialization. The optional frame-start state contains owed count and acknowledgement phase only when a legacy visible bit cannot reconstruct them. Ordinary representable states keep exact old bytes; unresolved startup and queued hidden starts require an updated reader. Legacy loads reconstruct at most their visible start, since older files contain no historical missed count. Actual QEMUFile/VMState tests cover all engine/GP/EP pairs, legacy loads over live state, held old-reader load followed by first bootstrap, and observed/blind startup restore. Twelve executable faults must fail by explicit assertions. Set DSP_FRAME_CONTINUATION_CFLAGS and DSP_FRAME_CONTINUATION_RUNNER for sanitized/emulated hosts.
 
 Bank flipping and VP fill retain their current ordering before DSP service. This change does not qualify late-frame input-bank identity or the final GP-to-EP ring slice; those remain separate investigations.
+
+## Prepared Vulkan masked clear owners
+
+`test-vk-prepared-clear-owners.py CHECKOUT CC` runs production optional startup,
+all-or-nothing publication, pre-draw route selection, complete stage/mask binding
+and intrusive GPU retirement with typed Vulkan call captures and real immutable
+SPIR-V. It loads no driver. Its 8070 first-use/reuse cases and seven exact
+negative controls are separate from native rendering; classic render-pass and
+pipeline creation helpers are explicitly modeled. VK_CLEAR_OWNER_CFLAGS and
+VK_CLEAR_OWNER_RUNNER select sanitizers or emulated AArch64.
+
+`test-vulkan-masked-clear.py` retains the classic native image oracle.
+`test-vulkan-prepared-clear.py` runs actual native utility and ordinary binding,
+including ordinary/clear/ordinary transitions. Missing shader-object capability
+is unqualified; do not convert it to a passing skip. Numerical/driver results,
+shader CI against parent and accepted reference, lifecycle and repeated cold/warm
+gameplay remain distinct gates. See docs/vulkan-prepared-clears.md.

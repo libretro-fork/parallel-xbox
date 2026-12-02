@@ -924,6 +924,8 @@ typedef struct PGRAPHVkState {
 
     struct {
         bool enabled, failed, draw, rendering, bound;
+        bool clear_ready;
+        ShaderModuleInfo *clear_vertex, *clear_fragment;
         VkPhysicalDeviceFeatures features; /* actual frontend-enabled features */
         ShaderModuleInfo *gpu_owners;
         unsigned live_objects;

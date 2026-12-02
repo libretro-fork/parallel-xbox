@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Experimental prepared Vulkan rendering can reuse two startup shader owners for masked color clears, avoiding their draw-time clear pipeline creation. Failed or unsupported preparation retains the classic clear path. Defaults and the failed cold-play recovery status remain unchanged.
+
 - Native DSP regression checks now recognize architectural WAIT/STOP parking while continuing to reject interpreter fallback and active nonhalting programs.
 
 - Audio DSP DMA nodes can now select their completion status bit without aborting the core. The guest can acknowledge each selected bit independently; an ignored node control flag no longer triggers an assertion.

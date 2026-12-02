@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-/* Normal draws use complete shader-object stage sets. Utilities retain their
- * classic render pass/PSO and never contribute individual mixed stages. */
+/* Normal draws and prepared masked clears bind complete stage sets. Other
+ * utilities retain their classic render pass/PSO without mixed stages. */
 static void emit_dynamic_state(PGRAPHState *pg, bool force);
 static void emit_dynamic_vertex_input(PGRAPHState *pg);
 static float clamp_line_width_to_device_limits(PGRAPHState *pg, float width);
@@ -148,4 +148,95 @@ static void shader_objects_bind_draw(PGRAPHState *pg)
     emit_dynamic_vertex_input(pg);
     bind_descriptor_sets(pg);
     push_vertex_attr_values(pg);
+}
+
+/* Masked color clears consume two immutable startup owners. Re-establish all
+ * applicable dynamic state independently of the ordinary binding snapshot;
+ * neither a utility state nor its absent geometry stage can leak to a draw. */
+static void shader_objects_bind_clear(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    assert(pg->clearing && r->shader_objects.enabled &&
+           r->shader_objects.clear_ready && r->shader_objects.rendering);
+    shader_objects_unbind(r);
+    VkShaderStageFlagBits stages[5];
+    VkShaderEXT objects[5] = { 0 };
+    unsigned n = 0;
+    stages[n] = VK_SHADER_STAGE_VERTEX_BIT;
+    objects[n++] = r->shader_objects.clear_vertex->shader_object;
+    if (r->shader_objects.features.tessellationShader) {
+        stages[n++] = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
+        stages[n++] = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+    }
+    if (r->shader_objects.features.geometryShader)
+        stages[n++] = VK_SHADER_STAGE_GEOMETRY_BIT;
+    stages[n] = VK_SHADER_STAGE_FRAGMENT_BIT;
+    objects[n++] = r->shader_objects.clear_fragment->shader_object;
+    pgraph_vk_shader_object_use(r, r->shader_objects.clear_vertex);
+    pgraph_vk_shader_object_use(r, r->shader_objects.clear_fragment);
+    vkCmdBindShadersEXT(r->command_buffer, n, stages, objects);
+    r->shader_objects.bound = true;
+    VkCommandBuffer cmd = r->command_buffer;
+    unsigned width = pg->surface_binding_dim.width,
+             height = pg->surface_binding_dim.height;
+    pgraph_apply_scaling_factor(pg, &width, &height);
+    VkViewport viewport = {
+        .width = width, .height = height, .minDepth = 0, .maxDepth = 1
+    };
+    vkCmdSetViewportWithCountEXT(cmd, 1, &viewport);
+    vkCmdSetVertexInputEXT(cmd, 0, NULL, 0, NULL);
+    vkCmdSetPrimitiveTopologyEXT(cmd, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    vkCmdSetPrimitiveRestartEnableEXT(cmd, VK_FALSE);
+    vkCmdSetRasterizerDiscardEnableEXT(cmd, VK_FALSE);
+    vkCmdSetPolygonModeEXT(cmd, VK_POLYGON_MODE_FILL);
+    vkCmdSetCullModeEXT(cmd, VK_CULL_MODE_NONE);
+    vkCmdSetFrontFaceEXT(cmd, VK_FRONT_FACE_CLOCKWISE);
+    vkCmdSetLineWidth(cmd, 1.0f);
+    vkCmdSetDepthBiasEnableEXT(cmd, VK_FALSE);
+    vkCmdSetDepthBias(cmd, 0, 0, 0);
+    if (r->shader_objects.features.depthClamp)
+        vkCmdSetDepthClampEnableEXT(cmd, VK_FALSE);
+    vkCmdSetRasterizationSamplesEXT(cmd, VK_SAMPLE_COUNT_1_BIT);
+    VkSampleMask mask = ~0u;
+    vkCmdSetSampleMaskEXT(cmd, VK_SAMPLE_COUNT_1_BIT, &mask);
+    vkCmdSetAlphaToCoverageEnableEXT(cmd, VK_FALSE);
+    if (r->shader_objects.features.alphaToOne)
+        vkCmdSetAlphaToOneEnableEXT(cmd, VK_FALSE);
+    vkCmdSetDepthTestEnableEXT(cmd, VK_FALSE);
+    vkCmdSetDepthWriteEnableEXT(cmd, VK_FALSE);
+    vkCmdSetDepthCompareOpEXT(cmd, VK_COMPARE_OP_ALWAYS);
+    if (r->shader_objects.features.depthBounds) {
+        vkCmdSetDepthBoundsTestEnableEXT(cmd, VK_FALSE);
+        vkCmdSetDepthBounds(cmd, 0, 1);
+    }
+    vkCmdSetStencilTestEnableEXT(cmd, VK_FALSE);
+    if (r->shader_objects.features.logicOp) {
+        vkCmdSetLogicOpEnableEXT(cmd, VK_FALSE);
+        vkCmdSetLogicOpEXT(cmd, VK_LOGIC_OP_COPY);
+    }
+    VkColorComponentFlags write_mask = 0;
+    if (r->clear_parameter & NV097_CLEAR_SURFACE_R)
+        write_mask |= VK_COLOR_COMPONENT_R_BIT;
+    if (r->clear_parameter & NV097_CLEAR_SURFACE_G)
+        write_mask |= VK_COLOR_COMPONENT_G_BIT;
+    if (r->clear_parameter & NV097_CLEAR_SURFACE_B)
+        write_mask |= VK_COLOR_COMPONENT_B_BIT;
+    if (r->clear_parameter & NV097_CLEAR_SURFACE_A)
+        write_mask |= VK_COLOR_COMPONENT_A_BIT;
+    VkBool32 blend = VK_TRUE;
+    VkColorBlendEquationEXT equation = {
+        .srcColorBlendFactor = VK_BLEND_FACTOR_CONSTANT_COLOR,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .colorBlendOp = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_CONSTANT_ALPHA,
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .alphaBlendOp = VK_BLEND_OP_ADD,
+    };
+    vkCmdSetColorWriteMaskEXT(cmd, 0, 1, &write_mask);
+    vkCmdSetColorBlendEnableEXT(cmd, 0, 1, &blend);
+    vkCmdSetColorBlendEquationEXT(cmd, 0, 1, &equation);
+    r->dyn_last.valid = r->vi_last.valid = false;
+    /* The next ordinary draw must bind its complete stage set even if its
+     * guest binding did not change across this utility operation. */
+    r->shader_bindings_changed = true;
 }

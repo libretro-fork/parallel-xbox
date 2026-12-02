@@ -9,12 +9,25 @@
 #include <vulkan/vulkan.h>
 #include "hw/xbox/nv2a/nv2a_regs.h"
 #include "hw/xbox/nv2a/pgraph/spv/clear.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
+static _Noreturn void masked_clear_fail(void)
+{
+    fflush(stderr);
+#ifdef _WIN32
+    /* ExitProcess can deadlock in driver DLL detach after an intentional
+     * image-oracle failure. End the failed test without DLL teardown. */
+    TerminateProcess(GetCurrentProcess(), 1);
+#endif
+    _Exit(1);
+}
 #undef assert
 #define assert(x)                                                             \
     do {                                                                      \
         if (!(x)) {                                                           \
             fprintf(stderr, "FAIL masked-clear line %d: %s\n", __LINE__, #x); \
-            _Exit(1);                                                         \
+            masked_clear_fail();                                                         \
         }                                                                     \
     } while (0)
 #define VK_CHECK(x) assert((x) == VK_SUCCESS)
@@ -103,7 +116,7 @@ typedef struct {
         bool valid;
     } dyn_last;
     struct {
-        bool draw, bound, rendering;
+        bool draw, bound, rendering, enabled, clear_ready;
         unsigned unbinds;
     } shader_objects;
 } PGRAPHVkState;
@@ -280,7 +293,16 @@ counted_create_pipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
                                      pipelines);
 }
 #define vkCreateGraphicsPipelines counted_create_pipelines
+#if VK_CLEAR_PREPARED_UTILITY
+static void classic_scissor_count(VkCommandBuffer cmd, uint32_t count,
+                                  const VkRect2D *rect)
+{
+    assert(!"classic clear entered shader-object scissor");
+}
+#define vkCmdSetScissorWithCountEXT classic_scissor_count
+#endif
 /* PRODUCTION */
+#undef vkCmdSetScissorWithCountEXT
 #undef vkCreateGraphicsPipelines
 static VkDevice device;
 static VkPhysicalDeviceMemoryProperties memory_properties;

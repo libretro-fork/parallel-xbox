@@ -41,10 +41,12 @@ def main():
         'create_clear_pipeline', 'clear_needs_color_draw', 'begin_pre_draw',
         'pgraph_vk_clear_surface')]
     objects = 'r->shader_objects.draw' in parts[2]
+    prepared_clear = 'r->shader_objects.clear_ready' in parts[2]
     if (repo / 'hw/xbox/nv2a/pgraph/vk/shader-object.inc').exists():
         assert objects, 'advertised object route lost its scope consumer'
     fixture = Path(__file__).with_suffix('.c').read_text()
     code = ('#define VK_CLEAR_SHADER_OBJECT_ROUTE %d\n' % objects +
+            '#define VK_CLEAR_PREPARED_UTILITY %d\n' % prepared_clear +
             fixture.replace('/* PRODUCTION */', '\n'.join(parts)))
     faults = [
         ('write mask widened', '.colorWriteMask = write_mask,',
@@ -63,12 +65,16 @@ def main():
     if objects:
         faults.extend([
             ('clear entered object route',
-             'r->shader_objects.draw && !pg->clearing',
+             ('r->shader_objects.draw && (!pg->clearing || r->shader_objects.clear_ready)'
+              if prepared_clear else 'r->shader_objects.draw && !pg->clearing'),
              'r->shader_objects.draw', b'clear entered dynamic draw rendering'),
             ('clear retained object bindings', 'shader_objects_unbind(r);',
              '(void)shader_objects_unbind;', b'!r->shader_objects.bound'),
             ('pre-draw omitted clear route',
-             'if (pg->clearing) r->shader_objects.draw = false;', '(void)pg;',
+             ('''r->shader_objects.draw = r->shader_objects.enabled &&
+            r->shader_objects.clear_ready && clear_needs_color_draw(r);'''
+              if prepared_clear else 'if (pg->clearing) r->shader_objects.draw = false;'),
+             '(void)r;',
              b'!r->shader_objects.draw'),
         ])
     if args.keep:
@@ -82,7 +88,7 @@ def main():
             text = code
             if before:
                 # The direct render-pass guard precedes pre-draw's scope check.
-                expected = 2 if name == 'clear entered object route' else 1
+                expected = (2 if name == 'clear entered object route' and not prepared_clear else 1)
                 assert text.count(before) == expected, (name, text.count(before))
                 text = text.replace(before, after, 1)
             stem = name.replace(' ', '-')
@@ -99,12 +105,18 @@ def main():
             command += (['-LC:/Windows/System32', '-l:vulkan-1.dll', '-static']
                         if os.name == 'nt' else ['-lvulkan'])
             subprocess.run(command, check=True)
-            result = subprocess.run([str(binary)], capture_output=True, timeout=120)
+            try:
+                result = subprocess.run([str(binary)], capture_output=True, timeout=120)
+            except subprocess.TimeoutExpired as error:
+                (folder/(stem + '.stdout')).write_bytes(error.stdout or b'')
+                (folder/(stem + '.stderr')).write_bytes(error.stderr or b'')
+                (folder/(stem + '.timeout')).write_text('Unqualified: native fixture timed out\n')
+                raise
             (folder / (stem + '.stdout')).write_bytes(result.stdout)
             (folder / (stem + '.stderr')).write_bytes(result.stderr)
             if before:
                 compact = re.sub(rb'\s+', b'', result.stderr)
-                assert (result.returncode and b'FAIL masked-clear' in result.stderr
+                assert (result.returncode == 1 and b'FAIL masked-clear' in result.stderr
                         and re.sub(rb'\s+', b'', marker) in compact), (
                             name, result.returncode, result.stderr)
                 print('Required masked-clear fault rejected:', name, flush=True)
