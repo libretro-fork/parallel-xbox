@@ -29,10 +29,11 @@
  *      states, vertex programs included): what a fresh install gets on its
  *      first play;
  *   2. the local file shader_seeds/<game>.seed, keyed by the game's name (a
- *      Chihiro game's MAME name, found by its disc's identifier): the union
- *      of what was on disk and what each session drew, rewritten at shutdown
- *      by the backend that ran (GL sections 1-2, Vulkan shader states in
- *      section 3 and observed native fragment draws in section 4).
+ *      Chihiro game's MAME name, found by its disc's identifier): sections
+ *      1-3 retain the union of disk and session observations. Section 4
+ *      retains bounded actual native fragment draws for the current host
+ *      compiler target, replacing stale targets when new draws are learned.
+ *      The backend that ran rewrites its sections at shutdown.
  * During SEGABOOT a seeded state gets its modules, its dynamic-sibling cover
  * and (Vulkan) its pipeline libraries built. An unseeded state of a known
  * family is drawn at once with its dynamic sibling while a worker compiles

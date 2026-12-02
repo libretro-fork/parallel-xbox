@@ -833,6 +833,7 @@ static PGRAPHState *vk_pre_owner;
 static void vk_pre_service(PGRAPHState *pg);
 static void vk_fragment_complete(PGRAPHVkState *r, const ShaderModuleCacheKey *key, bool ready);
 static unsigned vk_fragment_count;
+static bool vk_fragment_dirty;
 static uint64_t vk_fragment_last_draw;
 
 static ShaderSource *vk_pre_take_ready(const ShaderModuleCacheKey *key,
@@ -1600,6 +1601,7 @@ static void vk_spec_quiesce(PGRAPHVkState *r)
 {
     vk_pre_owner = NULL;
     vk_fragment_count = 0;
+    vk_fragment_dirty = false;
     vk_fragment_last_draw = 0;
     if (!vk_spec_started) {
         return;
@@ -1903,7 +1905,23 @@ void pgraph_vk_fragment_native_draw(PGRAPHState *pg)
     if (vk_fragment_find(&d) >= 0) return;
     vk_fragment_demand[vk_fragment_count] = d;
     vk_fragment_phase[vk_fragment_count++] = VK_FRAGMENT_READY;
+    vk_fragment_dirty = true;
 }
+/* The session table contains only validated current-target records. Refill
+ * from the current title before replacing: observations can precede seed
+ * service or title identification. Stale targets cannot consume its cap. */
+static void vk_fragment_write(void)
+{
+    if (!g_config.perf.shader_seeding || !vk_fragment_dirty ||
+        !vk_fragment_count || !pgraph_seed_game_tag()) return;
+    vk_fragment_seed();
+    if (pgraph_seed_write(PGRAPH_SEED_VK_NATIVE_FRAGMENT_DRAW,
+                         sizeof(VkFragmentDemand), vk_fragment_demand,
+                         vk_fragment_count)) {
+        vk_fragment_dirty = false;
+    }
+}
+
 static bool vk_fragment_ordinary_needed(PGRAPHVkState *r, const PshState *state)
 {
     if (!g_config.perf.shader_seeding || !vk_fragment_count) {
@@ -2118,11 +2136,7 @@ static void vk_seed_write(PGRAPHState *pg)
                 total, added);
     }
     g_array_free(c.states, TRUE);
-    if (vk_fragment_count) {
-        unsigned native_total;
-        pgraph_seed_merge(PGRAPH_SEED_VK_NATIVE_FRAGMENT_DRAW, sizeof(VkFragmentDemand),
-            vk_fragment_demand, vk_fragment_count, VK_FRAGMENT_DEMAND_CAP, &native_total);
-    }
+    vk_fragment_write();
 }
 
 /* After a vmstate load/flush the source arrays changed behind every cache. */

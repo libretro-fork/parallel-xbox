@@ -571,3 +571,7 @@ PYTHON ?= python3
 vknativefragment:
 	$(PYTHON) $(CORE_DIR)/libretro/tests/test-vk-native-fragment-worker.py $(CORE_DIR) $(CC)
 .PHONY: vknativefragment
+
+vknativefragmentseed:
+	$(PYTHON) $(CORE_DIR)/libretro/tests/test-vk-native-fragment-seed.py $(CORE_DIR) $(CC)
+.PHONY: vknativefragmentseed

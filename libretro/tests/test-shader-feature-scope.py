@@ -70,3 +70,21 @@ with tempfile.TemporaryDirectory(prefix='native-fragment-scope-history-') as tmp
  except ValueError:pass
  else:raise AssertionError('Complete removal after introduction classified historical')
  print('Native fragment scope: actual git ancestry + relocated marker + complete removal controls PASS')
+
+with tempfile.TemporaryDirectory(prefix='native-retention-scope-history-') as tmp:
+ root=Path(tmp);tests=root/'libretro/tests';tests.mkdir(parents=True)
+ def git(*args):return subprocess.run(['git',*args],cwd=root,check=True,capture_output=True)
+ git('init','-q');git('config','user.name','Scope Test');git('config','user.email','scope@example.invalid')
+ (root/'ordinary').write_text('legacy');git('add','.');git('commit','-qm','Historical retention source')
+ driver=Path(__file__).with_name('test-vk-native-fragment-seed.py').resolve()
+ def check(present):
+  result=subprocess.run([__import__('sys').executable,str(driver),str(root),'--scope-only'],capture_output=True,text=True)
+  assert (result.returncode==0)==present,(present,result.stdout,result.stderr)
+ check(True)
+ fixtures=[tests/n for n in ['test-vk-native-fragment-seed.py','test-vk-native-fragment-seed.c']]
+ for p in fixtures:p.write_text('fixture')
+ check(False)
+ relocated=root/'hw/xbox/nv2a/pgraph/other/native.inc';relocated.parent.mkdir(parents=True);relocated.write_text('static void vk_fragment_write(void) {}')
+ check(True);git('add','.');git('commit','-qm','Introduce current-target retention')
+ fixtures[0].unlink();check(False);fixtures[1].unlink();relocated.unlink();check(False)
+ print('Native fragment retention scope: real ancestry, partial/relocated/missing implementation and complete removal controls PASS')

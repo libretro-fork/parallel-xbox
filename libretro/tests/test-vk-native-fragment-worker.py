@@ -13,6 +13,8 @@ def fn(name):
 types='\n'.join(re.search(r'typedef struct '+n+r' \{.*?\} '+n+r';',h,re.S)[0] for n in ('VkShaderObjectCreateContext','ShaderModuleCacheKey','ShaderModuleCacheEntry','RenderPassState','VkPrewarmState'))
 globals=s[s.index('#define VK_PRE_REQUESTS'):s.index('static ShaderSource *vk_pre_take_ready(',s.index('#define VK_PRE_REQUESTS'))].replace('static bool vk_pre_ref_resident_modules(PGRAPHVkState *r, VkPreRequest *request);','')
 fragment=s[s.index('#define VK_FRAGMENT_DEMAND_VERSION'):s.index('static GArray *vk_pump_states;')].replace('static uint64_t vk_fragment_device_generation;', '')
+if 'static void vk_fragment_write(' in fragment:
+ fragment=fragment.replace(fn('vk_fragment_write'),'')
 parts='\n'.join(fn(n) for n in ('vk_pre_take_ready','vk_pre_take_object','shader_module_cache_entry_init_pre','vk_pre_fragment_lookup','vk_pre_process_input','vk_pre_service','vk_pre_clear','vk_spec_quiesce','pgraph_vk_bind_shaders'))
 code=Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',types).replace('/* GLOBALS */',globals).replace('/* FRAGMENT */',fragment).replace('/* PRODUCTION */',parts)
 env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')
