@@ -146,6 +146,8 @@ void dsp_reset(DSPState *dsp)
      * the DSP block reset. Backend callbacks and saved configuration remain. */
     dsp->dma.control = 0;
     dsp->dma.dma_read_count = 0;
+    /* A completion hidden by the old program's FREEZE must not reappear. */
+    dsp->dma.eol_held = false;
     dsp->ops->reset(dsp);
 }
 

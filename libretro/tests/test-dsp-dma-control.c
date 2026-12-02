@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,18 @@ void dsp_set_halt_requested(DSPState *dsp, bool idle)
 { (void)dsp; (void)idle; }
 /* PRODUCTION PERIPHERALS */
 /* PRODUCTION RESET */
+/* Minimal descriptor inspection, not a substitute for QEMU stream tests. */
+typedef struct { size_t offset,size; } VMStateField;
+typedef struct VMStateDescription {
+ const char *name;int version_id,minimum_version_id;
+ bool (*needed)(void *);int (*pre_load)(void *);
+ const VMStateField *fields;
+ const struct VMStateDescription * const *subsections;
+} VMStateDescription;
+#define VMSTATE_UINT32(f,t) {offsetof(t,f),sizeof(uint32_t)}
+#define VMSTATE_BOOL(f,t) {offsetof(t,f),sizeof(bool)}
+#define VMSTATE_END_OF_LIST() {0,0}
+/* PRODUCTION MIGRATION */
 static DSPState dsp;
 static uint32_t memory[128];
 static uint8_t host[32];
@@ -34,7 +47,7 @@ static void walk(void *opaque,uint32_t addr,size_t len,bool dir,dsp_dma_run_func
  while(len) { size_t n=MIN(len,4);fn(user,host+addr,n);addr+=n;len-=n; }
 }
 static void backend_reset(DSPState *s)
-{ CHECK(s==&dsp && s->dma.control==0 && s->dma.dma_read_count==0);resets++; }
+{ CHECK(s==&dsp && s->dma.control==0 && s->dma.dma_read_count==0 && !s->dma.eol_held);resets++; }
 static const DSPOps ops={.reset=backend_reset};
 static void init(bool output)
 {
@@ -134,6 +147,112 @@ static void rejected_nodes(void)
  write_peripheral(&dsp,0xffffc5,0x400);
  CHECK(read_peripheral(&dsp,0xffffc5)==0x85 && dsp.dma.eol);
 }
+static void held_completion(void)
+{
+ init(true);write_peripheral(&dsp,0xffffd6,3);write_peripheral(&dsp,0xffffd6,4);
+ CHECK(!dsp.dma.eol && !dsp.dma.eol_held && !walks && read_peripheral(&dsp,0xffffc5)==5);
+ init(true);start();write_peripheral(&dsp,0xffffc5,0x80);
+ write_peripheral(&dsp,0xffffd6,3);write_peripheral(&dsp,0xffffd6,4);
+ CHECK(!dsp.dma.eol && !dsp.dma.eol_held && walks==1 && read_peripheral(&dsp,0xffffc5)==5);
+ for(unsigned dir=0;dir<2;dir++)for(unsigned phase=0;phase<3;phase++)
+ for(unsigned stop=0;stop<2;stop++)for(unsigned acknowledge=0;acknowledge<2;acknowledge++) {
+  init(dir);start();for(unsigned i=0;i<phase;i++)CHECK(control()==16);
+  write_peripheral(&dsp,0xffffd6,3);
+  CHECK(!dsp.dma.eol && dsp.dma.eol_held && walks==1);
+  unsigned credit=dsp.dma.dma_read_count;
+  for(unsigned i=0;i<4;i++) {
+   write_peripheral(&dsp,0xffffd6,3);
+   CHECK(read_peripheral(&dsp,0xffffc5)==5);
+   CHECK(control()==24 && dsp.dma.dma_read_count==credit && walks==1);
+  }
+  /* Status W1C acknowledges published bits, not an unpublished completion. */
+  if(acknowledge)write_peripheral(&dsp,0xffffc5,0x80);
+  CHECK(!dsp.dma.eol && dsp.dma.eol_held);
+  if(stop) { write_peripheral(&dsp,0xffffd6,2);CHECK(control()==8); }
+  write_peripheral(&dsp,0xffffd6,4);
+  CHECK(dsp.dma.eol && !dsp.dma.eol_held && walks==1);
+  CHECK(read_peripheral(&dsp,0xffffc5)==0x85 && control()==0);
+  write_peripheral(&dsp,0xffffc5,0x80);
+  write_peripheral(&dsp,0xffffd6,4);
+  CHECK(read_peripheral(&dsp,0xffffc5)==5 && !dsp.dma.eol && !dsp.dma.eol_held && walks==1);
+ }
+ /* Preserve the separate guard for legacy/inconsistent frozen states whose
+  * visible latch is already set; direct completion observation cannot idle. */
+ init(true);dsp.dma.eol=true;dsp.dma.control=24;dsp.dma.next_block=NODE_POINTER_EOL;
+ dsp.dma.dma_read_count=1;DSPDMAState frozen=dsp.dma;
+ dsp_dma_completion_seen(&dsp.dma);fields_equal(&frozen);
+ /* Errors remain visible and independently acknowledged while EOL is held. */
+ init(true);start();dsp.dma.error=true;write_peripheral(&dsp,0xffffd6,3);
+ CHECK(read_peripheral(&dsp,0xffffc5)==0x405);
+ write_peripheral(&dsp,0xffffc5,0x480);
+ CHECK(read_peripheral(&dsp,0xffffc5)==5 && dsp.dma.eol_held);
+ dsp_reset(&dsp);CHECK(!dsp.dma.eol_held && !dsp.dma.eol);
+ write_peripheral(&dsp,0xffffd6,4);CHECK(read_peripheral(&dsp,0xffffc5)==5 && walks==1);
+}
+static size_t descriptor_copy(const VMStateDescription *v,DSPDMAState *dst,const DSPDMAState *src)
+{
+ size_t bytes=0;
+ for(const VMStateField *f=v->fields;f->size;f++) {
+  CHECK(f->offset<=sizeof(*src) && f->size<=sizeof(*src)-f->offset);
+  memcpy((char *)dst+f->offset,(const char *)src+f->offset,f->size);bytes+=f->size;
+ }
+ return bytes;
+}
+static void held_state_descriptors(void)
+{
+ const VMStateDescription *v=&vmstate_vp_dsp_dma_state;
+ CHECK(v->version_id==1 && v->minimum_version_id==1);
+ CHECK(!strcmp(v->name,"mcpx-apu/dsp-state/dma"));
+ const size_t offsets[]={offsetof(DSPDMAState,configuration),offsetof(DSPDMAState,control),
+  offsetof(DSPDMAState,start_block),offsetof(DSPDMAState,next_block),offsetof(DSPDMAState,error),offsetof(DSPDMAState,eol)};
+ for(unsigned i=0;i<6;i++) {
+  CHECK(v->fields[i].offset==offsets[i]);CHECK(v->fields[i].size==(i<4?4:sizeof(bool)));
+ }
+ CHECK(!v->fields[6].size);
+ CHECK(v->subsections[0]==&vmstate_vp_dsp_dma_read_count);
+ CHECK(v->subsections[1]==&vmstate_vp_dsp_dma_eol_held && !v->subsections[2]);
+ CHECK(!strcmp(v->subsections[1]->name,"mcpx-apu/dsp-state/dma/eol_held"));
+ CHECK(v->subsections[1]->version_id==1 && v->subsections[1]->minimum_version_id==1);
+ for(unsigned legacy=0;legacy<2;legacy++)for(unsigned phase=0;phase<3;phase++)for(unsigned dir=0;dir<2;dir++) {
+  init(dir);start();for(unsigned i=0;i<phase;i++)CHECK(control()==16);
+  write_peripheral(&dsp,0xffffd6,3);
+  DSPDMAState saved=dsp.dma;
+  /* Loading a stream without the subsection must clear stale live state.
+   * Other owner callbacks and base fields are not touched by pre_load. */
+  DSPDMAState expected=saved;expected.eol_held=false;
+  CHECK(v->pre_load(&dsp.dma)==0);fields_equal(&expected);
+  CHECK(descriptor_copy(v,&dsp.dma,&saved)==18);
+  unsigned extensions=0;
+  for(unsigned i=0;v->subsections[i];i++) {
+   const VMStateDescription *sub=v->subsections[i];
+   bool needed=sub->needed(&saved);
+   CHECK(needed==(i==0?phase!=0:true));
+   if(needed && !(legacy && i==1)) {
+    CHECK(descriptor_copy(sub,&dsp.dma,&saved)==(i==0?4:sizeof(bool)));extensions++;
+   }
+  }
+  CHECK(extensions==(phase?1u:0u)+(legacy?0u:1u));
+  CHECK(dsp.dma.eol_held==!legacy);
+  write_peripheral(&dsp,0xffffd6,4);CHECK(walks==1);
+  CHECK(read_peripheral(&dsp,0xffffc5)==(legacy?5:0x85));
+  if(legacy)for(unsigned i=phase;i<2;i++)CHECK(control()==16);
+  CHECK(control()==0 && !dsp.dma.eol_held);
+  write_peripheral(&dsp,0xffffc5,0x80);
+  CHECK(!v->subsections[1]->needed(&dsp.dma));
+ }
+ /* Legacy base-only snapshots retain their published latch, including an
+  * already-visible frozen completion; absence never invents held work. */
+ for(unsigned visible=0;visible<2;visible++)for(unsigned frozen=0;frozen<2;frozen++) {
+  init(true);dsp.dma.eol=visible;dsp.dma.control=frozen?24:16;
+  dsp.dma.next_block=NODE_POINTER_EOL;DSPDMAState saved=dsp.dma;
+  dsp.dma.eol_held=true;CHECK(v->pre_load(&dsp.dma)==0);
+  CHECK(descriptor_copy(v,&dsp.dma,&saved)==18 && !dsp.dma.eol_held);
+  CHECK(read_peripheral(&dsp,0xffffc5)==(visible?0x85:5));
+  write_peripheral(&dsp,0xffffd6,4);
+  CHECK(read_peripheral(&dsp,0xffffc5)==(visible?0x85:5));
+  CHECK(!dsp.dma.eol_held && !walks);
+ }
+}
 int main(void)
 {
  for(unsigned dir=0;dir<2;dir++) {
@@ -160,7 +279,7 @@ int main(void)
   write_peripheral(&dsp,0xffffd6,4);CHECK(walks==1 && dsp.dma.eol);
   CHECK(control()==16);CHECK(control()==16);CHECK(control()==0);
   init(dir);start();CHECK(control()==16);write_peripheral(&dsp,0xffffd6,3);
-  frozen=dsp.dma;CHECK(read_peripheral(&dsp,0xffffc5)==0x85);fields_equal(&frozen);
+  frozen=dsp.dma;CHECK(read_peripheral(&dsp,0xffffc5)==5);fields_equal(&frozen);
   for(unsigned i=0;i<3;i++)CHECK(control()==24);
   fields_equal(&frozen);
   write_peripheral(&dsp,0xffffd6,4);CHECK(walks==1);
@@ -189,11 +308,12 @@ int main(void)
    CHECK(control()==0 && dsp.dma.eol);
   }
   init(dir);dsp.dma.control=56;dsp.dma.dma_read_count=2;dsp.dma.configuration=9;
-  dsp.dma.start_block=8;dsp.dma.error=true;dsp.dma.eol=true;
+  dsp.dma.start_block=8;dsp.dma.error=true;dsp.dma.eol=true;dsp.dma.eol_held=true;
   DSPDMAState expected=dsp.dma;expected.control=expected.dma_read_count=0;
+  expected.eol_held=false;
   unsigned prior=resets;dsp_reset(&dsp);CHECK(resets==prior+1);fields_equal(&expected);
  }
- rejected_nodes();bounded_progress();
+ rejected_nodes();bounded_progress();held_completion();held_state_descriptors();
  printf("DSP DMA control: %u rejection/poll/ack/stop/no-op/reset/restore checks passed\n",checks);
  return 0;
 }

@@ -5538,3 +5538,29 @@ the optimized sample converter and renderer runtime are unchanged. This work
 adapts the flat descriptor-map semantics described by xemu PR #3047 to this
 core's bounded walker and snapshot interface. It does not qualify full-game
 audio, savestate restoration or physical-GPU cold-play performance.
+
+The DMA control fixture now covers held EOL completion: START followed by
+FREEZE, repeated freezes, every remaining polling-credit phase, both payload
+directions, STOP while frozen, unpublished EOL W1C, independent error W1C,
+reset, and UNFREEZE without replay. Idle/already-acknowledged chains cannot
+invent a completion. The original cases and eighteen fault controls remain;
+ten additional controls cover hidden publication, latch loss/repetition,
+phantom completion, reset and migration defaults/registration/field selection.
+Windows UBSan-trap, Linux ASan/UBSan and static emulated ARM64 UBSan-trap pass
+89,865 checks and all twenty-eight required faults.
+
+The fixture imports the real DMA migration descriptions and pre-load hook.
+Descriptor-level copies check the unchanged six-field v1 base (18 bytes),
+existing polling-credit subsection, and optional v1 eol_held subsection.
+Base-only legacy loads clear stale hidden work while preserving their existing
+visible EOL; current loads retain hidden EOL through UNFREEZE. The new
+subsection is emitted only while a completion is held. Older builds cannot
+load a snapshot containing this unknown subsection; snapshots without it keep
+the existing DMA wire layout. This explicitly extends saved-state semantics;
+it is not a claim of full QEMU stream or fresh-process gameplay qualification.
+
+This adapts xemu PR #3047 commit 9cb9d704c33 to the core's shared dual-backend
+DMA and adds migration handling absent from that donor change. It introduces
+one boolean latch, no payload copies, allocations, queues or waits. The sample
+conversion loops, payload walker, audio cadence and renderer are unchanged.
+Physical-GPU cold-play remains BAD/open and unqualified.

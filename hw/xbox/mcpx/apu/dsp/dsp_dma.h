@@ -94,6 +94,8 @@ typedef struct DSPDMAState {
 
     bool error;
     bool eol;
+    /* A synchronous completion hidden by FREEZE, published by UNFREEZE. */
+    bool eol_held;
 
     /* START visibility: two RUNNING reads, then idle on the third.
      * Only completed, unfrozen chains spend credit; observing EOL ends it. */

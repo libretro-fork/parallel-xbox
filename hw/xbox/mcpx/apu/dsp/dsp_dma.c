@@ -672,9 +672,19 @@ void dsp_dma_write(DSPDMAState *s, DSPDMARegister reg, uint32_t v)
             break;
         case DMA_CONTROL_ACTION_FREEZE:
             s->control |= DMA_CONTROL_FROZEN;
+            /* START already moved the data. Keep its completion pending,
+             * rather than letting a frozen status read acknowledge it. */
+            if (s->eol) {
+                s->eol = false;
+                s->eol_held = true;
+            }
             break;
         case DMA_CONTROL_ACTION_UNFREEZE:
             s->control &= ~DMA_CONTROL_FROZEN;
+            if (s->eol_held) {
+                s->eol_held = false;
+                s->eol = true;
+            }
             break;
         default:
             /* NOP, ABORT and reserved actions leave engine and pointer alone. */

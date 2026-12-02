@@ -10,6 +10,9 @@ peripheral=dsp[dsp.index('uint32_t read_peripheral('):dsp.index('void dsp_start_
 reset=dsp[dsp.index('void dsp_reset('):dsp.index('void dsp_step(')]
 fixture=Path(__file__).with_suffix('.c').read_text()
 source=fixture.replace('/* PRODUCTION DMA */',dma).replace('/* PRODUCTION PERIPHERALS */',peripheral).replace('/* PRODUCTION RESET */',reset)
+apu=(root/'hw/xbox/mcpx/apu/apu.c').read_text()
+migration=apu[apu.index('static bool vp_dsp_dma_read_count_needed('):apu.index('const VMStateDescription vmstate_vp_dsp_core_state =')]
+source=source.replace('/* PRODUCTION MIGRATION */',migration)
 mutations={
  'chain-budget':('nodes++ == 4096','nodes++ == 4095'),
  'lost-continuation':('dsp_dma_poll(s);\n        /* Preserve START credit','(void)s;\n        /* Preserve START credit'),
@@ -29,6 +32,16 @@ mutations={
  'noop-replay':('return; /* No action may replay a synchronous transfer. */','break;'),
  'reset-control':('dsp->dma.control = 0;','(void)dsp;'),
  'reset-credit':('dsp->dma.dma_read_count = 0;','(void)dsp;'),
+ 'freeze-exposes-eol':('s->eol = false;','(void)s;'),
+ 'freeze-loses-eol':('s->eol_held = true;','s->eol_held = false;'),
+ 'freeze-invents-eol':('if (s->eol) {','if (true) {'),
+ 'unfreeze-loses-eol':('s->eol = true;\n            }\n            break;','s->eol = false;\n            }\n            break;'),
+ 'unfreeze-replays-eol':('s->eol_held = false;\n                s->eol = true;','s->eol_held = true;\n                s->eol = true;'),
+ 'reset-held':('dsp->dma.eol_held = false;','(void)dsp;'),
+ 'legacy-load-held':('s->eol_held = false;\n    return 0;','(void)s;\n    return 0;'),
+ 'missing-held-subsection':('&vmstate_vp_dsp_dma_eol_held,','NULL, /* no held subsection */'),
+ 'omitted-held-state':('return s->eol_held;','(void)s; return false;'),
+ 'wrong-held-field':('VMSTATE_BOOL(eol_held, DSPDMAState),','VMSTATE_BOOL(eol, DSPDMAState),'),
 }
 flags=['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root)]
 flags+=shlex.split(os.environ.get('DSP_DMA_CONTROL_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))

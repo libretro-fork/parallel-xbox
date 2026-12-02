@@ -560,10 +560,36 @@ static const VMStateDescription vmstate_vp_dsp_dma_read_count = {
     }
 };
 
+static int vp_dsp_dma_pre_load(void *opaque)
+{
+    DSPDMAState *s = opaque;
+    /* Older streams have no held-completion subsection. */
+    s->eol_held = false;
+    return 0;
+}
+
+static bool vp_dsp_dma_eol_held_needed(void *opaque)
+{
+    DSPDMAState *s = opaque;
+    return s->eol_held;
+}
+
+static const VMStateDescription vmstate_vp_dsp_dma_eol_held = {
+    .name = "mcpx-apu/dsp-state/dma/eol_held",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = vp_dsp_dma_eol_held_needed,
+    .fields = (VMStateField[]) {
+        VMSTATE_BOOL(eol_held, DSPDMAState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_vp_dsp_dma_state = {
     .name = "mcpx-apu/dsp-state/dma",
     .version_id = 1,
     .minimum_version_id = 1,
+    .pre_load = vp_dsp_dma_pre_load,
     .fields      = (VMStateField[]) {
         VMSTATE_UINT32(configuration, DSPDMAState),
         VMSTATE_UINT32(control, DSPDMAState),
@@ -575,6 +601,7 @@ const VMStateDescription vmstate_vp_dsp_dma_state = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_vp_dsp_dma_read_count,
+        &vmstate_vp_dsp_dma_eol_held,
         NULL
     }
 };
