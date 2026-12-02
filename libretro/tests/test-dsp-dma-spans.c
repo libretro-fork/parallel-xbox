@@ -45,7 +45,7 @@ static void issue(Machine *m, bool output)
 {
     dsp_core_t *c = m->dsp->backend;
     uint32_t descriptor[] = { NODE_POINTER_EOL,
-        (2 << 10) | (15 << 5) | (output ? NODE_CONTROL_DIRECTION : 0),
+        (2 << 10) | (15 << 5) | (output ? NODE_CONTROL_DIRECTION : 0) | (1 << 14),
         3, 0x2800, output ? 32 : 0, 0x1234, 63 };
     memcpy(c->xram + 0x100, descriptor, sizeof(descriptor));
     payload_reads = payload_writes = 0;
@@ -123,7 +123,7 @@ static int descriptor_checks(unsigned *total)
                         }
                         if (!path) memcpy(m->scratch + 5, expected, n * size);
                         uint32_t header[] = {NODE_POINTER_EOL,
-                            (formats[f] << 10) | (15 << 5) | 16 | (path ? NODE_CONTROL_DIRECTION : 0) | (path == 2),
+                            (formats[f] << 10) | (15 << 5) | 16 | (path ? NODE_CONTROL_DIRECTION : 0) | (path == 2) | ((path == 2 ? 2 : 1) << 14),
                             path == 2 ? 33 : n, 0x40, 5, 32, 127};
                         seed_header(c, header);
                         reset_header_counts();
@@ -157,7 +157,7 @@ static int descriptor_checks(unsigned *total)
                 uint32_t data[7]; for (unsigned i = 0; i < 7; i++) data[i] = 0x100 + i * 17;
                 memcpy(m->scratch + 32 + 120, data, 8);
                 memcpy(m->scratch + 32, (uint8_t *)data + 8, 20);
-                uint32_t header[] = {NODE_POINTER_EOL, (2 << 10) | (14 << 5) | (wb ? 16 : 0),
+                uint32_t header[] = {NODE_POINTER_EOL, (2 << 10) | (14 << 5) | (wb ? 16 : 0) | (1 << 14),
                     7, node_address(header_space, header_addr), 120, 32, 127};
                 seed_header(c, header);
                 reset_header_counts();
@@ -178,7 +178,7 @@ static int descriptor_checks(unsigned *total)
             for (unsigned bank = 0; bank < 3; bank++) {
                 header_space = bank == 0 ? DSP_SPACE_X : bank == 1 ? DSP_SPACE_Y : DSP_SPACE_P;
                 uint32_t header[] = {bank == 2 ? NODE_POINTER_EOL : node_address(bank == 0 ? DSP_SPACE_Y : DSP_SPACE_P, 0x100),
-                    (2 << 10) | (15 << 5),3,0x40 + bank * 16,32 + bank * 16,0x1234,127};
+                    (2 << 10) | (15 << 5) | (1 << 14),3,0x40 + bank * 16,32 + bank * 16,0x1234,127};
                 seed_header(c, header);
                 for (unsigned i = 0; i < 3; i++) { uint32_t v = 0x200 + bank * 32 + i; memcpy(m->scratch + 32 + bank * 16 + i * 4, &v, 4); }
             }
@@ -195,7 +195,7 @@ static int descriptor_checks(unsigned *total)
         }
         /* A callback-only backend can still process zero/discard transfers. */
         header_space = DSP_SPACE_X; header_addr = 0x100;
-        uint32_t header[] = {NODE_POINTER_EOL,(2 << 10) | (15 << 5) | NODE_CONTROL_DIRECTION,3,0x4000,5,32,127};
+        uint32_t header[] = {NODE_POINTER_EOL,(2 << 10) | (15 << 5) | NODE_CONTROL_DIRECTION | (1 << 14),3,0x4000,5,32,127};
         seed_header(c, header); memset(m->scratch + 5, 0x5a, 12);
         dma->mem_ptr = NULL;
         dma->mem_descriptor = NULL;
@@ -284,6 +284,27 @@ int main(void)
         REQUIRE(payload_reads == 0 && payload_writes == 3);
         c->pc = 0;
         c->registers[DSP_REG_A1] = 0x123456;
+        REQUIRE(!run_frame(m, 10000, false));
+        REQUIRE(c->registers[DSP_REG_A1] == 0x123456);
+        /* Prime the old CLR block, then replace it through descending P DMA.
+         * The generic stride route must retain each P invalidation callback. */
+        c->pram[0] = 0x200013;
+        c->pram[1] = 0x08f484;
+        c->pram[2] = 1;
+        m->dsp->ops->invalidate_opcache(m->dsp);
+        c->pc = 0;c->registers[DSP_REG_A1] = 0x123456;
+        REQUIRE(!run_frame(m, 10000, false));
+        REQUIRE(c->registers[DSP_REG_A1] == 0);
+        uint32_t reverse_program[] = {1, 0x08f484, 0};
+        memcpy(m->scratch, reverse_program, sizeof(reverse_program));
+        uint32_t reverse_node[] = {NODE_POINTER_EOL, (6 << 10) | (15 << 5) | (0x3ff << 14),
+                                  3, 0x2802, 0, 0, 63};
+        memcpy(c->xram + 0x100, reverse_node, sizeof(reverse_node));
+        payload_reads = payload_writes = 0;
+        dsp_dma_write(dma, DMA_NEXT_BLOCK, 0x100);
+        dsp_dma_write(dma, DMA_CONTROL, DMA_CONTROL_ACTION_START);
+        REQUIRE(payload_reads == 0 && payload_writes == 3);
+        c->pc = 0;c->registers[DSP_REG_A1] = 0x123456;
         REQUIRE(!run_frame(m, 10000, false));
         REQUIRE(c->registers[DSP_REG_A1] == 0x123456);
         m->dsp->ops->finalize(m->dsp);

@@ -4,19 +4,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <setjmp.h>
 #include "hw/xbox/mcpx/apu/dsp/dsp_dma.h"
 #include "hw/xbox/mcpx/apu/dsp/dsp_dma_regs.h"
 #include "hw/xbox/mcpx/apu/dsp/interp/dsp_cpu_regs.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
-static jmp_buf rejected;
-static bool expect_rejection;
 static unsigned cases, checks;
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"DMA zero: line %u: %s\n",__LINE__,#x); exit(1); } checks++; } while(0)
 static void dma_assert(bool valid,const char *expression)
 {
  if(valid)return;
- if(expect_rejection && strstr(expression,"Dsp dma offset out of range")) longjmp(rejected,1);
  fprintf(stderr,"DMA zero: production assertion: %s\n",expression);exit(1);
 }
 #undef assert
@@ -93,7 +89,7 @@ static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,u
  unsigned space=dsp_offset<0x1800?0:dsp_offset<0x2000?1:2;
  unsigned address=0x200,scratch_size=5*size,offset=4*size,ring_size=(scratch_size+3)&~3u;
  uint32_t *d=m.memory[descriptor_space]+0x100;
- d[0]=NODE_POINTER_EOL;d[1]=(format<<10)|(buf<<5)|(direction?NODE_CONTROL_DIRECTION:0)|16|interleave;
+ d[0]=NODE_POINTER_EOL;d[1]=(format<<10)|(buf<<5)|(direction?NODE_CONTROL_DIRECTION:0)|16|interleave|((interleave?blocks:1)<<14);
  d[2]=interleave?(blocks<<4)|(channels-1):count;d[3]=dsp_offset;d[4]=offset;d[5]=128;d[6]=scratch_size-1;
  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
  if ((words*size)&3) {
@@ -130,19 +126,22 @@ static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,u
  REQUIRE(m.writes==1+(!direction&&!m.zero&&!mapped?words:0));
  completion();cases++;
 }
-static void invalid(unsigned address)
+static void unmapped(unsigned address)
 {
- init(address,0,false,true,4);
- uint32_t *d=m.memory[0]+0x100;
- d[0]=NODE_POINTER_EOL;d[1]=(2<<10)|(15<<5)|NODE_CONTROL_DIRECTION;
- d[2]=1;d[3]=address;d[4]=0;d[5]=128;d[6]=63;
- expect_rejection=true;
- if(!setjmp(rejected)) {
+ for(unsigned dir=0;dir<2;dir++) {
+  init(address,0,false,dir,4);
+  uint32_t *d=m.memory[0]+0x100;
+  d[0]=NODE_POINTER_EOL;d[1]=(6<<10)|(15<<5)|(dir?NODE_CONTROL_DIRECTION:0)|(1<<14);
+  d[2]=1;d[3]=address;d[4]=0;d[5]=128;d[6]=63;
+  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
+  if(dir)memset(m.gold,0,4);
   dsp_dma_write(&m.s,DMA_NEXT_BLOCK,0x100);
   dsp_dma_write(&m.s,DMA_CONTROL,DMA_CONTROL_ACTION_START);
-  REQUIRE(false);
+  REQUIRE(!m.maps && m.reads==7 && !m.writes && !m.s.error);
+  REQUIRE(!memcmp(m.memory,m.expected,sizeof(m.memory)));
+  REQUIRE(!memcmp(m.host,m.gold,sizeof(m.host)));
+  completion();cases++;
  }
- expect_rejection=false;REQUIRE(!m.maps&&!m.walks&&!m.writes);cases++;
 }
 static void chain_and_freeze(void)
 {
@@ -151,7 +150,7 @@ static void chain_and_freeze(void)
  for(unsigned i=0;i<2;i++) {
   uint32_t *d=i?b:a;
   d[0]=i?NODE_POINTER_EOL:0x108;
-  d[1]=(2<<10)|(15<<5)|NODE_CONTROL_DIRECTION|16;
+  d[1]=(2<<10)|(15<<5)|NODE_CONTROL_DIRECTION|16|(1<<14);
   d[2]=4;d[3]=i?0x200:0x4000;d[4]=i?16:0;d[5]=128;d[6]=63;
  }
  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
@@ -188,7 +187,7 @@ static void scratch_vectors(void)
  for(unsigned direct=0;direct<2;direct++)for(unsigned dir=0;dir<2;dir++)for(unsigned wb=0;wb<2;wb++) {
   init(0x200,0,direct,dir,4);
   uint32_t *d=m.memory[0]+0x100;
-  d[0]=NODE_POINTER_EOL;d[1]=(6<<10)|(14<<5)|(dir?NODE_CONTROL_DIRECTION:0)|(wb?16:0);
+  d[0]=NODE_POINTER_EOL;d[1]=(6<<10)|(14<<5)|(dir?NODE_CONTROL_DIRECTION:0)|(wb?16:0)|(1<<14);
   d[2]=vectors[v].count;d[3]=0x200;d[4]=vectors[v].offset;d[5]=128;d[6]=vectors[v].field;
   memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
   for(unsigned n=0;n<vectors[v].count;n++) {
@@ -207,7 +206,7 @@ static void scratch_vectors(void)
  for(unsigned b=0;b<5;b++)for(unsigned dir=0;dir<2;dir++)for(unsigned wb=0;wb<2;wb++) {
   init(0x200,0,true,dir,4);
   uint32_t *d=m.memory[0]+0x100;
-  d[0]=NODE_POINTER_EOL;d[1]=(6<<10)|(aliases[b]<<5)|(dir?NODE_CONTROL_DIRECTION:0)|(wb?16:0);
+  d[0]=NODE_POINTER_EOL;d[1]=(6<<10)|(aliases[b]<<5)|(dir?NODE_CONTROL_DIRECTION:0)|(wb?16:0)|(1<<14);
   d[2]=3;d[3]=0x200;d[4]=5;d[5]=0x800000;d[6]=0;
   memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
   for(unsigned n=0;n<3;n++) {
@@ -233,9 +232,9 @@ int main(void)
   }
   for(unsigned b=0;b<10;b++)transfer(offsets[o],sp,direct,formats[f],buffers[b],true,0,true);
  }
- static const unsigned rejected_offsets[]={0x2000,0x27FF,0x3800,0x3FFF,0x8000,0xBFFF,0xC000,0xFFFFFF};
- for(unsigned i=0;i<8;i++)invalid(rejected_offsets[i]);
+ static const unsigned unmapped_offsets[]={0x2000,0x27FF,0x3800,0x3FFF,0x8000,0xBFFF,0xC000,0xFFFFFF};
+ for(unsigned i=0;i<8;i++)unmapped(unmapped_offsets[i]);
  chain_and_freeze();scratch_vectors();
- printf("DMA zero: %u transfers/range rejections; %u checks passed\n",cases,checks);
+ printf("DMA zero: %u transfers/mapped-hole cases; %u checks passed\n",cases,checks);
  return 0;
 }

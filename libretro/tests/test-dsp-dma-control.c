@@ -42,7 +42,7 @@ static void init(bool output)
  dsp.ops=&ops;dsp.interrupts=5;
  dsp.dma=(DSPDMAState){.mem_opaque=&dsp,.mem_read=read_word,.mem_write=write_word,
   .mem_ptr=borrow,.rw_opaque=&dsp,.scratch_walk=walk};
- memory[16]=NODE_POINTER_EOL;memory[17]=(6<<10)|(15<<5)|(output?NODE_CONTROL_DIRECTION:0);
+ memory[16]=NODE_POINTER_EOL;memory[17]=(6<<10)|(15<<5)|(output?NODE_CONTROL_DIRECTION:0)|(1<<14);
  memory[18]=2;memory[19]=64;memory[64]=0x123456;memory[65]=0xabcdef;
  write_peripheral(&dsp,0xffffd4,16);
 }
@@ -111,7 +111,7 @@ static void rejected_nodes(void)
   if(row<9)memory[17]|=(3<<2)|(1<<13);
   uint32_t expected[128];memcpy(expected,memory,sizeof(memory));
   if(chained) {
-   uint32_t valid[]={NODE_POINTER_EOL,(6<<10)|(15<<5)|(dir?2:0)|16,2,64,8,0,31};
+   uint32_t valid[]={NODE_POINTER_EOL,(6<<10)|(15<<5)|(dir?2:0)|16|(1<<14),2,64,8,0,31};
    memcpy(memory+24,valid,sizeof(valid));memcpy(expected+24,valid,sizeof(valid));
    expected[28]=16;
    if(!dir)expected[64]=expected[65]=0;

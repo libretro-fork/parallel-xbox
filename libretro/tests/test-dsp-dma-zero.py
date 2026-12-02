@@ -17,10 +17,10 @@ mutations = {
  'linear-base': ('size_t scratch_addr = scratch_offset;', 'size_t scratch_addr = scratch_base + scratch_offset;'),
  'linear-writeback-out': ('scratch_offset += transfer_size;\n                break;', 'scratch_offset += 0;\n                break;'),
  'linear-writeback-in': ('scratch_offset += transfer_size;\n            } else', 'scratch_offset += 0;\n            } else'),
- 'missing-zero': ('dsp_offset >= 0x4000 && dsp_offset < 0x8000', 'false'),
- 'backing-map': ('if (!zero_aperture) {', 'if (true) {'),
+ 'forced-zero': ('bool zero_aperture = low >= 0x4000 && high < 0x8000;', 'bool zero_aperture = true;'),
+ 'spurious-hole-read': ('else if (mapped) value = t->s->mem_read(t->s->mem_opaque, space, offset);', 'else value = t->s->mem_read(t->s->mem_opaque, space, offset);'),
  'wrong-fill': ('memset(host, 0, bytes);','memset(host, 0xA5, bytes);'),
- 'broad-range': ('dsp_offset >= 0x4000 && dsp_offset < 0x8000','dsp_offset >= 0x4000'),
+ 'mapped-hole': ('if (addr < 0x1800) {\n        *space = DSP_SPACE_X;', 'if (addr < 0x2800) {\n        *space = DSP_SPACE_X;'),
 }
 with tempfile.TemporaryDirectory(prefix='dsp-dma-zero-') as temporary:
  path=Path(temporary)

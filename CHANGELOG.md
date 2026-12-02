@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA honors signed 10-bit item/channel strides, including zero and descending transfers. Interleaved scratch input and payload crossings between DSP memory windows use checked direct walks; flat-map holes read zero and discard writes. Contiguous conversion loops and program-memory invalidation are retained.
+
 - Fix the packed-uniform regression fixture to use the renderer's actual module-owner array size and check geometry-owner invalidation. Retain all original packing oracles and add a retained-owner fault control. Runtime rendering is unchanged.
 
 - Repair two renderer test fixtures for prepared Vulkan shaders: include native queue-target metadata and model the classic clear binding transition. Preserve the existing queue and exact depth/color/stencil oracles; add target-publication and clear-route fault controls. Runtime rendering is unchanged and cold-play recovery remains open.

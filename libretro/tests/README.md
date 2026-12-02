@@ -3649,29 +3649,30 @@ Reference timing/unit evidence: Linux nForce AC97 driver and NVIDIA notes:
 https://github.com/torvalds/linux/blob/master/sound/pci/intel8x0.c
 https://download.nvidia.com/XFree86/nforce/1.0-0269/ReleaseNotes.html
 
-## Bounded DSP DMA zero/discard compatibility aperture
+## DSP DMA flat-map and zero/discard coverage
 
 `test-dsp-dma-zero.py CHECKOUT [CC]` compiles the entire production DMA
-module with its public headers and bounded host/DSP memory callbacks.
-It checks 4,113 transfers/range rejections: 0x4000, 0x4001 and 0x7fff;
-ordinary X/Y/P payloads; X/Y/P command lists; direct/callback access;
-supported 16/24-bit formats; empty/odd/multiple lengths; four output FIFOs;
-linear/circular scratch; wraps/interleaving; writeback; freeze/unfreeze;
-linked normal/zero transfers; and the existing three-poll completion.
-The oracle independently checks every host byte, DSP word, callback count,
-FIFO cursor and completion flag. Zero/discard never maps DSP backing or
-performs payload callbacks. Eight other unmapped addresses remain rejected.
-Four negative controls remove the aperture, map backing, corrupt zero fill,
-or accept every address above 0x4000. A CI dspstartup fixture also executes
-both directions and completion polling in interpreter and native modes.
+module with its public headers and bounded host/DSP callbacks. Its 8,101
+transfer/mapped-hole cases retain ordinary X/Y/P payloads and command lists,
+direct/callback access, 16/24-bit formats, empty/odd/multiple lengths, output
+FIFOs, scratch aliases/rings, interleaving, writeback and freeze/unfreeze.
+Odd partial-32-bit nodes require rejection. Every host byte, DSP word, callback
+count, FIFO cursor and completion flag is checked. Outer flat-map holes read
+zero and discard writes without DSP backing accesses; backend-specific X/Y
+holes keep their backend semantics until the per-core memory-map adaptation.
+Ten fault controls cover ring rules, scratch addressing/writeback, zero-path
+eligibility, spurious hole reads, zero fill and incorrect mapped-window bounds.
 `DSP_DMA_ZERO_CFLAGS` and `DSP_DMA_ZERO_RUNNER` select sanitizers/cross runs.
 
-This is an explicit compatibility policy, informed by Symphony's DSP DMA
-change, not a confirmed MCPX hardware mapping. It is limited to starts in
-0x4000-0x7fff; the offset is ignored within that mode. Normal transfers keep
-their existing checks. No external firmware/game capture was used to
-verify this mapping or Dolby Digital behavior.
-https://github.com/Synkronicity/Xemu-Symphony/commit/7fd97ec
+The original implementation used a bounded 0x4000-0x7fff compatibility aperture,
+informed by Symphony's DMA change. Signed stride support now maps payloads
+per access when they cross windows or leave a borrowed envelope, following the
+flat-map observations documented in xemu PR #3047. The bit-14 fast shortcut is
+retained only when its entire visited envelope is unmapped. Other previously
+rejected outer holes now generate/discard too; this is a deliberate semantics
+change, not removal of range coverage. No external firmware/game capture or
+upstream silicon probe corpus was run here, and Dolby decoding is not certified.
+Original compatibility source: https://github.com/Synkronicity/Xemu-Symphony/commit/7fd97ec
 
 `dspnative --relative-calls` checks 176,064 BScc short/long/register and BSR Rn
 boundaries across all conditions, status bytes, scaling modes and address
@@ -5367,8 +5368,8 @@ The scratch semantics follow the hardware observations documented in xemu
 PR #3047, commits `85771c55b626f3b651236405ee4344b7f2d64e40` and
 `e4694d95d37a42c3efb80087a95f3906118283da`, adapted to the core's existing
 direct-memory walkers. These tests are independent address expectations, not a
-run of upstream's silicon probe corpus. Conversion formats, DSP stride, DMA
-completion/interrupt semantics and the GP/EP memory-map changes remain separate
+run of upstream's silicon probe corpus. Additional conversion formats, selected completion
+interrupts and the GP/EP memory-map changes remain separate
 work. This correction makes no shader-stutter or game-performance claim.
 
 ## DSP DMA control and completion
@@ -5453,3 +5454,43 @@ invalidated, with a following canary preserved. Its original 20,000 packing
 oracles and byte-copy/generation checks remain intact. Current geometry-owner
 invalidation has a required retained-owner fault control; historical two-slot
 sources retain their original oracle without claiming geometry-owner coverage.
+
+## Signed DSP DMA strides
+
+`test-dsp-dma-stride.py` checks 16,576 descriptor/overlap cases and 850,284
+memory/trace/bounds conditions. All 1,024 stride encodings run in both directions,
+with linear/interleaved layouts, 16/24-bit samples and direct/callback memory.
+An independent cursor oracle advances items or channels; overlapping host/DSP
+lends also check immediate scalar order. Complete host/DSP
+memory and callback traces are compared. Boundary cases cross X/Y/P windows and
+flat-map holes, step below zero, revisit the descriptor itself, wrap scratch
+rings and leave the old bit-14 aperture for mapped P memory. Nine required
+fault controls cover sparse-P scans, signed decode, zero stride, channel step versus block
+count, item-cursor continuity, incoming interleave, borrowed-envelope origin,
+unmapped values and unsafe zero-aperture eligibility.
+
+The descriptor's step is a signed 10-bit item stride for linear transfers and
+channel stride for interleaved transfers. One-window envelopes borrow only via
+the backend's existing direction-aware callback; P destinations retain per-word
+writes and JIT invalidation. Irregular P reads use visited-word callbacks
+instead of scanning unrelated instructions in a sparse borrowed envelope. An added both-engine `dspdmaspans` replay primes CLR
+in the code cache, replaces it through descending P DMA and executes the new
+program. Successful legacy descriptors now encode their intended unit/channel
+step explicitly. No original scalar conversion schedules were removed.
+
+The original optimized conversion callback remains source-identical. Irregular
+strides use a separate direct host-memory callback, with bounds checked before
+borrowing and no intermediate payload buffer. The temporary transfer owner and
+cursor live only through synchronous page/ring walks; no queue, state field,
+lock or gameplay allocation is added. Setup/envelope work and irregular-path
+GPU/game frame costs are unmeasured; this is correctness coverage, not a
+throughput or shader-stutter claim. Native DSP CI runs the new fixture under
+ASan/UBSan on both architectures. `DSP_DMA_STRIDE_CFLAGS` and
+`DSP_DMA_STRIDE_RUNNER` support local sanitizer and cross-host runs.
+
+Only existing single-word sample formats are handled here; the paired-word
+32-bit format and accurate 8-bit/format-2 conversion remain separate. Flat-map
+payload crossing does not yet generalize cross-window descriptor snapshots or
+change GP/EP RAM/ROM sizes. Fragmented host spans must still end on sample
+boundaries. Full savestate/gameplay and independent silicon-corpus qualification
+were not run.

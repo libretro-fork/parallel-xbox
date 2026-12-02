@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Full DMA descriptors: signed stride, interleave, borrowing and mapped holes."""
+from pathlib import Path
+import os,shlex,subprocess,sys,tempfile
+r=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 else 'cc')
+source=(r/'hw/xbox/mcpx/apu/dsp/dsp_dma.c').read_text()
+source='\n'.join(line for line in source.splitlines() if not line.startswith('#include'))
+fixture=Path(__file__).with_suffix('.c').read_text()
+flags=['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(r)]
+flags+=shlex.split(os.environ.get('DSP_DMA_STRIDE_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
+runner=shlex.split(os.environ.get('DSP_DMA_STRIDE_RUNNER',''))
+mutations={
+ 'sparse-P-scan':('bool borrow = run == dma_run || mem_space != DSP_SPACE_P;', 'bool borrow = true;'),
+ 'unsigned-step':('if (dsp_step & 0x200) dsp_step -= 0x400;','if (dsp_step & 0x200) dsp_step -= 0;'),
+ 'zero-as-one':('if (dsp_step & 0x200) dsp_step -= 0x400;','if (dsp_step & 0x200) dsp_step -= 0x400;\n        if (!dsp_step) dsp_step = 1;'),
+ 'block-count-stride':('(int64_t)(n % t->channels) * t->step','(int64_t)(n % t->channels) * t->blocks'),
+ 'lost-item-cursor':('uint32_t n = t->n++;','uint32_t n = 0; t->n++;'),
+ 'skip-input-interleave':('.interleave = dsp_interleave,','.interleave = direction && dsp_interleave,'),
+ 'wrong-envelope-base':('.borrow_base = (uint32_t)low,','.borrow_base = (uint32_t)low + 1,'),
+ 'unmapped-floats-high':('uint32_t value = 0;','uint32_t value = 0xffffff;'),
+ 'unsafe-zero-envelope':('bool zero_aperture = low >= 0x4000 && high < 0x8000;','bool zero_aperture = dsp_offset >= 0x4000 && dsp_offset < 0x8000;'),
+}
+with tempfile.TemporaryDirectory(prefix='dsp-stride-') as tmp:
+ p=Path(tmp)
+ for name in ['production',*mutations]:
+  code=source
+  if name in mutations:
+   old,new=mutations[name];assert code.count(old)==1,(name,code.count(old));code=code.replace(old,new,1)
+  c=p/'test.c';binary=p/'test.exe';c.write_text(fixture.replace('/* PRODUCTION */',code))
+  subprocess.run(cc+flags+[str(c),'-o',str(binary)],check=True)
+  result=subprocess.run(runner+[str(binary)],capture_output=True,timeout=120)
+  if name=='production':
+   sys.stdout.buffer.write(result.stdout)
+   if result.returncode:sys.stderr.buffer.write(result.stderr)
+   result.check_returncode()
+  else:
+   assert result.returncode and b'DMA stride line' in result.stderr,(name,result.stdout,result.stderr)
+   print('Required negative control rejected:',name)

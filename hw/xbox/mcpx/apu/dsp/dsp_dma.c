@@ -80,6 +80,10 @@ typedef struct DmaTransfer {
     uint32_t channels;
     uint32_t blocks;
     uint32_t n;             /* items done */
+    int32_t step;           /* signed 10-bit item/channel stride */
+    uint32_t flat_addr;     /* item zero in the DMA's flat DSP map */
+    uint32_t borrow_base;   /* flat start of mem's validated envelope */
+    uint32_t borrow_words;
 } DmaTransfer;
 
 static inline uint32_t dma_item_index(const DmaTransfer *t, uint32_t n)
@@ -288,6 +292,67 @@ static void dma_run(void *user, uint8_t *host, size_t bytes)
     t->n += items;
 }
 
+/* Map only a complete envelope in one DMA window. Backend borrowing still
+ * validates actual RAM, aliases, byte order and program-memory permissions. */
+static bool dma_map_span(uint32_t addr, uint32_t words, int *space, uint32_t *offset)
+{
+    uint32_t end;
+    if (addr < 0x1800) {
+        *space = DSP_SPACE_X; *offset = addr; end = 0x1800;
+    } else if (addr < 0x2000) {
+        *space = DSP_SPACE_Y; *offset = addr - 0x1800; end = 0x2000;
+    } else if (addr >= 0x2800 && addr < 0x3800) {
+        *space = DSP_SPACE_P; *offset = addr - 0x2800; end = 0x3800;
+    } else {
+        return false;
+    }
+    return words <= end - addr;
+}
+
+/* Irregular strides use the same host-memory lend, with no staging payload.
+ * Every callback precedes its matching store so repeated/overlapping addresses
+ * retain their order. A strided envelope may cross mapped spaces and holes. */
+static void dma_strided_run(void *user, uint8_t *host, size_t bytes)
+{
+    DmaTransfer *t = user;
+    assert(bytes % t->item_size == 0);
+    size_t items = bytes / t->item_size;
+    for (size_t i = 0; i < items; i++) {
+        uint32_t n = t->n++;
+        int64_t delta = t->interleave ?
+            (int64_t)(n / t->channels) + (int64_t)(n % t->channels) * t->step :
+            (int64_t)n * t->step;
+        uint32_t addr = t->flat_addr + (uint32_t)delta;
+        int space = 0;
+        uint32_t offset = 0;
+        uint32_t index = addr - t->borrow_base;
+        assert(!t->mem || index < t->borrow_words);
+        bool mapped = !t->mem && dma_map_span(addr, 1, &space, &offset);
+        uint32_t value = 0;
+        if (t->to_host) {
+            if (t->mem) value = t->mem[index];
+            else if (mapped) value = t->s->mem_read(t->s->mem_opaque, space, offset);
+            if (t->item_size == 2) {
+                uint16_t half = value >> 8;
+                memcpy(host + i * 2, &half, 2);
+            } else {
+                memcpy(host + i * 4, &value, 4);
+            }
+        } else {
+            if (t->item_size == 2) {
+                uint16_t half;
+                memcpy(&half, host + i * 2, 2);
+                value = (uint32_t)half << 8;
+            } else {
+                memcpy(&value, host + i * 4, 4);
+                value &= t->item_mask;
+            }
+            if (t->mem) t->mem[index] = value;
+            else if (mapped) t->s->mem_write(t->s->mem_opaque, space, offset, value);
+        }
+    }
+}
+
 /* the scratch space as a ring: the transfer walked over it, wrapping */
 static void scratch_circular_walk(
     DSPDMAState *s,
@@ -296,7 +361,8 @@ static void scratch_circular_walk(
     uint32_t     scratch_size,
     uint32_t     transfer_size,
     bool         direction,
-    DmaTransfer *t)
+    DmaTransfer *t,
+    dsp_dma_run_func run)
 {
     /* MCPX counts whole 32-bit ring units. An offset already outside the
      * ring remains a linear address; only reaching the end from inside wraps.
@@ -315,7 +381,7 @@ static void scratch_circular_walk(
             }
         }
         s->scratch_walk(s->rw_opaque, scratch_base + *scratch_offset,
-                        chunk_size, direction, dma_run, t);
+                        chunk_size, direction, run, t);
         *scratch_offset = wraps ? 0 : *scratch_offset + chunk_size;
         transfer_size -= chunk_size;
     }
@@ -387,7 +453,8 @@ static void dsp_dma_run(DSPDMAState *s)
         // bool     unk9                    = (control >>  9) & 1; /* FIXME: What does this do? */
         uint32_t format                  = (control >> 10) & 0x7;
         bool     unk13                   = (control >> 13) & 1;
-        // uint32_t dsp_step                = (control >> 14) & 0x3FF; // FIXME
+        int32_t dsp_step = (control >> 14) & 0x3ff;
+        if (dsp_step & 0x200) dsp_step -= 0x400;
 
         /* Invalid node encodings are guest data, not host invariants. Reject
          * before borrowing payload memory or applying optional writeback. */
@@ -442,48 +509,41 @@ static void dsp_dma_run(DSPDMAState *s)
 
         /* Linear scratch ignores the circular-buffer base register. */
         size_t scratch_addr = scratch_offset;
-        uint32_t mem_address = 0;
-        int mem_space = DSP_SPACE_X;
-        /* Compatibility policy for the proposed bit-14 zero/discard space.
-         * Do not generalize this to all unmapped or higher DMA addresses. */
-        bool zero_aperture = dsp_offset >= 0x4000 && dsp_offset < 0x8000;
-
-        if (zero_aperture) {
-            /* There is no DSP backing memory to map, read or invalidate. */
-        } else if (dsp_offset < 0x1800) {
-            assert(dsp_offset+count < 0x1800);
-            mem_space = DSP_SPACE_X;
-            mem_address = dsp_offset;
-        } else if (dsp_offset >= 0x1800 && dsp_offset < 0x2000) { //?
-            assert(dsp_offset+count < 0x2000);
-            mem_space = DSP_SPACE_Y;
-            mem_address = dsp_offset - 0x1800;
-        } else if (dsp_offset >= 0x2800 && dsp_offset < 0x3800) { //?
-            assert(dsp_offset+count < 0x3800);
-            mem_space = DSP_SPACE_P;
-            mem_address = dsp_offset - 0x2800;
-        } else {
-            fprintf(stderr, "Attempt to access %08x\n", dsp_offset);
-            assert(!"Dsp dma offset out of range");
+        /* Bound the actually visited words, including negative and zero
+         * strides. No signed overflow or speculative cross-window pointer. */
+        int64_t low = 0, high = 0;
+        if (words) {
+            int64_t reach = (int64_t)(dsp_interleave ? channel_count - 1 : words - 1) * dsp_step;
+            low = reach < 0 ? reach : 0;
+            high = (reach > 0 ? reach : 0) + (dsp_interleave ? block_count - 1 : 0);
         }
-
+        low += dsp_offset;
+        high += dsp_offset;
+        int mem_space = 0;
+        uint32_t mem_address = 0;
+        uint32_t span = words ? (uint32_t)(high - low + 1) : 0;
+        bool one_window = low >= 0 && high <= UINT32_MAX && high - low < 0x1800 &&
+            dma_map_span((uint32_t)low, span, &mem_space, &mem_address);
+        bool regular = dsp_interleave ? dsp_step == (int32_t)block_count : dsp_step == 1;
+        /* The existing zero/discard shortcut is valid only when the entire
+         * visited envelope stays in this compatibility aperture. */
+        bool zero_aperture = low >= 0x4000 && high < 0x8000;
+        dsp_dma_run_func run = (regular && one_window) || zero_aperture ? dma_run : dma_strided_run;
         DmaTransfer t = {
-            .s = s,
-            .space = mem_space,
-            .addr = mem_address,
-            .item_size = item_size,
-            .item_mask = item_mask,
-            .to_host = direction,
-            .zero_aperture = zero_aperture,
-            .interleave = direction && dsp_interleave,
-            .channels = channel_count,
-            .blocks = block_count,
+            .s = s, .space = mem_space, .addr = mem_address,
+            .item_size = item_size, .item_mask = item_mask,
+            .to_host = direction, .zero_aperture = zero_aperture,
+            .interleave = dsp_interleave, .channels = channel_count,
+            .blocks = block_count, .step = dsp_step, .flat_addr = dsp_offset,
+            .borrow_base = (uint32_t)low, .borrow_words = span,
         };
         assert(item_size == 2 || item_size == 4);
-        /* Borrow read-only sources as well as writable plain RAM. P
-         * destinations retain callbacks so compiled code is invalidated. */
-        if (!zero_aperture) {
-            t.mem = s->mem_ptr(s->mem_opaque, mem_space, mem_address, words, !direction);
+        /* Irregular P reads validate only visited instruction words; lending
+         * a sparse envelope would scan unrelated code. P writes must always
+         * use the backend's invalidation path. Ordinary P reads keep bulk. */
+        bool borrow = run == dma_run || mem_space != DSP_SPACE_P;
+        if (one_window && !zero_aperture && borrow && s->mem_ptr) {
+            t.mem = s->mem_ptr(s->mem_opaque, mem_space, mem_address, span, !direction);
         }
 
         if (direction) {
@@ -492,17 +552,17 @@ static void dsp_dma_run(DSPDMAState *s)
             case 0x1:
             case 0x2:
             case 0x3:
-                s->fifo_walk(s->rw_opaque, buf_id, transfer_size, true, dma_run, &t);
+                s->fifo_walk(s->rw_opaque, buf_id, transfer_size, true, run, &t);
                 break;
             case 0xE:
-                scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, true, &t);
+                scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, true, &t, run);
                 break;
             case 0x8:
             case 0x9:
             case 0xA:
             case 0xB:
             case 0xF:
-                s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, true, dma_run, &t);
+                s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, true, run, &t);
                 scratch_offset += transfer_size;
                 break;
             default:
@@ -511,12 +571,10 @@ static void dsp_dma_run(DSPDMAState *s)
                 break;
             }
         } else {
-            assert(!dsp_interleave);
-
             if (buf_id == 0xe) {
-                scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, false, &t);
+                scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, false, &t, run);
             } else if (buf_id == 0xf || (buf_id >= 0x8 && buf_id <= 0xb)) {
-                s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, false, dma_run, &t);
+                s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, false, run, &t);
                 scratch_offset += transfer_size;
             } else {
                 fprintf(stderr, "Unhandled DSP DMA buffer: 0x%x\n", buf_id);
