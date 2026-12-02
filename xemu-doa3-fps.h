@@ -192,7 +192,7 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
     }
     Doa3FishClock fish;
     return doa3_dash_recipes_supported(read, opaque) && doa3_fish_values(read, opaque, &fish) &&
-           doa3_wave_supported(read, opaque);
+           doa3_camera_supported(read, opaque) && doa3_wave_supported(read, opaque);
 }
 
 /* The actual game getter9DDA0 returns this movie-session flag. It is set
