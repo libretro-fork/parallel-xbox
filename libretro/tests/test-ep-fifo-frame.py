@@ -35,12 +35,12 @@ faults = {
     "input-sunk": ("if (dir && index == 0 &&", "if (index == 0 &&"),
     "other-port-sunk": ("if (dir && index == 0 &&", "if (dir &&"),
     "missing-publish": (
-        "d->dsp_state.ep_written = true;",
-        "d->dsp_state.ep_written = false;",
+        "mcpx_apu_monitor_end_stream(q, 256);",
+        "(void)mcpx_apu_monitor_end_stream;",
     ),
-    "discard-clears-publish": (
-        "if (dir && index == 0 &&",
-        "d->dsp_state.ep_written = false;\n    if (dir && index == 0 &&",
+    "spare-counted-as-published": (
+        "d->dsp_state.ep_monitor_drops++;",
+        "mcpx_apu_monitor_end_stream((int16_t *)d->dsp_state.ep_spare, 256); d->dsp_state.ep_monitor_drops++;",
     ),
     "missing-silence": ("fn = ep_silence_run;", "(void)ep_silence_run;"),
     "sink-ac97": ("d->monitor.point != MCPX_APU_DEBUG_MON_AC97", "true"),

@@ -94,6 +94,17 @@ jobs:
           mkdir -p results
           python3 libretro/tests/test-dsp-frame-timer.py . cc 2>&1 | tee results/dsp-frame-timer.log
           python3 libretro/tests/test-dsp-gp-banks.py . cc 2>&1 | tee results/dsp-gp-banks.log
+      - name: Verify complete EP block publication and output migration
+        if: matrix.suite == 'machines'
+        timeout-minutes: 10
+        env:
+          EP_OUTPUT_STREAM_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+          EP_OUTPUT_STATE_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 libretro/tests/test-ep-output-stream.py . cc 2>&1 | tee results/ep-output-stream.log
+          python3 libretro/tests/test-ep-output-state.py . cc 2>&1 | tee results/ep-output-state.log
       - name: Verify the DSP memory map and encoder coefficient ROM
         if: matrix.suite == 'machines'
         timeout-minutes: 10

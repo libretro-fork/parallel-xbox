@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- EP audio now preserves consecutive full output blocks produced in one DSP kick. Save states retain the complete queued audio after bursts; states using the extended queue need an updated core. Guest DMA behavior and DSP scheduling are unchanged.
+
 - The GP mixbuffer now alternates its two banks on each sound-engine tick. Frames with no playing voice preserve the program's words; active voices, including digitally silent ones, replace the selected bank. Both DSP engines and saved states retain the same bank contents.
 
 - The GP DSP frame timer now advances with sound-engine frames and guest instruction progress, including adjacent native-code reads. Timer state survives save/load; the EP watchdog timer retains its prior zero until its separate timing model is qualified.

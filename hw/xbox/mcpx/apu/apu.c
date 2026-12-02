@@ -265,6 +265,7 @@ static int mcpx_apu_pre_load(void *opaque)
     MCPXAPUState *d = opaque;
     mcpx_apu_reset_locked(d);
     d->saved_output.loaded = false;
+    d->saved_output.tail_loaded = false;
     return 0;
 }
 
@@ -372,7 +373,8 @@ static int mcpx_apu_output_post_load(void *opaque, int version_id)
 {
     MCPXAPUState *d = opaque;
 
-    if (d->saved_output.frames > MCPX_APU_MONITOR_STATE_FRAMES) {
+    if (d->saved_output.frames > MCPX_APU_MONITOR_STATE_FRAMES ||
+        (!d->saved_output.tail_loaded && d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES)) {
         return -EINVAL;
     }
     if (version_id < 2) {
@@ -469,6 +471,38 @@ static bool mcpx_apu_output_needed(void *opaque)
     return true;
 }
 
+static bool mcpx_apu_output_tail_needed(void *opaque)
+{
+    MCPXAPUState *d = opaque;
+    return d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES;
+}
+
+static int mcpx_apu_output_tail_post_load(void *opaque, int version_id)
+{
+    ((MCPXAPUState *)opaque)->saved_output.tail_loaded = true;
+    return 0;
+}
+
+static const VMStateDescription vmstate_mcpx_apu_output_tail = {
+    .name = "mcpx-apu/output/queue-tail",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_apu_output_tail_needed,
+    .post_load = mcpx_apu_output_tail_post_load,
+    .fields = (const VMStateField[]) {
+        {
+            .name = "saved_output.samples.tail",
+            .num = (MCPX_APU_MONITOR_STATE_FRAMES - MCPX_APU_MONITOR_LEGACY_STATE_FRAMES) * 2,
+            .size = sizeof(int16_t),
+            .info = &vmstate_info_int16,
+            .flags = VMS_ARRAY,
+            .offset = offsetof(MCPXAPUState, saved_output.samples) +
+                      MCPX_APU_MONITOR_LEGACY_STATE_FRAMES * 2 * sizeof(int16_t),
+        },
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_mcpx_apu_output = {
     .name = "mcpx-apu/output",
     .version_id = 4,
@@ -482,14 +516,24 @@ static const VMStateDescription vmstate_mcpx_apu_output = {
         VMSTATE_INT32(ep_frame_div, MCPXAPUState),
         VMSTATE_UINT32(saved_output.ahead, MCPXAPUState),
         VMSTATE_UINT32(saved_output.frames, MCPXAPUState),
-        VMSTATE_INT16_ARRAY(saved_output.samples, MCPXAPUState,
-                            MCPX_APU_MONITOR_STATE_FRAMES * 2),
+        {
+            .name = "saved_output.samples",
+            .num = MCPX_APU_MONITOR_LEGACY_STATE_FRAMES * 2,
+            .size = sizeof(int16_t),
+            .info = &vmstate_info_int16,
+            .flags = VMS_ARRAY,
+            .offset = offsetof(MCPXAPUState, saved_output.samples),
+        },
         VMSTATE_STRUCT_ARRAY(vp.filters, MCPXAPUState, MCPX_HW_MAX_VOICES, 1,
                              vmstate_vp_voice_filter, MCPXAPUVoiceFilter),
         VMSTATE_INT32(vp.hrtf.current_entry, MCPXAPUState),
         VMSTATE_BUFFER_UNSAFE(vp.hrtf.entries, MCPXAPUState, 1,
                               sizeof(((MCPXAPUVPState *)0)->hrtf.entries)),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription *const[]) {
+        &vmstate_mcpx_apu_output_tail,
+        NULL,
     },
 };
 

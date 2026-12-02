@@ -207,6 +207,15 @@ void mcpx_apu_monitor_end_ahead(int16_t *out, size_t frames)
     apu_ahead += frames / NUM_SAMPLES_PER_FRAME - 1;
 }
 
+/* Streaming blocks may arrive more than once in an engine tick. Each block
+ * accounts for all its source frames; the caller consumes this tick exactly
+ * once through the ordinary silence/ahead path after execution returns. */
+void mcpx_apu_monitor_end_stream(int16_t *out, size_t frames)
+{
+    mcpx_apu_monitor_end_ahead(out, frames);
+    apu_ahead++;
+}
+
 int32_t mcpx_apu_monitor_gain_q16(void)
 {
     return retro_atomic_load_relaxed_int(&apu_gain_q16);

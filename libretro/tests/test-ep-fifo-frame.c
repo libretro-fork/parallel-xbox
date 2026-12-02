@@ -35,12 +35,13 @@ typedef struct MCPXAPUState {
         int point;
     } monitor;
     struct {
-        int16_t (*ep_dst)[2];
-        bool ep_written;
+        uint64_t ep_monitor_drops;
         int16_t ep_spare[256][2];
     } dsp_state;
 } MCPXAPUState;
 static MCPXAPUState state;
+static int16_t (*expected_destination)[2];
+static unsigned publications;
 static struct {
     uint32_t before;
     int16_t frame[256][2];
@@ -60,7 +61,7 @@ static unsigned sample(unsigned i) { return ((i * 29 + 7) ^ 0x5a) & 255; }
 static void producer(void *user, uint8_t *host, size_t bytes)
 {
     CHECK(user == &state && bytes <= MAX_BYTES - cursor);
-    if (host == (uint8_t *)state.dsp_state.ep_dst) {
+    if (host == (uint8_t *)expected_destination) {
         CHECK(direction && bytes == FRAME_BYTES && !cursor);
         frame_calls++;
     } else {
@@ -96,13 +97,23 @@ static void scatter_gather_walk(MCPXAPUState *d, hwaddr table, unsigned max_sge,
     }
     next_address = addr == END ? BASE : addr;
 }
+static int16_t *mcpx_apu_monitor_begin_ahead(size_t frames)
+{
+    CHECK(frames == 256);
+    return expected_destination == state.dsp_state.ep_spare ? NULL : &queue.frame[0][0];
+}
+static void mcpx_apu_monitor_end_stream(int16_t *out, size_t frames)
+{
+    CHECK(frames == 256 && out == &queue.frame[0][0]);
+    publications++;
+}
 /* PRODUCTION */
 static void run_case(unsigned monitor, unsigned initial_written, unsigned spare,
                      bool dir, unsigned port, size_t len, unsigned start)
 {
     state.monitor.point = monitor;
-    state.dsp_state.ep_written = initial_written;
-    state.dsp_state.ep_dst = spare ? state.dsp_state.ep_spare : queue.frame;
+    publications = initial_written;
+    expected_destination = spare ? state.dsp_state.ep_spare : queue.frame;
     queue.before = 0x12345678;
     queue.after = 0x87654321;
     memset(queue.frame, 0xa7, sizeof(queue.frame));
@@ -124,8 +135,9 @@ static void run_case(unsigned monitor, unsigned initial_written, unsigned spare,
     next_address = start;
     bool sink =
         dir && port == 0 && len == FRAME_BYTES && monitor != MCPX_APU_DEBUG_MON_AC97;
-    bool publish = sink && (monitor == MCPX_APU_DEBUG_MON_EP ||
+    bool routed = sink && (monitor == MCPX_APU_DEBUG_MON_EP ||
                             monitor == MCPX_APU_DEBUG_MON_GP_OR_EP);
+    bool publish = routed && !spare;
     unsigned position = start;
     for (size_t i = 0; i < len; i++) {
         if (dir)
@@ -136,13 +148,13 @@ static void run_case(unsigned monitor, unsigned initial_written, unsigned spare,
         if (position == END)
             position = BASE;
     }
-    if (publish)
+    if (routed)
         for (unsigned i = 0; i < FRAME_BYTES; i++)
             (spare ? expected_spare : expected_frame)[i] = sample(i);
     ep_fifo_walk(&state, port, len, dir, producer, &state);
-    CHECK(state.dsp_state.ep_written == (publish || initial_written));
-    CHECK(frame_calls == (unsigned)publish);
-    CHECK(cursor == (publish ? FRAME_BYTES : sink ? 0 : len));
+    CHECK(publications == initial_written + publish);
+    CHECK(frame_calls == (unsigned)routed);
+    CHECK(cursor == (routed ? FRAME_BYTES : sink ? 0 : len));
     CHECK((!len) == (!walk_calls));
     CHECK(!memcmp(ring, expected_ring, sizeof(ring)));
     CHECK(!memcmp(consumer, expected_consumer, sizeof(consumer)));

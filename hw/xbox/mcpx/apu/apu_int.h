@@ -73,7 +73,8 @@
 /* The most queued frames a state carries: the queue holds about its preroll
  * (320), part of a video frame and the EP's eight engine frames between
  * frames */
-#define MCPX_APU_MONITOR_STATE_FRAMES 2048
+#define MCPX_APU_MONITOR_LEGACY_STATE_FRAMES 2048
+#define MCPX_APU_MONITOR_STATE_FRAMES 16384
 
 typedef struct MCPXAPUState {
     /*< private >*/
@@ -120,6 +121,7 @@ typedef struct MCPXAPUState {
      * Run-Ahead's load every frame leaves the sound whole. */
     struct {
         bool loaded;                /* the subsection was in the state */
+        bool tail_loaded;           /* decoder-only optional queue tail */
         uint32_t frames;
         uint32_t ahead;
         int16_t samples[MCPX_APU_MONITOR_STATE_FRAMES * 2];
@@ -161,6 +163,7 @@ int16_t *mcpx_apu_monitor_begin(size_t frames);
  * gain applied in place; the frames after this one then skip theirs */
 int16_t *mcpx_apu_monitor_begin_ahead(size_t frames);
 void mcpx_apu_monitor_end_ahead(int16_t *out, size_t frames);
+void mcpx_apu_monitor_end_stream(int16_t *out, size_t frames);
 int32_t mcpx_apu_monitor_gain_q16(void);
 void mcpx_apu_monitor_end(size_t frames);
 void mcpx_apu_monitor_push_mix(const int64_t (*samples)[2], size_t frames);

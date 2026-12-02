@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Actual output VMState/QEMUFile compatibility and complete queue tails."""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+root = Path(sys.argv[1]).resolve()
+compiler_text = sys.argv[2] if len(sys.argv) > 2 else "cc"
+compiler = shlex.split(compiler_text)
+arch = os.environ.get(
+    "EP_OUTPUT_STATE_ARCH", "aarch64" if "aarch64" in compiler_text else ""
+)
+runner = shlex.split(os.environ.get("EP_OUTPUT_STATE_RUNNER", ""))
+# PE/COFF retains unrelated reference sections without whole-program pruning.
+# LTO discards unused settings/GLib paths while retaining the real tested code.
+portable_link = ["-flto"] if os.name == "nt" else []
+sanitizers = shlex.split(
+    os.environ.get(
+        "EP_OUTPUT_STATE_CFLAGS",
+        "-fsanitize=undefined -fsanitize-undefined-trap-on-error",
+    )
+)
+# The production test target supplies the core's supported includes/CPU flags.
+dry = subprocess.check_output(
+    [
+        "make",
+        "-Bn",
+        "CC=" + compiler_text,
+        *(["ARCH=" + arch] if arch else []),
+        "dspdmaspans",
+    ],
+    cwd=root,
+    text=True,
+)
+commands = [
+    shlex.split(line)
+    for line in dry.splitlines()
+    if " -o " in line and "test-dsp-dma-spans.c" in line
+]
+assert len(commands) == 1
+command = commands[0]
+assert command[: len(compiler)] == compiler
+output = command.index("-o")
+flags = [
+    part
+    for index, part in enumerate(command[len(compiler) :], len(compiler))
+    if part != "-o" and index != output + 1 and not part.endswith(".c")
+]
+sources = [
+    "migration/vmstate.c",
+    "migration/vmstate-types.c",
+    "migration/qemu-file.c",
+    "util/error.c",
+    "libretro/glib/gcore.c",
+    "hw/xbox/mcpx/apu/monitor.c",
+    "libretro-common/queues/retro_spsc.c",
+]
+# Descriptor extraction keeps the actual VMState interpreter, scalar serializers,
+# bounded QEMUFile implementation and real monitor queue intact.
+apu = (root / "hw/xbox/mcpx/apu/apu.c").read_text()
+schema = apu[apu.index("static int mcpx_apu_pre_load("):apu.index("/* Fixed-point values in place")]
+# Keep only the actual preload and output pre-save hooks from this range.
+a = schema.index("static int mcpx_apu_post_load(")
+b = schema.index("static int mcpx_apu_output_pre_save(")
+schema = schema[:a] + schema[b:]
+schema += apu[apu.index("static void vp_fixed_from_float_bits("):apu.index("static void mcpx_apu_realize(")]
+fixture = Path(__file__).with_suffix(".c").read_text()
+mutations = {
+    "missing-tail-subsection": ("        &vmstate_mcpx_apu_output_tail,\n", ""),
+    "clipped-save": ("d->saved_output.samples, MCPX_APU_MONITOR_STATE_FRAMES,", "d->saved_output.samples, MCPX_APU_MONITOR_LEGACY_STATE_FRAMES,"),
+    "stale-tail-presence": ("d->saved_output.tail_loaded = false;", "d->saved_output.tail_loaded = true;"),
+    "accept-missing-tail": ("(!d->saved_output.tail_loaded && d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES)", "false"),
+}
+with tempfile.TemporaryDirectory(prefix="ep-output-state-") as directory:
+    tmp = Path(directory)
+    generated = tmp / "ep-output-schema.inc"
+    test = tmp / "test.c"
+    test.write_text(fixture)
+    exe = tmp / ("test.exe" if os.name == "nt" else "test")
+    common = flags + [
+        "-I" + str(root / "target/i386"),
+        "-DCOMPILING_PER_TARGET",
+        '-DCONFIG_TARGET="i386-softmmu-config-target.h"',
+        '-DCONFIG_DEVICES="i386-softmmu-config-devices.h"',
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-Werror=implicit-function-declaration",
+        "-I" + str(root / "libretro/tests"),
+        "-I" + str(tmp),
+        *portable_link,
+        *sanitizers,
+    ]
+
+    def compile_source(item):
+        index, source = item
+        obj = tmp / ("source-" + str(index) + ".o")
+        subprocess.run(
+            compiler + common + ["-c", str(root / source), "-o", str(obj)],
+            cwd=root,
+            check=True,
+        )
+        return str(obj)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        objects = list(pool.map(compile_source, enumerate(sources)))
+    for name in ("production", *mutations):
+        modified = schema
+        if name in mutations:
+            old, new = mutations[name]
+            assert schema.count(old) == 1, (name, schema.count(old))
+            modified = schema.replace(old, new)
+        generated.write_text(modified)
+        obj = tmp / 'fixture.o'
+        subprocess.run(compiler + common + ['-c', str(test), '-o', str(obj)], cwd=root, check=True)
+        subprocess.run(compiler + objects + [str(obj), '-pthread', '-lm', '-Wl,--gc-sections', *portable_link, *sanitizers, '-o', str(exe)], cwd=root, check=True)
+        result = subprocess.run(runner + [str(exe)], capture_output=True, timeout=60)
+        if name == 'production':
+            sys.stdout.buffer.write(result.stdout)
+            if result.returncode:
+                sys.stderr.buffer.write(result.stderr)
+            result.check_returncode()
+        else:
+            assert result.returncode == 1 and b'EP output state line' in result.stderr, (name, result.returncode, result.stderr)
+            print('Executable output state fault rejected:', name, flush=True)

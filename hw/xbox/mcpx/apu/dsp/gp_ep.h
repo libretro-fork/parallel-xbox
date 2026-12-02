@@ -59,8 +59,7 @@ enum {
 typedef struct MCPXAPUDSPState {
     int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME];
     uint32_t gp_rst, ep_rst;
-    int16_t (*ep_dst)[2];
-    bool ep_written;
+    uint64_t ep_monitor_drops; /* diagnostic only; never gates guest DMA */
     int16_t ep_spare[256][2];
 } MCPXAPUDSPState;
 

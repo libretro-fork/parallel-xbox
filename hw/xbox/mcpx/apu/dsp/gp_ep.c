@@ -608,11 +608,18 @@ static void ep_fifo_walk(void *opaque, unsigned int index, size_t len, bool dir,
 
     if (dir && index == 0 && len == sizeof(d->dsp_state.ep_spare) &&
         d->monitor.point != MCPX_APU_DEBUG_MON_AC97) {
-        /* dsp_run_ep lends the destination for one block of 256 stereo samples. */
+        /* Each complete block owns its own lend and publication. A service
+         * can complete several owed frames; they must never overwrite one
+         * shared destination. Queue saturation affects the monitor only. */
         if ((d->monitor.point == MCPX_APU_DEBUG_MON_EP) ||
             (d->monitor.point == MCPX_APU_DEBUG_MON_GP_OR_EP)) {
-            fn(user, (uint8_t *)d->dsp_state.ep_dst, len);
-            d->dsp_state.ep_written = true;
+            int16_t *q = mcpx_apu_monitor_begin_ahead(256);
+            fn(user, q ? (uint8_t *)q : (uint8_t *)d->dsp_state.ep_spare, len);
+            if (q) {
+                mcpx_apu_monitor_end_stream(q, 256);
+            } else {
+                d->dsp_state.ep_monitor_drops++;
+            }
         }
         fn = ep_silence_run;
     }
@@ -932,16 +939,9 @@ static void dsp_run_ep(MCPXAPUState *d, int frame_div)
     bool ep_out = (d->monitor.point == MCPX_APU_DEBUG_MON_EP) ||
                   (d->monitor.point == MCPX_APU_DEBUG_MON_GP_OR_EP && ep_enabled);
 
-    /* Run EP: its 256 samples are this frame's and the next seven's. Its
-     * output DMA writes them straight into the frontend's queue, where
-     * they are committed at once; the next seven frames then skip theirs
-     * (monitor.c). Silence where its program made none. */
+    /* The FIFO callback publishes each complete output block independently.
+     * No borrowed queue pointer can escape across worker service calls. */
     if (ep_enabled && frame_div % 8 == 0) {
-        MCPXAPUDSPState *t = &d->dsp_state;
-        int16_t *q = ep_out ? mcpx_apu_monitor_begin_ahead(256) : NULL;
-
-        t->ep_dst = q ? (int16_t (*)[2])q : t->ep_spare;
-        t->ep_written = false;
         dsp_start_frame(d->ep.dsp);
         dsp_set_halt_requested(d->ep.dsp, false);
         dsp_set_cycle_count(d->ep.dsp, 0);
@@ -949,13 +949,6 @@ static void dsp_run_ep(MCPXAPUState *d, int frame_div)
             dsp_run_until_halt(d->ep.dsp);
         } else {
             dsp_run(d->ep.dsp, 1000);
-        }
-        if (q) {
-            if (!t->ep_written) {
-                memset(q, 0, 256 * 2 * sizeof(int16_t));
-            }
-            mcpx_apu_monitor_end_ahead(q, 256);
-            return;
         }
     }
 

@@ -204,6 +204,13 @@ jobs:
         env:
           DSP_GP_BANKS_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
         run: python3 libretro/tests/test-dsp-gp-banks.py . cc
+      - name: EP block publication and complete output state under sanitizers
+        env:
+          EP_OUTPUT_STREAM_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+          EP_OUTPUT_STATE_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          python3 libretro/tests/test-ep-output-stream.py . cc
+          python3 libretro/tests/test-ep-output-state.py . cc
       - name: GP frame timer on emulated ARM64
         env:
           DSP_GP_TIMER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
@@ -214,6 +221,15 @@ jobs:
           DSP_GP_BANKS_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           DSP_GP_BANKS_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-dsp-gp-banks.py . aarch64-linux-gnu-gcc
+      - name: EP block publication and complete output state on emulated ARM64
+        env:
+          EP_OUTPUT_STREAM_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          EP_OUTPUT_STATE_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          EP_OUTPUT_STREAM_RUNNER: qemu-aarch64
+          EP_OUTPUT_STATE_RUNNER: qemu-aarch64
+        run: |
+          python3 libretro/tests/test-ep-output-stream.py . aarch64-linux-gnu-gcc
+          python3 libretro/tests/test-ep-output-state.py . aarch64-linux-gnu-gcc
       - name: DSP execution migration streams on emulated ARM64
         env:
           DSP_EXEC_MIGRATION_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
