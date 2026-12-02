@@ -144,6 +144,13 @@ static void g_libretro_advance_time_ns(int64_t delta)
 }
 static bool doa3_restore_rate;
 static int doa3_reset_pending;
+static int doa3_available = 1;
+static bool movie_playing;
+static bool xemu_doa3_get_fmv_active(bool *active)
+{
+    *active = movie_playing;
+    return true;
+}
 #define retro_atomic_store_relaxed_int(p,v) (*(p)=(v))
 static void invalidate_doa3_patch(void) { doa3_restore_rate=true; }
 /* GLOBALS */
@@ -174,7 +181,7 @@ static void callback(void)
     if (lr_guest_grid_fps == fps)
         assert(last_vblank == virtual_now - LR_VBLANK_LEAD_NS);
     assert(libretro_doa3_effective_fps() ==
-           (request == fps && guard ? request : 0));
+           (request == fps && guard && doa3_available && !movie_playing ? request : 0));
     (void)old_guest;
 }
 static void mode(unsigned fps)
@@ -287,6 +294,19 @@ int main(void)
     guard = true;
     callback();
     assert(libretro_doa3_effective_fps() == 120);
+    unsigned av_calls_before_movie = env_calls;
+    movie_playing = true;
+    unsigned movie_vblanks = vblanks;
+    for (unsigned n = 0; n < 120; n++) {
+        callback();
+        assert(libretro_doa3_accepted_fps() == 120);
+        assert(!libretro_doa3_effective_fps());
+    }
+    assert(vblanks - movie_vblanks == 60);
+    movie_playing = false;
+    callback();
+    assert(libretro_doa3_effective_fps() == 120);
+    assert(env_calls == av_calls_before_movie);
     states();
     printf("Title cadence: %" PRIu64
            " callbacks; exact time/audio, four modes, AV refusals, guard/title "

@@ -1127,7 +1127,9 @@ static bool doa3_restore_rate;
 
 static unsigned libretro_doa3_requested_fps(void)
 {
-    return retro_atomic_load_acquire_int(&doa3_available) ? opt_doa3_fps : 0;
+    /* A scene can temporarily require native Xbox timing. Keep RetroArch on
+     * the selected output grid across those transitions. */
+    return retro_atomic_load_acquire_int(&doa3_supported) ? opt_doa3_fps : 0;
 }
 
 /* Called before the next guest CPU slice and before scheduling its vblank. */
@@ -2021,11 +2023,21 @@ static void lr_run_frame(void)
      * does not advance guest time. */
     qemu_libretro_handle_requests();
     unsigned guest_fps = (unsigned)retro_atomic_load_acquire_int(&lr_guest_candidate_fps);
+    if (!retro_atomic_load_acquire_int(&doa3_available)) {
+        guest_fps = 0;
+    }
+    bool movie_active = false;
+    if (guest_fps && (!xemu_doa3_get_fmv_active(&movie_active) || movie_active)) {
+        guest_fps = 0;
+    }
     unsigned old_guest = libretro_doa3_effective_fps();
     if ((guest_fps || old_guest != guest_fps || doa3_restore_rate) &&
         !libretro_doa3_prepare_guest(guest_fps))
         guest_fps = 0;
     if (guest_fps != lr_guest_grid_fps) {
+        LRLOG_INFO("[xemu] Xbox vblank %.6g Hz%s (frontend %.6g Hz)\n",
+                   lr_cadence_fps(guest_fps), movie_active ? " for movie playback" : "",
+                   lr_cadence_fps(libretro_doa3_accepted_fps()));
         lr_guest_grid_fps = guest_fps;
         lr_vblank_next_vt = 0;
         lr_vblank_rem = 0;

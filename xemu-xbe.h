@@ -114,6 +114,9 @@ bool xemu_get_xbe_title_id(uint32_t *title_id);
 void xemu_doa3_fps_invalidate(void);
 bool xemu_doa3_fps_supported(void);
 bool xemu_doa3_fps_ready(void);
+/* Read-only after shared USA validation, adjacent to guarded frame apply.
+ * false means unreadable/invalid: caller must decline the high-rate path. */
+bool xemu_doa3_get_fmv_active(bool *active);
 bool xemu_doa3_apply_fps(unsigned accepted_fps);
 
 #ifdef __cplusplus

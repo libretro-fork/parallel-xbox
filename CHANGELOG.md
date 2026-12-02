@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dead or Alive 3 now keeps the selected frontend refresh rate between scenes. Encoded movies use native Xbox vblank timing and gameplay resumes at the selected rate after the movie.
+
 - Added **Patch Manager > Unlocked FPS** for Dead or Alive 3 (original USA release). Choose OFF for stock timing or request 60, 90 or 120 Hz. The core checks the running executable before enabling the option.
 
 - Bare DSP NOP instructions now consume one clock in both engines, matching their parallel no-operation form and correcting NOP delay-loop and GP frame-timer progress. Source-frame budgets, EP watchdog handling and frontend cadence are unchanged.

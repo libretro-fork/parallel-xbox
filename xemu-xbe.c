@@ -288,3 +288,13 @@ bool xemu_doa3_fps_ready(void)
     return doa3_fps_validated && doa3_fps_quick_guard() &&
            doa3_fps_ready_verified(doa3_guest_read, NULL);
 }
+
+bool xemu_doa3_get_fmv_active(bool *active)
+{
+    /* Share the USA identity/lifecycle guard with the timing helper. Call
+     * with the same stopped guest ownership, adjacent to guarded apply, so
+     * this per-frame observation needs only one four-byte guest read. */
+    *active = false;
+    return doa3_fps_validated &&
+           doa3_fmv_active_verified(doa3_guest_read, NULL, active);
+}

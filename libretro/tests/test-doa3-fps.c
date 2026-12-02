@@ -8,10 +8,12 @@
 
 static uint8_t memory[0xd00000];
 static unsigned writes;
+static unsigned reads;
 static uint32_t failed_read;
 static bool read_memory(void *opaque, uint32_t address, void *data, unsigned size)
 {
     (void)opaque;
+    reads++;
     if (address == failed_read || size > sizeof(memory) ||
         address > sizeof(memory) - size) return false;
     memcpy(data, memory + address, size);
@@ -25,6 +27,14 @@ static void write_memory(void *opaque, uint32_t address,
     writes++;
     memcpy(memory + address, data, size);
 }
+#ifdef DOA3_FMV_WRAPPER_TEST
+static bool doa3_fps_validated;
+static bool doa3_guest_read(void *opaque, uint32_t address, void *data, unsigned size)
+{
+    return read_memory(opaque, address, data, size);
+}
+#include "doa3-fmv-wrapper.inc"
+#endif
 static void store_u32(uint32_t address, uint32_t value)
 {
     for (unsigned i = 0; i < 4; i++) memory[address + i] = value >> (8 * i);
@@ -76,6 +86,51 @@ int main(int argc, char **argv)
     assert(doa3_fps_u32(encoded) == 0x12345678);
     assert(!doa3_fps_supported(read_memory, NULL));
     assert(!doa3_fps_apply(read_memory, write_memory, NULL, 120) && !writes);
+    /* Read the game's actual session flag, independent of scene and audio.
+     * Real-time intros can have arbitrary scene/actor state with no movie. */
+    bool active = true;
+    store_u32(0x5e597c, 0);
+    memory[0x480b70] = 2;
+    memory[0x4a0474] = 7;
+    store_u32(0x4be420, 0x12345678);
+    unsigned initial_writes = writes;
+    unsigned before_reads = reads;
+    assert(doa3_fmv_active_verified(read_memory, NULL, &active) && !active);
+    assert(reads == before_reads + 1);
+    store_u32(0x5e597c, 1);
+    memory[0x480b70] = 0;
+    memory[0x4a0474] = 0;
+    assert(doa3_fmv_active_verified(read_memory, NULL, &active) && active);
+    store_u32(0x5e597c, 0);
+    assert(doa3_fmv_active_verified(read_memory, NULL, &active) && !active);
+    const uint32_t invalid_flags[] = {2, 0x100, 0x10000, 0x1000000, UINT32_MAX};
+    for (unsigned i = 0; i < sizeof(invalid_flags) / sizeof(invalid_flags[0]); i++) {
+        store_u32(0x5e597c, invalid_flags[i]);
+        active = true;
+        assert(!doa3_fmv_active_verified(read_memory, NULL, &active) && !active);
+    }
+    store_u32(0x5e597c, 1);
+    failed_read = 0x5e597c;
+    active = true;
+    assert(!doa3_fmv_active_verified(read_memory, NULL, &active) && !active);
+    failed_read = 0;
+    assert(writes == initial_writes);
+    store_u32(0x5e597c, 0);
+#ifdef DOA3_FMV_WRAPPER_TEST
+    before_reads = reads;
+    assert(!xemu_doa3_get_fmv_active(&active) && !active && reads == before_reads);
+    doa3_fps_validated = true;
+    assert(xemu_doa3_get_fmv_active(&active) && !active && reads == before_reads + 1);
+    store_u32(0x5e597c, 1);
+    before_reads = reads;
+    assert(xemu_doa3_get_fmv_active(&active) && active && reads == before_reads + 1);
+    doa3_fps_validated = false;
+    before_reads = reads;
+    assert(!xemu_doa3_get_fmv_active(&active) && !active && reads == before_reads);
+    assert(writes == initial_writes);
+    store_u32(0x5e597c, 0);
+#endif
+    printf("PASS decoded-movie session start/stop, real-time/audio separation and invalid/read refusals\n");
     unsigned checks = 0;
     const unsigned modes[] = {0, 60, 90, 120};
     for (unsigned repeat = 0; repeat < 256; repeat++) {
@@ -249,7 +304,8 @@ int main(int argc, char **argv)
         assert(doa3_fps_apply(read_memory, write_memory, NULL, 0));
         const struct { uint32_t address, size; } spans[] = {
             {0x10000, 4}, {0x10104, 32}, {0x10178, 12},
-            {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75},
+            {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75}, {0x9dda0, 6}, {0x9dd5f, 35},
+            {0x9e1a7, 59}, {0x9e24e, 49}, {0x9e340, 59},
         };
         unsigned mutations = 0;
         for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {

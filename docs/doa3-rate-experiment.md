@@ -24,6 +24,12 @@ track the negotiated rate. The audio sample rate stays at 48 kHz. A save with
 high-rate timing includes an optional cadence section. Earlier native-timing
 saves still load.
 
+During Sofdec playback, the core restores the ordinary game timing fields and
+runs guest vblank at 60000/1001 Hz. RetroArch keeps its negotiated rate and
+48 kHz audio stream. The game signals the end of playback before the core
+resumes the selected guest rate. Real-time fighter entrances use the normal
+gameplay path unless the game requests a special speed.
+
 Run `python3 libretro/tests/test-doa3-fps.py` for the standalone timing and
 guard checks. The optional `--xbe PATH` also verifies the private original
 executable and checks that mutations in the fingerprinted regions are rejected.

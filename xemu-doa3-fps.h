@@ -43,6 +43,12 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
         {0x84484, 118, UINT64_C(0x24a7df6c25f936f6)},
         {0xa06d0, 20, UINT64_C(0xeb4f4614e8491c71)},
         {0xb90e0, 75, UINT64_C(0xb243f72ee63423e8)},
+        /* Sofdec getter, initialization, both starts, terminal path and stop. */
+        {0x9dda0, 6, UINT64_C(0x7061f0175eae3f3a)},
+        {0x9dd5f, 35, UINT64_C(0x5f5eb91fcd2a8e31)},
+        {0x9e1a7, 59, UINT64_C(0x8c5b0edd81779277)},
+        {0x9e24e, 49, UINT64_C(0xda416734e7383302)},
+        {0x9e340, 59, UINT64_C(0x6d8fc2582731a88f)},
     };
     uint8_t bytes[128];
     for (unsigned i = 0; i < sizeof(identity) / sizeof(identity[0]); i++) {
@@ -55,6 +61,20 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
             doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash)
             return false;
     }
+    return true;
+}
+
+/* The actual game getter9DDA0 returns this movie-session flag. It is set
+ * only after Sofdec construction/start and cleared on completion/stop/init.
+ * No stream handle, scene number, audio flag or texture identity is guessed. */
+static bool doa3_fmv_active_verified(Doa3Read read, void *opaque, bool *active)
+{
+    uint8_t bytes[4];
+    *active = false;
+    if (!read(opaque, 0x5e597c, bytes, sizeof(bytes))) return false;
+    uint32_t value = doa3_fps_u32(bytes);
+    if (value > 1) return false;
+    *active = value != 0;
     return true;
 }
 
