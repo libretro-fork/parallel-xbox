@@ -5829,3 +5829,25 @@ a duplicate callback and produced no image. A repeat captured the next
 presented frame. These checks cover one title and scene. Timing was not
 isolated, and draw-side creation and wait counts were not instrumented.
 The cold-first-play regression remains BAD/open.
+
+### Vulkan masked color clears
+
+Run `test-vulkan-masked-clear.py CHECKOUT [CC] [--keep NEW_DIR]` with a
+Vulkan driver and synchronization validation. The fixture executes the
+production clear selection, classic pipeline creation, render-pass setup
+and clear commands. It compares all four color channels, depth and stencil
+over both RGBA8 and BGRA8 attachments, all 16 masks, every depth/stencil
+flag combination, two rectangles and three resolution scales. Repeat clears
+must reuse their pipeline. Shader-object binding metadata and the caller's
+recording services are modeled. Native shader-object draws and hardware
+multisampling need separate coverage.
+
+Each of the 768 workloads clears twice. Readback covers 1,548,288 exact
+channel/depth/stencil comparisons. The classic path makes 336 native
+graphics pipeline creations on first use in this corpus. This measures a
+remaining draw-side creation path; its contribution to first-fight latency
+is unmeasured. Current llvmpipe passed with synchronization validation and
+eight required mutations. Historical 873b366e90 passed the same readback
+with five applicable mutations. An RTX 5090 also passed the current corpus
+with Vulkan validation disabled. The software GPU workflow archives the
+compiled variants and their output under `masked-clear/`.

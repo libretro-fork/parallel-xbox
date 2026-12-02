@@ -1100,6 +1100,7 @@ case $core in
         python3 "$here/test-vulkan-cube-crop.py" "$here/../.." "$cc"
         python3 "$here/test-vulkan-linear-span.py" "$here/../.." "$cc"
         python3 "$here/test-vulkan-depth-clear.py" "$here/../.." "$cc"
+        python3 "$here/test-vulkan-masked-clear.py" "$here/../.." "$cc"
         python3 "$here/test-vulkan-vertex-formats.py" "$here/../.." "$cc"
         python3 "$here/test-vulkan-query-scope.py" "$here/../.." "$cc"
         python3 "$here/test-vulkan-rgb-snorm.py" "$here/../.." "$cc"

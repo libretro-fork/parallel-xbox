@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Vulkan regression coverage for clears that update selected color channels. It checks untouched channels and records how often the classic renderer creates a pipeline during a clear.
+
 - Fixed a DSP-enabled boot crash in Dead or Alive 3. Scratch DMA now keeps its address and cursor within a 24-bit DSP word, including when a transfer crosses the end of that address space.
 
 - EP output FIFO 0 now preserves guest data for transfers shorter or longer than the 256-sample stereo output block. Short writes could previously stop emulation or replace the data with silence.

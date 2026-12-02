@@ -329,6 +329,7 @@ jobs:
           python3 driver/libretro/tests/test-vsh-mul-select.py candidate --cc cc --validator spirv-val 2>&1 | tee results/vsh-mul-select.log
           python3 driver/libretro/tests/test-spv-clear.py candidate cc --gpu 2>&1 | tee results/clear.log
           python3 driver/libretro/tests/test-vulkan-depth-clear.py candidate cc 2>&1 | tee results/attachment-clear.log
+          python3 driver/libretro/tests/test-vulkan-masked-clear.py candidate cc --keep results/masked-clear 2>&1 | tee results/masked-clear.log
           python3 driver/libretro/tests/test-spv-geom.py candidate cc --gpu 2>&1 | tee results/geometry.log
           python3 driver/libretro/tests/test-display-gamma.py candidate --cc cc --gpu --output results/display 2>&1 | tee results/display.log
           python3 driver/libretro/tests/test-vulkan-s3tc-decode.py candidate cc 2>&1 | tee results/static-s3tc.log
