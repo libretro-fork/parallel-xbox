@@ -174,14 +174,19 @@ bool xemu_get_xbe_title_id(uint32_t *title_id)
 }
 
 /* Timing experiment for the exact USA1.0 executable. The caller owns BQL and
- * keeps the libretro guest CPU stopped for this entire operation. Data only:
- * no translated instructions, guest pointers or host backup survive the call. */
+ * keeps the libretro guest CPU stopped for this entire operation. Owned operands
+ * use normal code stores; no mapping or host backup survives the call. */
 #include "xemu-doa3-fps.h"
 
+enum { DOA3_FPS_RANGES = 13 + DOA3_CAMERA_WRITES };
 typedef struct Doa3FpsMemory {
-    uint8_t *ram[13];
-    MemoryRegion *region[13];
-    hwaddr offset[13];
+    unsigned count;
+    uint32_t address[DOA3_FPS_RANGES];
+    unsigned size[DOA3_FPS_RANGES];
+    bool code[DOA3_FPS_RANGES];
+    uint8_t *ram[DOA3_FPS_RANGES];
+    MemoryRegion *region[DOA3_FPS_RANGES];
+    hwaddr offset[DOA3_FPS_RANGES], physical[DOA3_FPS_RANGES];
 } Doa3FpsMemory;
 
 static bool doa3_guest_read(void *opaque, uint32_t address, void *data, unsigned size)
@@ -236,74 +241,113 @@ static bool doa3_fps_quick_guard(void)
     return true;
 }
 
-static void doa3_guest_write(void *opaque, uint32_t address, const void *data, unsigned size)
-{
-    static const uint32_t addresses[] = {0x2fd55c, 0x480d5e, 0x2fd558,
-                                         0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb,
-                                         0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
-    Doa3FpsMemory *memory = opaque;
-    for (unsigned i = 0; i < ARRAY_SIZE(addresses); i++) {
-        if (address != addresses[i])
-            continue;
-        memcpy(memory->ram[i], data, size);
-        memory_region_set_dirty(memory->region[i], memory->offset[i], size);
-        return;
+static void doa3_guest_write(void *opaque, uint32_t address, const void *data,
+                             unsigned size) {
+  Doa3FpsMemory *memory = opaque;
+  for (unsigned i = 0; i < memory->count; i++) {
+    if (address != memory->address[i])
+      continue;
+    g_assert(size <= memory->size[i]);
+    if (memory->code[i]) {
+      /* Normal RAM code store invalidates translated blocks, with the
+       * guest stopped and every mapping reserved before any write. */
+      MemTxResult result =
+          address_space_write(&address_space_memory, memory->physical[i],
+                              MEMTXATTRS_UNSPECIFIED, data, size);
+      g_assert(result == MEMTX_OK);
+    } else {
+      memcpy(memory->ram[i], data, size);
+      memory_region_set_dirty(memory->region[i], memory->offset[i], size);
     }
-    g_assert_not_reached();
+    return;
+  }
+  g_assert_not_reached();
 }
 
-bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay)
-{
-    static const uint32_t address[] = {0x2fd55c, 0x480d5e, 0x2fd558,
-                                       0x30a420, 0x48e613, 0x85ceae, 0x3393bf, 0x3393cb,
-                                         0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
-    static const unsigned size[] = {1, 1, 4, 4, 1, 1, 1, 1, 72, 12, 2, 2, 2};
-    Doa3FpsMemory memory;
-    if (accepted_fps != 0 && accepted_fps != 60 && accepted_fps != 90 && accepted_fps != 120)
+bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay) {
+  static const uint32_t address[] = {
+      0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae, 0x3393bf,
+      0x3393cb, 0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
+  static const unsigned size[] = {1, 1, 4, 4, 1, 1, 1, 1, 72, 12, 2, 2, 2};
+  Doa3FpsMemory memory = {0};
+  Doa3CameraPlan camera;
+  if (accepted_fps != 0 && accepted_fps != 60 && accepted_fps != 90 &&
+      accepted_fps != 120)
+    return false;
+  if ((!doa3_fps_validated && !xemu_doa3_fps_supported()) ||
+      !doa3_fps_quick_guard())
+    return false;
+  /* The read-only classifier agrees with apply while this stopped guest
+   * lend remains owned. A special request must restore camera operands. */
+  bool ready = doa3_fps_ready_verified(doa3_guest_read, NULL);
+  if (!doa3_camera_plan(doa3_guest_read, NULL, ready ? accepted_fps : 0,
+                        &camera))
+    return false;
+  memory.count = ARRAY_SIZE(address) + camera.count;
+  g_assert(memory.count <= DOA3_FPS_RANGES);
+  for (unsigned i = 0; i < memory.count; i++) {
+    if (i < ARRAY_SIZE(address)) {
+      memory.address[i] = address[i];
+      memory.size[i] = size[i];
+    } else {
+      const Doa3CameraWrite *w = &camera.writes[i - ARRAY_SIZE(address)];
+      memory.address[i] = w->address;
+      memory.size[i] = w->size;
+      memory.code[i] = w->code;
+    }
+    hwaddr physical, length = memory.size[i], offset;
+    if (virt_to_phys(memory.address[i], &physical))
+      return false;
+    MemoryRegion *region =
+        address_space_translate(&address_space_memory, physical, &offset,
+                                &length, true, MEMTXATTRS_UNSPECIFIED);
+    if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
+        memory_region_is_ram_device(region) || length < memory.size[i])
+      return false;
+    memory.physical[i] = physical;
+    memory.region[i] = region;
+    memory.offset[i] = offset;
+    memory.ram[i] = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
+    for (unsigned j = 0; j < i; j++)
+      if ((uintptr_t)memory.ram[i] <
+              (uintptr_t)memory.ram[j] + memory.size[j] &&
+          (uintptr_t)memory.ram[j] < (uintptr_t)memory.ram[i] + memory.size[i])
         return false;
-    if ((!doa3_fps_validated && !xemu_doa3_fps_supported()) || !doa3_fps_quick_guard())
-        return false;
-    /* Reserve all thirteen writable RAM ranges first. No partial tuple on map failure,
-     * no MMIO writes, no allocation; mappings are lent only while CPU is stopped. */
-    for (unsigned i = 0; i < ARRAY_SIZE(address); i++) {
-        hwaddr physical, length = size[i], offset;
-        if (virt_to_phys(address[i], &physical))
-            return false;
-        MemoryRegion *region = address_space_translate(
-            &address_space_memory, physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
-        if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < size[i])
-            return false;
-        memory.region[i] = region;
-        memory.offset[i] = offset;
-        memory.ram[i] = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
-        for (unsigned j = 0; j < i; j++)
-            if ((uintptr_t)memory.ram[i] < (uintptr_t)memory.ram[j] + size[j] &&
-                (uintptr_t)memory.ram[j] < (uintptr_t)memory.ram[i] + size[i])
-                return false;
-    }
-    MemoryRegion *wait_region = NULL;
-    hwaddr wait_offset = 0;
-    if (round_delay) {
-        hwaddr pa, len = 4;
-        if (round_delay > 2 || virt_to_phys(0x5e5a2c, &pa))
-            return false;
-        wait_region = address_space_translate(&address_space_memory, pa, &wait_offset,
-                                               &len, true, MEMTXATTRS_UNSPECIFIED);
-        if (!memory_region_is_ram(wait_region) || memory_region_is_rom(wait_region) ||
-            memory_region_is_ram_device(wait_region) || len < 4)
-            return false;
-    }
-    Doa3FishClock fish;
-    if (!doa3_fish_values(doa3_guest_read, NULL, &fish)) return false;
-    bool accepted = doa3_fps_apply_verified(doa3_guest_read, doa3_guest_write, &memory, accepted_fps);
-    doa3_fish_apply(doa3_guest_write, &memory, accepted ? accepted_fps : 0, &fish);
-    if (wait_region && (accepted || round_delay == 1)) {
-        uint8_t *ram = memory_region_get_ram_ptr(wait_region);
-        stl_le_p(ram + wait_offset, round_delay);
-        memory_region_set_dirty(wait_region, wait_offset, 4);
-    }
-    return accepted;
+  }
+  MemoryRegion *wait_region = NULL;
+  hwaddr wait_offset = 0;
+  if (round_delay) {
+    hwaddr pa, len = 4;
+    if (round_delay > 2 || virt_to_phys(0x5e5a2c, &pa))
+      return false;
+    wait_region =
+        address_space_translate(&address_space_memory, pa, &wait_offset, &len,
+                                true, MEMTXATTRS_UNSPECIFIED);
+    if (!memory_region_is_ram(wait_region) ||
+        memory_region_is_rom(wait_region) ||
+        memory_region_is_ram_device(wait_region) || len < 4)
+      return false;
+  }
+  Doa3FishClock fish;
+  if (!doa3_fish_values(doa3_guest_read, NULL, &fish))
+    return false;
+  bool accepted = doa3_fps_apply_verified(doa3_guest_read, doa3_guest_write,
+                                          &memory, accepted_fps);
+  doa3_fish_apply(doa3_guest_write, &memory, accepted ? accepted_fps : 0,
+                  &fish);
+  for (unsigned i = 0; i < camera.count; i++) {
+    uint8_t bytes[4];
+    for (unsigned j = 0; j < 4; j++)
+      bytes[j] = camera.writes[i].value >> (8 * j);
+    doa3_guest_write(&memory, camera.writes[i].address, bytes,
+                     camera.writes[i].size);
+  }
+  if (wait_region && (accepted || round_delay == 1)) {
+    uint8_t *ram = memory_region_get_ram_ptr(wait_region);
+    stl_le_p(ram + wait_offset, round_delay);
+    memory_region_set_dirty(wait_region, wait_offset, 4);
+  }
+  return accepted;
 }
 
 bool xemu_doa3_fps_ready(void)
@@ -353,4 +397,11 @@ bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay)
 {
     *delay = 0;
     return doa3_fps_validated && doa3_round_wait(doa3_read_ram, NULL, fps, delay);
+}
+
+bool xemu_doa3_get_throw_camera(bool *active) {
+  uint32_t camera;
+  *active = false;
+  return doa3_fps_validated &&
+         doa3_throw_camera(doa3_guest_read, NULL, active, &camera);
 }

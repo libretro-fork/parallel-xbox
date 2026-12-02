@@ -1,4 +1,4 @@
-/* Private USA timing experiment. No executable patches or host state. */
+/* Verified USA timing experiment: owned data/code operands, no host backup. */
 #ifndef XEMU_DOA3_FPS_H
 #define XEMU_DOA3_FPS_H
 #include <stdbool.h>
@@ -24,6 +24,8 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
     return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 |
            (uint32_t)bytes[3] << 24;
 }
+
+#include "xemu-doa3-camera.h"
 
 /* Common forward/back dash recipes return actions3/4. Opcode0 loads a
  * 16-tick timeout through1B6A0. Existing PAL conversion isfloor((5*n+3)/6),

@@ -1,0 +1,325 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "xemu-doa3-fps.h"
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
+#define g_assert(x) assert(x)
+#define g_assert_not_reached() assert(!"unexpected range")
+typedef uint64_t hwaddr;
+typedef int MemTxResult;
+#define MEMTX_OK 0
+#define MEMTXATTRS_UNSPECIFIED 0
+typedef struct MemoryRegion {
+    int valid;
+} MemoryRegion;
+static MemoryRegion ram_region = { 1 };
+static int address_space_memory;
+static uint8_t memory[0xd00000];
+static unsigned code_writes, data_writes, invalidations, maps;
+static int failed_map = -1;
+static uint32_t failed_read;
+static bool doa3_fps_validated = true;
+static bool doa3_guest_read(void *opaque, uint32_t address, void *data,
+                            unsigned size)
+{
+    if (address == failed_read || address > sizeof(memory) - size)
+        return false;
+    memcpy(data, memory + address, size);
+    return true;
+}
+static bool xemu_doa3_fps_supported(void)
+{
+    return false;
+}
+static bool doa3_fps_quick_guard(void)
+{
+    return true;
+}
+static int virt_to_phys(uint32_t address, hwaddr *physical)
+{
+    if ((int)maps++ == failed_map)
+        return -1;
+    *physical = address;
+    return 0;
+}
+static MemoryRegion *address_space_translate(int *space, hwaddr physical,
+                                             hwaddr *offset, hwaddr *length,
+                                             bool write, int attrs)
+{
+    assert(write && physical + *length <= sizeof(memory));
+    *offset = physical;
+    return &ram_region;
+}
+static bool memory_region_is_ram(MemoryRegion *region)
+{
+    return region->valid;
+}
+static bool memory_region_is_rom(MemoryRegion *region)
+{
+    return false;
+}
+static bool memory_region_is_ram_device(MemoryRegion *region)
+{
+    return false;
+}
+static uint8_t *memory_region_get_ram_ptr(MemoryRegion *region)
+{
+    return memory;
+}
+static void memory_region_set_dirty(MemoryRegion *region, hwaddr offset,
+                                    unsigned size)
+{
+    assert(offset + size <= sizeof(memory));
+    data_writes++;
+}
+static MemTxResult address_space_write(int *space, hwaddr physical, int attrs,
+                                       const void *data, unsigned size)
+{
+    bool allowed = false;
+    for (unsigned i = 0; i < 30; i++)
+        allowed |= physical == doa3_camera_operands[i].address && size == 4;
+    for (unsigned i = 0; i < 2; i++)
+        allowed |= physical == doa3_camera_endpoints[i].address && size == 1;
+    assert(allowed);
+    memcpy(memory + physical, data, size);
+    code_writes++;
+    invalidations++;
+    return MEMTX_OK;
+}
+static void stl_le_p(void *ptr, uint32_t value)
+{
+    uint8_t *p = ptr;
+    for (unsigned i = 0; i < 4; i++)
+        p[i] = value >> (8 * i);
+}
+/* DECLARATIONS */
+/* PRODUCTION */
+static void store(uint32_t address, uint32_t value)
+{
+    stl_le_p(memory + address, value);
+}
+static uint32_t word(uint32_t address)
+{
+    return doa3_fps_u32(memory + address);
+}
+static void actor(unsigned index, unsigned id, unsigned action)
+{
+    memory[0x484c49 + index * 0x68] = id;
+    memory[0x484c76 + index * 0x68] = action;
+    memory[0x484c77 + index * 0x68] = action >> 8;
+}
+static uint32_t camera;
+static void initialize(unsigned attacker, unsigned index)
+{
+    memset(memory, 0, sizeof(memory));
+    code_writes = data_writes = invalidations = maps = 0;
+    failed_map = -1;
+    failed_read = 0;
+    memory[0x2fd55c] = memory[0x480d5e] = 60;
+    store(0x2fd558, 0x3f800000);
+    store(0x30a420, 0x3f800000);
+    memory[0x3393bf] = memory[0x3393cb] = 16;
+    for (unsigned i = 0; i < 18; i++)
+        store(0x3a1220 + i * 4, doa3_fish_duration(i, 60));
+    store(0x3a140c + 4, 200);
+    store(0x3a140c + 8, 500);
+    for (unsigned i = 0; i < 30; i++)
+        store(doa3_camera_operands[i].address, DOA3_CAMERA_ORIGINAL);
+    for (unsigned i = 0; i < 2; i++)
+        memory[doa3_camera_endpoints[i].address] = 0x7e;
+    store(DOA3_CAMERA_HALF, 1);
+    memory[0x480b70] = 1;
+    store(0x4a0474, 1);
+    store(0x3c7ed8, index);
+    camera = 0x3c29c0 + index * 0xcc0;
+    memory[camera + 0xaf4] = 1;
+    memory[camera + 0xaf7] = 3;
+    actor(attacker, 4, 432);
+    actor(attacker ^ 1, 14, 433);
+    store(camera + 0x734, 79);
+    store(camera + 0x738, 1);
+    for (unsigned i = 0; i < 2; i++) {
+        uint32_t base = camera + (i ? 0x4ac : 0x3e0);
+        store(base + 0x6c, 2);
+        store(base + 0x78, 35);
+        store(base + 0x7c, 22);
+        store(base + 0x84, 13);
+        store(base + 0x88, 1);
+    }
+}
+static void verify_patch(bool active)
+{
+    for (unsigned i = 0; i < 30; i++)
+        assert(word(doa3_camera_operands[i].address) ==
+               (active ? DOA3_CAMERA_HALF : DOA3_CAMERA_ORIGINAL));
+    for (unsigned i = 0; i < 2; i++)
+        assert(memory[doa3_camera_endpoints[i].address] ==
+               (active ? 0xeb : 0x7e));
+    assert(word(0x4a0d94) == 0 && word(DOA3_CAMERA_HALF) == 1);
+}
+static void load_xbe(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f && !fseek(f, 0, SEEK_END));
+    long n = ftell(f);
+    assert(n > 0x1000 && !fseek(f, 0, SEEK_SET));
+    uint8_t *b = malloc(n);
+    assert(b && fread(b, 1, n, f) == (size_t)n);
+    fclose(f);
+    unsigned count = doa3_fps_u32(b + 0x11c),
+             sections = doa3_fps_u32(b + 0x120) - 0x10000;
+    assert(count < 64 && sections + count * 56 <= (unsigned)n);
+    for (unsigned i = 0; i < count; i++) {
+        uint8_t *s = b + sections + 56 * i;
+        unsigned va = doa3_fps_u32(s + 4), raw = doa3_fps_u32(s + 12),
+                 size = doa3_fps_u32(s + 16);
+        assert(va + size <= sizeof(memory) && raw + size <= (unsigned)n);
+        memcpy(memory + va, b + raw, size);
+    }
+    free(b);
+}
+int main(int argc, char **argv)
+{
+    unsigned cases = 0;
+    for (unsigned attacker = 0; attacker < 2; attacker++)
+        for (unsigned index = 0; index < 5; index++) {
+            initialize(attacker, index);
+            bool active;
+            assert(xemu_doa3_get_throw_camera(&active) && active);
+            doa3_fps_validated = false;
+            active = true;
+            assert(!xemu_doa3_get_throw_camera(&active) && !active);
+            doa3_fps_validated = true;
+            assert(xemu_doa3_apply_fps(120, 0));
+            verify_patch(true);
+            assert(code_writes == 32 && invalidations == 32);
+            assert(word(camera + 0x738) == 2 && word(camera + 0x468) == 2 &&
+                   word(camera + 0x534) == 2);
+            unsigned oldcode = code_writes, olddata = data_writes;
+            assert(xemu_doa3_apply_fps(120, 0));
+            assert(code_writes == oldcode && data_writes == olddata);
+            /* A fresh host knows ownership solely from saved guest
+             * operands/phase. */
+            doa3_fps_validated = true;
+            assert(xemu_doa3_apply_fps(0, 0));
+            verify_patch(false);
+            assert(word(camera + 0x738) == 1 && word(camera + 0x468) == 1 &&
+                   word(camera + 0x534) == 1);
+            assert(xemu_doa3_apply_fps(120, 0));
+            memory[camera + 0xaf7] = 1;
+            assert(xemu_doa3_apply_fps(120, 0));
+            verify_patch(false);
+            cases++;
+        }
+    /* Every mapping is reserved before tuple, operand or phase writes. */
+    initialize(1, 0);
+    assert(xemu_doa3_apply_fps(120, 0));
+    unsigned map_count = maps;
+    for (unsigned i = 0; i < map_count; i++) {
+        initialize(1, 0);
+        failed_map = i;
+        assert(!xemu_doa3_apply_fps(120, 0));
+        assert(!code_writes && !data_writes && !invalidations);
+        verify_patch(false);
+        assert(memory[0x2fd55c] == 60);
+        cases++;
+    }
+    /* Restoration must be just as transactional as enabling. */
+    for (unsigned i = 0; i < map_count; i++) {
+        initialize(1, 0);
+        assert(xemu_doa3_apply_fps(120, 0));
+        code_writes = data_writes = invalidations = maps = 0;
+        failed_map = i;
+        assert(!xemu_doa3_apply_fps(0, 0));
+        assert(!code_writes && !data_writes && !invalidations);
+        verify_patch(true);
+        assert(memory[0x2fd55c] == 120);
+        cases++;
+    }
+    for (unsigned i = 0; i < 30; i++) {
+        initialize(1, 0);
+        failed_read = doa3_camera_operands[i].address;
+        assert(!xemu_doa3_apply_fps(120, 0));
+        assert(!code_writes && !data_writes);
+        cases++;
+    }
+    /* Due events may be saved between decrement and reload; do not turn
+     * zero into a fresh full period on either transition. */
+    initialize(1, 0);
+    store(camera + 0x738, 0);
+    store(camera + 0x468, 0);
+    store(camera + 0x534, 0);
+    assert(xemu_doa3_apply_fps(120, 0));
+    verify_patch(true);
+    assert(!word(camera + 0x738) && !word(camera + 0x468) &&
+           !word(camera + 0x534));
+    assert(xemu_doa3_apply_fps(0, 0));
+    verify_patch(false);
+    assert(!word(camera + 0x738) && !word(camera + 0x468) &&
+           !word(camera + 0x534));
+    initialize(1, 0);
+    store(doa3_camera_operands[0].address, DOA3_CAMERA_HALF);
+    assert(!xemu_doa3_apply_fps(120, 0));
+    assert(!code_writes && !data_writes);
+    initialize(1, 0);
+    actor(1, 14, 432);
+    assert(xemu_doa3_apply_fps(120, 0));
+    verify_patch(false);
+    initialize(1, 0);
+    actor(1, 4, 430);
+    assert(xemu_doa3_apply_fps(120, 0));
+    verify_patch(false);
+    initialize(1, 0);
+    memory[camera + 0xb02] = 1;
+    assert(xemu_doa3_apply_fps(120, 0));
+    verify_patch(false);
+    initialize(1, 0);
+    assert(xemu_doa3_apply_fps(90, 0));
+    verify_patch(false);
+    initialize(1, 0);
+    assert(xemu_doa3_apply_fps(120, 0));
+    store(0x30a420, 0x3e800001);
+    assert(!xemu_doa3_apply_fps(120, 0));
+    verify_patch(false);
+    initialize(1, 0);
+    assert(xemu_doa3_apply_fps(120, 0));
+    for (unsigned i = 0; i < 2; i++) {
+        uint32_t v = camera + (i ? 0x4ac : 0x3e0),
+                 s = camera + (i ? 0x5d4 : 0x578);
+        store(v + 0x80, 1);
+        store(s + 0x34, 2);
+        store(s + 0x48, 2);
+        store(s + 0x4c, 2);
+        store(s + 0x44, 1);
+    }
+    Doa3CameraPlan plan;
+    assert(doa3_camera_plan(doa3_guest_read, NULL, 0, &plan));
+    assert(plan.count == 41);
+    assert(xemu_doa3_apply_fps(0, 0));
+    verify_patch(false);
+    assert(!doa3_camera_supported(doa3_guest_read, NULL));
+    if (argc == 2) {
+        load_xbe(argv[1]);
+        assert(doa3_camera_supported(doa3_guest_read, NULL));
+        assert(xemu_doa3_apply_fps(120, 0));
+        assert(doa3_camera_supported(doa3_guest_read, NULL));
+        for (unsigned i = 0; i < 30; i++) {
+            memory[doa3_camera_operands[i].address - 1] ^= 1;
+            assert(!doa3_camera_supported(doa3_guest_read, NULL));
+            memory[doa3_camera_operands[i].address - 1] ^= 1;
+        }
+        for (unsigned i = 0; i < 2; i++) {
+            memory[doa3_camera_endpoints[i].address - 1] ^= 1;
+            assert(!doa3_camera_supported(doa3_guest_read, NULL));
+            memory[doa3_camera_endpoints[i].address - 1] ^= 1;
+        }
+    }
+    printf("DOA3 camera: %u owned-side/index, mapping and read-failure cases; "
+           "endpoints, restoration, idempotence, special speed, nonthrow "
+           "preservation and max bounded plan PASS\n",
+           cases);
+}

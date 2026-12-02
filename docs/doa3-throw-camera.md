@@ -1,0 +1,70 @@
+# DOA3 Hayabusa airborne throw camera
+
+The supported USA build stores five cameras at `0x3c29c0`, stride `0xcc0`.
+The current selection comes from `0x3c7ed8`. The verified throw uses the ordinary
+scripted camera path: active byte `+0xaf4`, mode `+0xaf7 == 3`, alternate script
+flag `+0xb02 == 0`. Hayabusa is character 4. In the captured move the attacker
+changes from action 476 to 432 and the victim from 477 to 433. The predicate
+accepts either player as attacker, any victim, and these exact paired actions.
+It does not classify every mode-3 shot or every throw as this move.
+
+The original camera script (`0x39350`) and curve evaluators use integer source
+frames, independently of the fractional actor pose clock. On the untouched
+state3 OFF/120 pair, the first 61 camera rows were identical by callback while
+actor clocks advanced by 1.0 versus 0.5. Comparing at matched actor clocks
+showed camera-eye errors above five world units. The original guest code
+already supports intermediate positions through an integer divider: the
+scalar evaluator `0x32a70` uses the current key and its subcounter. An executable
+probe of the original instructions produced 0.05, 0.10, 0.15 and 0.20 for
+successive half-key samples instead of holding a 60 Hz camera image.
+
+The correction redirects 30 verified camera-only absolute address operands
+from the shared divider at `0x4a0d94` to an existing readonly integer 1 at
+`0x203560`. The shared divider remains unchanged. The camera script and nested
+curve constructors/evaluators consequently use period 2 only for the verified
+120 Hz throw. Two endpoint branches are also adjusted: the original evaluators
+retire a curve when the key equals its endpoint and its subcounter is positive.
+At period 2 that freezes the final half-key sample. The correction lets the
+full endpoint run before retirement. Original opcodes and addresses are
+restored when this override is no longer applicable.
+
+An optional plan rebases only live script/curve period counters when entering
+or leaving this override. No pointer, mapping or original-byte backup survives
+the stopped-guest call. The recognized guest operands carry ownership across
+save/load and a fresh host process. Canonical code-context fingerprints accept
+only the original and exact owned forms; unknown code or inconsistent divider
+operands decline the correction. All data/code destinations are translated,
+checked as ordinary RAM and checked for aliasing before any tuple or camera
+write. Executable operands use normal address-space writes so translated code
+is invalidated. Plans have a fixed maximum of 41 writes and allocate nothing.
+
+The integer period mechanism does not establish true 90 Hz interpolation.
+For this exact shot at 90 Hz, guest cadence temporarily returns to native,
+while accepted frontend callbacks and 48 kHz audio retain their proper budgets.
+The requested high rate resumes automatically after the shot. Other moves and
+ordinary gameplay retain their existing policy.
+
+The sealed runtime OFF/120/90 replays used the original untouched state3.
+All 80 aligned scripted-shot eye/target samples matched OFF byte-for-byte at
+120 Hz, while intermediate half-key samples remained available. The 90 Hz
+native fallback matched 81 aligned samples and resumed 90 Hz after the camera
+returned to mode 1. At 120 Hz all 30 address operands and both endpoint branches
+were restored on the next stopped-guest callback after that transition. The
+shared divider remained zero throughout, and OFF retained original code.
+
+Later normal camera-follow differences begin after the scripted shot ends;
+the matched-clock comparison reached about 0.364 world units of eye error.
+This remains a separate qualification concern, not a claim that every camera
+path or game clock is normalized. The known renderer cold-first-play regression
+remains open. A subsequent source audit also covers pending zero counters,
+which represent already-due events and must not become fresh positive periods.
+The focused fixture exercises their entry/exit handling as well as both player
+sides, all five camera indices, every entry/restoration mapping failure,
+canonical code-context guards, special-speed unwind and the maximum 41-write
+plan. Native, sanitizer and emulated ARM64 runs reject six deliberate faults.
+
+There is no new VMState field: owned code operands and camera phases are part
+of existing guest RAM. An updated core recognizes and restores them on load,
+option change or shot exit. Older cores can read the RAM stream but do not
+know how to restore this newer override; states containing it need the updated
+core for correct lifecycle handling.

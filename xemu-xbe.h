@@ -120,6 +120,8 @@ bool xemu_doa3_get_fmv_active(bool *active);
 /* Native guest cadence for verified noninteractive battle task phases.
  * false is unreadable/invalid and must decline the high-rate path. */
 bool xemu_doa3_get_round_transition(bool *active);
+/* Only the verified Hayabusa airborne-throw shot; 90 Hz uses native timing. */
+bool xemu_doa3_get_throw_camera(bool *active);
 bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay);
 bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay);
 

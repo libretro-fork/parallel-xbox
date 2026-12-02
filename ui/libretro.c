@@ -2026,7 +2026,7 @@ static void lr_run_frame(void)
     if (!retro_atomic_load_acquire_int(&doa3_available)) {
         guest_fps = 0;
     }
-    bool movie_active = false, round_transition = false;
+    bool movie_active = false, round_transition = false, throw_camera = false;
     unsigned round_delay = 0;
     if (guest_fps || doa3_restore_rate) {
         if (!xemu_doa3_get_fmv_active(&movie_active) || movie_active ||
@@ -2034,13 +2034,15 @@ static void lr_run_frame(void)
             (round_transition && !xemu_doa3_plan_round_wait(guest_fps, &round_delay)))
             guest_fps = 0;
     }
+    if (guest_fps == 90 && (!xemu_doa3_get_throw_camera(&throw_camera) || throw_camera))
+        guest_fps = 0;
     unsigned old_guest = libretro_doa3_effective_fps();
     if ((guest_fps || old_guest != guest_fps || doa3_restore_rate) &&
         !libretro_doa3_prepare_guest(guest_fps, round_delay))
         guest_fps = 0;
     if (guest_fps != lr_guest_grid_fps) {
         LRLOG_INFO("[xemu] Xbox vblank %.6g Hz%s (frontend %.6g Hz)\n",
-                   lr_cadence_fps(guest_fps), movie_active ? " for movie playback" : round_transition ? " for round transition" : "",
+                   lr_cadence_fps(guest_fps), movie_active ? " for movie playback" : round_transition ? " for round transition" : throw_camera ? " for airborne throw camera" : "",
                    lr_cadence_fps(libretro_doa3_accepted_fps()));
         lr_guest_grid_fps = guest_fps;
         lr_vblank_next_vt = 0;
