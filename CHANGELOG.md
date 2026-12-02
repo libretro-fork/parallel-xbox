@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA descriptor chains can cross X/Y/P window boundaries without a host assertion. Unmapped descriptor words read zero, unmapped offset writebacks are discarded, and empty nodes follow their next pointer without borrowing payload memory. Whole-window snapshots and bounded chain polling are retained.
+
 - Update geometry-key and clear/setup regression fixtures for prepared Vulkan routes. Preserve the existing numerical and pipeline-free-clear corpora, derive geometry key metadata from the renderer, reject prepared keys in ordinary selectors, and check that clears reset stale object-draw state. Runtime rendering is unchanged.
 
 - DSP DMA honors signed 10-bit item/channel strides, including zero and descending transfers. Interleaved scratch input and payload crossings between DSP memory windows use checked direct walks; flat-map holes read zero and discard writes. Contiguous conversion loops and program-memory invalidation are retained.

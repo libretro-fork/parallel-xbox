@@ -61,12 +61,14 @@ jobs:
           DSP_DMA_ZERO_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           DSP_DMA_CONTROL_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           DSP_DMA_STRIDE_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          DSP_DMA_DESCRIPTOR_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
         run: |
           set -euo pipefail
           mkdir -p results
           python3 libretro/tests/test-dsp-dma-zero.py . cc 2>&1 | tee results/dma-scratch.log
           python3 libretro/tests/test-dsp-dma-control.py . cc 2>&1 | tee results/dma-control.log
           python3 libretro/tests/test-dsp-dma-stride.py . cc 2>&1 | tee results/dma-stride.log
+          python3 libretro/tests/test-dsp-dma-descriptor.py . cc 2>&1 | tee results/dma-descriptor.log
       - name: Run dspbootstrap
         if: matrix.suite == 'machines'
         timeout-minutes: 10

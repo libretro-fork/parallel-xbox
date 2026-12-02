@@ -309,6 +309,34 @@ static bool dma_map_span(uint32_t addr, uint32_t words, int *space, uint32_t *of
     return words <= end - addr;
 }
 
+/* Descriptors share the payload's flat map. Keep the synchronous backend
+ * snapshot for a whole window; boundary nodes snapshot each mapped word into
+ * the same seven-word owner before any payload or writeback can change it. */
+static void dma_read_descriptor(DSPDMAState *s, uint32_t addr,
+                                DSPDMADescriptor *node)
+{
+    int space;
+    uint32_t offset;
+    if (s->mem_descriptor &&
+        dma_map_span(addr, DSP_DMA_DESC_WORDS, &space, &offset)) {
+        s->mem_descriptor(s->mem_opaque, space, offset, node);
+        return;
+    }
+    for (unsigned i = 0; i < DSP_DMA_DESC_WORDS; i++) {
+        node->words[i] = dma_map_span(addr + i, 1, &space, &offset) ?
+            s->mem_read(s->mem_opaque, space, offset) : 0;
+    }
+}
+
+static void dma_flat_write(DSPDMAState *s, uint32_t addr, uint32_t value)
+{
+    int space;
+    uint32_t offset;
+    if (dma_map_span(addr, 1, &space, &offset)) {
+        s->mem_write(s->mem_opaque, space, offset, value);
+    }
+}
+
 /* Irregular strides use the same host-memory lend, with no staging payload.
  * Every callback precedes its matching store so repeated/overlapping addresses
  * retain their order. A strided envelope may cross mapped spaces and holes. */
@@ -402,39 +430,11 @@ static void dsp_dma_run(DSPDMAState *s)
             return;
         }
         uint32_t addr = s->next_block & NODE_POINTER_VAL;
-        uint32_t block_addr = 0;
-        int block_space = DSP_SPACE_X;
-
-        if (addr < 0x1800) {
-            assert(addr+6 < 0x1800);
-            block_space = DSP_SPACE_X;
-            block_addr = addr;
-        } else if (addr >= 0x1800 && addr < 0x2000) { //?
-            assert(addr+6 < 0x2000);
-            block_space = DSP_SPACE_Y;
-            block_addr = addr - 0x1800;
-        } else if (addr >= 0x2800 && addr < 0x3800) { //?
-            assert(addr+6 < 0x3800);
-            block_space = DSP_SPACE_P;
-            block_addr = addr - 0x2800;
-        } else {
-            assert(!"Dsp dma space address out of range");
-        }
 
         /* Snapshot every field before payload callbacks or writeback can
          * alter an overlapping descriptor. No borrowed header survives here. */
         DSPDMADescriptor node;
-        if (s->mem_descriptor) {
-            s->mem_descriptor(s->mem_opaque, block_space, block_addr, &node);
-        } else {
-            node.words[DSP_DMA_DESC_NEXT] = s->mem_read(s->mem_opaque, block_space, block_addr);
-            node.words[DSP_DMA_DESC_CONTROL] = s->mem_read(s->mem_opaque, block_space, block_addr + 1);
-            node.words[DSP_DMA_DESC_COUNT] = s->mem_read(s->mem_opaque, block_space, block_addr + 2);
-            node.words[DSP_DMA_DESC_DSP_OFFSET] = s->mem_read(s->mem_opaque, block_space, block_addr + 3);
-            node.words[DSP_DMA_DESC_SCRATCH_OFFSET] = s->mem_read(s->mem_opaque, block_space, block_addr + 4);
-            node.words[DSP_DMA_DESC_SCRATCH_BASE] = s->mem_read(s->mem_opaque, block_space, block_addr + 5);
-            node.words[DSP_DMA_DESC_SCRATCH_SIZE] = s->mem_read(s->mem_opaque, block_space, block_addr + 6);
-        }
+        dma_read_descriptor(s, addr, &node);
         uint32_t next_block = node.words[DSP_DMA_DESC_NEXT], control = node.words[DSP_DMA_DESC_CONTROL], count = node.words[DSP_DMA_DESC_COUNT];
         uint32_t dsp_offset = node.words[DSP_DMA_DESC_DSP_OFFSET], scratch_offset = node.words[DSP_DMA_DESC_SCRATCH_OFFSET];
         uint32_t scratch_base = node.words[DSP_DMA_DESC_SCRATCH_BASE], scratch_size = node.words[DSP_DMA_DESC_SCRATCH_SIZE] + 1;
@@ -506,6 +506,16 @@ static void dsp_dma_run(DSPDMAState *s)
          * existing checks until those semantics are implemented. */
         assert(unk2 == 0x0);
         assert(unk13 == false);
+
+        /* An unmapped descriptor is all zeroes and follows NEXT=$0000.
+         * Empty nodes need neither sample conversion nor a host-memory lend. */
+        if (!words) {
+            if (buf_id == 0xe) scratch_offset &= ~3u;
+            if (buffer_offset_writeback) {
+                dma_flat_write(s, addr + DSP_DMA_DESC_SCRATCH_OFFSET, scratch_offset);
+            }
+            continue;
+        }
 
         /* Linear scratch ignores the circular-buffer base register. */
         size_t scratch_addr = scratch_offset;
@@ -583,7 +593,7 @@ static void dsp_dma_run(DSPDMAState *s)
         }
 
         if (buffer_offset_writeback) {
-            s->mem_write(s->mem_opaque, block_space, block_addr+4, scratch_offset);
+            dma_flat_write(s, addr + DSP_DMA_DESC_SCRATCH_OFFSET, scratch_offset);
         }
 
     }

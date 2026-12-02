@@ -5512,3 +5512,29 @@ object-draw execution deliberately fails this classic-path fixture instead of
 being simulated as a successful GPU draw; dedicated object-state and query
 fixtures cover that path. These fixture changes do not qualify physical-GPU
 cold-play performance or change shader generation, cache schemas or runtime.
+
+`test-dsp-dma-descriptor.py` compiles the complete production DMA module. Its
+independent interval-table oracle checks all 16,384 descriptor start addresses,
+both with and without the backend snapshot callback (32,768 snapshots). It
+checks every mapped/unmapped writeback address, callback ordering and bounds,
+X-to-Y boundary chains in both directions, payload/descriptor overlap, missing
+Y/P tail fields, hole-to-X:0 chains, and bounded continuation of an all-zero
+chain. Eight required faults cover undersized snapshot envelopes, lost words,
+wrong windows, nonzero hole reads, incorrect/dropped writeback and empty-node
+continuation/writeback. Windows UBSan-trap, Linux ASan/UBSan and static emulated
+ARM64 UBSan-trap runs pass 914,431 checks each. The fixture is registered in
+the ordinary runner and the DSP CI machines job.
+
+Boundary descriptors use the existing seven-word value snapshot; no descriptor
+pointer or payload copy survives its synchronous reader. Whole-window nodes
+retain the original backend snapshot callback. Writeback maps its own flat
+address, retaining backend program-memory invalidation. Empty nodes skip
+payload lends and walks, while retaining circular-offset alignment and optional
+writeback. The existing 8,101 transfer/hole and 16,576 stride/overlap cases and
+all their fault controls are retained. Their assertion totals change because
+the old descriptor-window assertions and empty payload lends no longer run;
+no corpus cases were removed. DMA state, migration schema, both DSP engines,
+the optimized sample converter and renderer runtime are unchanged. This work
+adapts the flat descriptor-map semantics described by xemu PR #3047 to this
+core's bounded walker and snapshot interface. It does not qualify full-game
+audio, savestate restoration or physical-GPU cold-play performance.

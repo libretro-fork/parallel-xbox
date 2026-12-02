@@ -121,7 +121,8 @@ static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,u
  REQUIRE(!memcmp(m.host,m.gold,sizeof(m.host)));
  REQUIRE(!memcmp(m.memory,m.expected,sizeof(m.memory)));
  bool mapped=direct&&(space!=DSP_SPACE_P || direction);
- REQUIRE(m.maps==(m.zero?0:1));
+ REQUIRE(m.maps==(m.zero||!words?0:1));
+ if(!words)REQUIRE(!m.walks);
  REQUIRE(m.reads==7+(direction&&!m.zero&&!mapped?words:0));
  REQUIRE(m.writes==1+(!direction&&!m.zero&&!mapped?words:0));
  completion();cases++;
