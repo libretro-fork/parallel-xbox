@@ -5446,3 +5446,10 @@ VK_EXT_shader_object execution; those routes have their separate state/ownership
 fixtures. Older sources without that route still run the original image oracle.
 No runtime code, shader compiler input or pipeline/cache schema changes here.
 Existing cold-play failures or unqualified measurements remain in force.
+
+The packed-uniform fixture also imports the actual `uni_last_pushed` declaration
+from the selected renderer header. Every owner slot is populated and must be
+invalidated, with a following canary preserved. Its original 20,000 packing
+oracles and byte-copy/generation checks remain intact. Current geometry-owner
+invalidation has a required retained-owner fault control; historical two-slot
+sources retain their original oracle without claiming geometry-owner coverage.

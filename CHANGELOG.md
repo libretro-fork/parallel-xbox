@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix the packed-uniform regression fixture to use the renderer's actual module-owner array size and check geometry-owner invalidation. Retain all original packing oracles and add a retained-owner fault control. Runtime rendering is unchanged.
+
 - Repair two renderer test fixtures for prepared Vulkan shaders: include native queue-target metadata and model the classic clear binding transition. Preserve the existing queue and exact depth/color/stencil oracles; add target-publication and clear-route fault controls. Runtime rendering is unchanged and cold-play recovery remains open.
 
 - DSP DMA rejects invalid buffer IDs, invalid formats and partial 32-bit transfers without touching payload memory or applying writeback. Its existing error latch is visible and write-one-to-clear at interrupt-status bit 10. Long or looping chains yield after 4096 nodes and resume on control/status polling, allowing the DSP to STOP instead of hanging the host.
