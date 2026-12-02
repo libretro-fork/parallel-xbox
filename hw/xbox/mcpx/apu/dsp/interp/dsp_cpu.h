@@ -77,6 +77,8 @@ struct dsp_core_s {
     int32_t jit_cycles;
 
     uint32_t mixbuffer[DSP_MIXBUFFER_SIZE];
+    /* The other GP bank uses the otherwise hidden X:$C00 backing words. */
+    uint32_t *mixbuffer_view;
 
     /* peripheral space, x:0xffff80-0xffffff */
     uint32_t periph[DSP_PERIPH_SIZE];

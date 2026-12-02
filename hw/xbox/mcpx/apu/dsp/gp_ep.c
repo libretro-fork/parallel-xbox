@@ -870,12 +870,17 @@ static void dsp_run_gp(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES
             retro_atomic_load_acquire_int(&ownership_ready) &&
             retro_atomic_load_acquire_int(&ownership_posted)!=retro_atomic_load_acquire_int(&ownership_done);
     }
+    /* Hardware swaps the GP bank at every source tick, independently of
+     * DSP completion. VP fills the new bank directly without a payload copy. */
+    dsp_gp_mixbuf_flip(d->gp.dsp);
     /* Write VP results to the GP DSP MIXBUF, in place */
     uint32_t *mixbuf = dsp_memory_ptr(d->gp.dsp, 'X', GP_DSP_MIXBUF_BASE,
                                       NUM_MIXBINS * NUM_SAMPLES_PER_FRAME);
-    const int64_t *in = &mixbins[0][0];
-    for (int i = 0; i < NUM_MIXBINS * NUM_SAMPLES_PER_FRAME; i++) {
-        mixbuf[i] = (uint32_t)vp_mix_to_24(in[i]) & 0xffffff;
+    if (mixbins) {
+        const int64_t *in = &mixbins[0][0];
+        for (int i = 0; i < NUM_MIXBINS * NUM_SAMPLES_PER_FRAME; i++) {
+            mixbuf[i] = (uint32_t)vp_mix_to_24(in[i]) & 0xffffff;
+        }
     }
 
     uint32_t ep_rst = d->dsp_state.ep_rst, gp_rst = d->dsp_state.gp_rst;

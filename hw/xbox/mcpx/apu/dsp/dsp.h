@@ -125,6 +125,7 @@ void dsp_run_until_halt(DSPState *dsp);
 
 void dsp_bootstrap(DSPState *dsp);
 void dsp_start_frame(DSPState *dsp);
+void dsp_gp_mixbuf_flip(DSPState *dsp);
 /* Measured B3 advance for one 32-sample SE frame; not a scheduler budget. */
 #define DSP_GP_TIMER_FRAME_CYCLES 88875u
 void dsp_timer_frame_tick(DSPState *dsp);

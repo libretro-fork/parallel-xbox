@@ -323,7 +323,12 @@ static void dsp_c_sync_to_vm(DSPState *dsp)
     memcpy(vm->xram, core->xram, sizeof(vm->xram));
     memcpy(vm->yram, core->yram, sizeof(vm->yram));
     memcpy(vm->pram, core->pram, sizeof(vm->pram));
-    memcpy(vm->mixbuffer, core->mixbuffer, sizeof(vm->mixbuffer));
+    memcpy(vm->mixbuffer, core->mixbuffer_view, sizeof(vm->mixbuffer));
+    if (core->is_gp) {
+        const uint32_t *hidden = core->mixbuffer_view == core->mixbuffer ?
+            core->xram + 0xc00 : core->mixbuffer;
+        memcpy(vm->xram + 0xc00, hidden, sizeof(vm->mixbuffer));
+    }
     memcpy(vm->periph, core->periph, sizeof(vm->periph));
 
     vm->interrupt_state = core->interrupt_state;
@@ -361,6 +366,7 @@ static void dsp_c_sync_from_vm(DSPState *dsp)
     memcpy(core->yram, vm->yram, sizeof(vm->yram));
     memcpy(core->pram, vm->pram, sizeof(vm->pram));
     memcpy(core->mixbuffer, vm->mixbuffer, sizeof(vm->mixbuffer));
+    core->mixbuffer_view = core->mixbuffer;
     memcpy(core->periph, vm->periph, sizeof(vm->periph));
 
     core->interrupt_state = vm->interrupt_state;
@@ -388,6 +394,7 @@ void dsp_c_init(DSPState *dsp)
     memset(core, 0, ram_begin);
     memset((uint8_t *)core + ram_begin, 0xCA, ram_end - ram_begin);
     memset((uint8_t *)core + ram_end, 0, sizeof(*core) - ram_end);
+    core->mixbuffer_view = core->mixbuffer;
     core->opaque = dsp;
     core->is_gp = dsp->is_gp;
     core->read_peripheral = c_read_peripheral;
@@ -409,6 +416,16 @@ void dsp_c_init(DSPState *dsp)
     dsp56k_reset_cpu(core);
 
     dsp->ops->invalidate_opcache(dsp);
+}
+
+/* Flip the GP aperture without moving the audio payload or changing the
+ * compiled address map. Both engines and DMA borrow this same live view. */
+void dsp_gp_mixbuf_flip(DSPState *dsp)
+{
+    assert(dsp->is_gp);
+    dsp_core_t *core = c_core(dsp);
+    core->mixbuffer_view = core->mixbuffer_view == core->mixbuffer ?
+        core->xram + 0xc00 : core->mixbuffer;
 }
 
 static void dsp_c_finalize(DSPState *dsp)

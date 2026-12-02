@@ -85,7 +85,7 @@ static void invalid_list_tests(void){
     bin+=v+1+list*256;sum+=v+1+list*256;
    }
   }
-  mcpx_apu_vp_frame(&d,mix);
+  assert(mcpx_apu_vp_frame(&d,mix)==expected_jobs);
   assert(descriptor_reads==(tail?6u:4u));
   assert(jobs==expected_jobs&&dispatches==1&&!d.vp.voice_work_dispatch.queue_len);
   for(unsigned i=0;i<jobs;i++)assert(trace[i].voice==expected[i].voice&&trace[i].list==expected[i].list);
@@ -127,7 +127,7 @@ static void paused_list_tests(void){
    }
    final[list]=v;
   }
-  mcpx_apu_vp_frame(&d,mix);
+  assert(mcpx_apu_vp_frame(&d,mix)==expected_jobs);
   assert(jobs==expected_jobs&&process_calls==jobs&&idle_calls==idle&&dispatches==1&&!d.vp.voice_work_dispatch.queue_len);
   for(unsigned i=0;i<jobs;i++)assert(trace[i].voice==expected[i].voice&&trace[i].list==expected[i].list);
   if(jobs>256)assert(jobs_before_dispatch==jobs&&!queued_at_dispatch);
@@ -151,7 +151,7 @@ int main(void){lookahead_tests();invalid_list_tests();paused_list_tests();unsign
    for(unsigned count=0;v!=0xffff&&count<256;count++){if(d.active[v]&&!d.locked[v]){expected[expected_jobs++]=(VoiceWorkItem){v,list};if(list==2&&v==0){consumed+=bin;bin=0;}bin+=v+1+list*256;sum+=v+1+list*256;}v=d.link[v];}
    final[list]=v;
   }
-  mcpx_apu_vp_frame(&d,mix);
+  assert(mcpx_apu_vp_frame(&d,mix)==expected_jobs);
   assert(jobs==expected_jobs&&dispatches==1&&!d.vp.voice_work_dispatch.queue_len);
   for(unsigned i=0;i<jobs;i++)assert(trace[i].voice==expected[i].voice&&trace[i].list==expected[i].list);
   if(jobs>256){assert(jobs_before_dispatch==jobs&&!queued_at_dispatch);overflow_cases++;}

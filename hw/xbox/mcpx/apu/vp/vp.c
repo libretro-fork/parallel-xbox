@@ -2284,10 +2284,11 @@ static void voice_work_finalize(MCPXAPUState *d)
     vwd->workers = NULL;
 }
 
-void mcpx_apu_vp_frame(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
+unsigned mcpx_apu_vp_frame(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 {
     VoiceWorkDispatch *vwd = &d->vp.voice_work_dispatch;
     bool serial_overflow = false;
+    unsigned mixed_voices = 0;
 
     memset(d->vp.sample_buf, 0, sizeof(d->vp.sample_buf));
 
@@ -2326,6 +2327,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES
                 fe_method(d, SE2FE_IDLE_VOICE, v);
             } else if (!(state & NV_PAVS_VOICE_PAR_STATE_PAUSED) &&
                        !is_voice_locked(d, v)) {
+                mixed_voices++;
                 /* a locked voice is being changed by the guest: it sits
                  * this frame out rather than the frame waiting (apu.c) */
                 if (!serial_overflow &&
@@ -2355,6 +2357,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES
         memset(d->vp.sample_buf, 0, sizeof(d->vp.sample_buf));
         memset(mixbins, 0, sizeof(int64_t[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME]));
     }
+    return mixed_voices;
 }
 
 void mcpx_apu_vp_init(MCPXAPUState *d)

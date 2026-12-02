@@ -5929,3 +5929,5 @@ observed end forward rather than allowing time to go backwards. That overload
 policy is approximate and does not qualify scheduling cadence, uninterrupted
 hardware execution, non-FFFFFF timer periods or the EP watchdog. No host clock,
 sleep, new payload copy or midgame allocation supplies this clock.
+
+The GP bank regression (`python3 libretro/tests/test-dsp-gp-banks.py . cc`) executes real interpreter/JIT late reads through both mixbuffer aliases, changes the live bank without moving payloads, and restores both banks through the actual migration stream across all engine pairs, including the legacy descriptor. It invokes the production GP caller with active and absent VP input; reset retains both banks. Four executable faults must fail: a missing bank toggle, a lost hidden snapshot, a stale native pointer, and an empty-frame overwrite. The VP list-capacity fixture also checks the returned eligible voice count, including inactive, paused and locked visits. Set DSP_GP_BANKS_RUNNER and DSP_GP_BANKS_CFLAGS for emulated/sanitized hosts.

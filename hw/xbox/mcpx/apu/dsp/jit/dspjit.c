@@ -4485,7 +4485,8 @@ static void emit_stubs(Tr *t)
                 h_lea(e, 0, T0, s->reg, -DSP_MIXBUFFER_BASE);
                 h_cmp_ri(e, 0, T0, DSP_MIXBUFFER_SIZE);
                 j = h_jcc(e, HC_AE);
-                h_ld32_idx4(e, s->reg2, REG_CORE, T0, OFF(mixbuffer));
+                h_ld64(e, T1, REG_CORE, OFF(mixbuffer_view));
+                h_ld32_idx4(e, s->reg2, T1, T0, 0);
                 h_jmp_to(e, s->back);
                 h_patch(e, j, e->len);
             }
@@ -4504,7 +4505,8 @@ static void emit_stubs(Tr *t)
                 h_lea(e, 0, T0, s->reg, -DSP_MIXBUFFER_BASE);
                 h_cmp_ri(e, 0, T0, DSP_MIXBUFFER_SIZE);
                 j = h_jcc(e, HC_AE);
-                h_st32_idx4(e, REG_CORE, T0, OFF(mixbuffer), s->reg2);
+                h_ld64(e, T1, REG_CORE, OFF(mixbuffer_view));
+                h_st32_idx4(e, T1, T0, 0, s->reg2);
                 h_jmp_to(e, s->back);
                 h_patch(e, j, e->len);
             }

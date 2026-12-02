@@ -118,8 +118,8 @@ static void se_frame(MCPXAPUState *d)
     int64_t (*mixbins)[NUM_SAMPLES_PER_FRAME] = mcpx_apu_dsp_mixbins(d);
 
     memset(mixbins, 0, sizeof(int64_t[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME]));
-    mcpx_apu_vp_frame(d, mixbins);
-    mcpx_apu_dsp_post(d, mixbins);
+    unsigned mixed_voices = mcpx_apu_vp_frame(d, mixbins);
+    mcpx_apu_dsp_post(d, mixed_voices ? mixbins : NULL);
 
     /* Inline ticks finish DMA here. The private worker instead retains
      * page ownership until completion; conflicting guest accesses wait. */

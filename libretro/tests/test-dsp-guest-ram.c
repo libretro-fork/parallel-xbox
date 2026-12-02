@@ -91,7 +91,7 @@ static void transfer(void *user, uint8_t *host, size_t bytes)
 }
 static void mcpx_apu_update_dsp_preference(MCPXAPUState *d) { (void)d; }
 /* PRODUCTION MIXBINS */
-static void mcpx_apu_vp_frame(MCPXAPUState *d,
+static unsigned mcpx_apu_vp_frame(MCPXAPUState *d,
                             int64_t bins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 {
     (void)d;
@@ -101,6 +101,7 @@ static void mcpx_apu_vp_frame(MCPXAPUState *d,
             bins[i][j] = 42;
         }
     }
+    return 1;
 }
 static void dsp_run_gp(MCPXAPUState *d,
                             int64_t bins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])

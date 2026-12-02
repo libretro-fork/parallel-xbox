@@ -21,7 +21,9 @@ int main(void)
                 /* Independent oracle: the previous zero-allocation/reset,
                  * followed by three separate RAM pattern fills. Compare all
                  * bytes, including padding; test allocations are poisoned. */
+                expected->is_gp = gp;
                 expected->opaque = dsp;
+                expected->mixbuffer_view = actual->mixbuffer;
                 expected->read_peripheral = actual->read_peripheral;
                 expected->write_peripheral = actual->write_peripheral;
                 expected->jit = actual->jit;

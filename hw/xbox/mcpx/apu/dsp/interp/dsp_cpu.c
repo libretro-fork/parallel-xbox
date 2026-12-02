@@ -823,9 +823,9 @@ static inline QEMU_ALWAYS_INLINE uint32_t read_memory(dsp_core_t* dsp, int space
             assert(dsp->read_peripheral);
             return dsp->read_peripheral(dsp, address);
         } else if (dsp->is_gp && address >= DSP_MIXBUFFER_BASE && address < DSP_MIXBUFFER_BASE+DSP_MIXBUFFER_SIZE) {
-            return dsp->mixbuffer[address-DSP_MIXBUFFER_BASE];
+            return (dsp->mixbuffer_view ? dsp->mixbuffer_view : dsp->mixbuffer)[address-DSP_MIXBUFFER_BASE];
         } else if (dsp->is_gp && address >= 0xc00 && address < 0xc00+DSP_MIXBUFFER_SIZE) {
-            return dsp->mixbuffer[address-0xc00];
+            return (dsp->mixbuffer_view ? dsp->mixbuffer_view : dsp->mixbuffer)[address-0xc00];
         } else {
             if (address < (dsp->is_gp ? DSP_GP_XRAM_SIZE : DSP_EP_XRAM_SIZE)) {
                 return dsp->xram[address];
@@ -889,10 +889,10 @@ uint32_t *dsp56k_memory_ptr(dsp_core_t* dsp, int space, uint32_t address, uint32
             return &dsp->xram[address];
         }
         if (dsp->is_gp && address >= 0xc00 && end <= 0xc00 + DSP_MIXBUFFER_SIZE) {
-            return &dsp->mixbuffer[address - 0xc00];
+            return &(dsp->mixbuffer_view ? dsp->mixbuffer_view : dsp->mixbuffer)[address - 0xc00];
         }
         if (dsp->is_gp && address >= DSP_MIXBUFFER_BASE && end <= DSP_MIXBUFFER_BASE + DSP_MIXBUFFER_SIZE) {
-            return &dsp->mixbuffer[address - DSP_MIXBUFFER_BASE];
+            return &(dsp->mixbuffer_view ? dsp->mixbuffer_view : dsp->mixbuffer)[address - DSP_MIXBUFFER_BASE];
         }
         return NULL;
     case DSP_SPACE_Y:
@@ -921,9 +921,9 @@ static void write_memory_raw(dsp_core_t* dsp, int space, uint32_t address, uint3
             dsp->write_peripheral(dsp, address, value);
             return;
         } else if (dsp->is_gp && address >= DSP_MIXBUFFER_BASE && address < DSP_MIXBUFFER_BASE+DSP_MIXBUFFER_SIZE) {
-            dsp->mixbuffer[address-DSP_MIXBUFFER_BASE] = value;
+            (dsp->mixbuffer_view ? dsp->mixbuffer_view : dsp->mixbuffer)[address-DSP_MIXBUFFER_BASE] = value;
         } else if (dsp->is_gp && address >= 0xc00 && address < 0xc00+DSP_MIXBUFFER_SIZE) {
-            dsp->mixbuffer[address-0xc00] = value;
+            (dsp->mixbuffer_view ? dsp->mixbuffer_view : dsp->mixbuffer)[address-0xc00] = value;
         } else {
             if (!dsp->is_gp && address >= DSP_EP_XRAM_SIZE) return;
             assert(address < DSP_XRAM_SIZE);

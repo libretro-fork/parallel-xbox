@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The GP mixbuffer now alternates its two banks on each sound-engine tick. Frames with no playing voice preserve the program's words; active voices, including digitally silent ones, replace the selected bank. Both DSP engines and saved states retain the same bank contents.
+
 - The GP DSP frame timer now advances with sound-engine frames and guest instruction progress, including adjacent native-code reads. Timer state survives save/load; the EP watchdog timer retains its prior zero until its separate timing model is qualified.
 
 - Save states now restore the cycle count and halted or running state of each audio DSP. Earlier saves load with both DSPs running at cycle zero. Saves containing the new DSP fields require an updated core.
