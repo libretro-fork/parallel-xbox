@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='dsp-descriptor-') as tmp:
  for name in ['production',*faults]:
   source=code
   if name in faults:
-   old,new=faults[name];assert source.count(old)==(2 if name=='writeback-address' else 1),(name,source.count(old))
+   old,new=faults[name];assert source.count(old)==(2 if name in ('writeback-address','unmapped-high') else 1),(name,source.count(old))
    source=source.replace(old,new)
   c=p/'test.c';binary=p/'test.exe';c.write_text(fixture.replace('/* PRODUCTION */',source))
   subprocess.run(cc+flags+[str(c),'-o',str(binary)],check=True)

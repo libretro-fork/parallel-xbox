@@ -393,6 +393,50 @@ static void dma_strided_run(void *user, uint8_t *host, size_t bytes)
     }
 }
 
+/* Format 3 consumes intact word pairs. Capture one complete item before any
+ * destination write: overlapping host/DSP lends must not tear its two words.
+ * This is two scalar conversion values, never a staged transfer payload. */
+static void dma_pair_run(void *user, uint8_t *host, size_t bytes)
+{
+    DmaTransfer *t = user;
+    assert(bytes % 4 == 0);
+    for (size_t i = 0; i < bytes / 4; i++) {
+        uint32_t n = t->n++;
+        int64_t item = t->interleave ?
+            (int64_t)(n / t->channels) + (int64_t)(n % t->channels) * t->step :
+            (int64_t)n * t->step;
+        uint32_t first = t->flat_addr + (uint32_t)(item * 2);
+        uint8_t *slot = host + i * 4;
+        uint32_t words[2];
+        if (!t->to_host) {
+            words[0] = (uint32_t)slot[0] << 16;
+            words[1] = (uint32_t)slot[1] | (uint32_t)slot[2] << 8 |
+                       (uint32_t)slot[3] << 16;
+        }
+        for (unsigned w = 0; w < 2; w++) {
+            uint32_t addr = first + w, index = addr - t->borrow_base;
+            int space = 0;
+            uint32_t offset = 0;
+            assert(!t->mem || index < t->borrow_words);
+            bool mapped = !t->mem && dma_map_span(addr, 1, &space, &offset);
+            if (t->to_host) {
+                words[w] = t->mem ? t->mem[index] : mapped ?
+                    t->s->mem_read(t->s->mem_opaque, space, offset) : 0;
+            } else if (t->mem) {
+                t->mem[index] = words[w];
+            } else if (mapped) {
+                t->s->mem_write(t->s->mem_opaque, space, offset, words[w]);
+            }
+        }
+        if (t->to_host) {
+            slot[0] = words[0] >> 16;
+            slot[1] = words[1];
+            slot[2] = words[1] >> 8;
+            slot[3] = words[1] >> 16;
+        }
+    }
+}
+
 /* the scratch space as a ring: the transfer walked over it, wrapping */
 static void scratch_circular_walk(
     DSPDMAState *s,
@@ -499,6 +543,8 @@ static void dsp_dma_run(DSPDMAState *s)
             item_size = 4;
             item_mask = 0x00ffffff;
             break;
+        case 3:
+            break; /* Four host bytes consume two DSP words. */
         default:
             fprintf(stderr, "Unknown dsp dma format: 0x%x\n", format);
             assert(!"Unknown dsp dma format");
@@ -541,6 +587,10 @@ static void dsp_dma_run(DSPDMAState *s)
         }
         low += dsp_offset;
         high += dsp_offset;
+        if (format == 3) {
+            low = (low - dsp_offset) * 2 + dsp_offset;
+            high = (high - dsp_offset) * 2 + dsp_offset + 1;
+        }
         int mem_space = 0;
         uint32_t mem_address = 0;
         uint32_t span = words ? (uint32_t)(high - low + 1) : 0;
@@ -554,6 +604,7 @@ static void dsp_dma_run(DSPDMAState *s)
         /* Byte PCM has its own rounding/bias, including silence in holes.
          * Keep the optimized wider conversion callback unchanged. */
         if (item_size == 1) run = dma_strided_run;
+        if (format == 3) run = dma_pair_run;
         DmaTransfer t = {
             .s = s, .space = mem_space, .addr = mem_address,
             .item_size = item_size, .item_mask = item_mask,

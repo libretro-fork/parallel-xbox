@@ -307,15 +307,16 @@ int main(void)
         c->pc = 0;c->registers[DSP_REG_A1] = 0x123456;
         REQUIRE(!run_frame(m, 10000, false));
         REQUIRE(c->registers[DSP_REG_A1] == 0x123456);
-        /* Unsigned byte silence expands to NOP instructions through the
-         * same P-write invalidation path; the cached CLR must disappear. */
+        /* Byte silence and packed word pairs replace cached CLR with NOPs
+         * through the same P-write invalidation path in both engines. */
+        for(unsigned paired=0;paired<2;paired++) {
         c->pram[0]=0x200013;c->pram[1]=c->pram[2]=c->pram[3]=0;
         c->pram[4]=0x08f484;c->pram[5]=1;
         m->dsp->ops->invalidate_opcache(m->dsp);
         c->pc=0;c->registers[DSP_REG_A1]=0x123456;
         REQUIRE(!run_frame(m,10000,false));REQUIRE(c->registers[DSP_REG_A1]==0);
-        memset(m->scratch,0x80,4);
-        uint32_t byte_node[]={NODE_POINTER_EOL,(15<<5)|(1<<14),4,0x2800,0,0,63};
+        memset(m->scratch,paired?0:0x80,paired?8:4);
+        uint32_t byte_node[]={NODE_POINTER_EOL,(15<<5)|(1<<14)|(paired?3<<10:0),paired?2:4,0x2800,0,0,63};
         memcpy(c->xram+0x100,byte_node,sizeof(byte_node));
         payload_reads=payload_writes=0;
         dsp_dma_write(dma,DMA_NEXT_BLOCK,0x100);
@@ -323,6 +324,7 @@ int main(void)
         REQUIRE(payload_reads==0 && payload_writes==4);
         c->pc=0;c->registers[DSP_REG_A1]=0x123456;
         REQUIRE(!run_frame(m,10000,false));REQUIRE(c->registers[DSP_REG_A1]==0x123456);
+        }
         m->dsp->ops->finalize(m->dsp);
         free(m->dsp);
         free(m);

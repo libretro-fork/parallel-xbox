@@ -5622,4 +5622,35 @@ been benchmarked and no performance improvement is claimed. This implements
 format-0 semantics described by xemu PR #3047 commit 3354917fe0e using unsigned
 arithmetic instead of signed right shift. Independent silicon captures,
 full-game audio and savestate qualification were not run. Format 2 alignment
-and paired-word format 3 remain separate work; cold-play remains BAD/open.
+remains separate work; paired-word format 3 is covered below. Cold-play remains BAD/open.
+
+DMA format 3 packs a two-word DSP item into a four-byte host slot: bits 16-23
+of word zero, then bits 0-23 of word one in little-endian byte order. Input
+expands those bytes into byte << 16 and the following 24-bit word. Signed
+linear strides advance by whole pairs; interleaved channel offsets and block
+increments also count pairs. The validated borrow envelope includes the second
+word. Each word maps independently across X/Y/P boundaries and holes.
+
+A pair conversion captures exactly two scalar words before destination
+publication, preserving overlapping host/DSP semantics without staging the
+transfer. The new callback uses existing synchronous host lends, no allocation,
+and the same per-item cursor across host fragments and circular wraps. Existing
+dma_run, byte/strided conversion, descriptor and control/poll paths are retained.
+DMA saved-state schema, DSP engines, renderer and frontend cadence are unchanged.
+
+The stride corpus retains its original 24,904 cases and fourteen faults, adding
+8,896 word-pair descriptor/overlap cases and eight required faults. Coverage
+includes every signed-step encoding, both directions, linear/interleaved,
+borrowed/callback spans, boundary pairs, holes, negative addresses, circular
+wraps and intra-item overlapping publication. All 33,800 cases, 35,493,208 checks
+and twenty-two faults pass Windows UBSan-trap, Linux ASan/UBSan and static
+emulated ARM64 UBSan-trap. The descriptor fixture retains its original corpus
+and eight faults, accounting for the new pair reader's identical hole expression.
+The real-backend span corpus now has 447,069 checks: both execution engines
+replace a cached CLR with NOPs using incoming pairs, requiring all four P-write
+callbacks and executing the new instructions.
+
+This adapts the pair-item semantics at PR #3047 head d8afb73db3a to borrowed
+spans rather than the donor's whole-transfer buffers. Format 2 alignment remains
+open. Performance, independent silicon captures, full-game audio and savestate
+qualification were not run; physical-GPU cold-play remains BAD/open.

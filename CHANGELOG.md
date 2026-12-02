@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA supports format-3 word pairs instead of asserting. Each 32-bit host slot packs one byte from the first DSP word and three from the second; signed strides count intact pairs. Boundary mapping, overlapping transfers and program-memory invalidation are preserved.
+
 - DSP DMA supports 8-bit unsigned PCM instead of asserting: outbound samples round and saturate signed 24-bit values, inbound bytes expand with the unsigned bias, and unmapped DSP silence becomes 0x80. Signed strides, circular buffers and program-memory invalidation are preserved.
 
 - Set the EP smoke ROM's ramp DMA stride explicitly to +1. A zero stride now correctly repeats one sample; the test ROM needs consecutive samples. Preserve the strict audio oracle and add exact ramp checks on both DSP engines.

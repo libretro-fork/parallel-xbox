@@ -142,6 +142,83 @@ static void run_case(unsigned encoded,int step,uint32_t base,bool interleaved,
  }
  cases++;
 }
+static void pair_sample(uint32_t first,unsigned host_address)
+{
+ uint32_t values[2]={0,0};
+ /* Each item's source is captured before publishing either destination. */
+ if(!m.output) {
+  values[0]=(uint32_t)m.gold[host_address]*65536;
+  values[1]=(uint32_t)m.gold[host_address+1]+(uint32_t)m.gold[host_address+2]*256+
+             (uint32_t)m.gold[host_address+3]*65536;
+ }
+ for(unsigned w=0;w<2;w++) {
+  int space;unsigned address;
+  if(oracle_address(first+w,&space,&address)) {
+   if(m.output)values[w]=m.expected[space][address];
+   else m.expected[space][address]=values[w];
+   CHECK(m.expected_events<32);
+   m.oracle[m.expected_events++]=(Event){space,address,values[w]};
+  }
+ }
+ if(m.output) {
+  m.gold[host_address]=(values[0]/65536)%256;
+  for(unsigned b=0;b<3;b++)m.gold[host_address+1+b]=(values[1]>>(8*b))%256;
+ }
+}
+static void pair_case(unsigned encoded,uint32_t base,bool interleave,bool direct,bool output,bool ring)
+{
+ memset(&m,0,sizeof(m));m.direct=direct;m.output=output;m.width=4;
+ m.dma=(DSPDMAState){.mem_opaque=&m,.mem_read=read_word,.mem_write=write_word,.mem_ptr=borrow,
+  .rw_opaque=&m,.scratch_walk=walk};
+ for(unsigned s=0;s<3;s++)for(unsigned i=0;i<6144;i++)m.memory[s][i]=0xa5000000u|(i*0x10307u+s*0x72531u);
+ for(unsigned i=0;i<sizeof(m.host);i++)m.host[i]=(i*29+7)&255;
+ uint32_t header[]={NODE_POINTER_EOL,(3<<10)|((ring?14:15)<<5)|(output?2:0)|16|interleave|(encoded<<14),
+  interleave?66:4,base,ring?4:5,64,7};
+ memcpy(m.memory[0]+16,header,sizeof(header));memcpy(m.expected,m.memory,sizeof(m.memory));memcpy(m.gold,m.host,sizeof(m.host));
+ int step=encoded>=512?(int)encoded-1024:(int)encoded;
+ uint32_t block_base=base;unsigned n=0;
+ for(unsigned block=0;block<(interleave?4:1);block++,block_base+=2) {
+  uint32_t cursor=block_base;
+  for(unsigned channel=0;channel<(interleave?3:4);channel++,n++,cursor+=(uint32_t)step*2)
+   pair_sample(cursor,ring?64+(4+n*4)%8:5+n*4);
+ }
+ m.expected[0][20]=ring?(4+n*4)%8:5+n*4;
+ dsp_dma_write(&m.dma,DMA_NEXT_BLOCK,16);dsp_dma_write(&m.dma,DMA_CONTROL,1);
+ CHECK(m.dma.eol && !m.dma.error && m.writebacks==1);
+ CHECK(!memcmp(m.memory,m.expected,sizeof(m.memory)) && !memcmp(m.host,m.gold,sizeof(m.host)));
+ CHECK(m.events==(m.borrowed?0:m.expected_events));
+ if(!m.borrowed)for(unsigned i=0;i<m.events;i++)CHECK(!memcmp(m.trace+i,m.oracle+i,sizeof(Event)));
+ cases++;
+}
+static void pair_overlaps(void)
+{
+ for(unsigned direct=0;direct<2;direct++)for(unsigned output=0;output<2;output++)
+ for(int step=-1;step<=2;step++)for(unsigned offset=0;offset<8;offset++) {
+  memset(&m,0,sizeof(m));
+  for(unsigned i=0;i<6144;i++)m.memory[0][i]=0xab000000|(i*0x10307u+7);
+  memcpy(m.expected,m.memory,sizeof(m.memory));
+  m.dma=(DSPDMAState){.mem_opaque=&m,.mem_read=read_word,.mem_write=write_word};
+  DmaTransfer t={.s=&m.dma,.item_size=4,.to_host=output,.step=step,
+   .flat_addr=0x200,.borrow_base=0x1fa,.borrow_words=20,.mem=direct?m.memory[0]+0x1fa:NULL};
+  uint8_t *host=(uint8_t *)(m.memory[0]+0x1ff)+offset;
+  uint8_t *gold=(uint8_t *)(m.expected[0]+0x1ff)+offset;
+  uint32_t cursor=0x200;
+  for(unsigned n=0;n<4;n++,cursor+=(uint32_t)step*2) {
+   uint32_t a,b;
+   if(output) {
+    a=m.expected[0][cursor];b=m.expected[0][cursor+1];
+    gold[n*4]=(a/65536)%256;
+    for(unsigned byte=0;byte<3;byte++)gold[n*4+1+byte]=(b>>(byte*8))%256;
+   } else {
+    a=(uint32_t)gold[n*4]*65536;
+    b=(uint32_t)gold[n*4+1]+(uint32_t)gold[n*4+2]*256+(uint32_t)gold[n*4+3]*65536;
+    m.expected[0][cursor]=a;m.expected[0][cursor+1]=b;
+   }
+  }
+  m.in_run=true;dma_pair_run(&t,host,4);dma_pair_run(&t,host+4,12);m.in_run=false;
+  CHECK(t.n==4 && !memcmp(m.memory,m.expected,sizeof(m.memory)));cases++;
+ }
+}
 static void overlapping_lends(void)
 {
  static const int steps[]={-1,0,2};
@@ -182,6 +259,15 @@ static void overlapping_lends(void)
 int main(void)
 {
  byte_quantizer();
+ for(unsigned step=0;step<1024;step++)for(unsigned direct=0;direct<2;direct++)
+ for(unsigned output=0;output<2;output++)for(unsigned interleave=0;interleave<2;interleave++)
+  pair_case(step,0xc00,interleave,direct,output,false);
+ static const uint32_t pair_edges[]={0x17ff,0x1fff,0x27ff,0x37ff,0,0x4000};
+ static const unsigned pair_steps[]={0,1,2,511,512,1023};
+ for(unsigned e=0;e<6;e++)for(unsigned s=0;s<6;s++)for(unsigned direct=0;direct<2;direct++)
+ for(unsigned output=0;output<2;output++)for(unsigned interleave=0;interleave<2;interleave++)
+ for(unsigned ring=0;ring<2;ring++)pair_case(pair_steps[s],pair_edges[e],interleave,direct,output,ring);
+ pair_overlaps();
  for(unsigned encoded=0;encoded<1024;encoded++)for(unsigned direct=0;direct<2;direct++)
  for(unsigned output=0;output<2;output++)for(unsigned width=1;width<=4;width*=2)for(unsigned interleave=0;interleave<2;interleave++)
   run_case(encoded,encoded>=512?(int)encoded-1024:(int)encoded,3072,interleave,direct,output,width,false,4);
