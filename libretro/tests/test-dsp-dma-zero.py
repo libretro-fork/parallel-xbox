@@ -11,6 +11,12 @@ flags = ['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root)]
 flags += shlex.split(os.environ.get('DSP_DMA_ZERO_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
 runner = shlex.split(os.environ.get('DSP_DMA_ZERO_RUNNER',''))
 mutations = {
+ 'ring-alignment': ('*scratch_offset &= ~3u;', '*scratch_offset &= ~0u;'),
+ 'ring-rounding': ('((uint64_t)scratch_size + 3) & ~UINT64_C(3)', '(uint64_t)scratch_size'),
+ 'ring-outside': ('*scratch_offset < ring_end', 'true'),
+ 'linear-base': ('size_t scratch_addr = scratch_offset;', 'size_t scratch_addr = scratch_base + scratch_offset;'),
+ 'linear-writeback-out': ('scratch_offset += transfer_size;\n                break;', 'scratch_offset += 0;\n                break;'),
+ 'linear-writeback-in': ('scratch_offset += transfer_size;\n            } else', 'scratch_offset += 0;\n            } else'),
  'missing-zero': ('dsp_offset >= 0x4000 && dsp_offset < 0x8000', 'false'),
  'backing-map': ('if (!zero_aperture) {', 'if (true) {'),
  'wrong-fill': ('memset(host, 0, bytes);','memset(host, 0xA5, bytes);'),

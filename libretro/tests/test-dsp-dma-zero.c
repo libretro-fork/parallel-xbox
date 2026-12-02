@@ -91,14 +91,14 @@ static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,u
  init(dsp_offset,descriptor_space,direct,direction,size);
  unsigned raw_descriptor=0x100+(descriptor_space==1?0x1800:descriptor_space==2?0x2800:0);
  unsigned space=dsp_offset<0x1800?0:dsp_offset<0x2000?1:2;
- unsigned address=0x200,scratch_size=5*size,offset=4*size;
+ unsigned address=0x200,scratch_size=5*size,offset=4*size,ring_size=(scratch_size+3)&~3u;
  uint32_t *d=m.memory[descriptor_space]+0x100;
  d[0]=NODE_POINTER_EOL;d[1]=(format<<10)|(buf<<5)|(direction?NODE_CONTROL_DIRECTION:0)|16|interleave;
  d[2]=interleave?(blocks<<4)|(channels-1):count;d[3]=dsp_offset;d[4]=offset;d[5]=128;d[6]=scratch_size-1;
  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
  for(unsigned n=0;n<words;n++) {
   unsigned index=interleave?(n%channels)*blocks+n/channels:n;
-  unsigned host_address=buf<4?384+buf*128+(3*size+n*size)%(16*size):128+(buf==14?(offset+n*size)%scratch_size:offset+n*size);
+  unsigned host_address=buf<4?384+buf*128+(3*size+n*size)%(16*size):(buf==14?128+(offset+n*size)%ring_size:offset+n*size);
   if(direction) {
    uint32_t value=m.zero?0:m.memory[space][address+index];
    if(size==2)value>>=8;
@@ -109,7 +109,7 @@ static void transfer(unsigned dsp_offset,unsigned descriptor_space,bool direct,u
    m.expected[space][address+index]=size==2?value<<8:value&0xFFFFFF;
   }
  }
- m.expected[descriptor_space][0x104]=buf==14?(offset+words*size)%scratch_size:offset;
+ m.expected[descriptor_space][0x104]=buf==14?(offset+words*size)%ring_size:buf<4?offset:offset+words*size;
  dsp_dma_write(&m.s,DMA_NEXT_BLOCK,raw_descriptor);
  dsp_dma_write(&m.s,DMA_CONTROL,DMA_CONTROL_ACTION_START);
  REQUIRE(m.bytes==words*size);
@@ -147,8 +147,9 @@ static void chain_and_freeze(void)
   d[2]=4;d[3]=i?0x200:0x4000;d[4]=i?16:0;d[5]=128;d[6]=63;
  }
  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
- memset(m.gold+128,0,16);
- for(unsigned i=0;i<4;i++)for(unsigned byte=0;byte<4;byte++)m.gold[144+i*4+byte]=m.memory[0][0x200+i]>>(byte*8);
+ m.expected[0][0x104]=16;m.expected[0][0x10c]=32;
+ memset(m.gold,0,16);
+ for(unsigned i=0;i<4;i++)for(unsigned byte=0;byte<4;byte++)m.gold[16+i*4+byte]=m.memory[0][0x200+i]>>(byte*8);
  dsp_dma_write(&m.s,DMA_NEXT_BLOCK,0x100);
  dsp_dma_write(&m.s,DMA_CONTROL,DMA_CONTROL_ACTION_FREEZE);
  dsp_dma_write(&m.s,DMA_CONTROL,DMA_CONTROL_ACTION_START);
@@ -160,20 +161,73 @@ static void chain_and_freeze(void)
  REQUIRE(!memcmp(m.memory,m.expected,sizeof(m.memory)));
  completion();cases++;
 }
+/* Literal byte-address vectors transcribed from the documented MCPX ring
+ * rules, not from scratch_circular_walk. Check all untouched bytes as well. */
+static void scratch_vectors(void)
+{
+ static const struct { unsigned field,offset,count,after,address[4]; } vectors[]={
+  {0,2,4,0,{128,128,128,128}},
+  {7,4,3,0,{132,128,132}},
+  {7,8,2,16,{136,140}},
+  {7,0x108,2,0x110,{392,396}},
+  {8,8,3,8,{136,128,132}},
+  {15,2,0,0,{0}},
+  {15,2,3,12,{128,132,136}},
+  {15,14,2,4,{140,128}},
+  {15,16,0,16,{0}},
+ };
+ for(unsigned v=0;v<sizeof(vectors)/sizeof(*vectors);v++)
+ for(unsigned direct=0;direct<2;direct++)for(unsigned dir=0;dir<2;dir++)for(unsigned wb=0;wb<2;wb++) {
+  init(0x200,0,direct,dir,4);
+  uint32_t *d=m.memory[0]+0x100;
+  d[0]=NODE_POINTER_EOL;d[1]=(6<<10)|(14<<5)|(dir?NODE_CONTROL_DIRECTION:0)|(wb?16:0);
+  d[2]=vectors[v].count;d[3]=0x200;d[4]=vectors[v].offset;d[5]=128;d[6]=vectors[v].field;
+  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
+  for(unsigned n=0;n<vectors[v].count;n++) {
+   if(dir)memcpy(m.gold+vectors[v].address[n],&m.memory[0][0x200+n],4);
+   else {uint32_t x;memcpy(&x,m.host+vectors[v].address[n],4);m.expected[0][0x200+n]=x&0xffffff;}
+  }
+  if(wb)m.expected[0][0x104]=vectors[v].after;
+  dsp_dma_write(&m.s,DMA_NEXT_BLOCK,0x100);dsp_dma_write(&m.s,DMA_CONTROL,DMA_CONTROL_ACTION_START);
+  REQUIRE(m.bytes==4*vectors[v].count);
+  REQUIRE(!memcmp(m.host,m.gold,sizeof(m.host)));
+  REQUIRE(!memcmp(m.memory,m.expected,sizeof(m.memory)));
+  cases++;
+ }
+ /* Linear aliases ignore base and ring size; writeback can be disabled. */
+ static const unsigned aliases[]={8,9,10,11,15};
+ for(unsigned b=0;b<5;b++)for(unsigned dir=0;dir<2;dir++)for(unsigned wb=0;wb<2;wb++) {
+  init(0x200,0,true,dir,4);
+  uint32_t *d=m.memory[0]+0x100;
+  d[0]=NODE_POINTER_EOL;d[1]=(6<<10)|(aliases[b]<<5)|(dir?NODE_CONTROL_DIRECTION:0)|(wb?16:0);
+  d[2]=3;d[3]=0x200;d[4]=5;d[5]=0x800000;d[6]=0;
+  memcpy(m.expected,m.memory,sizeof(m.expected));memcpy(m.gold,m.host,sizeof(m.gold));
+  for(unsigned n=0;n<3;n++) {
+   if(dir)memcpy(m.gold+5+4*n,&m.memory[0][0x200+n],4);
+   else {uint32_t x;memcpy(&x,m.host+5+4*n,4);m.expected[0][0x200+n]=x&0xffffff;}
+  }
+  if(wb)m.expected[0][0x104]=17;
+  dsp_dma_write(&m.s,DMA_NEXT_BLOCK,0x100);dsp_dma_write(&m.s,DMA_CONTROL,DMA_CONTROL_ACTION_START);
+  REQUIRE(m.bytes==12 && m.walks==1);
+  REQUIRE(!memcmp(m.host,m.gold,sizeof(m.host)));
+  REQUIRE(!memcmp(m.memory,m.expected,sizeof(m.memory)));
+  cases++;
+ }
+}
 int main(void)
 {
  static const unsigned offsets[]={0x4000,0x4001,0x7FFF,0x200,0x1A00,0x2A00};
- static const unsigned formats[]={1,2,6},counts[]={0,1,7,31},buffers[]={0,1,2,3,14,15};
+ static const unsigned formats[]={1,2,6},counts[]={0,1,7,31},buffers[]={0,1,2,3,8,9,10,11,14,15};
  for(unsigned o=0;o<6;o++)for(unsigned f=0;f<3;f++)for(unsigned sp=0;sp<3;sp++)for(unsigned direct=0;direct<2;direct++) {
-  for(unsigned b=0;b<6;b++)for(unsigned n=0;n<4;n++) {
+  for(unsigned b=0;b<10;b++)for(unsigned n=0;n<4;n++) {
    transfer(offsets[o],sp,direct,formats[f],buffers[b],true,counts[n],false);
-   if(buffers[b]>=14)transfer(offsets[o],sp,direct,formats[f],buffers[b],false,counts[n],false);
+   if(buffers[b]>=8)transfer(offsets[o],sp,direct,formats[f],buffers[b],false,counts[n],false);
   }
-  for(unsigned b=0;b<6;b++)transfer(offsets[o],sp,direct,formats[f],buffers[b],true,0,true);
+  for(unsigned b=0;b<10;b++)transfer(offsets[o],sp,direct,formats[f],buffers[b],true,0,true);
  }
  static const unsigned rejected_offsets[]={0x2000,0x27FF,0x3800,0x3FFF,0x8000,0xBFFF,0xC000,0xFFFFFF};
  for(unsigned i=0;i<8;i++)invalid(rejected_offsets[i]);
- chain_and_freeze();
+ chain_and_freeze();scratch_vectors();
  printf("DMA zero: %u transfers/range rejections; %u checks passed\n",cases,checks);
  return 0;
 }

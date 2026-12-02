@@ -5349,3 +5349,24 @@ all partial-link failure points, unchanged total module capacity, borrowed
 binding invalidation, no-op/redundant-control suppression and native teardown.
 Six bad ownership mutations must fail. These are CPU orchestration tests,
 not proof that a driver performs no lazy compilation on first use.
+
+## DSP DMA scratch addressing
+
+`test-dsp-dma-zero.py` also checks scratch-buffer addressing through the full
+production DMA module. Literal address vectors cover minimum and rounded ring
+sizes, unaligned offsets, exact-end and already-outside starts, repeated wraps,
+zero-length transfers, both directions, optional writeback and direct/callback
+DSP access. Linear aliases `$8`-`$B` and `$F` ignore a nonzero circular base and
+retain the linear offset's byte alignment. Whole-memory comparisons retain the
+zero/discard, descriptor ordering and untouched-byte checks. Ten required fault
+controls include ring alignment, rounding, out-of-ring handling, linear base and
+offset advancement. `dspdmaspans` retains both-engine descriptor overlap and
+program invalidation coverage with the corrected linear-address expectations.
+
+The scratch semantics follow the hardware observations documented in xemu
+PR #3047, commits `85771c55b626f3b651236405ee4344b7f2d64e40` and
+`e4694d95d37a42c3efb80087a95f3906118283da`, adapted to the core's existing
+direct-memory walkers. These tests are independent address expectations, not a
+run of upstream's silicon probe corpus. Conversion formats, DSP stride, DMA
+completion/interrupt semantics and the GP/EP memory-map changes remain separate
+work. This correction makes no shader-stutter or game-performance claim.

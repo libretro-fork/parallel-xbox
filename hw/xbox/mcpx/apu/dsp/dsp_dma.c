@@ -36,10 +36,10 @@ const char *buffer_names[] = {
     "<unknown-0x5>",    /* 0x5 */
     "<unknown-0x6>",    /* 0x6 */
     "<unknown-0x7>",    /* 0x7 */
-    "<unknown-0x8>",    /* 0x8 */
-    "<unknown-0x9>",    /* 0x9 */
-    "<unknown-0xa>",    /* 0xA */
-    "<unknown-0xb>",    /* 0xB */
+    "scratch-alias",    /* 0x8 */
+    "scratch-alias",    /* 0x9 */
+    "scratch-alias",    /* 0xA */
+    "scratch-alias",    /* 0xB */
     "<unknown-0xc>",    /* 0xC */
     "<unknown-0xd>",    /* 0xD */
     "scratch-circular", /* 0xE */
@@ -298,24 +298,25 @@ static void scratch_circular_walk(
     bool         direction,
     DmaTransfer *t)
 {
-    if (*scratch_offset >= scratch_size) {
-        // fprintf(stderr, "Initial scratch offset exceeds scratch size! Wrapping\n");
-        *scratch_offset = 0;
-    }
+    /* MCPX counts whole 32-bit ring units. An offset already outside the
+     * ring remains a linear address; only reaching the end from inside wraps.
+     * Keep this translation in the walker, before lending any host memory. */
+    const uint64_t ring_end = ((uint64_t)scratch_size + 3) & ~UINT64_C(3);
+    *scratch_offset &= ~3u;
 
     while (transfer_size > 0) {
-        size_t bytes_until_wrap = scratch_size - *scratch_offset;
-        size_t chunk_size = MIN(transfer_size, bytes_until_wrap);
-        uint32_t scratch_addr = scratch_base + *scratch_offset;
-
-        s->scratch_walk(s->rw_opaque, scratch_addr, chunk_size, direction, dma_run, t);
-
-        // Advance scratch pointer, wrap if we've reached the end
-        *scratch_offset += chunk_size;
-        if (*scratch_offset >= scratch_size) {
-            *scratch_offset = 0;
+        uint32_t chunk_size = transfer_size;
+        bool wraps = false;
+        if (*scratch_offset < ring_end) {
+            uint64_t remaining = ring_end - *scratch_offset;
+            if (remaining <= transfer_size) {
+                chunk_size = (uint32_t)remaining;
+                wraps = true;
+            }
         }
-
+        s->scratch_walk(s->rw_opaque, scratch_base + *scratch_offset,
+                        chunk_size, direction, dma_run, t);
+        *scratch_offset = wraps ? 0 : *scratch_offset + chunk_size;
         transfer_size -= chunk_size;
     }
 }
@@ -414,7 +415,8 @@ static void dsp_dma_run(DSPDMAState *s)
             break;
         }
 
-        size_t scratch_addr = scratch_base + scratch_offset;
+        /* Linear scratch ignores the circular-buffer base register. */
+        size_t scratch_addr = scratch_offset;
         uint32_t mem_address = 0;
         int mem_space = DSP_SPACE_X;
         /* Compatibility policy for the proposed bit-14 zero/discard space.
@@ -479,8 +481,13 @@ static void dsp_dma_run(DSPDMAState *s)
             case 0xE:
                 scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, true, &t);
                 break;
+            case 0x8:
+            case 0x9:
+            case 0xA:
+            case 0xB:
             case 0xF:
                 s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, true, dma_run, &t);
+                scratch_offset += transfer_size;
                 break;
             default:
                 fprintf(stderr, "Unknown DSP DMA buffer: 0x%x\n", buf_id);
@@ -492,8 +499,9 @@ static void dsp_dma_run(DSPDMAState *s)
 
             if (buf_id == 0xe) {
                 scratch_circular_walk(s, scratch_base, &scratch_offset, scratch_size, transfer_size, false, &t);
-            } else if (buf_id == 0xf) {
+            } else if (buf_id == 0xf || (buf_id >= 0x8 && buf_id <= 0xb)) {
                 s->scratch_walk(s->rw_opaque, scratch_addr, transfer_size, false, dma_run, &t);
+                scratch_offset += transfer_size;
             } else {
                 fprintf(stderr, "Unhandled DSP DMA buffer: 0x%x\n", buf_id);
                 assert(!"Unhandled dsp dma buffer");

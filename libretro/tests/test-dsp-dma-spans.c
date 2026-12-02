@@ -46,7 +46,7 @@ static void issue(Machine *m, bool output)
     dsp_core_t *c = m->dsp->backend;
     uint32_t descriptor[] = { NODE_POINTER_EOL,
         (2 << 10) | (15 << 5) | (output ? NODE_CONTROL_DIRECTION : 0),
-        3, 0x2800, 0, output ? 32 : 0, 63 };
+        3, 0x2800, output ? 32 : 0, 0x1234, 63 };
     memcpy(c->xram + 0x100, descriptor, sizeof(descriptor));
     payload_reads = payload_writes = 0;
     dsp_dma_write(&m->dsp->dma, DMA_NEXT_BLOCK, 0x100);
@@ -121,7 +121,7 @@ static int descriptor_checks(unsigned *total)
                             if (size == 2) { uint16_t short_v = v >> 8; memcpy(expected + i * size, &short_v, size); }
                             else memcpy(expected + i * size, &v, size);
                         }
-                        if (!path) memcpy(m->scratch + 37, expected, n * size);
+                        if (!path) memcpy(m->scratch + 5, expected, n * size);
                         uint32_t header[] = {NODE_POINTER_EOL,
                             (formats[f] << 10) | (15 << 5) | 16 | (path ? NODE_CONTROL_DIRECTION : 0) | (path == 2),
                             path == 2 ? 33 : 3, 0x40, 5, 32, 127};
@@ -134,8 +134,8 @@ static int descriptor_checks(unsigned *total)
                         REQUIRE(!bad_header_order);
                         REQUIRE(dma->next_block == NODE_POINTER_EOL && dma->eol);
                         track_header = false;
-                        REQUIRE(original_read(c, header_space, header_addr + 4) == 5);
-                        if (path) REQUIRE(!memcmp(m->scratch + 37, expected, n * size));
+                        REQUIRE(original_read(c, header_space, header_addr + 4) == 5 + n * size);
+                        if (path) REQUIRE(!memcmp(m->scratch + 5, expected, n * size));
                         else for (unsigned i = 0; i < n; i++) {
                             uint32_t v;
                             if (size == 2) { uint16_t short_v; memcpy(&short_v, expected + i * size, size); v = (uint32_t)short_v << 8; }
@@ -178,7 +178,7 @@ static int descriptor_checks(unsigned *total)
             for (unsigned bank = 0; bank < 3; bank++) {
                 header_space = bank == 0 ? DSP_SPACE_X : bank == 1 ? DSP_SPACE_Y : DSP_SPACE_P;
                 uint32_t header[] = {bank == 2 ? NODE_POINTER_EOL : node_address(bank == 0 ? DSP_SPACE_Y : DSP_SPACE_P, 0x100),
-                    (2 << 10) | (15 << 5),3,0x40 + bank * 16,0,32 + bank * 16,127};
+                    (2 << 10) | (15 << 5),3,0x40 + bank * 16,32 + bank * 16,0x1234,127};
                 seed_header(c, header);
                 for (unsigned i = 0; i < 3; i++) { uint32_t v = 0x200 + bank * 32 + i; memcpy(m->scratch + 32 + bank * 16 + i * 4, &v, 4); }
             }
@@ -196,7 +196,7 @@ static int descriptor_checks(unsigned *total)
         /* A callback-only backend can still process zero/discard transfers. */
         header_space = DSP_SPACE_X; header_addr = 0x100;
         uint32_t header[] = {NODE_POINTER_EOL,(2 << 10) | (15 << 5) | NODE_CONTROL_DIRECTION,3,0x4000,5,32,127};
-        seed_header(c, header); memset(m->scratch + 37, 0x5a, 12);
+        seed_header(c, header); memset(m->scratch + 5, 0x5a, 12);
         dma->mem_ptr = NULL;
         dma->mem_descriptor = NULL;
         reset_header_counts();
@@ -204,7 +204,7 @@ static int descriptor_checks(unsigned *total)
         dsp_dma_write(dma, DMA_CONTROL, DMA_CONTROL_ACTION_START);
         REQUIRE(header_batches == 0 && header_reads == 7 && !bad_header_order);
         track_header = false;
-        for (unsigned i = 0; i < 12; i++) REQUIRE(m->scratch[37 + i] == 0);
+        for (unsigned i = 0; i < 12; i++) REQUIRE(m->scratch[5 + i] == 0);
         uint32_t (*read_x)(dsp_core_t *, uint32_t) = c->read_peripheral;
         uint32_t (*read_y)(dsp_core_t *, uint32_t) = c->read_y_peripheral;
         c->read_peripheral = c->read_y_peripheral = ordered_peripheral;

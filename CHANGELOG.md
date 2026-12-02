@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DSP DMA scratch transfers use the hardware's linear buffer aliases and advance their optional offset writeback. Circular buffers use whole 32-bit units, discard the offset's low two bits and wrap only when reached from inside the ring. An offset already beyond the ring stays linear. Transfers retain direct memory walks without intermediate payload buffers.
+
 - Repair renderer regression fixtures for prepared shaders: staging visibility, rendering/query scopes, native-owner retirement and ordinary binding decisions. Preserve existing corpora and check geometry visibility after a prepared route is disabled.
 
 - Add Video > Prepared Shaders (Vulkan, Restart), an experimental option that prepares covered native shader objects before drawing. It is disabled by default, adds startup work and may increase GPU work. Unsupported devices, failed preparation and uncovered states retain ordinary rendering; shader-stutter recovery remains open.
