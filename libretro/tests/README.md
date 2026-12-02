@@ -5587,7 +5587,7 @@ and all 1,048,576 output samples against an independent modulo-16-bit ramp.
 The original zero-step descriptor is a required negative control. The fixture
 is registered in the ordinary runner and DSP machines CI job. These direct
 DSP/FIFO checks do not qualify full frontend reset/restore audio or gameplay;
-the complete Windows smoke rerun is still required. Runtime audio and renderer
+the subsequent focused Windows EP smoke results are recorded below. Runtime audio and renderer
 code are unchanged, and physical-GPU cold-play remains BAD/open.
 
 DMA format 0 now converts unsigned byte PCM on the checked strided path.
@@ -5743,7 +5743,7 @@ policy, frontend cadence and renderer runtime are unchanged. Independent silicon
 captures, performance, full-game audio and savestate qualification remain open.
 The donor explicitly describes unsigned-byte input expansion as a natural
 inverse that was not hardware-probed; our synthetic coverage establishes
-implementation consistency, not additional silicon evidence. The separate short-EP-FIFO sink fix remains pending; final-RAM-page coverage is described below.
+implementation consistency, not additional silicon evidence. Final-RAM-page coverage is described below. EP output FIFO 0 routes a single 1,024-byte stereo block to the monitor. Other transfer lengths use the guest ring.
 
 Renderer qualification remains BAD/open. Council review corrected the CI
 interpretation for shader run 46829782498 job 143287078050: its actual parent
@@ -5769,3 +5769,28 @@ ownership, saved state and renderer are unchanged. No performance or gameplay
 qualification is inferred. Native gp_ep.o compiles with its existing ARRAY_SIZE
 macro warning. Independent silicon captures, full-game audio and savestate
 qualification remain open; physical-GPU cold-play remains BAD/open.
+
+### EP output FIFO monitor routing
+
+Only a 1,024-byte write to EP output FIFO 0 can supply the 256 stereo
+samples for the current output block. Other sizes go through guest memory
+with their original data. A later short write preserves audio already
+published in the current block. The ordinary silence fill still supplies
+the frontend when the EP produces only short writes.
+
+Run `test-ep-fifo-frame.py CHECKOUT [CC]` for the production FIFO, circular
+walker and silence callback against a fragmented memory backend. The test
+covers five monitors, every EP port, byte lengths 0 through 2048 plus 3072
+and 4096, wrapping, queue and spare destinations, and both publication
+states. All 492,240 cases and eight negative controls passed on Windows
+x86-64, Linux x86-64 with ASan/UBSan and emulated ARM64 with UBSan-trap.
+
+In the Windows core harness, the EP ramp ROM produced 480,351 consecutive
+samples after startup on the interpreter and on the JIT with a reset at
+frontend frame 150. Changing its descriptor count from 512 to 2 put the
+first two samples of successive kicks in consecutive guest-ring dwords
+and produced a silent WAV on both engines. All four 300-frame runs delivered
+240,240 stereo frames with zero cadence errors or padding. A 150-frame
+one-frame run-ahead capture matched ordinary execution byte for byte for
+each ROM. These are synthetic audio workloads. Physical-GPU cold gameplay
+and renderer throughput remain unqualified.

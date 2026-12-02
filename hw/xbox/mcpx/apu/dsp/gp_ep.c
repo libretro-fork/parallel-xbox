@@ -565,8 +565,7 @@ static void gp_fifo_walk(void *opaque, unsigned int index, size_t len, bool dir,
     APU_REG_SET_MASK(d, cur_reg, NV_PAPU_GPOFCUR0_VALUE, cur);
 }
 
-/* the EP's output FIFO 0 sinks to the frontend: a run of the guest's
- * FIFO gets silence instead (ep_fifo_walk) */
+/* An EP output block routed to the analog sink leaves silence in the FIFO. */
 static void ep_silence_run(void *user, uint8_t *host, size_t bytes)
 {
     memset(host, 0, bytes);
@@ -601,13 +600,11 @@ static void ep_fifo_walk(void *opaque, unsigned int index, size_t len, bool dir,
     //     dir ? "writing to" : "reading from", index,
     //     base, end, cur, len);
 
-    if (dir && index == 0 && d->monitor.point != MCPX_APU_DEBUG_MON_AC97) {
-        /* sunk: the EP's 256 samples, 8 engine frames' worth, written
-         * straight into the frontend's queue (dsp_run_frame), and the
-         * guest's FIFO gets silence */
+    if (dir && index == 0 && len == sizeof(d->dsp_state.ep_spare) &&
+        d->monitor.point != MCPX_APU_DEBUG_MON_AC97) {
+        /* dsp_run_ep lends the destination for one block of 256 stereo samples. */
         if ((d->monitor.point == MCPX_APU_DEBUG_MON_EP) ||
             (d->monitor.point == MCPX_APU_DEBUG_MON_GP_OR_EP)) {
-            assert(len == sizeof(d->dsp_state.ep_spare));
             fn(user, (uint8_t *)d->dsp_state.ep_dst, len);
             d->dsp_state.ep_written = true;
         }
