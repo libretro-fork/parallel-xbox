@@ -23,6 +23,12 @@ static inline bool doa3_cloth_supported(Doa3Read read, void *opaque)
         unsigned size;
         uint64_t hash;
     } spans[] = {
+        { 0x47e80, 128, UINT64_C(0x51491d46d8df1fea) },
+        { 0x47f00, 128, UINT64_C(0xca3c6062273f7415) },
+        { 0x47f80, 13, UINT64_C(0x65b3ed5343973bcb) },
+        { 0x47bc0, 128, UINT64_C(0x00580e3b0a751a40) },
+        { 0x47c40, 50, UINT64_C(0xa50cbfb22c968b5e) },
+        { 0x43a60, 128, UINT64_C(0x9b5ab037b3e12f43) },
         { 0x43cb4, 59, UINT64_C(0x8d6ab85bab52665d) },
         { 0x42a90, 62, UINT64_C(0x7e00082cba6da61d) },
         { 0x42b56, 115, UINT64_C(0x366479a2e2aca18e) },
@@ -116,18 +122,26 @@ static inline bool doa3_cloth_plan(Doa3Read read, void *opaque, unsigned fps,
         return false;
     unsigned target = fps == 90 ? 1 : fps == 120 ? 2 : 0;
     for (unsigned player = 0; player < 2; player++) {
-        uint8_t character;
+        uint8_t binding[3], model[2];
         uint8_t header[9];
         uint8_t records[24];
         uint8_t desc[2][52];
-        uint32_t actor = 0x3c8408 + player * 0x215a0;
+        uint32_t actor;
         uint32_t ptr[2];
         uint32_t anchor[2];
         uint32_t nodes[2];
-        if (!read(opaque, 0x484c49 + player * 0x68, &character, 1))
+        if (!read(opaque, 0x484c49 + player * 0x68, binding, sizeof(binding)))
             return false;
-        if (character != 14)
+        if (binding[0] != 14)
             continue;
+        /* 47E9E/47EA1 binds the player to its model bank; 47F88 passes
+         * that bank through 47BC0 to 43A60. A bank is not a player index.
+         * Pin both cached model identity bytes before following its owners. */
+        if (binding[2] >= 4 ||
+            !read(opaque, 0x46ba44 + binding[2] * 10, model, sizeof(model)) ||
+            memcmp(binding, model, sizeof(model)))
+            return false;
+        actor = 0x3c8408 + binding[2] * 0x215a0;
         if (!read(opaque, actor, header, sizeof(header)))
             return false;
         if (header[8] != 2)

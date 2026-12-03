@@ -176,6 +176,16 @@ static bool doa3_adoption_dirty(const Doa3AdoptionPlan *p)
     return p->changed || (p->water.active && p->water.rate != p->rate) ||
            (p->snow.active && p->snow.rate != p->rate);
 }
+/* A new cross-owner CALL form must validate against the complete proposed
+ * code/data image, before any map reservation or guest store. Clean cached
+ * probes retain their existing inexpensive path. */
+static bool doa3_adoption_proposed_sources(Doa3AdoptionPlan *p)
+{
+    p->full_overlay = true;
+    bool valid = doa3_adoption_sources(doa3_adoption_read, p);
+    p->full_overlay = false;
+    return valid && !p->failed;
+}
 XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
                                                 unsigned *effective_fps)
 {
@@ -187,7 +197,8 @@ XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
         return XEMU_DOA3_ADOPTION_REFUSED;
     bool dirty = doa3_adoption_dirty(&p);
     if ((dirty || !doa3_fps_validated) &&
-        !doa3_adoption_sources(doa3_adoption_guest_read, &reads))
+        (!doa3_adoption_sources(doa3_adoption_guest_read, &reads) ||
+         (dirty && !doa3_adoption_proposed_sources(&p))))
         return XEMU_DOA3_ADOPTION_REFUSED;
     *effective_fps = p.effective_fps;
     return dirty ? XEMU_DOA3_ADOPTION_DIRTY : XEMU_DOA3_ADOPTION_CLEAN;
@@ -213,7 +224,8 @@ bool xemu_doa3_adopt_transaction(unsigned fps, unsigned *effective_fps)
     Doa3WaveMemory waves[2];
     if (!effective_fps ||
         !doa3_adoption_prepare(doa3_adoption_guest_read, &reads, fps, &p) ||
-        !doa3_adoption_sources(doa3_adoption_guest_read, &reads))
+        !doa3_adoption_sources(doa3_adoption_guest_read, &reads) ||
+        !doa3_adoption_proposed_sources(&p))
         return false;
     if (p.failed || !doa3_adoption_maps(&p, maps, &count) ||
         !doa3_adoption_wave(&waves[0], &p.water, p.rate) ||

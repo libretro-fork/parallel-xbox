@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Snow surface contacts in Dead or Alive 3 retain their authored cadence and displacement thresholds at unlocked frame rates; 90 FPS samples intermediate joint poses at uniform native contact times.
+- Dead or Alive 3 refuses incomplete strand-helper code in restored states while retaining complete helper bodies for safe OFF transitions.
+
+- Dead or Alive 3 follows each player's current model bank when restoring or adjusting the verified Hitomi gi, avoiding stale costume owners when model and player indices differ.
+
+- Snowflakes in Dead or Alive 3 keep their native wobble clock while their positions continue updating at the selected unlocked frame rate.
+
+- Forward-walking animations in Dead or Alive 3 retain their complete inclusive loop at 90 and 120 FPS instead of wrapping one native tick early.
+- Ice Cave contact and splash particles advance at the selected frame rate while keeping native launch/gravity units and history/lifetime clocks.
+
 - DOA3 adopted 90/120 Hz guest modes receive proportionate emulated CPU instruction capacity without changing guest time or the existing savestate wire format.
 
 - Dead or Alive 3 improves command, charge and action-buffer timing at 90 and 120 FPS, including double-direction moves. Active input comparisons retain distinct elapsed epochs while ring coordinates stay unchanged. Older input histories and live attack caches migrate in their verified timing domains. Some short staggered button chords still depend on controller polling phase.

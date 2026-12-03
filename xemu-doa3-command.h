@@ -57,8 +57,9 @@ static const struct {
     {0x1fb06, {2, 2, 2}, UINT64_C(0x8e6691cf7c40e633)},
     {0x1fa4c, {2, 2, 2}, UINT64_C(0x3ae70363fef65fa3)},
     {0x1fd18, {2, 2, 2}, UINT64_C(0xacea31e915601eeb)},
-    {0x20426, {2, 3, 4}, UINT64_C(0x68c98975917062ac)},
-    {0x20722, {2, 3, 4}, UINT64_C(0xea47b4af784e13e8)},
+    {0x20426, {2, 4, 5}, UINT64_C(0x68c98975917062ac)},
+    {0x20722, {2, 4, 5}, UINT64_C(0xea47b4af784e13e8)},
+    {0x20418, {1, 3, 3}, UINT64_C(0x9811655753f325b8)},
 };
 enum { DOA3_COMMAND_GATES = sizeof(doa3_command_gates) / sizeof(doa3_command_gates[0]) };
 
@@ -67,14 +68,23 @@ static uint8_t doa3_command_gate_value(unsigned site, unsigned rate)
     return doa3_command_gates[site].value[rate == 120 ? 2 : rate == 90 ? 1 : 0];
 }
 
-static bool doa3_command_gates_profile(Doa3Read read, void *opaque, unsigned rate, unsigned wide_gates)
+static bool doa3_command_gates_epoch(Doa3Read read, void *opaque, unsigned rate,
+                                      unsigned wide_gates, bool grace3)
 {
     for (unsigned i = 0; i < DOA3_COMMAND_GATES; i++) {
         uint8_t value;
-        if (!read(opaque, doa3_command_gates[i].address, &value, 1) ||
-            value != doa3_command_gate_value(i, i >= wide_gates ? 60 : rate)) return false;
+        uint32_t address = doa3_command_gates[i].address;
+        uint8_t expected = doa3_command_gate_value(i, i >= wide_gates ? 60 : rate);
+        if (!grace3 && i < wide_gates && (address == 0x20426 || address == 0x20722))
+            expected = rate == 120 ? 4 : rate == 90 ? 3 : 2;
+        if (!read(opaque, address, &value, 1) || value != expected) return false;
     }
     return true;
+}
+static bool doa3_command_gates_profile(Doa3Read read, void *opaque, unsigned rate,
+                                      unsigned wide_gates)
+{
+    return doa3_command_gates_epoch(read, opaque, rate, wide_gates, true);
 }
 
 /* Keep scaled skip/hold durations in the existing16-bit parser fields.
@@ -273,23 +283,122 @@ static const struct {
     {0x1b49c, 4, UINT32_C(0x90909090), UINT32_C(0x7ceb02f8), true},
     {0x1b51c, 4, UINT32_C(0x90909090), UINT32_C(0xf2ebe174), true},
     {0x1b4fd, 2, UINT32_C(0x00001375), UINT32_C(0x000099eb), false},
+    {0x50e21, 4, UINT32_C(0x90909090), UINT32_C(0x78e8046a), true},
+    {0x50e25, 4, UINT32_C(0x90909090), UINT32_C(0x89fffca6), true},
+    {0x50e29, 4, UINT32_C(0x90909090), UINT32_C(0x01e92404), true},
+    {0x50e2d, 3, UINT32_C(0x00909090), UINT32_C(0x00000011), true},
+    {0x51f31, 4, UINT32_C(0x90909090), UINT32_C(0x68e8056a), true},
+    {0x51f35, 4, UINT32_C(0x90909090), UINT32_C(0x83fffc95), true},
+    {0x51f39, 4, UINT32_C(0x90909090), UINT32_C(0xb8e904c4), true},
+    {0x51f3d, 3, UINT32_C(0x00909090), UINT32_C(0x00ffffe7), true},
+    {0x506f8, 4, UINT32_C(0x90909090), UINT32_C(0x24040b66), true},
+    {0x506fc, 4, UINT32_C(0x90909090), UINT32_C(0xc304c483), true},
+    {0x20427, 4, UINT32_C(0xffb074e8), UINT32_C(0x0309f5e8), false},
+    {0x2042b, 1, UINT32_C(0x000000ff), UINT32_C(0x00000000), false},
+    {0x20723, 4, UINT32_C(0xffad78e8), UINT32_C(0x0306f9e8), false},
+    {0x20727, 1, UINT32_C(0x000000ff), UINT32_C(0x00000000), false},
+    {0x526d1, 4, UINT32_C(0x90909090), UINT32_C(0x3c23dca1), true},
+    {0x526d5, 4, UINT32_C(0x90909090), UINT32_C(0x488b6600), true},
+    {0x526d9, 4, UINT32_C(0x90909090), UINT32_C(0x0532e92e), true},
+    {0x526dd, 2, UINT32_C(0x00009090), UINT32_C(0x00000000), true},
+    {0x527a1, 4, UINT32_C(0x90909090), UINT32_C(0x0f40fd80), true},
+    {0x527a5, 4, UINT32_C(0x90909090), UINT32_C(0xfc8cf683), true},
+    {0x527a9, 4, UINT32_C(0x90909090), UINT32_C(0xdfb4e9ff), true},
+    {0x527ad, 2, UINT32_C(0x00009090), UINT32_C(0x0000ffff), true},
+    {0x50763, 4, UINT32_C(0x90909090), UINT32_C(0x750c3b66), true},
+    {0x50767, 4, UINT32_C(0x90909090), UINT32_C(0x003c2580), true},
+    {0x5076b, 4, UINT32_C(0x90909090), UINT32_C(0xfffa76e9), true},
+    {0x5076f, 1, UINT32_C(0x00000090), UINT32_C(0x000000ff), true},
+    {0x501e6, 4, UINT32_C(0x90909090), UINT32_C(0xb2b4840f), true},
+    {0x501ea, 4, UINT32_C(0x90909090), UINT32_C(0xc031fffc), true},
+    {0x501ee, 1, UINT32_C(0x00000090), UINT32_C(0x000000c3), true},
+    {0x20419, 4, UINT32_C(0xffb082e8), UINT32_C(0x0322b3e8), false},
+    {0x2041d, 1, UINT32_C(0x000000ff), UINT32_C(0x00000000), false},
+    {0x52c11, 4, UINT32_C(0x90909090), UINT32_C(0x0e337880), true},
+    {0x52c15, 4, UINT32_C(0x90909090), UINT32_C(0x8885840f), true},
+    {0x52c19, 4, UINT32_C(0x90909090), UINT32_C(0x81e9fffc), true},
+    {0x52c1d, 3, UINT32_C(0x00909090), UINT32_C(0x00fffffb), true},
 };
 enum { DOA3_COMMAND_WORDS = sizeof(doa3_command_words) / sizeof(doa3_command_words[0]) };
 
-static bool doa3_command_words_profile(Doa3Read read, void *opaque, unsigned rate, unsigned wide_words)
+/* High rates include an additional sample for the observed USB report phase.
+ * These are complete rate-owned recipes; coordinates and authored bounds stay
+ * separate from this narrow edge-query grace. */
+static uint32_t doa3_command_word_value(unsigned site, unsigned rate, bool grace3)
 {
+    if (rate == 120 && (doa3_command_words[site].address == 0x20427 ||
+                        doa3_command_words[site].address == 0x2042b ||
+                        doa3_command_words[site].address == 0x20723 ||
+                        doa3_command_words[site].address == 0x20727))
+        return doa3_command_words[site].native;
+    if (rate != 60 && grace3) {
+        switch (doa3_command_words[site].address) {
+        case 0xa6b81: return UINT32_C(0x03ff8366);
+        case 0xa6a89: return UINT32_C(0xc019f503);
+        case 0x1b642: return UINT32_C(0x03f88348);
+        case 0x1eabc: return UINT32_C(0x032404c6);
+        case 0x1eb2c: return UINT32_C(0x032404c6);
+        case 0x1ebac: return UINT32_C(0x032404c6);
+        case 0x1dd79: return UINT32_C(0xc019f503);
+        case 0x1bba9: return UINT32_C(0x19f503f8);
+        case 0x59b65: return UINT32_C(0x80037501);
+        case 0x59b69: return UINT32_C(0x16e90202);
+        case 0x1b498: return UINT32_C(0x83667872);
+        case 0x1b49c: return UINT32_C(0x7ceb03f8);
+        case 0x1b51c: return UINT32_C(0xf2ebe176);
+        default: break;
+        }
+    }
+    return doa3_command_words[site].wide;
+}
+
+static uint32_t doa3_command_word_epoch_value(unsigned site, unsigned rate,
+                                              bool grace3, bool dispatch)
+{
+    if (dispatch && rate != 60) {
+        if (doa3_command_words[site].address == 0x92f8b)
+            return (DOA3_LOCOMOTION_COMMAND_REL << 8) | 0xe8;
+        if (doa3_command_words[site].address == 0x92f8f)
+            return DOA3_LOCOMOTION_COMMAND_REL >> 24;
+    }
+    return doa3_command_word_value(site, rate, grace3);
+}
+static bool doa3_command_words_epoch_mode(Doa3Read read, void *opaque, unsigned rate,
+                                           unsigned wide_words, bool grace3,
+                                           bool dispatch)
+{
+    if (dispatch && rate != 60 && !doa3_locomotion_command_ready(read, opaque)) return false;
+    bool old_retained = false, new_retained = false;
     for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++) {
         uint8_t bytes[4] = {0};
         if (!read(opaque, doa3_command_words[i].address, bytes,
                   doa3_command_words[i].size)) return false;
         uint32_t value = doa3_fps_u32(bytes);
         uint32_t expected = rate == 60 || i >= wide_words ?
-                            doa3_command_words[i].native : doa3_command_words[i].wide;
-        if (value != expected &&
-            !(rate == 60 && doa3_command_words[i].retained &&
-              value == doa3_command_words[i].wide)) return false;
+                            doa3_command_words[i].native :
+                            doa3_command_word_epoch_value(i, rate, grace3, dispatch);
+        if (value == expected) continue;
+        if (rate != 60 || !doa3_command_words[i].retained) return false;
+        uint32_t old = doa3_command_words[i].wide;
+        uint32_t fresh = doa3_command_word_value(i, 120, true);
+        if (value != old && (!grace3 || value != fresh)) return false;
+        if (old != fresh) {
+            old_retained |= value == old;
+            new_retained |= value == fresh;
+            if (old_retained && new_retained) return false;
+        }
     }
     return true;
+}
+static inline bool doa3_command_words_epoch(Doa3Read read, void *opaque, unsigned rate,
+                                      unsigned wide_words, bool grace3)
+{
+    return doa3_command_words_epoch_mode(read, opaque, rate, wide_words, grace3, false);
+}
+static inline bool doa3_command_words_profile(Doa3Read read, void *opaque, unsigned rate,
+                                      unsigned wide_words)
+{
+    return doa3_command_words_epoch(read, opaque, rate, wide_words, true);
 }
 
 /* Exact factors avoid reciprocal2/3 rounding in the original x87 path.
@@ -367,17 +476,21 @@ static unsigned doa3_command_rate(Doa3Read read, void *opaque)
     }
     /* Complete historical profiles only: word parser, prepared metadata,
      * bounded chord predicates, native blend delays, and current controller. */
-    static const struct { unsigned words, gates; bool inclusive; } profiles[] = {
-        {12, 25, false}, {27, 28, false}, {57, 28, false},
-        {61, 28, false}, {155, 28, false}, {170, 36, false},
-        {170, 36, true}, {182, 36, true},
-        {DOA3_COMMAND_WORDS, DOA3_COMMAND_GATES, true},
+    static const struct { unsigned words, gates; bool inclusive, grace3, dispatch; } profiles[] = {
+        {12, 25, false, false, false}, {27, 28, false, false, false}, {57, 28, false, false, false},
+        {61, 28, false, false, false}, {155, 28, false, false, false}, {170, 36, false, false, false},
+        {170, 36, true, false, false}, {182, 36, true, false, false},
+        {182, 38, true, false, false}, {182, 38, true, true, false},
+        {196, 38, true, true, false},
+        {DOA3_COMMAND_WORDS, DOA3_COMMAND_GATES, true, true, false},
+        {DOA3_COMMAND_WORDS, DOA3_COMMAND_GATES, true, true, true},
     };
     for (unsigned i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
         bool legacy = profiles[i].words == 12 && rate != 60;
+        if (profiles[i].words == 182 && profiles[i].grace3 && rate != 120) continue;
         if (rate != 60 && profiles[i].inclusive != (hold_round != 0)) continue;
-        if (doa3_command_gates_profile(read, opaque, rate, profiles[i].gates) &&
-            doa3_command_words_profile(read, opaque, rate, profiles[i].words) &&
+        if (doa3_command_gates_epoch(read, opaque, rate, profiles[i].gates, profiles[i].grace3) &&
+            doa3_command_words_epoch_mode(read, opaque, rate, profiles[i].words, profiles[i].grace3, profiles[i].dispatch) &&
             doa3_command_scale_match(read, opaque, legacy ? 60 : rate) &&
             doa3_command_age_limit_match(read, opaque, legacy ? 60 : rate)) return rate;
     }
@@ -497,6 +610,21 @@ static bool doa3_command_supported(Doa3Read read, void *opaque)
         {0x1b51b, 5, UINT64_C(0x58d2ce33e3ef1ef2)},
         {0x59b60, 16, UINT64_C(0x34357c198506c8f6)},
         {0x5ab85, 11, UINT64_C(0x29679854d83d2482)},
+        {0x50e20, 16, UINT64_C(0x34357c198506c8f6)},
+        {0x51f30, 16, UINT64_C(0x34357c198506c8f6)},
+        {0x506f7, 9, UINT64_C(0xc780368bc72b4812)},
+        {0x526d0, 16, UINT64_C(0x34357c198506c8f6)},
+        {0x527a0, 16, UINT64_C(0x34357c198506c8f6)},
+        {0x50762, 14, UINT64_C(0xf794b8f4ed3feb46)},
+        {0x501e5, 11, UINT64_C(0x29679854d83d2482)},
+        {0x11fd0, 48, UINT64_C(0xbc100bd9e3555a0a)},
+        {0x12000, 128, UINT64_C(0x945fc71c794b953a)},
+        {0x12080, 128, UINT64_C(0xa293fb8c3649e58b)},
+        {0x12100, 128, UINT64_C(0x894a7ef5a77935de)},
+        {0x12180, 37, UINT64_C(0x3599aac2f4307c96)},
+        {0x121b0, 128, UINT64_C(0xd18f7815eb84cada)},
+        {0x12230, 48, UINT64_C(0x10780168b197eab3)},
+        {0x52c10, 16, UINT64_C(0x34357c198506c8f6)},
         {0x9e9a0, 96, UINT64_C(0x7b11b227ae2ebc79)},
         {0x12a80, 128, UINT64_C(0xf45d683b5e12adfc)},
         {0x12b00, 96, UINT64_C(0x01e5821e1ba58637)},
@@ -719,13 +847,13 @@ static inline void doa3_command_state_apply(Doa3Write write, void *opaque,
     }
 }
 
-static void doa3_command_apply(Doa3Read read, Doa3Write write, void *opaque,
-                                unsigned from, unsigned to)
+static void doa3_command_apply_mode(Doa3Read read, Doa3Write write, void *opaque,
+                                     unsigned from, unsigned to, bool dispatch)
 {
     /* Also upgrade a complete older parser profile at the same rate. */
     if (from == to && doa3_command_rounds_current(read, opaque, to) &&
         doa3_command_gates_profile(read, opaque, to, DOA3_COMMAND_GATES) &&
-        doa3_command_words_profile(read, opaque, to, DOA3_COMMAND_WORDS) &&
+        doa3_command_words_epoch_mode(read, opaque, to, DOA3_COMMAND_WORDS, true, dispatch) &&
         doa3_command_scale_match(read, opaque, to) &&
         doa3_command_age_limit_match(read, opaque, to)) return;
     uint8_t sib = to == 60 ? 0x80 : 0xc0;
@@ -745,7 +873,8 @@ static void doa3_command_apply(Doa3Read read, Doa3Write write, void *opaque,
     write(opaque, DOA3_COMMAND_SCALE_ADDRESS, scale_bytes, 4);
     for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++) {
         uint32_t value = to != 60 || doa3_command_words[i].retained ?
-                         doa3_command_words[i].wide : doa3_command_words[i].native;
+                         doa3_command_word_epoch_value(i, to == 60 ? from : to, true, dispatch) :
+                         doa3_command_words[i].native;
         uint8_t bytes[4] = {value, value >> 8, value >> 16, value >> 24};
         write(opaque, doa3_command_words[i].address, bytes, doa3_command_words[i].size);
     }
@@ -753,5 +882,10 @@ static void doa3_command_apply(Doa3Read read, Doa3Write write, void *opaque,
         uint8_t value = doa3_command_gate_value(i, to);
         write(opaque, doa3_command_gates[i].address, &value, 1);
     }
+}
+static inline void doa3_command_apply(Doa3Read read, Doa3Write write, void *opaque,
+                                unsigned from, unsigned to)
+{
+    doa3_command_apply_mode(read, write, opaque, from, to, false);
 }
 #endif

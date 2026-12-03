@@ -11,22 +11,33 @@
 #include "xemu-doa3-wind-scene.h"
 #include "xemu-doa3-wind-wisps.h"
 #include "xemu-doa3-snow.h"
+#include "xemu-doa3-particles.h"
+#include "xemu-doa3-snowfall.h"
 #define DOA3_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+/* Stage recipes are mutually exclusive under the stopped-CPU immutable stage
+ * tuple: Ice Cave37 owns particles; Snow44 owns snowfall and terrain. Every
+ * inactive recipe still emits its native CALL/source operand intents. */
+#define DOA3_STAGE_BYTES \
+    ((DOA3_PARTICLE_BYTES + DOA3_SNOWFALL_NATIVE_BYTES + DOA3_SNOWTERRAIN_NATIVE_BYTES) > \
+     (DOA3_SNOWFALL_BYTES + DOA3_SNOWTERRAIN_BYTES + DOA3_PARTICLE_NATIVE_BYTES) ? \
+      (DOA3_PARTICLE_BYTES + DOA3_SNOWFALL_NATIVE_BYTES + DOA3_SNOWTERRAIN_NATIVE_BYTES) : \
+      (DOA3_SNOWFALL_BYTES + DOA3_SNOWTERRAIN_BYTES + DOA3_PARTICLE_NATIVE_BYTES))
 /* Source-derived upper bound, including mutually exclusive stage recipes. */
 enum {
     DOA3_ADOPTION_BYTES =
-        128 + 6 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES +
+        DOA3_STAGE_BYTES + 128 + 6 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES +
         4 * DOA3_COMMAND_WORDS + 2 * DOA3_COMMAND_STATE_WRITES +
         4 * DOA3_CAMERA_WRITES + 4 * DOA3_RETICLE_WRITES +
-        15 * DOA3_WAIT_WRITES + 24 + 75 + 6 * 17 + 8 * 15 + 4 * 15 +
-        DOA3_CLOTH_MAX_WRITES * DOA3_CLOTH_PARAMETER_BYTES +
+        DOA3_LOCOMOTION_BYTES +
+        15 * DOA3_WAIT_WRITES + 24 + 75 + 6 * 17 +
+        8 * 15 + 4 * 15 + DOA3_CLOTH_MAX_WRITES * DOA3_CLOTH_PARAMETER_BYTES +
         15 *
             (DOA3_COUNT(doa3_follow_helpers) + DOA3_COUNT(doa3_follow_callers) +
              DOA3_COUNT(doa3_ambient_helpers) +
              DOA3_COUNT(doa3_ambient_callers) + DOA3_COUNT(doa3_hair_helpers) +
              1 + DOA3_BLEND_WRITES)
 };
-_Static_assert(DOA3_ADOPTION_BYTES < 4096, "bounded half-full adoption index");
+_Static_assert(DOA3_ADOPTION_BYTES < 8192, "bounded half-full adoption index");
 typedef struct Doa3AdoptionByte {
     uint32_t address;
     uint8_t value;
@@ -36,17 +47,49 @@ typedef struct Doa3AdoptionPlan {
     Doa3Read read;
     void *opaque;
     unsigned count, changed, effective_fps, rate;
-    uint16_t index[8192];
-    bool failed, overlay, code;
+    uint16_t index[16384];
+    bool failed, overlay, full_overlay, code, stage_valid;
+    uint8_t stage_tuple[4];
     Doa3AdoptionByte bytes[DOA3_ADOPTION_BYTES];
     Doa3WaveClock water, snow;
 } Doa3AdoptionPlan;
+static const uint32_t doa3_adoption_stage_addresses[4] = {
+    0x48e611, 0x484d74, 0x484d75, 0x8688f8
+};
+/* Snapshot every byte which selects mutually exclusive stage recipes. Reads
+ * remain ordinary RAM reads; subsequent observations must match the snapshot. */
+static bool doa3_adoption_stage_check(Doa3AdoptionPlan *p)
+{
+    uint8_t observed[4];
+    for(unsigned i=0;i<4;i++)
+        if(!p->read(p->opaque,doa3_adoption_stage_addresses[i],&observed[i],1))return false;
+    if(p->stage_valid)return !memcmp(observed,p->stage_tuple,4);
+    memcpy(p->stage_tuple,observed,4);p->stage_valid=true;return true;
+}
 static bool doa3_adoption_read(void *opaque, uint32_t address, void *data,
                                unsigned size)
 {
     Doa3AdoptionPlan *p = opaque;
     if (!p->read(p->opaque, address, data, size))
         return false;
+    if(p->stage_valid)for(unsigned i=0;i<4;i++) {
+        uint32_t a=doa3_adoption_stage_addresses[i];
+        if(a>=address && a-address<size && ((uint8_t*)data)[a-address]!=p->stage_tuple[i])
+            return false;
+    }
+    if (p->full_overlay) {
+        /* Independent final-image validation: migration planners still use
+         * the scalar-only overlay below and see every owner's old domain. */
+        for (unsigned b = 0; b < size; b++) {
+            uint32_t a = address + b;
+            unsigned slot = (a * UINT32_C(2654435761)) & 16383;
+            while (p->index[slot] && p->bytes[p->index[slot] - 1].address != a)
+                slot = (slot + 1) & 16383;
+            if (p->index[slot])
+                ((uint8_t *)data)[b] = p->bytes[p->index[slot] - 1].value;
+        }
+        return true;
+    }
     if (!p->overlay)
         return true;
     /* Overlay only future global scalars. Each owner's old code/data domain
@@ -100,9 +143,9 @@ static void doa3_adoption_write(void *opaque, uint32_t address,
     for (unsigned b = 0; b < size; b++) {
         uint32_t a = address + b;
         bool code = p->code || doa3_adoption_command_code(a);
-        unsigned slot = (a * UINT32_C(2654435761)) & 8191;
+        unsigned slot = (a * UINT32_C(2654435761)) & 16383;
         while (p->index[slot] && p->bytes[p->index[slot] - 1].address != a)
-            slot = (slot + 1) & 8191;
+            slot = (slot + 1) & 16383;
         if (p->index[slot]) {
             const Doa3AdoptionByte *prior = &p->bytes[p->index[slot] - 1];
             if (prior->value != bytes[b] || prior->code != code)
@@ -174,8 +217,11 @@ static bool doa3_adoption_sources(Doa3Read read, void *opaque)
            doa3_wind_supported(read, opaque) &&
            doa3_wind_scene_supported(read, opaque) &&
            doa3_snow_supported(read, opaque) &&
+           doa3_snowfall_supported(read, opaque) &&
+           doa3_snowterrain_supported(read, opaque) &&
            doa3_wind_wisps_supported(read, opaque) &&
-           doa3_cloth_supported(read, opaque);
+           doa3_cloth_supported(read, opaque) &&
+           doa3_particle_supported(read, opaque);
 }
 static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
                                   Doa3AdoptionPlan *p)
@@ -184,11 +230,11 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
     p->read = read;
     p->opaque = opaque;
     unsigned domain;
-    if ((fps && fps != 60 && fps != 90 && fps != 120) ||
+    if (!doa3_adoption_stage_check(p) || (fps && fps != 60 && fps != 90 && fps != 120) ||
         !doa3_adoption_domain(read, opaque, &domain))
         return false;
-    bool accepted = doa3_fps_apply_verified(doa3_adoption_read,
-                                            doa3_adoption_write, p, fps);
+    bool accepted = doa3_fps_apply_verified_mode(doa3_adoption_read,
+                                            doa3_adoption_write, p, fps, true);
     p->effective_fps = accepted ? fps : 0;
     p->rate = p->effective_fps == 90 || p->effective_fps == 120 ?
                   p->effective_fps :
@@ -209,6 +255,15 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
         p->code = waits.writes[i].code;
         doa3_adoption_write(p, waits.writes[i].address, waits.writes[i].bytes,
                             waits.writes[i].size);
+        p->code = false;
+    }
+    Doa3LocomotionPlan locomotion;
+    if (!doa3_locomotion_plan(read, opaque, p->effective_fps, &locomotion))
+        return false;
+    for (unsigned i = 0; i < locomotion.count; i++) {
+        p->code = true;
+        doa3_adoption_write(p, locomotion.writes[i].address,
+                            locomotion.writes[i].bytes, locomotion.writes[i].size);
         p->code = false;
     }
     doa3_command_state_apply(doa3_adoption_write, p, &commands);
@@ -297,7 +352,10 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
     Doa3WindPlan wind;
     Doa3WindScenePlan scene;
     Doa3SnowAmbientPlan ambient;
+    Doa3SnowfallPlan snowfall;
+    Doa3SnowterrainPlan terrain;
     Doa3WindWispsPlan wisps;
+    Doa3ParticlePlan particles;
     if (!doa3_reticle_plan(doa3_adoption_read, p, p->effective_fps, &reticle) ||
         !doa3_crowd_plan(doa3_adoption_read, p, p->effective_fps, &crowd) ||
         !doa3_wind_plan(doa3_adoption_read, p, p->effective_fps, &wind) ||
@@ -305,7 +363,12 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
                               &scene) ||
         !doa3_snow_ambient_plan(doa3_adoption_read, p, p->effective_fps,
                                 &ambient) ||
-        !doa3_wind_wisps_plan(doa3_adoption_read, p, p->effective_fps, &wisps))
+        !doa3_snowfall_plan(doa3_adoption_read, p, p->effective_fps, &snowfall) ||
+        !doa3_snowterrain_plan(doa3_adoption_read, p, p->effective_fps, &terrain) ||
+        !doa3_wind_wisps_plan(doa3_adoption_read, p, p->effective_fps,
+                              &wisps) ||
+        !doa3_particle_plan(doa3_adoption_read, p, p->effective_fps,
+                            &particles))
         return false;
     p->overlay = false;
     for (unsigned i = 0; i < reticle.count; i++)
@@ -327,9 +390,12 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
     DOA3_COLLECT_PLAN(wind);
     DOA3_COLLECT_PLAN(scene);
     DOA3_COLLECT_PLAN(ambient);
+    DOA3_COLLECT_PLAN(snowfall);
+    DOA3_COLLECT_PLAN(terrain);
     DOA3_COLLECT_PLAN(wisps);
+    DOA3_COLLECT_PLAN(particles);
 #undef DOA3_COLLECT_PLAN
-    return !p->failed;
+    return !p->failed && doa3_adoption_stage_check(p);
 }
 #undef DOA3_COUNT
 #endif

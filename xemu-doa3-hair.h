@@ -25,6 +25,28 @@ static const uint8_t doa3_hair_caller[2][6] = {
     {0x0f, 0x85, 0x14, 0x03, 0x00, 0x00},
     {0x2e, 0xe8, 0x86, 0xbe, 0x03, 0x00},
 };
+/* A complete executable owner is either pristine, retained after OFF, or
+ * fully installed with its call. Never accept a dangling/mixed helper set. */
+static inline bool doa3_hair_profile(Doa3Read read, void *opaque)
+{
+    uint8_t bytes[15];
+    bool native = false, installed = false;
+    for (unsigned i = 0; i < sizeof(doa3_hair_helpers) / sizeof(doa3_hair_helpers[0]); i++) {
+        const Doa3HairSite *site = &doa3_hair_helpers[i];
+        if (!read(opaque, site->address, bytes, site->size)) return false;
+        if (!memcmp(bytes, site->bytes, site->size)) {
+            installed = true;
+            continue;
+        }
+        for (unsigned j = 0; j < site->size; j++)
+            if (bytes[j] != 0x90) return false;
+        native = true;
+    }
+    if (native && installed) return false;
+    return read(opaque, 0x42595, bytes, 6) &&
+           (!memcmp(bytes, doa3_hair_caller[0], 6) ||
+            (installed && !memcmp(bytes, doa3_hair_caller[1], 6)));
+}
 static inline bool doa3_hair_supported(Doa3Read read, void *opaque)
 {
     static const struct { uint32_t address; unsigned size; uint64_t hash; } spans[] = {
@@ -45,15 +67,6 @@ static inline bool doa3_hair_supported(Doa3Read read, void *opaque)
         if (!read(opaque, spans[i].address, bytes, spans[i].size) ||
             doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash)
             return false;
-    for (unsigned i = 0; i < sizeof(doa3_hair_helpers) / sizeof(doa3_hair_helpers[0]); i++) {
-        const Doa3HairSite *site = &doa3_hair_helpers[i];
-        if (!read(opaque, site->address, bytes, site->size)) return false;
-        if (!memcmp(bytes, site->bytes, site->size)) continue;
-        for (unsigned j = 0; j < site->size; j++)
-            if (bytes[j] != 0x90) return false;
-    }
-    return read(opaque, 0x42595, bytes, 6) &&
-           (!memcmp(bytes, doa3_hair_caller[0], 6) ||
-            !memcmp(bytes, doa3_hair_caller[1], 6));
+    return doa3_hair_profile(read, opaque);
 }
 #endif

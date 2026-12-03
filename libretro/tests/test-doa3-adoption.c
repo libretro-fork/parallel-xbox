@@ -257,6 +257,17 @@ static void basic(void)
     printf("adoption intent, overlay, bounds, map and final-node refusal "
            "controls passed\n");
 }
+static unsigned stage_observations;
+static bool changing_stage_read(void *o,uint32_t a,void *d,unsigned n)
+{
+    if(!doa3_cloth_guest_read(o,a,d,n))return false;
+    for(unsigned i=0;i<4;i++) {
+        uint32_t v=doa3_adoption_stage_addresses[i];
+        if(v>=a && v-a<n && ++stage_observations>4)
+            ((unsigned char*)d)[v-a]^=1;
+    }
+    return true;
+}
 static void actual(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -272,10 +283,59 @@ static void actual(const char *path)
     unsigned char *original = malloc(length);
     assert(original);
     memcpy(original, ram, length);
+    Doa3AdoptionPlan stable;
+    counters();
+    assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&stable));
+    stage_observations=0;
+    assert(!doa3_adoption_prepare(changing_stage_read,NULL,120,&stable));
+    assert(stage_observations>4 && !stores && !dirty && !ownership && !conversions && !invalidations);
+    assert(!memcmp(ram,original,length));
+    puts("changing-stage reader refused before stores");
     for (unsigned fps = 0; fps <= 120; fps = fps ? fps + 30 : 60) {
         memcpy(ram, original, length);
         counters();
         doa3_fps_validated = false;
+        if (fps == 90) {
+            Doa3AdoptionPlan proposed;
+            Doa3AdoptionReadContext reads = {0};
+            assert(doa3_adoption_prepare(doa3_adoption_guest_read, &reads, fps, &proposed));
+            assert(doa3_adoption_proposed_sources(&proposed));
+            proposed.full_overlay = true;
+            assert(doa3_command_rate(doa3_adoption_read, &proposed) == fps);
+            assert(doa3_locomotion_command_ready(doa3_adoption_read, &proposed));
+            proposed.full_overlay = false;
+            bool changed = false;
+            for (unsigned i = 0; i < proposed.count; i++)
+                if (proposed.bytes[i].address == doa3_locomotion_helpers[0].address) {
+                    proposed.bytes[i].value ^= 1;
+                    assert(!doa3_adoption_proposed_sources(&proposed));
+                    proposed.bytes[i].value ^= 1;
+                    changed = true;
+                    break;
+                }
+            assert(changed);
+            uint8_t saved[4];
+            for (unsigned j = 0; j < 4; j++) {
+                changed = false;
+                for (unsigned i = 0; i < proposed.count; i++)
+                    if (proposed.bytes[i].address == doa3_locomotion_callers[0].address + j) {
+                        saved[j] = proposed.bytes[i].value;
+                        proposed.bytes[i].value = doa3_locomotion_callers[0].original >> (8*j);
+                        changed = true;
+                        break;
+                    }
+                assert(changed);
+            }
+            assert(!doa3_adoption_proposed_sources(&proposed));
+            for (unsigned j = 0; j < 4; j++)
+                for (unsigned i = 0; i < proposed.count; i++)
+                    if (proposed.bytes[i].address == doa3_locomotion_callers[0].address + j)
+                        proposed.bytes[i].value = saved[j];
+            assert(doa3_adoption_proposed_sources(&proposed));
+            assert(!stores && !dirty && !conversions && !ownership && !invalidations);
+            puts("joint final-overlay source proof rejects dangling targets and corrupted helper intents before stores");
+            counters();
+        }
         unsigned effective = 999;
         XemuDoa3AdoptionStatus status =
             xemu_doa3_probe_adoption(fps, &effective);
@@ -350,7 +410,7 @@ static void actual(const char *path)
 }
 int main(int argc, char **argv)
 {
-    assert(DOA3_ADOPTION_BYTES < 4096);
+    assert(DOA3_ADOPTION_BYTES < 8192);
     basic();
     if (argc == 2)
         actual(argv[1]);

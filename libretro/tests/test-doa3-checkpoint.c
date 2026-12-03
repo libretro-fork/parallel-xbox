@@ -14,6 +14,7 @@
 #include "xemu-doa3-wind-scene.h"
 #include "xemu-doa3-wind-wisps.h"
 #include "xemu-doa3-snow.h"
+#include "xemu-doa3-snowfall.h"
 #include "xemu-doa3-checkpoint.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))

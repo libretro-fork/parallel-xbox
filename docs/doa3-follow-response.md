@@ -39,7 +39,11 @@ and original game filter. Two half steps match one native step, and three
 two-thirds steps match two native steps in the unclipped region, for both
 directions and several divisors and deadzones. It separately checks clipped
 speed, stationary values and passthrough of scripted camera mode 3.
-Whole-core moving-target gameplay qualification is pending for this candidate.
+One whole-core passive walking cohort is qualified for bounded normal-follow focus: `slot25-walk-combined-eb709-{off,90,120}-01`, from the same user state and passive directional movie. Its observed walk loops take 30 native callbacks, 45 at 90 Hz and 60 at 120 Hz. Both camera and actor coordinates change on every high-rate walking callback.
+
+Across 0.75–2.8 seconds, targeting the actors actually captured in each run, horizontal midpoint lag has mean/max 0.1281/0.1654 world units at native speed, 0.1326/0.1767 at 90 Hz and 0.1301/0.1705 at 120 Hz. Horizontal aim error has mean/max 1.591/2.558 degrees, 1.655/2.663 and 1.619/2.637 respectively. Target height above the actor roots stays within 0.93549–0.93594 units across all rates. No unbounded or off-center focus regression was observed in this cohort.
+
+The actor trajectories themselves differ slightly, so absolute cross-run camera coordinates are not an oracle for identical framing. Render target and work target agree apart from two small 90 Hz observer samples; the work field is not independently established as the filter's desired input. This qualifies the captured normal-follow walk only. Throw/script profiles and other moving targets require separate comparisons. The accepted renderer baseline and reference-hardware qualification remain absent; this is not a renderer performance claim.
 
 The first physical follow cohort exposed a refused high-rate request: one
 64-byte identity span crossed a guest page, which the RAM-only reader correctly

@@ -404,3 +404,97 @@ empty/nonempty histories and edge ages. They admit the expected native
 edge at duration2 or high edge at duration3 exactly once. Negative controls
 leaving the second epoch collapsed reject it. This CPU proof does not
 replace the pending physical recovery-combo acceptance matrix.
+
+
+##120 Hz report-phase grace
+
+The actual4ms USB report path can deliver a host16.7ms P/K spacing as three
+120 Hz history samples. All four phase-probe cases were stock P+K chords
+at60 Hz but became separate P/K attacks at120 Hz with two-tick deferral.
+The physical33.3ms controls remained separate commands at both rates.
+
+Only120 Hz now uses a three-sample edge-query/recipe grace. The13 owned
+word recipes change the three default stack immediates, the exact1-query
+mapping, and the bounded chord/mask predicates to nonempty1..3. Coordinates,
+category indices and authored general timeouts remain unchanged.90 Hz keeps
+its previous recipe. Native restores original callers and retains complete
+helpers from the old active rate. Whole old two-sample and new three-sample
+high profiles are recognized; mixed profiles are refused.
+
+The active-category second epoch is5 at120, with first epoch3. Native
+query1 dispatches at held count2;120 query3 dispatches at count4. Native
+query2's preceding one-tick-record exclusion requires120 query5: query4
+would spuriously admit the two-tick representation of that previous record.
+Eight complete previous-record controls demonstrate this counterexample.
+The90 second epoch remains3 in this change.
+
+CPU checks cover72 complete idle P/K/P+K/Soan/chord/empty timelines,
+65584 exact query/mask controls,108 complete active-category prefilters,
+and66 suspended helper instruction PCs after original caller restoration.
+At120, observed three-sample chords are accepted and gaps4..6 are refused;
+zero remains excluded. Physical USB-phase/fine-window/gameplay qualification
+is required before these CPU results establish the final input envelope.
+
+
+##90 Hz report-phase grace
+
+The four-phase90 Hz probe also exposed a stock16.7ms chord delivered as
+three guest samples: three cases were P+K but one became separate attacks.
+The33.3ms controls were delivered as four samples and remained nonchords.
+The bounded three-sample edge recipes therefore also apply at90 Hz.
+
+The90 active-category second epoch checks both4 and5 through the original
+1B4A0 predicate. A native preceding one-tick record occupies either1 or2
+90 Hz samples; querying only4 would miss the latter edge, and querying only5
+would miss the former. OR'ing those two original predicate results preserves
+both phase exclusions while records representing native2+ remain excluded
+from that rejection. Only the two5-byte CALL sites20427/20723 use this thunk.
+At120 they remain the original1B4A0 call with the single query5.
+
+The retained90 thunk uses verified RET+NOP allocations50E21/15,51F31/15,
+and506F8/8. It makes two bounded non-yielding original calls, returns the
+low16-bit pressed mask, preserves callee-saved registers and balances the
+stack. Its only two callers immediately discard arithmetic flags and use
+the low mask. Additional stack use is bounded to8 bytes beyond the former
+call path. No new input record or category is synthesized.
+
+Checks cover220 complete dual-epoch phase controls and actual thunk
+register/result/stack cases,77 suspended thunk instruction PCs after caller
+and common-query hook restoration, and72 complete idle timelines across
+native/90/120. The full FPS guard suite mutates38880 bytes. Physical90 USB,
+recovery-boundary and exercise qualification remains required.
+
+
+## Active input owns its action generation
+
+A buffered kick at the end of P's recovery exposed a duplicate single-edge
+command: the game began K141, then queued KK287 from that same physical K
+press. The one-shot native pre-dispatch capture at120B1 contained K141 with
+cached action owner0 and the previous P's prepared reaction record. At the
+120B6 return,287 was selected and stored as pending. Exact RAM, registers,
+materialized flags and x87 control/state reproduce both writes in Unicorn.
+End-of-callback snapshots had already advanced the metadata producer and
+could not reproduce that intermediate state by themselves.
+
+Only the active attack first-edge call at20419 now requires its cached owner
+to match the current action. The verified switch routes groups2/3/14 here;
+group14 and descriptor actions>=4000 retain the original path. Group13's
+20715 predicate is unchanged. This is a generation check, with no age gate
+and no input-history write. Existing original predicates run unchanged for
+a valid owner. Its caller's high-rate argument is explicitly3, so suspended
+helpers can finish after the caller and common query hook are restored.
+
+The retained helper owns RET+NOP spans526D1/15,527A1/15,50763/13,501E6/10,
+and52C11/15. All instruction boundaries and callee-saved registers are
+preserved, and tail jumps add no stack footprint beyond the former call.
+Bounded page-split fingerprints also pin the per-player binding job and
+121B0 owner snapshot producer. Native, old two-sample, and older three-sample
+code epochs are recognized before atomic adoption of the217-word39-gate
+layout.
+
+The captured native negative control selects and queues287. The candidate
+from exactly the same pre-dispatch image selects nothing and leaves pending
+empty, with all other tracked fields unchanged. Two hundred owner/player/
+descriptor/group14 and retained-PC controls pass; the full FPS suite mutates
+39598 bytes. Fresh-game input-envelope and exercise runs are still required
+before this establishes a gameplay fix.

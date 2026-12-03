@@ -15,7 +15,11 @@ of collision, random forcing, wind, or the full nonlinear solver.
 
 ## Ownership and restoration
 
-Under BQL, before guest execution, inspect only the two reachable actor tables.
+Under BQL, before guest execution, inspect only the two reachable player-to-model bindings. The model bank comes
+from player byte +3, independently of the player index; both character and
+costume bytes must match its cached model identity. Only banks 0..3 are valid.
+The binding/dispatcher instructions are fingerprinted before adoption. Follow
+the selected bank's actor table.
 Do not retain dynamic pointers or write an unlinked cached allocation. Exactly
 two records, both expected attachment identities, known coherent coefficient
 rows and non-overlapping descriptors/node buffers are required. Unknown
@@ -30,7 +34,7 @@ a guest page. Physical aliases are deduplicated and partial aliases refused.
 At most four 20-byte spans are dirtied. No allocation, persistent host pointer,
 new queue, thread or migration field is introduced.
 
-Steady-state scans read at most 276 bytes when both actors have candidate gi
+Steady-state scans read at most 284 bytes when both actors have candidate gi
 owners. Long geometry arrays are hashed only when a response change is needed.
 The supported-title scan continues in OFF mode: a cached high-rate garment
 restores its original response when it becomes reachable again. Costume swaps
@@ -50,7 +54,7 @@ actual hash implementation is retained and independently refusal-tested. The
 optional private slot9 raw state exercises real code and geometry fingerprints
 and exact 90/120/OFF restoration without redistributing asset bytes.
 
-Twelve injected faults must fail, including missing DSP ownership/notifications, wrong coefficient rounding, missing
+Fifteen injected faults must fail, including missing DSP ownership/notifications, wrong coefficient rounding, missing
 OFF restoration, missing geometry identity, repeated steady geometry hashing,
 missing title validation, missing page splitting, short write maps, cross-page coefficient writes and duplicate
 shared-owner publication. Native sanitizer and ARM runs, plus whole-core slot9
@@ -67,3 +71,19 @@ high-rate-to-OFF restores show the native row from the first observed callback;
 same-rate restores retain the high-rate row. All 120 restored node observations
 match the post-save trajectory; 119 align at the same stage counter and one
 shows a sampling-epoch lag, also observed in the water restore control.
+
+The Snow14 audit exposed why model banks must not be inferred from player
+indices: visible P2 Kasumi uses bank3, while bank1 retains a stale, uninitialized
+costume. Its live 26-record strand table has ponytail records8/9/10 with the
+same static parameters as the previously identified slot19 costume. This
+identity check does not qualify moving Snow ponytail motion or Kasumi's
+separate type5 clothing. The response patch remains limited to the verified
+Hitomi gi geometry.
+
+The model-bank binding fixture covers both players selecting each of the four
+verified banks, exact high/OFF response restoration, and untouched retired
+bank descriptors. Invalid bank bytes and mismatched cached character/costume
+identities refuse the complete plan before stores. Private original-slot9 and
+post-init Snow14 RAM pass the added binding source fingerprints; all575 single
+byte changes across those six instruction spans are refused. Snow14 has no
+matching Hitomi gi and produces no response writes at60/90/120.

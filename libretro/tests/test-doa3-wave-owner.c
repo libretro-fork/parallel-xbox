@@ -207,7 +207,7 @@ int main(void)
     ram[DOA3_COMMAND_AGE_LIMIT_ADDRESS]=doa3_command_age_limit(120);
     ram[DOA3_COMMAND_AGE_LIMIT_ADDRESS+1]=doa3_command_age_limit(120)>>8;
     for (unsigned i=0;i<DOA3_COMMAND_WORDS;i++) {
-        uint32_t value=doa3_command_words[i].wide;
+        uint32_t value=doa3_command_word_value(i,120,true);
         for (unsigned b=0;b<doa3_command_words[i].size;b++)
             ram[doa3_command_words[i].address+b]=value>>(8*b);
     }

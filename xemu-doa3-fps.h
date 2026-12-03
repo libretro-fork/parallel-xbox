@@ -34,7 +34,9 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
 
 #include "xemu-doa3-wave.h"
 
+#include "xemu-doa3-locomotion-code.h"
 #include "xemu-doa3-command.h"
+#include "xemu-doa3-locomotion.h"
 
 /* Older saves carry29/38 in these two recipes. Recognize them for migration,
  * then restore the original16 because the common parser now scales all input
@@ -139,7 +141,8 @@ static void doa3_fish_apply(Doa3Write write, void *opaque, unsigned fps,
 
 static bool doa3_fps_supported(Doa3Read read, void *opaque)
 {
-    if (!doa3_command_supported(read, opaque) || !doa3_wait_supported(read, opaque)) return false;
+    if (!doa3_command_supported(read, opaque) || !doa3_wait_supported(read, opaque) ||
+        !doa3_locomotion_supported(read, opaque)) return false;
     static const struct {
         uint32_t address, value;
     } identity[] = {
@@ -290,8 +293,8 @@ static bool doa3_round_wait(Doa3Read read, void *opaque, unsigned fps, unsigned 
         active&&remaining>=1&&remaining<=300;
 }
 
-static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque,
-                                    unsigned fps)
+static bool doa3_fps_apply_verified_mode(Doa3Read read, Doa3Write write, void *opaque,
+                                    unsigned fps, bool dispatch)
 {
     const uint32_t address[8] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae,
                                  0x3393bf, 0x3393cb};
@@ -374,7 +377,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
                 write(opaque, address[7], &native_window, 1);
             }
         }
-        doa3_command_apply(read, write, opaque, command_rate, 60);
+        doa3_command_apply_mode(read, write, opaque, command_rate, 60, dispatch);
         return false;
     }
     if (!fps)
@@ -395,7 +398,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
             write(opaque, address[6], &dash_window, 1);
             write(opaque, address[7], &dash_window, 1);
         }
-        doa3_command_apply(read, write, opaque, command_rate, fps);
+        doa3_command_apply_mode(read, write, opaque, command_rate, fps, dispatch);
         return true;
     }
     write(opaque, address[0], &rate, 1);
@@ -414,8 +417,13 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
         write(opaque, address[6], &dash_window, 1);
         write(opaque, address[7], &dash_window, 1);
     }
-    doa3_command_apply(read, write, opaque, command_rate, fps);
+    doa3_command_apply_mode(read, write, opaque, command_rate, fps, dispatch);
     return true;
+}
+static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque,
+                                     unsigned fps)
+{
+    return doa3_fps_apply_verified_mode(read, write, opaque, fps, false);
 }
 static void doa3_fps_discard_write(void *opaque, uint32_t address, const void *data,
                                    unsigned size)

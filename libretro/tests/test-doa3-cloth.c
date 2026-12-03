@@ -169,10 +169,12 @@ static void verify_response(uint32_t desc, unsigned row)
     for (unsigned i = 0; i < 5; i++)
         assert(word(desc + 4 + i * 4) == expected_response[row][i]);
 }
-static void model(unsigned player, uint32_t asset, unsigned row)
+static void model_bank(unsigned player, unsigned bank, uint32_t asset, unsigned row)
 {
-    uint32_t actor = 0x3c8408 + player * 0x215a0;
+    uint32_t actor = 0x3c8408 + bank * 0x215a0;
     ram[0x484c49 + player * 0x68] = 14;
+    ram[0x484c4b + player * 0x68] = bank;
+    ram[0x46ba44 + bank * 10] = 14;
     ram[actor + 8] = 2;
     for (unsigned role = 0; role < 2; role++) {
         uint32_t desc = 0x80000000u + asset + role * 52,
@@ -188,6 +190,10 @@ static void model(unsigned player, uint32_t asset, unsigned row)
         store(desc + 36, 0x80623000);
         store(desc + 44, 0x80624000);
     }
+}
+static void model(unsigned player, uint32_t asset, unsigned row)
+{
+    model_bank(player, player, asset, row);
 }
 static void reset(unsigned row)
 {
@@ -316,6 +322,36 @@ int main(int argc, char **argv)
     assert(!xemu_doa3_normalize_cloth(120));
     assert(!dirty_writes);
     cases++;
+    /* Player and model-bank indices are independent. Retired default banks
+     * retain their descriptor response while the linked bank alone changes. */
+    for (unsigned player = 0; player < 2; player++)
+        for (unsigned bank = 0; bank < 4; bank++) {
+            reset(0);
+            ram[0x484c49 + (1 - player) * 0x68] = 4;
+            uint32_t retired[2] = {desc_address[player][0], desc_address[player][1]};
+            model_bank(player, bank, 0x612000, 0);
+            assert(xemu_doa3_normalize_cloth(120));
+            assert(dirty_writes == 2);
+            for (unsigned role = 0; role < 2; role++) {
+                verify_response(desc_address[player][role], 2);
+                verify_response(retired[role], 0);
+            }
+            assert(xemu_doa3_normalize_cloth(0));
+            for (unsigned role = 0; role < 2; role++)
+                verify_response(desc_address[player][role], 0);
+            cases++;
+        }
+    /* Invalid/stale binding refuses the whole plan before any coefficient store. */
+    for (unsigned mutation = 0; mutation < 4; mutation++) {
+        reset(0);
+        if (mutation == 0) { ram[0x484c4b + 0x68] = 4; ram[0x46ba44 + 40] = 14; }
+        if (mutation == 1) ram[0x484c4b + 0x68] = 255;
+        if (mutation == 2) ram[0x46ba44 + 10] = 5;
+        if (mutation == 3) ram[0x46ba44 + 11] = 1;
+        assert(!xemu_doa3_normalize_cloth(120));
+        assert(!dirty_writes);
+        cases++;
+    }
     /* Unlink without touching a retired pointer; OFF restores when re-linked.
      */
     reset(0);

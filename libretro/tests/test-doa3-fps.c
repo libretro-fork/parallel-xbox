@@ -59,7 +59,7 @@ static void set_command_marker(unsigned rate)
         memory[doa3_command_gates[i].address] = doa3_command_gate_value(i, rate);
     for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++) {
         uint32_t value = rate == 90 || rate == 120 ?
-                         doa3_command_words[i].wide : doa3_command_words[i].native;
+                         doa3_command_word_value(i, rate, true) : doa3_command_words[i].native;
         for (unsigned b = 0; b < doa3_command_words[i].size; b++)
             memory[doa3_command_words[i].address + b] = value >> (8 * b);
     }
@@ -404,6 +404,9 @@ static void test_command_state(void)
     for (unsigned rate = 90; rate <= 120; rate += 30) {
         for (unsigned profile = 0; profile < sizeof(old) / sizeof(old[0]); profile++) {
             set_command_marker(rate);
+            for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++)
+                for (unsigned b = 0; b < doa3_command_words[i].size; b++)
+                    memory[doa3_command_words[i].address + b] = doa3_command_words[i].wide >> (8*b);
             memory[doa3_command_sib[5] + 1] = memory[doa3_command_sib[6] + 1] = 0;
             for (unsigned i = old[profile].words; i < DOA3_COMMAND_WORDS; i++)
                 for (unsigned b = 0; b < doa3_command_words[i].size; b++)
@@ -426,6 +429,24 @@ static void test_command_state(void)
             assert(doa3_command_rounds_current(read_memory, NULL, rate));
         }
     }
+    /* Upgrade the complete two-tick grace epoch; reject mixed helper modes. */
+    set_command_marker(120);
+    for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++)
+        for (unsigned b = 0; b < doa3_command_words[i].size; b++)
+            memory[doa3_command_words[i].address+b] =
+                (i < 182 ? doa3_command_words[i].wide : doa3_command_words[i].native) >> (8*b);
+    memory[0x20426] = memory[0x20722] = 4;
+    memory[0x20418] = memory[0x20714] = 1;
+    assert(doa3_command_rate(read_memory, NULL) == 120);
+    doa3_command_apply(read_memory, write_memory, NULL, 120, 120);
+    assert(doa3_command_words_profile(read_memory, NULL, 120, DOA3_COMMAND_WORDS));
+    assert(memory[0x1eabf] == 3 && memory[0x20426] == 5);
+    memory[0x59b68] = 0x66;
+    assert(!doa3_command_rate(read_memory, NULL));
+    set_command_marker(120);
+    doa3_command_apply(read_memory, write_memory, NULL, 120, 60);
+    assert(doa3_command_rate(read_memory, NULL) == 60);
+    assert(memory[0x59b68] == 0x80 && memory[0x1eabf] == 0);
     printf("PASS %u typed live action-cache migrations,6 history envelopes and ownership controls\n", checks);
 }
 
@@ -435,6 +456,13 @@ static void test_command_page_metadata(void)
 #define DOA3_COMMAND_PURE(address, size, hash) {address, size},
 #include "../../xemu-doa3-command-pure.inc"
 #undef DOA3_COMMAND_PURE
+        {0x11fd0, 48},
+        {0x12000, 128},
+        {0x12080, 128},
+        {0x12100, 128},
+        {0x12180, 37},
+        {0x121b0, 128},
+        {0x12230, 48},
     };
     for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {
         assert(spans[i].size && spans[i].size <= 128);
@@ -1155,11 +1183,29 @@ int main(int argc, char **argv)
 #define DOA3_COMMAND_PURE(address, size, hash) {address, size},
 #include "../../xemu-doa3-command-pure.inc"
 #undef DOA3_COMMAND_PURE
+#define DOA3_LOCOMOTION_CODE(address, size, hash) {address, size},
+#include "../../xemu-doa3-locomotion-code.inc"
+#undef DOA3_LOCOMOTION_CODE
             {0x1dd70, 16}, {0x1bba0, 16},
             {0x1b497, 9},
             {0x1b51b, 5},
             {0x59b60, 16},
             {0x5ab85, 11},
+            {0x50e20, 16},
+            {0x51f30, 16},
+            {0x506f7, 9},
+            {0x526d0, 16},
+            {0x527a0, 16},
+            {0x50762, 14},
+            {0x501e5, 11},
+            {0x11fd0, 48},
+            {0x12000, 128},
+            {0x12080, 128},
+            {0x12100, 128},
+            {0x12180, 37},
+            {0x121b0, 128},
+            {0x12230, 48},
+            {0x52c10, 16},
             {0x9e9a0, 96}, {0x12a80, 128}, {0x12b00, 96},
             {0x137810, 126}, {0x137976, 79}, {0x137b70, 92}, {0x133560, 126},
         };
@@ -1206,6 +1252,20 @@ int main(int argc, char **argv)
             memcpy(memory + site->address, site->bytes[0], site->size);
         }
         assert(doa3_ambient_supported(read_memory, NULL));
+        {
+            Doa3LocomotionPlan locomotion;
+            const unsigned modes[] = {120, 0, 90, 60};
+            for (unsigned m = 0; m < 4; m++) {
+                assert(doa3_locomotion_supported(read_page_memory, NULL));
+                assert(doa3_locomotion_plan(read_page_memory, NULL, modes[m], &locomotion));
+                for (unsigned i = 0; i < locomotion.count; i++)
+                    write_memory(NULL, locomotion.writes[i].address,
+                                 locomotion.writes[i].bytes, locomotion.writes[i].size);
+                assert(doa3_locomotion_supported(read_page_memory, NULL));
+                assert(doa3_fps_supported(read_memory, NULL));
+            }
+            puts("PASS locomotion original USA and installed/OFF canonical source identity");
+        }
         assert(doa3_wait_supported(read_page_memory,NULL));
         Doa3WaitPlan wait_plan;assert(doa3_wait_plan(read_memory,NULL,120,&wait_plan));
         for(unsigned j=0;j<wait_plan.count;j++)write_memory(NULL,wait_plan.writes[j].address,wait_plan.writes[j].bytes,wait_plan.writes[j].size);

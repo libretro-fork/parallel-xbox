@@ -48,6 +48,9 @@ def replace_once(text,before,after):
  assert text.count(before)==1,(before,text.count(before))
  return text.replace(before,after,1)
 faults=[
+ ('player mistaken for model bank',fixture,replace_once(header,'actor = 0x3c8408 + binding[2] * 0x215a0;','actor = 0x3c8408 + player * 0x215a0;')),
+ ('lost model identity',fixture,replace_once(header,'memcmp(binding, model, sizeof(model))','false')),
+ ('lost bank bound',fixture,replace_once(header,'binding[2] >= 4','false')),
  ('missing external owner',replace_once(fixture,'bool xemu_doa3_normalize_cloth(unsigned fps)\n{\n    LR_DSP_EXTERNAL_GUARD;','bool xemu_doa3_normalize_cloth(unsigned fps)\n{'),header),
  ('missing RAM read notification',replace_once(fixture,'lr_dsp_ownership_callback(NULL, region, offset, n, false);',';'),header),
  ('missing RAM write notification',replace_once(fixture,'lr_dsp_ownership_callback(NULL, maps[i].region, maps[i].offset,\n                                      DOA3_CLOTH_PARAMETER_BYTES, true);',';'),header),

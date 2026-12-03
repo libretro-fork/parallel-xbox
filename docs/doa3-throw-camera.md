@@ -14,8 +14,21 @@ profile identifies its pending terminal script record, `0x24f6e4` in battle
 state 1, phase 0. The predicate retains the selected-camera, active, mode and
 alternate-script guards. Source fingerprints cover the scene records before admission.
 The character-entrance profile retains the existing battle-fiber cadence gate.
-The new profiles have focused helper coverage, with whole-core gameplay
-qualification pending for this candidate.
+The profiles have focused helper coverage. One same-DLL whole-core comparison
+qualifies the captured Kasumi 371/372 scripted phase:
+`slot20-followup-1ddb-throw-{off,120}-01`, from the same raw user state. Matching
+script pointer and remaining counter, then the nearest actual actor pose clock,
+produces 45 mode-3 pairs. Their capture epochs differ by three high-rate callbacks:
+`high_index = 2 * native_index + 3`. Direct callback-index pairing does not align
+these runs. The largest actor-clock difference is 0.0004883 native frame units.
+
+Curve active flag, key and subphase agree in every pair. Camera targets are
+exactly equal in all 45 pairs; camera eyes are exactly equal in the first 44.
+The final eye differs only in Y by 0.006200 world units. Actual attacker/victim
+world positions differ by at most 0.02184/0.01950 units, so their absolute paths
+are not an identical-physics oracle. This evidence qualifies this captured
+scripted path only. It does not qualify every throw, other camera profiles or
+normal-follow behavior after the script exits.
 
 Title state 2 retains native guest cadence at both unlocked rates. Its outer
 title task has frame-counted waits independent of the camera script. A rejected

@@ -108,6 +108,7 @@ jobs:
       - name: Per-title patch guards, AV clocks and legacy state streams
         run: |
           python3 libretro/tests/test-doa3-fps.py
+          python3 libretro/tests/test-doa3-particles.py
           python3 libretro/tests/test-doa3-adoption.py
           python3 libretro/tests/test-doa3-reticle.py
           python3 libretro/tests/test-doa3-crowd.py
@@ -116,6 +117,8 @@ jobs:
           python3 libretro/tests/test-doa3-wind-wisps.py
           python3 libretro/tests/test-doa3-snow-ambient.py
           python3 libretro/tests/test-doa3-snow-owner.py
+          python3 libretro/tests/test-doa3-snowfall.py
+          python3 libretro/tests/test-doa3-snowterrain.py
       - name: DOA3 read-only completed-frame ownership validator
         env:
           CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -126,6 +129,14 @@ jobs:
         run: python3 libretro/tests/test-doa3-select.py
       - name: Execute owned DOA3 blend helpers without game data
         run: python3 libretro/tests/test-doa3-blend-execution.py
+      - name: DOA3 forward walking ownership
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-doa3-locomotion.py
+      - name: Execute owned DOA3 locomotion helpers without game data
+        run: |
+          python3 libretro/tests/test-doa3-locomotion-source.py
+          python3 libretro/tests/test-doa3-locomotion-execution.py
       - name: Verified DOA3 throw camera retains mapped code and phase ownership
         run: python3 libretro/tests/test-doa3-camera.py . cc
       - name: DOA3 native strand ticks and executable ownership
@@ -260,6 +271,7 @@ jobs:
           CC: aarch64-linux-gnu-gcc
           DOA3_STAGE_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
         run: |
+          python3 libretro/tests/test-doa3-particles.py
           python3 libretro/tests/test-doa3-adoption.py
           python3 libretro/tests/test-doa3-reticle.py
           python3 libretro/tests/test-doa3-crowd.py
@@ -268,6 +280,8 @@ jobs:
           python3 libretro/tests/test-doa3-wind-wisps.py
           python3 libretro/tests/test-doa3-snow-ambient.py
           python3 libretro/tests/test-doa3-snow-owner.py
+          python3 libretro/tests/test-doa3-snowfall.py
+          python3 libretro/tests/test-doa3-snowterrain.py
           python3 libretro/tests/test-doa3-wave-owner.py
       - name: ARM64 read-only DOA3 checkpoint ownership
         env:
