@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New core option System > CPU Core (Restart), on x86-64 Linux and Windows: "Direct x86 (Experimental)" runs the game's integer code as its own instructions with the game's memory mapped by the host's MMU, and leaves the rest to the recompiler, which stays the default and is unchanged. Faster on integer-heavy code; floating-point code gains little yet. Experimental: verified on Linux against the processor and the test ROMs, not yet through games; the Windows path is untested. Restart RetroArch after changing it.
+
 - DOA3 Iron Hell's eight blinking lights retain their native visible durations and randomized wait timing with unlocked FPS.
 
 - DOA3 cloth timing validates its model-task and paused-redraw callers before applying unlocked-rate physics.

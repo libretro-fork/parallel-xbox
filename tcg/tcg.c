@@ -42,6 +42,7 @@
 #include "tcg/tcg-ldst.h"
 #include "tcg/tcg-temp-internal.h"
 #include "tcg-internal.h"
+#include "target/i386/direct/xd.h"
 #include "tcg-has.h"
 
 /* Forward declarations for functions declared in tcg-target.c.inc and
@@ -1806,6 +1807,11 @@ void tcg_prologue_init(void)
         int result = tcg_out_pool_finalize(s);
         tcg_debug_assert(result == 0);
     }
+
+#if XD_AVAILABLE
+    /* the direct core's own code, beside the prologue it leaves through */
+    s->code_ptr += xd_prologue(s->code_ptr, tb_ret_addr);
+#endif
 
     prologue_size = tcg_current_code_size(s);
 

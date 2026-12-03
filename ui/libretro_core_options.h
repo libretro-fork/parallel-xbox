@@ -20,6 +20,7 @@
 
 #include "libretro.h"
 #include "hw/xbox/mcpx/apu/dsp/jit/dspjit.h"
+#include "target/i386/direct/xd.h"
 
 #ifndef HAVE_NO_LANGEXTRA
 #include "libretro_core_options_intl.h"
@@ -189,6 +190,23 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "enabled"
     },
+#if XD_AVAILABLE
+    /* Not standalone's: the recompiler is, and stays the default */
+    {
+        "xemu_cpu_core",
+        "CPU Core (Restart)",
+        NULL,
+        "How the game's x86 code is run. \"Recompiler\" translates it through the emulator's portable translator, on every host. \"Direct x86\" (experimental) runs integer code as the game's own instructions on x86-64 hosts, with the game's memory mapped by the host's MMU, and leaves everything else to the recompiler; faster where it applies. Needs Linux, or Windows 10 1803 or newer; otherwise the recompiler is used. Restart RetroArch after changing it.",
+        NULL,
+        "system",
+        {
+            { "recompiler", "Recompiler" },
+            { "direct",     "Direct x86 (Experimental)" },
+            { NULL, NULL },
+        },
+        "recompiler"
+    },
+#endif
     {
         "xemu_cpu_boost",
         "CPU Boost",

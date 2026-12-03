@@ -68,6 +68,7 @@ struct TranslationBlock {
 #define CF_MEMI_ONLY     0x00001000 /* Only instrument memory ops */
 #define CF_USE_ICOUNT    0x00002000
 #define CF_INVALID       0x00004000 /* TB is stale. Set with @jmp_lock held */
+#define CF_XD_OFF        0x00008000 /* TCG's, not the direct core's (xd.h) */
 #define CF_NOIRQ         0x00010000 /* Generate an uninterruptible TB */
 #define CF_PCREL         0x00020000 /* Opcodes in TB are PC-relative */
 #define CF_BP_PAGE       0x00040000 /* Breakpoint present in code page */
@@ -81,6 +82,9 @@ struct TranslationBlock {
     /* size of target code for this block (1 <= size <= TARGET_PAGE_SIZE) */
     uint16_t size;
     uint16_t icount;
+    /* A block of the direct core (target/i386/direct): the offset in its
+     * code other direct blocks enter it at. 0: TCG's. */
+    uint16_t xd_entry;
     uint64_t ihash;
 
     struct tb_tc tc;

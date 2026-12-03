@@ -431,6 +431,9 @@ SOURCES_SYSTEM_WIN32 := \
 # block-state calculation can inline without a generic ABI callback.
 SOURCES_TARGET := \
 	$(CORE_DIR)/accel/tcg/cpu-exec.c \
+	$(CORE_DIR)/accel/tcg/xd-glue.c \
+	$(CORE_DIR)/target/i386/direct/xd-host.c \
+	$(CORE_DIR)/target/i386/direct/xd-translate.c \
 	$(CORE_DIR)/accel/accel-target.c \
 	$(CORE_DIR)/accel/stubs/kvm-stub.c \
 	$(CORE_DIR)/accel/stubs/xen-stub.c \

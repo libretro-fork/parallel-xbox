@@ -63,6 +63,8 @@ case $core in
 esac
 CC="$cc" python3 "$here/test-doa3-fps.py"
 python3 "$here/test-doa3-camera.py" "$here/../.." "$cc"
+python3 "$here/test-xd-translate.py" "$here/../.." "$cc"
+python3 "$here/test-xd-host.py" "$here/../.." "$cc"
 python3 "$here/test-doa3-cloth.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence-state.py" "$here/../.." "$cc"
@@ -638,6 +640,9 @@ mkdir -p "$work/sysdvdpio/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysdvdpio/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysdvdpio/xemu/Complex_4627v1.03.bin" "$here/rom/dvd-pio-phase.asm"
 
+mkdir -p "$work/sysxd/xemu"
+cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxd/xemu/"
+nasm -f bin -I"$here/rom/" -o "$work/sysxd/xemu/Complex_4627v1.03.bin" "$here/rom/direct-core.asm"
 mkdir -p "$work/sysfcmov80/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysfcmov80/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysfcmov80/xemu/Complex_4627v1.03.bin" "$here/rom/fcmov-80.asm"
@@ -799,6 +804,55 @@ for boost in enabled disabled; do
     }
   done
 done
+
+# The direct CPU core (CPU Core: Direct x86, x86-64 hosts). What it must get
+# right about guest memory with paging on (rom/direct-core.asm: aliases,
+# remapping, #PF, rewritten code, wrapping addresses), then the CPU test
+# ROMs: under it, each gives what it gives under the recompiler, to the
+# byte of RAM and the sample of sound, with CPU Boost on and off. And blocks
+# did run directly: a Linux core says how many (XEMU_XD_STATS); a core whose
+# host cannot (it says so and uses the recompiler) still has to match.
+case $(uname -m) in
+x86_64|amd64)
+  for rom in sysxd sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
+             sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysap syssb \
+             sysec sysei sysaddzero syssubzero sysselfsub sysahf; do
+    for boost in enabled disabled; do
+      for cpu in recompiler direct; do
+        XEMU_XD_STATS=1 t "$rom, CPU Core $cpu, CPU Boost $boost" \
+          $h "$(path "$core")" "$(path "$work/$rom")" \
+          $vp --opt "xemu_cpu_boost=$boost" --opt "xemu_cpu_core=$cpu" \
+          --frames 60 --strict --peek 0x300000 --peek 0x300004 \
+          --peek 0x300008 --peek 0x30000c --peek 0x300028 \
+          >"$work/xd-$rom-$boost-$cpu.txt" 2>&1
+        grep -E '^(audio_hash|ram_size|peek_)' \
+          "$work/xd-$rom-$boost-$cpu.txt" >"$work/xd-$cpu.txt"
+      done
+      if ! cmp -s "$work/xd-recompiler.txt" "$work/xd-direct.txt"; then
+        diff "$work/xd-recompiler.txt" "$work/xd-direct.txt" || true
+        echo "FAIL: CPU Core Direct x86 differs from the recompiler ($rom, CPU Boost $boost)"
+        exit 1
+      fi
+      case $core in
+      *.so)
+        if ! grep -q "Direct x86: [1-9][0-9]* blocks" \
+             "$work/xd-$rom-$boost-direct.txt"; then
+          cat "$work/xd-$rom-$boost-direct.txt"
+          echo "FAIL: CPU Core Direct x86 ran no block directly ($rom, CPU Boost $boost)"
+          exit 1
+        fi
+        ;;
+      esac
+    done
+    if [ "$rom" = sysxd ] &&
+       ! grep -q "peek_0x300000=0x4b4f4458" "$work/xd-direct.txt"; then
+      cat "$work/xd-direct.txt"
+      echo "FAIL: direct-core.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
+      exit 1
+    fi
+  done
+  ;;
+esac
 
 # Bitwise SHUFPS cases, including the native lane-broadcast lowering.
 for boost in enabled disabled; do

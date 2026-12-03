@@ -56,6 +56,7 @@
 #include "qemu/cpu-boost.h"
 #include "tcg/tcg-ldst.h"
 #include "backend-ldst.h"
+#include "xd-glue.h"
 
 
 /* DEBUG defines, enable DEBUG_TLB_LOG to log to the CPU_LOG_MMU target */
@@ -156,6 +157,11 @@ static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
     CPUJumpCache *jc = cpu->tb_jmp_cache;
     int i, i0;
 
+#if XD_AVAILABLE
+    if (xd_active) {
+        xd_ret_cache_purge();
+    }
+#endif
     if (unlikely(!jc)) {
         return;
     }
@@ -301,6 +307,11 @@ static void tlb_flush_one_mmuidx_locked(CPUState *cpu, int mmu_idx,
 
     tlb_mmu_resize_locked(desc, fast, now);
     tlb_mmu_flush_locked(desc, fast);
+#if XD_AVAILABLE
+    if (xd_active) {
+        xd_tlb_flushed();
+    }
+#endif
 }
 
 static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now)
@@ -519,6 +530,11 @@ static void tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
             tlb_n_used_entries_dec(cpu, midx);
         }
         tlb_flush_vtlb_page_locked(cpu, midx, page);
+#if XD_AVAILABLE
+        if (xd_active) {
+            xd_tlb_page_flushed(page);
+        }
+#endif
     }
 }
 
@@ -701,6 +717,12 @@ static inline void copy_tlb_helper_locked(CPUTLBEntry *d, const CPUTLBEntry *s)
 void tlb_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
 {
     MMUIdxMap work;
+
+#if XD_AVAILABLE
+    if (xd_active) {
+        xd_tlb_write_trapped((const void *)start, length);
+    }
+#endif
 
     qemu_spin_lock(&cpu->neg.tlb.c.lock);
     /* The dirty map tracks MMU modes populated since their last full
@@ -1355,6 +1377,17 @@ static int probe_access_internal(CPUState *cpu, vaddr addr,
     *phost = (void *)((uintptr_t)addr + entry->addend);
     return flags;
 }
+
+#if XD_AVAILABLE
+int xd_tlb_probe(CPUState *cpu, vaddr addr, MMUAccessType access_type,
+                 int mmu_idx, void **phost)
+{
+    CPUTLBEntryFull *full;
+
+    return probe_access_internal(cpu, addr, 1, access_type, mmu_idx, true,
+                                 phost, &full, 0, false);
+}
+#endif
 
 int probe_access_full_mmu(CPUArchState *env, vaddr addr, int size,
                           MMUAccessType access_type, int mmu_idx,
