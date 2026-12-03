@@ -22,3 +22,8 @@ with tempfile.TemporaryDirectory(prefix="doa3-adoption-") as temporary:
         negative=Path(temporary)/("negative.exe" if os.name=="nt" else "negative")
         subprocess.run(command+["-DDOA3_MODE4_UNCANONICAL_NEGATIVE",str(source),"-o",str(negative)],check=True)
         subprocess.run(shlex.split(os.environ.get("DOA3_STAGE_RUNNER",""))+[str(negative),str(args.ram.resolve())],check=True)
+
+    if args.ram:
+        period_negative=Path(temporary)/("period-negative.exe" if os.name=="nt" else "period-negative")
+        subprocess.run(command+["-DDOA3_PERIOD_UNCANONICAL_NEGATIVE",str(source),"-o",str(period_negative)],check=True)
+        subprocess.run(shlex.split(os.environ.get("DOA3_STAGE_RUNNER",""))+[str(period_negative),str(args.ram.resolve())],check=True)

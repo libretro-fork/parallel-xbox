@@ -122,6 +122,22 @@ static void private_xbe(const char*path)
  memcpy(memory+0x8c65e,doa3_select_branch[1],2);memcpy(memory+0x8c6a4,doa3_blend_caller[1],6);
  for(unsigned i=0;i<ARRAY_SIZE(doa3_hair_helpers);i++)memcpy(memory+doa3_hair_helpers[i].address,doa3_hair_helpers[i].bytes,doa3_hair_helpers[i].size);
  memcpy(memory+0x42595,doa3_hair_caller[1],6);xemu_doa3_fps_invalidate();assert(xemu_doa3_checkpoint_valid());
+ /* Installing a retained vector-period CALL must not invalidate the next
+  * completed-frame checkpoint and silently strand the frontend at native FPS. */
+ Doa3CameraPeriodPlan period;
+ assert(doa3_camera_period_plan(doa3_checkpoint_read,NULL,120,&period));
+ for(unsigned i=0;i<period.count;i++)memcpy(memory+period.writes[i].address,period.writes[i].bytes,period.writes[i].size);
+ xemu_doa3_fps_invalidate();assert(xemu_doa3_checkpoint_valid());
+ const uint8_t period_native[]={0x8b,0x8b,0x84,0,0,0};
+ memcpy(memory+0x34a90,period_native,6);
+ const uint8_t dispatch_native[]={0xff,0x14,0x8d,0xb0,0x8c,0x2e,0};
+ memcpy(memory+0x34a9e,dispatch_native,7);
+ xemu_doa3_fps_invalidate();assert(xemu_doa3_checkpoint_valid());
+ doa3_camera_period_call(memory+0x34a90);doa3_camera_period_dispatch_call(memory+0x34a9e);
+ memory[doa3_camera_period_helpers[0].address]^=1;
+ xemu_doa3_fps_invalidate();assert(!xemu_doa3_checkpoint_valid());
+ memory[doa3_camera_period_helpers[0].address]^=1;
+ xemu_doa3_fps_invalidate();assert(xemu_doa3_checkpoint_valid());
  /* A new owner must remain an accepted checkpoint after its first adoption.
   * Otherwise exit/OFF probes keep requesting a checkpoint which always refuses. */
  memory[0x480b70]=1;put(0x4a0474,0);put(0x3c7ed8,0);

@@ -1,6 +1,7 @@
 /* Verified USA scripted-camera clocks. */
 #ifndef XEMU_DOA3_CAMERA_H
 #define XEMU_DOA3_CAMERA_H
+#include "xemu-doa3-camera-period.h"
 #define DOA3_CAMERA_OPERANDS 30
 #define DOA3_CAMERA_WRITES 41
 #define DOA3_CAMERA_ORIGINAL UINT32_C(0x4a0d94)
@@ -67,6 +68,8 @@ static inline bool doa3_camera_u32(Doa3Read read, void *opaque,
 }
 static inline bool doa3_camera_supported(Doa3Read read, void *opaque)
 {
+    if (!doa3_camera_period_supported(read, opaque))
+        return false;
     uint32_t literal;
     if (!doa3_camera_u32(read, opaque, DOA3_CAMERA_HALF, &literal) ||
         literal != 1)
@@ -124,6 +127,7 @@ static inline bool doa3_camera_supported(Doa3Read read, void *opaque)
                     if (at >= a && at - a < n)
                         bytes[at - a] = DOA3_CAMERA_ORIGINAL >> (8 * k);
                 }
+            doa3_camera_period_canonical(a, bytes, n);
             for (unsigned k = 0; k < n; k++) {
                 hash ^= bytes[k];
                 hash *= UINT64_C(1099511628211);

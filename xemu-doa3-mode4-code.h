@@ -40,6 +40,18 @@ static const struct { uint32_t address; uint8_t bytes[2][6]; } doa3_mode4_caller
     {0x2484f, {{0x89, 0x88, 0xfc, 0x07, 0x00, 0x00}, {0x2e, 0xe8, 0x4c, 0x3e, 0x06, 0x00}}},
 };
 static const struct { uint32_t address; unsigned size; uint64_t hash; } doa3_mode4_source[] = {
+    {0x2ad70, 128, UINT64_C(0x050ccaa53f5a04d2)},
+    {0x2adf0, 128, UINT64_C(0x1e4063d04ac91595)},
+    {0x2ae70, 128, UINT64_C(0xc785a7938077308e)},
+    {0x2aef0, 128, UINT64_C(0xc809f6b4672d4a92)},
+    {0x2af70, 128, UINT64_C(0x5d133c73c85a263f)},
+    {0x2aff0, 16, UINT64_C(0x1c26a4393a9065f3)},
+    {0x2b000, 128, UINT64_C(0x3bfae00ed22247d8)},
+    {0x2b080, 99, UINT64_C(0xc41d05cf985e3c35)},
+    {0x24e10, 128, UINT64_C(0x1e9d24bd7bef17f5)},
+    {0x24e90, 128, UINT64_C(0x6b9fe37b4f7f07e9)},
+    {0x24f10, 74, UINT64_C(0x011d909b8aaa5973)},
+    {0x39c44, 4, UINT64_C(0xae5b6f7f103f8d58)},
     {0x24840, 74, UINT64_C(0xafdfd1e5c449824c)},
     {0x33840, 128, UINT64_C(0xafed8098b529b468)},
     {0x338c0, 128, UINT64_C(0xf0fc4f20b9f423f7)},

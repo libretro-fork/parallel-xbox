@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- DOA3 reversal cameras preserve native contact timing and curve handoff anchors while keeping intermediate unlocked-rate rendering.
+
+- DOA3 Get Ready and Fight transitions retain their original duration across later rounds and frame-rate changes, including when a message starts during a native-rate transition.
+
+- DOA3 Get Ready cameras admit later-round entrance scripts and preserve owned clock units when a camera is fully reset and reused.
+
 - DOA3 accepts Start during the winner sequence at unlocked frame rates even when the press falls between its native script updates. Combat inputs and the original skip conditions are unchanged.
 
 - DOA3 applies the verified battle script-camera clock to the ordinary mode-3 VM instead of limiting it to particular fighters and throw action IDs.

@@ -15,6 +15,7 @@
 #include "xemu-doa3-blizzard.h"
 #include "xemu-doa3-snowfall.h"
 #include "xemu-doa3-checkpoint.h"
+#include "xemu-doa3-contact.h"
 #define DOA3_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 /* A fresh camera install and a fresh KO/winner install occupy different scenes.
  * Count the actual pair before appending either plan. A legacy KO cleanup
@@ -63,6 +64,9 @@ enum {
         DOA3_FOLLOW_BYTES + DOA3_AMBIENT_BYTES + DOA3_HAIR_BYTES + DOA3_BLEND_BYTES
 };
 _Static_assert(DOA3_ADOPTION_BYTES < 8192, "bounded half-full adoption index");
+_Static_assert((unsigned)DOA3_CONTACT_INSTALL_BYTES +
+               (unsigned)DOA3_CAMERA_PERIOD_INSTALL_BYTES <= (unsigned)DOA3_ADOPTION_BYTES,
+               "standalone contact and camera owners fit existing adoption workspace");
 typedef struct Doa3AdoptionByte {
     uint32_t address;
     uint8_t value;
@@ -249,6 +253,7 @@ static bool doa3_adoption_sources(Doa3Read read, void *opaque)
            doa3_cloth_supported(read, opaque) &&
            doa3_particle_supported(read, opaque) &&
            doa3_ko_supported(read, opaque) &&
+           doa3_contact_supported(read, opaque) &&
            doa3_checkpoint_immutable(read, opaque);
 }
 static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
@@ -263,12 +268,27 @@ retry_scene_cleanup:
     if (!doa3_adoption_stage_check(p) || (fps && fps != 60 && fps != 90 && fps != 120) ||
         !doa3_adoption_domain(read, opaque, &domain))
         return false;
+    bool preparing_contact;
+    if (!doa3_contact_preparing(read, opaque, fps, &preparing_contact))
+        return false;
+    bool preparing_period;
+    if (!doa3_camera_period_preparing(read, opaque, fps, &preparing_period))
+        return false;
     bool preparing_wait;
     if (!doa3_wait_preparing(read, opaque, fps, &preparing_wait))
         return false;
+    bool preparing_reset;
+    if (!doa3_mode4_reset_preparing(read, opaque, fps, &preparing_reset))
+        return false;
+    bool preparing_ready;
+    if (!doa3_ready_preparing(read, opaque, fps, &preparing_ready))
+        return false;
+    /* Reset admission precedes UI admission, so independent fresh packets
+     * never compete with the305-byte first camera install. */
+    bool install_ready = preparing_ready && !preparing_reset;
     bool accepted = doa3_fps_apply_verified_mode(doa3_adoption_read,
-                       doa3_adoption_write, p, preparing_wait ? 0 : fps, true);
-    p->effective_fps = accepted && !preparing_wait ? fps : 0;
+                       doa3_adoption_write, p, preparing_wait || preparing_reset || preparing_ready || preparing_contact || preparing_period ? 0 : fps, true);
+    p->effective_fps = accepted && !preparing_wait && !preparing_reset && !preparing_ready && !preparing_contact && !preparing_period ? fps : 0;
     p->rate = p->effective_fps == 90 || p->effective_fps == 120 ?
                   p->effective_fps :
                   60;
@@ -284,8 +304,14 @@ retry_scene_cleanup:
     Doa3Mode4Plan mode4;
     if (!doa3_mode4_plan(read, opaque, p->effective_fps, &mode4))
         return false;
+    Doa3Mode4Plan reset;
+    if (!doa3_mode4_reset_plan(read, opaque, preparing_reset, &reset))
+        return false;
     Doa3KoPlan ko;
     if (!doa3_ko_plan(read, opaque, p->effective_fps, &ko))
+        return false;
+    Doa3ReadyPlan ready;
+    if (!doa3_ready_plan(read, opaque, install_ready, &ready))
         return false;
     Doa3WaitPlan waits;
     if (!doa3_wait_plan(read, opaque, preparing_wait ? fps : p->effective_fps,
@@ -295,6 +321,8 @@ retry_scene_cleanup:
     for (unsigned i=0;i<waits.count;i++) wait_bytes += waits.writes[i].size;
     if (wait_bytes > DOA3_WAIT_MAX_BYTES) return false;
     unsigned scene_bytes = 0;
+    for (unsigned i=0;i<reset.count;i++) scene_bytes += reset.writes[i].size;
+    for (unsigned i=0;i<ready.count;i++) scene_bytes += ready.writes[i].size;
     for (unsigned i=0;i<mode4.count;i++) scene_bytes += mode4.writes[i].size;
     for (unsigned i=0;i<ko.count;i++) scene_bytes += ko.writes[i].size;
     if (wait_bytes > DOA3_WAIT_BYTES)
@@ -306,6 +334,7 @@ retry_scene_cleanup:
         goto retry_scene_cleanup;
     }
     for (unsigned i=0;i<ko.count;i++) {
+        if (install_ready && ko.writes[i].address==0x533c3) continue;
         p->code=ko.writes[i].code;
         doa3_adoption_write(p,ko.writes[i].address,ko.writes[i].bytes,
                             ko.writes[i].size);
@@ -315,6 +344,18 @@ retry_scene_cleanup:
         p->code=mode4.writes[i].code;
         doa3_adoption_write(p,mode4.writes[i].address,mode4.writes[i].bytes,
                             mode4.writes[i].size);
+        p->code=false;
+    }
+    for (unsigned i=0;i<reset.count;i++) {
+        p->code=reset.writes[i].code;
+        doa3_adoption_write(p,reset.writes[i].address,reset.writes[i].bytes,
+                            reset.writes[i].size);
+        p->code=false;
+    }
+    for (unsigned i=0;i<ready.count;i++) {
+        p->code=ready.writes[i].code;
+        doa3_adoption_write(p,ready.writes[i].address,ready.writes[i].bytes,
+                            ready.writes[i].size);
         p->code=false;
     }
     for (unsigned i = 0; i < waits.count; i++) {
@@ -464,6 +505,32 @@ retry_scene_cleanup:
     DOA3_COLLECT_PLAN(wisps);
     DOA3_COLLECT_PLAN(particles);
 #undef DOA3_COLLECT_PLAN
+    /* First finish the ordinary native cleanup, including velocity domains.
+     * Only an unchanged native packet may become a standalone immutable
+     * contact/camera installation. Keeping the two packets separate preserves the
+     * existing all-owner bound and source/mapping validation at commit. */
+    if ((preparing_contact || preparing_period) && !p->failed && !p->changed &&
+        (!p->water.active || p->water.rate == p->rate) &&
+        (!p->snow.active || p->snow.rate == p->rate)) {
+        Doa3ContactPlan contact;
+        Doa3CameraPeriodPlan period;
+        if (!doa3_contact_plan(read, opaque, fps, &contact) ||
+            !doa3_camera_period_plan(read, opaque, fps, &period))
+            return false;
+        p->count = 0;
+        memset(p->index, 0, sizeof(p->index));
+        for (unsigned i = 0; i < contact.count; i++) {
+            const Doa3ContactWrite *w = &contact.writes[i];
+            p->code = w->code;
+            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        }
+        for (unsigned i = 0; i < period.count; i++) {
+            const Doa3CameraPeriodWrite *w = &period.writes[i];
+            p->code = w->code;
+            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        }
+        p->code = false;
+    }
     return !p->failed && doa3_adoption_stage_check(p);
 }
 #undef DOA3_COUNT

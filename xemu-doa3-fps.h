@@ -279,11 +279,11 @@ static inline bool doa3_native_scene_verified(Doa3Read read, void *opaque,
     uint32_t camera = 0x3c29c0 + index * 0xcc0;
     if (!read(opaque, camera + 0xaf4, flags, sizeof(flags)) || flags[0] > 1)
         return false;
-    if (!flags[0] || flags[3] != 4 || flags[14])
+    if (!flags[0] || flags[3] != 4)
         return true;
-    if (!read(opaque, camera + 0x73c, bytes, 4))
-        return false;
-    *active = doa3_fps_u32(bytes) == 0x24f6e4;
+    /* Unsupported mode4 entrances retain native cadence. The old script
+     * pointer is not a mode4 clock owner and may differ in later rounds. */
+    *active = true;
     uint32_t mode4_index; bool mode4_eligible=false;
     if (*active && !doa3_mode4_scene(read, opaque, &mode4_eligible, &mode4_index)) {
         *active=false; return false;

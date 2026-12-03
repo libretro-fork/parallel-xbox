@@ -546,10 +546,15 @@ int main(int argc, char **argv)
         assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
         memory[camera + 0xaf7] = 4;
         memory[camera + 0xb02] = 1;
-        assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+        assert(doa3_native_scene_verified(read_memory, NULL, &active) && active);
         memory[camera + 0xb02] = 0;
         store_u32(camera + 0x73c, 0x259eb0);
         assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+        store_u32(camera + 0x73c, 0x24fa7c);
+        assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+        memory[camera + 0x806] = 1;
+        assert(doa3_native_scene_verified(read_memory, NULL, &active) && active);
+        memory[camera + 0x806] = 0;
         memory[camera + 0xaf4] = 0;
     }
     memory[0x480b70] = 2;

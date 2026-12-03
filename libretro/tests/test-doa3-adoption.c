@@ -7,15 +7,25 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../xemu-xbe.h"
-#ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
+#if defined(DOA3_MODE4_UNCANONICAL_NEGATIVE) || defined(DOA3_PERIOD_UNCANONICAL_NEGATIVE)
 #include "../../xemu-doa3-fps.h"
+#endif
+#ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
 static void fixture_old_mode4_canonical(uint32_t a,uint8_t*b,unsigned n)
 {(void)a;(void)b;(void)n;}
 #define doa3_mode4_canonical fixture_old_mode4_canonical
 #endif
+#ifdef DOA3_PERIOD_UNCANONICAL_NEGATIVE
+static void fixture_old_period_canonical(uint32_t a,uint8_t*b,unsigned n)
+{(void)a;(void)b;(void)n;}
+#define doa3_camera_period_canonical fixture_old_period_canonical
+#endif
 #include "../../xemu-doa3-adoption.h"
 #ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
 #undef doa3_mode4_canonical
+#endif
+#ifdef DOA3_PERIOD_UNCANONICAL_NEGATIVE
+#undef doa3_camera_period_canonical
 #endif
 #define TARGET_PAGE_SIZE 4096u
 #define TARGET_PAGE_MASK (~UINT64_C(4095))
@@ -281,6 +291,110 @@ static void fixture_word(uint32_t a,uint32_t v,unsigned n)
 {
     for(unsigned i=0;i<n;i++){hwaddr p;assert(!virt_to_phys(a+i,&p));ram[p]=v>>(8*i);}
 }
+
+static bool is_contact_byte(uint32_t a)
+{
+ if((a>=0x34a90&&a<0x34a96)||(a>=0x34a9e&&a<0x34aa5))return true;
+ for(unsigned i=0;i<sizeof(doa3_camera_period_helpers)/sizeof(doa3_camera_period_helpers[0]);i++)if(a>=doa3_camera_period_helpers[i].address&&a-doa3_camera_period_helpers[i].address<doa3_camera_period_helpers[i].size)return true;
+ if(a>=0x93303&&a<0x93307)return true;
+ for(unsigned i=0;i<sizeof(doa3_contact_helpers)/sizeof(doa3_contact_helpers[0]);i++)if(a>=doa3_contact_helpers[i].address&&a-doa3_contact_helpers[i].address<doa3_contact_helpers[i].size)return true;
+ return false;
+}
+static void contact_pristine_fixture(void)
+{
+ for(unsigned i=0;i<sizeof(doa3_contact_helpers)/sizeof(doa3_contact_helpers[0]);i++)for(unsigned j=0;j<doa3_contact_helpers[i].size;j++)fixture_word(doa3_contact_helpers[i].address+j,0x90,1);
+ for(unsigned i=0;i<sizeof(doa3_camera_period_helpers)/sizeof(doa3_camera_period_helpers[0]);i++)for(unsigned j=0;j<doa3_camera_period_helpers[i].size;j++)fixture_word(doa3_camera_period_helpers[i].address+j,0x90,1);
+ const uint8_t native[6]={0x8b,0x8b,0x84,0,0,0};for(unsigned i=0;i<6;i++)fixture_word(0x34a90+i,native[i],1);
+ const uint8_t dispatch[7]={0xff,0x14,0x8d,0xb0,0x8c,0x2e,0};for(unsigned i=0;i<7;i++)fixture_word(0x34a9e + i,dispatch[i],1);
+ fixture_word(0x93303,0x8d180u-0x93307u,4);
+ assert(doa3_contact_supported(doa3_cloth_guest_read,NULL));
+}
+static void contact_staging(void)
+{
+ unsigned char *incoming=malloc(length),*before=malloc(length);assert(incoming&&before);memcpy(incoming,ram,length);
+ unsigned stages=0,faults=0;
+ for(unsigned fps=90;fps<=120;fps+=30){
+  memcpy(ram,incoming,length);contact_pristine_fixture();bool seen_install=false,seen_high=false;
+  for(unsigned stage=0;stage<12;stage++){
+   Doa3AdoptionPlan p;counters();assert(doa3_adoption_sources(doa3_cloth_guest_read,NULL));
+   assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
+   assert(sizeof(p.index)/sizeof(p.index[0])==16384);
+#ifdef DOA3_PERIOD_UNCANONICAL_NEGATIVE
+   if(!doa3_adoption_proposed_sources(&p)){
+    assert(fps==120&&!p.effective_fps&&p.rate==60);
+    bool targets_period=false;for(unsigned i=0;i<p.count;i++)targets_period|=p.bytes[i].address==0x34a90;
+    assert(targets_period);memcpy(before,ram,length);counters();unsigned effective=999;
+    assert(!xemu_doa3_adopt_transaction(fps,&effective));
+    assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+    memcpy(ram,incoming,length);free(before);free(incoming);
+    puts("PASS missing period checkpoint canonicalization rejects whole proposed install before stores");return;
+   }
+#endif
+   assert(doa3_adoption_proposed_sources(&p));
+   unsigned cb=0;for(unsigned i=0;i<p.count;i++)cb+=is_contact_byte(p.bytes[i].address);
+   bool installed=false,hooked=false;assert(doa3_contact_profile(doa3_cloth_guest_read,NULL,&installed,&hooked));
+   if(!installed||!hooked){
+    assert(!p.effective_fps&&p.rate==60);
+    if(cb){
+     unsigned expected=DOA3_CONTACT_BYTES+(fps==120?DOA3_CAMERA_PERIOD_BYTES:0);
+     assert(!seen_install&&cb==expected&&p.count==expected);seen_install=true;
+     assert(!p.water.active||p.water.rate==60);assert(!p.snow.active||p.snow.rate==60);memcpy(before,ram,length);
+     p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;assert(doa3_adoption_proposed_sources(&p));
+     if(fps==120){bool changed=false;
+      for(unsigned j=0;j<p.count;j++)if(p.bytes[j].address==doa3_camera_period_helpers[0].address){p.bytes[j].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[j].value^=1;changed=true;break;}
+      assert(changed&&doa3_adoption_proposed_sources(&p));
+     }
+     counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);unsigned required=translates;
+     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
+     for(unsigned fault=1;fault<=required;fault++){
+      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
+      assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated);assert(!memcmp(ram,before,length));faults++;
+     }
+     for(unsigned fault=2;fault<=required;fault++){
+      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
+      assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated);assert(!memcmp(ram,before,length));faults++;
+     }
+    }else assert(!seen_install);
+   }else if(p.effective_fps==fps)seen_high=true;
+   counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));stages++;
+   assert(doa3_adoption_sources(doa3_cloth_guest_read,NULL));
+   if(seen_high){assert(seen_install);counters();assert(xemu_doa3_probe_adoption(fps,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);break;}
+  }
+  assert(seen_high&&seen_install);
+  /* Start again with actual old high-rate data, including live wave velocity
+   * domains when this supplied stage owns them. Code installation must wait. */
+  contact_pristine_fixture();
+  {Doa3AdoptionPlan p;assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));
+   assert(!p.effective_fps&&p.rate==60&&p.changed);
+   for(unsigned i=0;i<p.count;i++)assert(!is_contact_byte(p.bytes[i].address));
+   bool needs_conversion=(p.water.active&&p.water.rate!=60)||(p.snow.active&&p.snow.rate!=60);
+   memcpy(before,ram,length);counters();fail_map=1;unsigned effective=999;
+   assert(!xemu_doa3_adopt_transaction(fps,&effective));assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+   counters();assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);stages++;
+   if(needs_conversion)assert(conversions);
+   bool installed=false,hooked=false;assert(doa3_contact_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&!installed&&!hooked);
+   assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));
+   assert(p.count==DOA3_CONTACT_BYTES+(fps==120?DOA3_CAMERA_PERIOD_BYTES:0));
+   assert(!p.water.active||p.water.rate==60);assert(!p.snow.active||p.snow.rate==60);
+   counters();assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);stages++;
+   counters();assert(xemu_doa3_adopt_transaction(fps,&effective)&&effective==fps);stages++;
+  }
+  for(unsigned j=0;j<3;j++){
+   counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);bool installed=false,hooked=false;
+   assert(doa3_contact_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked);assert(doa3_contact_supported(doa3_cloth_guest_read,NULL));
+   counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
+  }
+ }
+ /* Existing broad tests begin after real native cleanup and standalone install. */
+ memcpy(ram,incoming,length);contact_pristine_fixture();
+ for(unsigned i=0;i<12;i++){
+  bool installed=false,hooked=false;assert(doa3_contact_profile(doa3_cloth_guest_read,NULL,&installed,&hooked));if(installed&&hooked)break;
+  unsigned effective=999;assert(xemu_doa3_adopt_transaction(120,&effective)&&!effective);
+ }
+ unsigned effective=999;assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+ printf("PASS contact/period%u/%u staged: %u cleanup/install/high transactions, %u missing-map/alias refusals, retained OFF and index8191\n",(unsigned)DOA3_CONTACT_BYTES,(unsigned)DOA3_CAMERA_PERIOD_BYTES,stages,faults);
+ free(before);free(incoming);
+}
 static void actual(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -293,6 +407,10 @@ static void actual(const char *path)
     assert(fread(ram, 1, length, f) == length);
     fclose(f);
     virtual_pages = true;
+    contact_staging();
+#ifdef DOA3_PERIOD_UNCANONICAL_NEGATIVE
+    free(ram);return;
+#endif
     unsigned char *original = malloc(length);
     assert(original);
     memcpy(original, ram, length);
@@ -318,6 +436,7 @@ static void actual(const char *path)
             fixture_word(doa3_ko_helpers[i].address+j,doa3_ko_helpers[i].bytes[j],1);
     for(unsigned i=0;i<(sizeof(doa3_ko_sites)/sizeof(doa3_ko_sites[0]));i++)
         for(unsigned j=0;j<doa3_ko_sites[i].size;j++)
+          if(doa3_ko_sites[i].address!=0x533c3)
             fixture_word(doa3_ko_sites[i].address+j,doa3_ko_sites[i].owned[j],1);
     fixture_word(0x4917c8,20,4);fixture_word(0x4917cc,0xffffffff,4);
     fixture_word(0x4705c2,20,1);
@@ -327,7 +446,7 @@ static void actual(const char *path)
     assert(doa3_adoption_proposed_sources(&cleanup));
     unsigned cleaned=999;
     assert(xemu_doa3_adopt_transaction(120,&cleaned)&&cleaned==0);
-    bool ko_owned,ko_helpers;
+    bool ko_owned=false,ko_helpers=false;
     assert(doa3_ko_profile(doa3_cloth_guest_read,NULL,&ko_owned,&ko_helpers));
     assert(!ko_owned&&ko_helpers);
     puts("expired KO cleanup precedes fresh camera install without increasing index PASS");
@@ -366,7 +485,7 @@ static void actual(const char *path)
     fixture_word(0x480b70,1,1);fixture_word(0x4a0474,3,4);
     fixture_word(0x4705c2,20,1);fixture_word(0x4917c8,20,4);
     fixture_word(0x4917cc,0xffffffff,4);
-    uint32_t winner_fiber,winner_sp;
+    uint32_t winner_fiber=0,winner_sp=0;
     assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,0x5e5a30,&winner_fiber));
     assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,winner_fiber+12,&winner_sp));
     fixture_word(0x5e5a28,1,4);fixture_word(0x5e5a2c,1,4);
@@ -412,6 +531,16 @@ static void actual(const char *path)
                     changed = true;
                     break;
                 }
+            if (!changed) {
+                /* Native preparation legitimately retained this body. Inject
+                 * one corrupt intent to test the complete proposed image. */
+                uint32_t a=doa3_locomotion_helpers[0].address;uint8_t b;
+                assert(doa3_cloth_guest_read(NULL,a,&b,1));b^=1;
+                proposed.code=true;doa3_adoption_write(&proposed,a,&b,1);assert(!proposed.failed);proposed.code=false;
+                assert(!doa3_adoption_proposed_sources(&proposed));
+                for(unsigned i=0;i<proposed.count;i++)if(proposed.bytes[i].address==a){proposed.bytes[i].value^=1;changed=true;break;}
+                assert(doa3_adoption_proposed_sources(&proposed));
+            }
             assert(changed);
             uint8_t saved[4];
             for (unsigned j = 0; j < 4; j++) {

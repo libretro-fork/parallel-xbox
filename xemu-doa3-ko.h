@@ -2,6 +2,7 @@
 #ifndef XEMU_DOA3_KO_H
 #define XEMU_DOA3_KO_H
 #include "xemu-doa3-ko-code.h"
+#include "xemu-doa3-ready.h"
 #define DOA3_KO_WRITES 24
 typedef struct Doa3KoWrite {uint32_t address;unsigned size;bool code;uint8_t bytes[15];} Doa3KoWrite;
 typedef struct Doa3KoPlan {unsigned count;Doa3KoWrite writes[DOA3_KO_WRITES];} Doa3KoPlan;
@@ -9,10 +10,12 @@ static inline bool doa3_ko_u32(Doa3Read read,void*o,uint32_t a,uint32_t*v)
 {uint8_t b[4];if(!read(o,a,b,4))return false;*v=doa3_fps_u32(b);return true;}
 static inline bool doa3_ko_profile(Doa3Read read,void*o,bool*owned,bool*helpers)
 {
+ bool ready;if(!doa3_ready_profile(read,o,&ready))return false;
  bool first=true,hn=false,hh=false;
  for(unsigned i=0;i<sizeof(doa3_ko_sites)/sizeof(doa3_ko_sites[0]);i++){
   uint8_t b[7];unsigned n=doa3_ko_sites[i].size;
   if(!read(o,doa3_ko_sites[i].address,b,n))return false;
+  if(ready&&doa3_ko_sites[i].address==0x533c3)continue;
   bool high=!memcmp(b,doa3_ko_sites[i].owned,n),native=!memcmp(b,doa3_ko_sites[i].native,n);
   if(!high&&!native)return false;
   if(first){*owned=high;first=false;}else if(*owned!=high)return false;
@@ -28,6 +31,7 @@ static inline bool doa3_ko_profile(Doa3Read read,void*o,bool*owned,bool*helpers)
 }
 static inline void doa3_ko_canonical(uint32_t a,uint8_t*b,unsigned n)
 {
+ doa3_ready_canonical(a,b,n);
  for(unsigned i=0;i<sizeof(doa3_ko_sites)/sizeof(doa3_ko_sites[0]);i++)
   for(unsigned k=0;k<doa3_ko_sites[i].size;k++){
    uint32_t v=doa3_ko_sites[i].address+k;if(v>=a&&v-a<n)b[v-a]=doa3_ko_sites[i].native[k];
@@ -70,8 +74,11 @@ static inline bool doa3_ko_plan(Doa3Read read,void*o,unsigned fps,Doa3KoPlan*p)
  }
  if(wanted&&!helpers)for(unsigned i=0;i<sizeof(doa3_ko_helpers)/sizeof(doa3_ko_helpers[0]);i++)
   if(!doa3_ko_add(p,doa3_ko_helpers[i].address,doa3_ko_helpers[i].bytes,doa3_ko_helpers[i].size,true))return false;
- if(wanted!=old)for(unsigned i=0;i<sizeof(doa3_ko_sites)/sizeof(doa3_ko_sites[0]);i++)
+ bool ready;if(!doa3_ready_profile(read,o,&ready))return false;
+ if(wanted!=old)for(unsigned i=0;i<sizeof(doa3_ko_sites)/sizeof(doa3_ko_sites[0]);i++) {
+  if(ready&&doa3_ko_sites[i].address==0x533c3)continue;
   if(!doa3_ko_add(p,doa3_ko_sites[i].address,wanted?doa3_ko_sites[i].owned:doa3_ko_sites[i].native,doa3_ko_sites[i].size,doa3_ko_sites[i].code))return false;
+ }
  return true;
 }
 #endif
