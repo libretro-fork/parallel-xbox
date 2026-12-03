@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CPU Core "Direct x86 (Experimental)" no longer runs games slower than the recompiler. A flush of the guest's TLB (a CR3 reload, most INVLPGs in the kernel's large pages) and every change to what the renderer or the audio processor watches took all of the game's directly mapped memory away, to be faulted back in a page at a time; the pages now stay unless the guest's page tables or the watched pages say otherwise. Blocks are direct whole or not at all, and a direct block that keeps handing over to the recompiler (around floating-point code) is given to it, instead of the two passing the registers back and forth; a first store to a clean page no longer costs two faults and a recompiled instruction. A page fault in a direct block before the block's own flags is taken with the flags the block was entered with. Dead or Alive 3 from power-on to its menus on Linux: the recompiler's speed (it was 1.36 times slower); integer test code still runs in about 0.58 of the recompiler's time. Not faster than the recompiler in that game yet: its hot code is floating point, which is the recompiler's. The Windows path is still untested by its author.
+
 - Reduce repeated DOA3 effect-owner memory reads while retaining complete source and mapping checks.
 - DOA3 native and ready bubble timing probes avoid a repeated dependency scan while retaining the complete callee validation.
 

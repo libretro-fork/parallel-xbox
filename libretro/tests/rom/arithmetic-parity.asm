@@ -1,5 +1,9 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ; Independent low-result parity, plus full flags retained after predicates.
+; -DDEFINED_FLAGS leaves out the flags the shifts leave undefined: the two
+; runs of an instruction the ROM compares give the same ones only when one
+; translator runs both, and under the direct CPU core (which leaves them
+; to the host's processor) one of them may be the recompiler's.
 bits 32
 org 0xfff00000
 %include "rep-common.inc"
@@ -20,15 +24,6 @@ org 0xfff00000
 %endmacro
 %macro parity_case 5
     inc ebp
-    ; Snapshot the normal full-flags path before exercising any PF-only
-    ; consumer. PF itself is checked against a fixed parity table.
-    produce %1,%2,%3,%4,%5
-    mov [0x6204],eax
-    pushfd
-    pop dword [0x6200]
-    and dword [0x6200],0x8d5
-    movzx edx,byte [0x6204]
-    movzx edi,byte [parity+edx]
 %ifidni %1,shl
 %define is_shift 1
 %elifidni %1,shr
@@ -38,6 +33,21 @@ org 0xfff00000
 %else
 %define is_shift 0
 %endif
+%define fmask 0x8d5
+%ifdef DEFINED_FLAGS
+%if is_shift
+%define fmask 0x0c5 ; OF (counts over 1) and AF are the processor's choice
+%endif
+%endif
+    ; Snapshot the normal full-flags path before exercising any PF-only
+    ; consumer. PF itself is checked against a fixed parity table.
+    produce %1,%2,%3,%4,%5
+    mov [0x6204],eax
+    pushfd
+    pop dword [0x6200]
+    and dword [0x6200],fmask
+    movzx edx,byte [0x6204]
+    movzx edi,byte [parity+edx]
 %if is_shift && %3 == 0
     mov edi,((%4 >> 2) & 1) ; a zero shift preserves the incoming PF
 %endif
@@ -52,7 +62,7 @@ org 0xfff00000
     setnp dh
     pushfd
     pop ecx
-    and ecx,0x8d5
+    and ecx,fmask
     check ecx,[0x6200]
     mov eax,edi
     check dl,al
@@ -69,7 +79,7 @@ org 0xfff00000
     cmovnp ebx,edx
     pushfd
     pop eax
-    and eax,0x8d5
+    and eax,fmask
     check eax,[0x6200]
     check ecx,edi
     mov eax,edi
@@ -85,7 +95,7 @@ org 0xfff00000
 %%joined:
     pushfd
     pop eax
-    and eax,0x8d5
+    and eax,fmask
     check eax,[0x6200]
     check ecx,edi
 
@@ -98,7 +108,7 @@ org 0xfff00000
 %%joined2:
     pushfd
     pop eax
-    and eax,0x8d5
+    and eax,fmask
     check eax,[0x6200]
     mov eax,edi
     xor eax,1

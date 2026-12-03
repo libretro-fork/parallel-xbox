@@ -27,6 +27,8 @@
 #include "qemu/rcu.h"
 #include "qemu/processor.h"
 #include "system/physmem.h"
+#include "exec/cputlb.h"
+#include "target/i386/direct/xd.h"
 
 static DSPBusLease bus_lease;
 static retro_eventcount_t gpu_ownership_changed;
@@ -321,12 +323,23 @@ static void own_protect(MCPXAPUState *d)
     for(unsigned i = 0; i < DSP_RAM_PAGES / 64; i++) {
         uint64_t old = retro_atomic_load_relaxed_64(&own_watched[i]);
         changed |= (ownership_pages[i] & ~old) != 0;
+#if XD_AVAILABLE
+        if (xd_active && qemu_cpu_is_self(qemu_get_cpu(0))) {
+            /* the direct CPU core shows the pages newly watched no more
+             * (from another thread, tlb_flush_watch() takes every page) */
+            uint64_t fresh = ownership_pages[i] & ~old;
+            for (; fresh; fresh &= fresh - 1) {
+                xd_tlb_watch_changed((const uint8_t *)memory_region_get_ram_ptr(d->ram) +
+                    ((uint64_t)i * 64 + ctz64(fresh)) * TARGET_PAGE_SIZE, TARGET_PAGE_SIZE);
+            }
+        }
+#endif
         retro_atomic_store_relaxed_64(&own_watched[i], old | ownership_pages[i]);
         retro_atomic_store_relaxed_64(&own_live[i], ownership_pages[i]);
     }
     /* Called outside generated code. Existing translations must not retain
      * an unguarded RAM pointer when newly protected pages are published. */
-    if (changed) tlb_flush(qemu_get_cpu(0));
+    if (changed) tlb_flush_watch(qemu_get_cpu(0));
     retro_atomic_store_relaxed_int(&own_callback->watch_flags,BP_MEM_READ|BP_MEM_WRITE);
     retro_atomic_store_relaxed_int(&ownership_guards_armed,1);
     lr_dsp_tlb_refresh(qemu_get_cpu(0),true);

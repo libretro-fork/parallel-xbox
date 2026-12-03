@@ -869,7 +869,7 @@ MemAccessCallback *mem_access_callback_insert(CPUState *cpu, MemoryRegion *mr,
                           RUN_ON_CPU_HOST_PTR(cb));
 
     // FIXME: flush only applicable pages
-    tlb_flush_all_cpus_synced(cpu);
+    tlb_flush_watch_all_cpus_synced(cpu);
 
     return cb;
 }
@@ -893,7 +893,7 @@ void mem_access_callback_remove_by_ref(CPUState *cpu, MemAccessCallback *cb)
                           RUN_ON_CPU_HOST_PTR(cb));
 
     // FIXME: flush only applicable pages
-    tlb_flush_all_cpus_synced(cpu);
+    tlb_flush_watch_all_cpus_synced(cpu);
 }
 
 void mem_access_callback_set_flags(CPUState *cpu, MemAccessCallback *cb,
@@ -906,8 +906,24 @@ void mem_access_callback_set_flags(CPUState *cpu, MemAccessCallback *cb,
     /* Filled TLB entries keep the old flags. Never flush them at once: a
      * caller in the access path (mmu_watch_or_dirty) still uses its entry's
      * xlat_section. Queued, the flush applies once cpu_exit() ends the TB. */
-    tlb_flush_all_cpus_synced(cpu);
+    tlb_flush_watch_all_cpus_synced(cpu);
     cpu_exit(cpu);
+}
+
+void mem_access_callback_xd_unmap(CPUState *cpu)
+{
+#if XD_AVAILABLE
+    MemAccessCallback *cb;
+
+    RCU_READ_LOCK_GUARD();
+    QTAILQ_FOREACH_RCU(cb, &cpu->mem_access_callbacks, entry) {
+        /* (the DSP's is all of RAM, and watches the pages
+         * lr_dsp_tlb_watched() says: the pages shown are asked that) */
+        if (cb->func != lr_dsp_ownership_callback) {
+            xd_tlb_watch_changed(qemu_map_ram_ptr(NULL, cb->addr), cb->len);
+        }
+    }
+#endif
 }
 
 void mem_check_access_callback_vaddr(CPUState *cpu,

@@ -116,6 +116,21 @@ int main(void)
         fprintf(stderr, "FAIL: a flushed mirror\n");
         return 1;
     }
+    /* a page of RAM that is watched now is shown nowhere, the next one
+     * still is */
+    if (!xd_mirror_map(7, ram, 1, xd_mirror_epoch()) ||
+        !xd_mirror_map(8, ram, 0, xd_mirror_epoch()) ||
+        !xd_mirror_map(9, ram + 4096, 1, xd_mirror_epoch())) {
+        fprintf(stderr, "FAIL: mapping pages to unmap by their RAM\n");
+        return 1;
+    }
+    xd_mirror_unmap_ram(ram + 16, 32);
+    if (pread(zero_fd, mirror + 7 * 4096u, 1, 0) == 1 ||
+        pread(zero_fd, mirror + 8 * 4096u, 1, 0) == 1 || !store(9)) {
+        fprintf(stderr, "FAIL: unmapping the pages that show a page of RAM\n");
+        return 1;
+    }
+    xd_mirror_flush();
     /* a map that began before a protection ends read-only */
     {
         unsigned e = xd_mirror_epoch();

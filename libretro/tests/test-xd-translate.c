@@ -69,6 +69,7 @@ static uint8_t *low, *high;
 static uint8_t *jit;
 static uint8_t *snap_low, *snap_high;
 static uint64_t ret_cache[1 + 2 * 16];
+static unsigned long left_calls;
 
 /* rbp = env, r15 = budget; runs code until it jumps to xd_test_ret */
 uint64_t xd_test_enter(Env *env, void *code);
@@ -111,6 +112,13 @@ static void test_moved(Env *env)
     (void)env;
     fprintf(stderr, "FAIL: a block entered at its own address left as moved\n");
     exit(1);
+}
+
+static void test_left(Env *env, void *tb)
+{
+    (void)env;
+    (void)tb;
+    left_calls++;
 }
 
 static void put32(uint8_t **p, uint32_t v)
@@ -272,6 +280,9 @@ int main(int argc, char **argv)
     a = (uint64_t)(uintptr_t)test_moved;
     cfg.moved.lo = (uint32_t)a; cfg.moved.hi = (uint32_t)(a >> 32);
 
+    a = (uint64_t)(uintptr_t)test_left;
+    cfg.left.lo = (uint32_t)a; cfg.left.hi = (uint32_t)(a >> 32);
+
     /* computed jumps: a table that knows the taken pad alone, as a block
      * that stores the state back and leaves */
     ret_cache[0] = (uint64_t)7 << 32;
@@ -328,8 +339,8 @@ int main(int argc, char **argv)
             State32 init;
             uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
             uint32_t expect_eip;
-            unsigned r, i;
-            int got;
+            unsigned r, i, ran;
+            int got, tail;
 
             /* the case, then a jump to the end for what falls through */
             memset(code, 0xCC, 0x400);
@@ -383,7 +394,8 @@ int main(int argc, char **argv)
             memset(&b, 0, sizeof(b));
             b.code = code;
             b.pc = CODE_PC;
-            b.code_len = c->len;
+            /* (with the jump after the case: a block is one to its end) */
+            b.code_len = c->len + 5;
             b.max_insns = XD_MAX_INSNS;
             b.use_budget = 1;
             b.irq_check = 1;
@@ -396,13 +408,17 @@ int main(int argc, char **argv)
             b.out_addr.lo = (uint32_t)(uintptr_t)jit;
             b.out_addr.hi = (uint32_t)((uint64_t)(uintptr_t)jit >> 32);
             got = xd_translate(&cfg, &b);
-            if (b.guest_len != c->len || got != (int)c->insns) {
-                if (c->insns == 0 && got == 0) {
-                    skipped++;
-                    break; /* a case the translator must refuse */
-                }
+            if (c->insns == 0 && got == 0) {
+                skipped++;
+                break; /* a case the translator must refuse */
+            }
+            /* the case, and the jump after it unless the case's last
+             * instruction ends the block itself */
+            tail = got == (int)c->insns + 1 && b.guest_len == (unsigned)c->len + 5u;
+            if (!tail && (b.guest_len != c->len || got != (int)c->insns)) {
                 fail(c, it, "instructions taken", c->insns, (uint32_t)got);
             }
+            ran = c->insns + (unsigned)tail;
 
             memset(&env, 0, sizeof(env));
             memcpy(env.regs, init.regs, sizeof(env.regs));
@@ -423,7 +439,7 @@ int main(int argc, char **argv)
                 uint64_t ret;
 
                 if (it & 8) {
-                    env.budget_low = (uint16_t)(c->insns - 1);
+                    env.budget_low = (uint16_t)(ran - 1);
                 } else {
                     env.budget_high = -1;
                 }
@@ -445,7 +461,7 @@ int main(int argc, char **argv)
                 if (env.eip != CODE_PC) {
                     fail(c, it, "EIP when asked to leave", CODE_PC, env.eip);
                 }
-                if (env.budget_low != ((it & 8) ? c->insns - 1 : 1000)) {
+                if (env.budget_low != ((it & 8) ? ran - 1 : 1000)) {
                     fail(c, it, "budget when asked to leave", 0,
                          env.budget_low);
                 }
@@ -460,8 +476,8 @@ int main(int argc, char **argv)
             if (env.cc_op != 0) {
                 fail(c, it, "cc_op", 0, env.cc_op);
             }
-            if (env.budget_low != 1000 - c->insns) {
-                fail(c, it, "budget", 1000 - c->insns, env.budget_low);
+            if (env.budget_low != 1000 - ran) {
+                fail(c, it, "budget", 1000 - ran, env.budget_low);
             }
             /* its memory, then the processor's run from the same start */
             {
@@ -489,7 +505,8 @@ int main(int argc, char **argv)
                 if (((s->eflags >> 10) & 1) != (env.df == 1 ? 0u : 1u)) {
                     fail(c, it, "DF", (s->eflags >> 10) & 1, (uint32_t)env.df);
                 }
-                expect_eip = s->landed ? PAD_TAKEN : CODE_PC + c->len;
+                expect_eip = s->landed ? PAD_TAKEN
+                             : tail ? PAD_TAKEN + 10 : CODE_PC + c->len;
                 if (expect_eip != env.eip) {
                     fail(c, it, "EIP", expect_eip, env.eip);
                 }
@@ -510,6 +527,47 @@ int main(int argc, char **argv)
                 free(h1);
             }
             total++;
+        }
+    }
+    /* A block that leaves XD_LEAVES times by a way out nobody patched
+     * says so once (and by the computed jumps' lookup, which counts those
+     * itself, never) */
+    {
+        static const uint8_t jump[] = { 0x40, 0xEB, 0x00 }; /* inc eax; jmp */
+        uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
+        XDBlock b;
+        Env env;
+        int k;
+
+        memcpy(code, jump, sizeof(jump));
+        memset(&b, 0, sizeof(b));
+        b.code = code;
+        b.pc = CODE_PC;
+        b.code_len = sizeof(jump);
+        b.max_insns = XD_MAX_INSNS;
+        b.use_budget = 1;
+        b.irq_check = 1;
+        b.same_page_only = 1;
+        b.tb.lo = 0x1000;
+        b.out = jit;
+        b.out_addr.lo = (uint32_t)(uintptr_t)jit;
+        b.out_addr.hi = (uint32_t)((uint64_t)(uintptr_t)jit >> 32);
+        if (xd_translate(&cfg, &b) != 2) {
+            fprintf(stderr, "FAIL: the block of the leave count\n");
+            return 1;
+        }
+        memset(&env, 0, sizeof(env));
+        env.df = 1;
+        left_calls = 0;
+        for (k = 1; k <= XD_LEAVES + 8; k++) {
+            env.budget_low = 1000;
+            xd_test_enter(&env, jit);
+            if (left_calls != (k >= XD_LEAVES ? 1ul : 0ul) ||
+                env.regs[0] != (uint32_t)k) {
+                fprintf(stderr, "FAIL: the leave count after %d runs: said "
+                        "%lu times, EAX %u\n", k, left_calls, env.regs[0]);
+                return 1;
+            }
         }
     }
     printf("xd-translate: %u runs of %u cases match the processor (%u refused as expected)\n",

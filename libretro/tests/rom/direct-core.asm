@@ -19,6 +19,16 @@
 ;     #PF at the second page, nothing stored before it
 ; 10  returns to many addresses through one RET, then code at one of
 ;     them rewritten
+; 11  a page table entry changed, CR3 loaded (no INVLPG): the address
+;     shows the new page, to loads and to stores
+; 12  an entry made not present, CR4.PGE changed: #PF
+; 13  an entry made read-only, CR3 loaded: a store takes #PF, error code 3
+; 14  a page directory entry changed, CR3 loaded: its 4 MiB show the new
+;     pages
+; 15  CR3 loaded 2000 times between stores to 64 pages: every store lands
+;     (and run.sh has the direct core map those pages once, not each time)
+; 16  a #PF in a block before the block sets the flags: the flags pushed
+;     are the ones the block was entered with
 ;
 ; Results at 0x300000: R+0 "XDOK" when every case passed, R+4 the number
 ; of the case that failed, R+40 the #PFs taken.
@@ -38,6 +48,11 @@ org 0xfff00000
 %define P2      0x381000
 %define P3      0x382000
 %define CODE    0x210000        ; where the cases' code is copied to
+
+%macro split 0                  ; ends a block: the recompiler has the
+    jmp %%next                  ; privileged instruction's, the direct
+%%next:                         ; core the one that follows
+%endmacro
 
 %macro fix 3                    ; what the #PF handler does
     mov dword [FIX],%1
@@ -69,8 +84,10 @@ start:
     mov eax,cr4
     or eax,0x10
     mov cr4,eax
+    split
     mov eax,PD
     mov cr3,eax
+    split
     mov eax,cr0
     or eax,0x80010000           ; PG, WP
     mov cr0,eax
@@ -83,6 +100,7 @@ start:
     ; 1
     mov dword [PTE(A1)],P1+3
     invlpg [A1]
+    split
     mov dword [P1+0x10],0x11111111
     mov eax,[A1+0x10]
     check eax,0x11111111
@@ -99,6 +117,7 @@ start:
     mov eax,[A1+0x10]           ; (the address is in use)
     mov dword [PTE(A1)],P2+3
     invlpg [A1]
+    split
     mov eax,[A1+0x10]
     check eax,0x33333333
     mov dword [A1+0x18],0x44444444
@@ -109,6 +128,7 @@ start:
     ; 3
     mov dword [PTE(A2)],0
     invlpg [A2]
+    split
     mov dword [P3+8],0x55555555
     fix PTE(A2),P3+3,A2
     mov dword [R+40],0
@@ -132,6 +152,7 @@ start:
     ; 4
     mov dword [PTE(A3)],P1+1    ; present, read-only
     invlpg [A3]
+    split
     mov eax,[A3+0x20]           ; reading it is fine
     fix PTE(A3),P1+3,A3
     mov dword [R+40],0
@@ -172,6 +193,7 @@ start:
     check eax,CODE+(whereami.here-funcs)
     mov dword [PTE(A4)],CODE+3
     invlpg [A4]
+    split
     mov eax,A4+(whereami-funcs)
     call eax
     check eax,A4+(whereami.here-funcs)
@@ -215,8 +237,10 @@ start:
     ; 9
     mov dword [PTE(A1)],P1+3
     invlpg [A1]
+    split
     mov dword [PTE(A2)],0
     invlpg [A2]
+    split
     mov dword [A1+0xffc],0
     mov dword [P3],0
     fix PTE(A2),P3+3,A2
@@ -259,6 +283,130 @@ start:
     loop .again
     check esi,8*(1+2+0x40+4+5+6+7+8)
 
+    inc ebp
+
+    ; 11
+    mov dword [PTE(A1)],P1+3
+    mov eax,cr3
+    mov cr3,eax
+    split
+    mov dword [P1+0x30],0x0b0b0b0b
+    mov dword [P2+0x30],0x1b1b1b1b
+    mov eax,[A1+0x30]
+    check eax,0x0b0b0b0b
+    mov dword [A1+0x34],0x2b2b2b2b
+    mov dword [PTE(A1)],P2+3
+    mov eax,cr3
+    mov cr3,eax
+    split
+    mov eax,[A1+0x30]
+    check eax,0x1b1b1b1b
+    mov dword [A1+0x34],0x3b3b3b3b
+    check dword [P2+0x34],0x3b3b3b3b
+    check dword [P1+0x34],0x2b2b2b2b
+    inc ebp
+
+    ; 12
+    mov dword [PTE(A1)],P1+3
+    mov eax,cr3
+    mov cr3,eax
+    split
+    mov eax,[A1+0x30]           ; (the address is in use)
+    mov dword [PTE(A1)],0
+    mov eax,cr4
+    xor eax,0x80
+    mov cr4,eax
+    split
+    fix PTE(A1),P1+3,A1
+    mov dword [R+40],0
+.gone:
+    mov eax,[A1+0x30]
+    check eax,0x0b0b0b0b
+    check dword [R+40],1
+    check dword [R+44],A1+0x30
+    check dword [R+48],0
+    check dword [R+52],.gone
+    inc ebp
+
+    ; 13
+    mov dword [A1+0x38],0x0d0d0d0d ; (in use, for stores)
+    mov dword [PTE(A1)],P1+1
+    mov eax,cr3
+    mov cr3,eax
+    split
+    fix PTE(A1),P1+3,A1
+    mov dword [R+40],0
+    mov eax,0x1d1d1d1d
+.readonly:
+    mov [A1+0x38],eax
+    check dword [R+40],1
+    check dword [R+44],A1+0x38
+    check dword [R+48],3
+    check dword [R+52],.readonly
+    check dword [P1+0x38],0x1d1d1d1d
+    inc ebp
+
+    ; 16
+    mov esi,3                   ; (the block is jumped to from the second)
+.entered:
+    mov dword [PTE(A1)],P1+1
+    mov eax,cr3
+    mov cr3,eax
+    split
+    fix PTE(A1),P1+3,A1
+    mov dword [R+64],0
+    mov eax,0x80000000
+    add eax,eax                 ; CF, ZF, PF, OF; no SF
+    jmp .flags
+.flags:
+    mov dword [R+68],0          ; (the block's own flags come after these)
+    mov dword [R+72],0
+    mov [A1+0x3c],eax
+    cmp eax,1
+    jnc fail
+    mov eax,[R+64]
+    and eax,0x8c5
+    check eax,0x845
+    dec esi
+    jnz .entered
+    inc ebp
+
+    ; 14
+    mov dword [0x400040],0x0e0e0e0e
+    mov dword [0x800040],0x1e1e1e1e
+    mov dword [PD+8],0x400083
+    mov eax,cr3
+    mov cr3,eax
+    split
+    check dword [0x800040],0x0e0e0e0e
+    mov dword [0x800044],0x2e2e2e2e
+    mov dword [PD+8],0x800083
+    mov eax,cr3
+    mov cr3,eax
+    split
+    check dword [0x800040],0x1e1e1e1e
+    check dword [0x400044],0x2e2e2e2e
+    check dword [0x800044],0
+    inc ebp
+
+    ; 15
+    mov ecx,2000
+.flushes:
+    mov ebx,0x600000
+    mov edx,64
+.touch:
+    add dword [ebx],1
+    add ebx,0x1000
+    dec edx
+    jnz .touch
+    mov eax,cr3
+    mov cr3,eax
+    split
+    dec ecx
+    jnz .flushes
+    check dword [0x600000],2000
+    check dword [0x63f000],2000
+
     mov dword [R],0x4b4f4458    ; XDOK
 .halt:
     cli
@@ -284,6 +432,8 @@ page_fault:                     ; error code, EIP, CS, EFLAGS
     mov [R+56],eax              ; EBX at the fault
     mov eax,[P1+0xffc]
     mov [R+60],eax
+    mov eax,[esp+20]
+    mov [R+64],eax              ; EFLAGS at the fault
     mov eax,[FIX]
     mov ebx,[FIX+4]
     mov [eax],ebx

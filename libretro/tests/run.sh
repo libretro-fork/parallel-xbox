@@ -658,6 +658,9 @@ nasm -f bin -I"$here/rom/" -o "$work/syspf/xemu/Complex_4627v1.03.bin" "$here/ro
 mkdir -p "$work/sysap/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysap/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysap/xemu/Complex_4627v1.03.bin" "$here/rom/arithmetic-parity.asm"
+mkdir -p "$work/sysapd/xemu"
+cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysapd/xemu/"
+nasm -f bin -DDEFINED_FLAGS -I"$here/rom/" -o "$work/sysapd/xemu/Complex_4627v1.03.bin" "$here/rom/arithmetic-parity.asm"
 mkdir -p "$work/syssb/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syssb/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/syssb/xemu/Complex_4627v1.03.bin" "$here/rom/sub-byte-carry.asm"
@@ -807,7 +810,8 @@ done
 
 # The direct CPU core (CPU Core: Direct x86, x86-64 hosts). What it must get
 # right about guest memory with paging on (rom/direct-core.asm: aliases,
-# remapping, #PF, rewritten code, wrapping addresses), then the CPU test
+# remapping, TLB flushes, #PF, rewritten code, wrapping addresses), then the
+# CPU test
 # ROMs: under it, each gives what it gives under the recompiler, to the
 # byte of RAM and the sample of sound, with CPU Boost on and off. And blocks
 # did run directly: a Linux core says how many (XEMU_XD_STATS); a core whose
@@ -815,7 +819,7 @@ done
 case $(uname -m) in
 x86_64|amd64)
   for rom in sysxd sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
-             sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysap syssb \
+             sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysapd syssb \
              sysec sysei sysaddzero syssubzero sysselfsub sysahf; do
     for boost in enabled disabled; do
       for cpu in recompiler direct; do
@@ -850,6 +854,19 @@ x86_64|amd64)
       echo "FAIL: direct-core.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
       exit 1
     fi
+    # ... and a guest that flushes its TLB over and over (case 15: 2000
+    # times, 64 pages in use) has its pages mapped once, not every time:
+    # the first Direct x86 core mapped 128000 here, a fault each.
+    case $rom:$core in
+    sysxd:*.so)
+      mapped=$(sed -n 's/.*; \([0-9]*\) pages mapped.*/\1/p' \
+               "$work/xd-sysxd-disabled-direct.txt")
+      if [ -z "$mapped" ] || [ "$mapped" -gt 2000 ]; then
+        echo "FAIL: CPU Core Direct x86 mapped ${mapped:-no} pages in direct-core.asm (TLB flushes take them all?)"
+        exit 1
+      fi
+      ;;
+    esac
   done
   ;;
 esac
