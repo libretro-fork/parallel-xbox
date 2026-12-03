@@ -50,7 +50,7 @@ static U bits(float f) {
 }
 static float absolute(float f) { return f < 0 ? -f : f; }
 
-#include "../../xemu-doa3-contact-code.h"
+#include "../../patches/doa3/xemu-doa3-contact-code.h"
 static void put32(U a,U v){*(U*)a=v;}
 static void stub(U a,U tag){*(B*)a=0xc7;*(B*)(a+1)=5;put32(a+2,0x910000);put32(a+6,tag);*(B*)(a+10)=0xc3;}
 static void __attribute__((naked,noinline)) abi_call(void){

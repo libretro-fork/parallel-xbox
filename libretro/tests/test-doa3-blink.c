@@ -5,8 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../xemu-doa3-fps.h"
-#include "../../xemu-doa3-blink.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-blink.h"
 static uint8_t ram[0x1000000];
 static unsigned failures,reads;
 static bool read_ram(void*o,uint32_t a,void*b,unsigned n){(void)o;reads++;if(failures&&reads==failures)return false;if(n>sizeof(ram)||a>sizeof(ram)-n||n>4096-(a&4095))return false;memcpy(b,ram+a,n);return true;}
@@ -25,6 +25,8 @@ int main(int argc,char**argv){(void)doa3_round_wait;(void)doa3_round_transition_
  for(unsigned i=0;i<sizeof(doa3_blink_helpers)/sizeof(doa3_blink_helpers[0]);i++)for(unsigned k=0;k<16;k++){uint32_t a=doa3_blink_helpers[i].address-16+k;ram[a]^=1;assert(!doa3_blink_supported(read_ram,0));ram[a]^=1;}
  for(unsigned i=0;i<sizeof(doa3_blink_helpers)/sizeof(doa3_blink_helpers[0]);i++)for(unsigned k=0;k<doa3_blink_helpers[i].size;k++){uint32_t a=doa3_blink_helpers[i].address+k;ram[a]^=1;assert(!doa3_blink_supported(read_ram,0));ram[a]^=1;}
  for(unsigned i=0;i<sizeof(doa3_blink_source)/sizeof(doa3_blink_source[0]);i++)for(unsigned k=0;k<doa3_blink_source[i].size;k++){uint32_t a=doa3_blink_source[i].address+k;ram[a]^=1;assert(!doa3_blink_supported(read_ram,0));ram[a]^=1;}
+ /* Released post-RET padding may belong to another validated owner. */
+ memset(ram+0xde6a8,0xcc,8);assert(doa3_blink_supported(read_ram,0));memset(ram+0xde6a8,0x90,8);
  for(unsigned i=0;i<4;i++){uint32_t a=doa3_blink_sites[i].address;memcpy(ram+a,doa3_blink_sites[i].native,5);assert(!doa3_blink_supported(read_ram,0));memcpy(ram+a,doa3_blink_sites[i].owned,5);}
  reads=0;assert(doa3_blink_supported(read_ram,0));unsigned total=reads;for(unsigned i=1;i<=total;i++){failures=i;reads=0;assert(!doa3_blink_supported(read_ram,0));}failures=0;
  puts("PASS blink exact budget, whole profile, every source/payload byte, mapping faults, bank binding, typed epochs and retained OFF");return 0;}

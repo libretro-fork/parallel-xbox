@@ -7,7 +7,7 @@ from unicorn import *
 from unicorn.x86_const import *
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--ram',type=Path,required=True);p.add_argument('--kpcr',type=lambda x:int(x,0),required=True);p.add_argument('--output',type=Path,required=True);args=p.parse_args()
 r=args.ram.read_bytes();assert len(r)==128*1024*1024;fsbase=args.kpcr
-root=Path(__file__).resolve().parents[2];h=(root/'xemu-doa3-blink-code.h').read_text()
+root=Path(__file__).resolve().parents[2];h=(root / 'patches/doa3/xemu-doa3-blink-code.h').read_text()
 j={'helpers':[(int(a,16),int(n),bytes(int(v,16)for v in b.split(',')).hex())for a,n,b in re.findall(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\}\}',h.split('doa3_blink_helpers[]=')[1].split('};')[0])], 'sites':[(int(a,16),bytes(int(v,16)for v in n.split(',')).hex(),bytes(int(v,16)for v in b.split(',')).hex())for a,size,n,b in re.findall(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\},\{([^}]+)\}\}',h.split('doa3_blink_sites[]=')[1].split('};')[0])]}
 entries=[int(re.search('DOA3_BLINK_'+n+'=(0x[0-9a-f]+)',h)[1],16)for n in ['INIT','FORWARD','REVERSE','DRAW']];entries[:3]=[0x12a520,0x12a580,0x12a5e0];cases=[]
 def rv(a,n):

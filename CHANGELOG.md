@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Reduce repeated DOA3 effect-owner memory reads while retaining complete source and mapping checks.
+- DOA3 native and ready bubble timing probes avoid a repeated dependency scan while retaining the complete callee validation.
+
+- Keep the DOA3 patch implementation under `patches/doa3`, with the core and verification tools using that shared location.
+
+- Check the new DOA3 debris, bubble and feedback owners and retained instructions in asset-free CI.
+
+- Integrate the scoped DOA3 debris, bubble and Genra effect owners through the existing atomic patch transaction, retaining its fixed workspace and complete source checks.
+
+- DOA3 groups independent code-patch preparation into one bounded atomic installation instead of repeating native preparation for each owner.
+- DOA3 DOATEC tank bubbles keep native spawning, acceleration and lifetime timing at unlocked FPS; their original point renderer remains active every frame.
+
+- DOA3 DOATEC's separate 88-piece debris keeps native movement, damping, rotation and lifetime timing at unlocked FPS; its original renderer still runs every frame.
+- DOA3 Genra KO radial feedback keeps its scoped curve, fade, history retention and zoom in native time at90/120 FPS, while drawing each requested frame.
+- Prepare the immutable Genra oscillator owner before battle phase2 without widening its runtime timing scope.
+
+- DOA3 Genra alpha modulation keeps its native wait and random-target timing during the supported unlocked-FPS KO phase.
+- Keep the Iron Hell blink loader guard scoped to consumed instructions so independent effect helpers can coexist.
+- Keep DOA3 ownership checks and instruction-boundary CI tests building on ARM64 hosts.
 - New core option System > CPU Core (Restart), on x86-64 Linux and Windows: "Direct x86 (Experimental)" runs the game's integer code as its own instructions with the game's memory mapped by the host's MMU, and leaves the rest to the recompiler, which stays the default and is unchanged. Faster on integer-heavy code; floating-point code gains little yet. Experimental: verified on Linux against the processor and the test ROMs, not yet through games; the Windows path is untested. Restart RetroArch after changing it.
 
 - DOA3 Iron Hell's eight blinking lights retain their native visible durations and randomized wait timing with unlocked FPS.
@@ -669,6 +688,14 @@
 - Scale vertex-program point sizes with internal resolution in both renderers, matching fixed-function and register-sized points. This keeps particles using shader-provided sizes from shrinking relative to the scene above 1x. Sprite coordinates and fog behavior are unchanged.
 
 ## Unreleased
+
+- Keep the DOA3 patch implementation under `patches/doa3`, with the core and verification tools using that shared location.
+
+- Integrate the scoped DOA3 debris, bubble and Genra effect owners through the existing atomic patch transaction, retaining its fixed workspace and complete source checks.
+
+- DOA3 Genra KO radial feedback keeps its scoped curve, fade, history retention and zoom in native time at90/120 FPS, while drawing each requested frame.
+- Prepare the immutable Genra oscillator owner before battle phase2 without widening its runtime timing scope.
+- Keep the Iron Hell blink loader guard scoped to consumed instructions so independent effect helpers can coexist.
 
 - DOA3 frame-rate adoption reserves exact camera, crowd and reticle packet lengths when combining game patches.
 
@@ -1502,6 +1529,14 @@
 
 ## Unreleased
 
+- Keep the DOA3 patch implementation under `patches/doa3`, with the core and verification tools using that shared location.
+
+- Integrate the scoped DOA3 debris, bubble and Genra effect owners through the existing atomic patch transaction, retaining its fixed workspace and complete source checks.
+
+- DOA3 Genra KO radial feedback keeps its scoped curve, fade, history retention and zoom in native time at90/120 FPS, while drawing each requested frame.
+- Prepare the immutable Genra oscillator owner before battle phase2 without widening its runtime timing scope.
+- Keep the Iron Hell blink loader guard scoped to consumed instructions so independent effect helpers can coexist.
+
 - DOA3 frame-rate adoption reserves exact camera, crowd and reticle packet lengths when combining game patches.
 
 - DOA3 blizzard wind accelerates at its native rate at 90 and 120 FPS while snowflake positions continue updating every frame.
@@ -1563,6 +1598,14 @@
 What changed in the libretro core of this fork, newest first. Changes that come with a merge of upstream xemu are in upstream's own history; a merge is noted here with the upstream version it brought in.
 
 ## Unreleased
+
+- Keep the DOA3 patch implementation under `patches/doa3`, with the core and verification tools using that shared location.
+
+- Integrate the scoped DOA3 debris, bubble and Genra effect owners through the existing atomic patch transaction, retaining its fixed workspace and complete source checks.
+
+- DOA3 Genra KO radial feedback keeps its scoped curve, fade, history retention and zoom in native time at90/120 FPS, while drawing each requested frame.
+- Prepare the immutable Genra oscillator owner before battle phase2 without widening its runtime timing scope.
+- Keep the Iron Hell blink loader guard scoped to consumed instructions so independent effect helpers can coexist.
 
 - DOA3 frame-rate adoption reserves exact camera, crowd and reticle packet lengths when combining game patches.
 

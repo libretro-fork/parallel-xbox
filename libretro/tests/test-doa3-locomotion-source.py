@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 root=Path(__file__).resolve().parents[2]
-header=(root/'xemu-doa3-locomotion-code.h').read_text()
+header=(root / 'patches/doa3/xemu-doa3-locomotion-code.h').read_text()
 blocks=re.findall(r'\{(0x[0-9a-f]+), (\d+), \{([^}]+)\}\}',header.split('doa3_locomotion_helpers[] = {')[1].split('\n};')[0])
 expected=[(int(a,16),int(n),bytes(int(v.strip(),16)for v in b.split(',')))for a,n,b in blocks]
 assert len(expected)==169 and all(8<=n<=15 and n==len(b)for a,n,b in expected)

@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-hair-") as temporary:
     test = temporary / "test.c"
     test.write_text(source)
     executable = temporary / "test.exe"
-    subprocess.run(cc + ["-I", str(root), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+    subprocess.run(cc + ["-I", str(root), "-I", str(root / "patches/doa3"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-function", "-Wno-unused-parameter", *flags,
                         str(test), "-o", str(executable)], check=True)
     subprocess.run(runner + [str(executable)] + ([str(args.xbe.resolve())] if args.xbe else []),

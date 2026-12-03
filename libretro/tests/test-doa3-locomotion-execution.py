@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
-header = (root / 'xemu-doa3-locomotion-code.h').read_text()
+header = (root / 'patches/doa3/xemu-doa3-locomotion-code.h').read_text()
 blocks = re.findall(r'\{(0x[0-9a-f]+), (\d+), \{([^}]+)\}\}',
                     header.split('doa3_locomotion_helpers[] = {')[1].split('\n};')[0])
 assert len(blocks) == 169

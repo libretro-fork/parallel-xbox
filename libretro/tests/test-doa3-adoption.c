@@ -8,7 +8,7 @@
 #include <string.h>
 #include "../../xemu-xbe.h"
 #if defined(DOA3_MODE4_UNCANONICAL_NEGATIVE) || defined(DOA3_PERIOD_UNCANONICAL_NEGATIVE)
-#include "../../xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
 #endif
 #ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
 static void fixture_old_mode4_canonical(uint32_t a,uint8_t*b,unsigned n)
@@ -21,13 +21,13 @@ static void fixture_old_period_canonical(uint32_t a,uint8_t*b,unsigned n)
 #define doa3_camera_period_canonical fixture_old_period_canonical
 #endif
 #ifdef DOA3_CLOTH_UNCANONICAL_NEGATIVE
-#include "../../xemu-doa3-fps.h"
-#include "../../xemu-doa3-cloth-tick.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-cloth-tick.h"
 static void fixture_old_cloth_canonical(uint32_t a,uint8_t*b,unsigned n)
 {(void)a;(void)b;(void)n;}
 #define doa3_cloth_tick_canonical fixture_old_cloth_canonical
 #endif
-#include "../../xemu-doa3-adoption.h"
+#include "../../patches/doa3/xemu-doa3-adoption.h"
 #ifdef DOA3_CLOTH_UNCANONICAL_NEGATIVE
 #undef doa3_cloth_tick_canonical
 #endif
@@ -202,7 +202,7 @@ static void doa3_wave_convert(Doa3WaveMemory *m, unsigned from, unsigned to)
                                 m->page[i].length);
 }
 #define DOA3_ADOPTION_LOOKUP_WORK(last) ((last) ? lookup_last_checks++ : lookup_linear_checks++)
-#include "../../xemu-doa3-adoption.inc"
+#include "../../patches/doa3/xemu-doa3-adoption.inc"
 static void counters(void)
 {
     translates = fail_map = alias_map = bad_flags = stores = dirty = ownership =
@@ -328,6 +328,107 @@ static void basic(void)
            "controls passed\n");
 }
 static unsigned stage_observations;
+static bool is_glass_byte(uint32_t);
+static bool is_fog_byte(uint32_t);
+static bool is_iron_byte(uint32_t);
+static bool is_cloth_tick_byte(uint32_t);
+static bool is_blink_byte(uint32_t);
+static bool is_genra_byte(uint32_t);
+static bool is_tank_byte(uint32_t);
+static bool is_debris_byte(uint32_t);
+static bool is_bubble_byte(uint32_t);
+static bool is_oscillator_byte(uint32_t);
+static bool is_radial_byte(uint32_t);
+/* Classify the preimage independently: a fresh epoch needs every helper byte,
+ * while a retained epoch may repair only complete currently native callers. */
+#define IMMUTABLE_BODY(name) \
+static bool immutable_body_##name(const Doa3AdoptionPlan *p) { \
+ bool native=true,owned=true;uint8_t bytes[15]; \
+ for(unsigned i=0;i<sizeof(doa3_##name##_helpers)/sizeof(doa3_##name##_helpers[0]);i++){ \
+  unsigned n=doa3_##name##_helpers[i].size;assert(n<=sizeof(bytes)); \
+  assert(p->read(p->opaque,doa3_##name##_helpers[i].address,bytes,n)); \
+  owned&=!memcmp(bytes,doa3_##name##_helpers[i].bytes,n); \
+  for(unsigned k=0;k<n;k++)native&=bytes[k]==0x90; \
+ } \
+ assert(native||owned);return owned; \
+}
+IMMUTABLE_BODY(tank)
+IMMUTABLE_BODY(cloth_tick)
+IMMUTABLE_BODY(iron)
+IMMUTABLE_BODY(glass)
+IMMUTABLE_BODY(fog)
+IMMUTABLE_BODY(genra)
+IMMUTABLE_BODY(blink)
+IMMUTABLE_BODY(debris)
+IMMUTABLE_BODY(bubble)
+IMMUTABLE_BODY(oscillator)
+IMMUTABLE_BODY(radial)
+#undef IMMUTABLE_BODY
+static unsigned immutable_pending_site(const Doa3AdoptionPlan *p,
+ uint32_t address,unsigned size,const uint8_t *native,const uint8_t *owned)
+{
+ uint8_t bytes[7];assert(size<=sizeof(bytes));
+ assert(p->read(p->opaque,address,bytes,size));
+ bool pending=!memcmp(bytes,native,size);
+ assert(pending||!memcmp(bytes,owned,size));
+ for(unsigned k=0;k<size;k++){
+  unsigned found=0;
+  for(unsigned i=0;i<p->count;i++)if(p->bytes[i].address==address+k){
+   assert(pending&&p->bytes[i].code&&p->bytes[i].value==owned[k]);found++;
+  }
+  assert(found==(pending?1u:0u));
+ }
+ return pending?size:0;
+}
+#define IMMUTABLE_SITES(name,original) \
+static unsigned immutable_sites_##name(const Doa3AdoptionPlan *p) { \
+ unsigned pending=0; \
+ for(unsigned i=0;i<sizeof(doa3_##name##_sites)/sizeof(doa3_##name##_sites[0]);i++) \
+  pending+=immutable_pending_site(p,doa3_##name##_sites[i].address,doa3_##name##_sites[i].size, \
+   doa3_##name##_sites[i].original,doa3_##name##_sites[i].owned); \
+ return pending; \
+}
+IMMUTABLE_SITES(tank,native)
+IMMUTABLE_SITES(iron,original)
+IMMUTABLE_SITES(glass,original)
+IMMUTABLE_SITES(fog,original)
+IMMUTABLE_SITES(genra,native)
+IMMUTABLE_SITES(blink,native)
+IMMUTABLE_SITES(debris,original)
+IMMUTABLE_SITES(bubble,original)
+IMMUTABLE_SITES(oscillator,native)
+IMMUTABLE_SITES(radial,native)
+#undef IMMUTABLE_SITES
+static unsigned immutable_sites_cloth_tick(const Doa3AdoptionPlan *p)
+{
+ const uint8_t native[6]={0x0f,0x8e,0xe5,0x01,0,0};uint8_t owned[6];
+ doa3_cloth_tick_call(owned);
+ return immutable_pending_site(p,0x42af4,6,native,owned);
+}
+static void immutable_union(const Doa3AdoptionPlan *p)
+{
+    bool (*member[])(uint32_t) = {is_tank_byte, is_cloth_tick_byte, is_iron_byte, is_glass_byte, is_fog_byte, is_genra_byte, is_blink_byte, is_debris_byte, is_bubble_byte, is_oscillator_byte, is_radial_byte};
+    bool (*retained[])(const Doa3AdoptionPlan*) = {immutable_body_tank, immutable_body_cloth_tick, immutable_body_iron, immutable_body_glass, immutable_body_fog, immutable_body_genra, immutable_body_blink, immutable_body_debris, immutable_body_bubble, immutable_body_oscillator, immutable_body_radial};
+    unsigned (*sites[])(const Doa3AdoptionPlan*) = {immutable_sites_tank, immutable_sites_cloth_tick, immutable_sites_iron, immutable_sites_glass, immutable_sites_fog, immutable_sites_genra, immutable_sites_blink, immutable_sites_debris, immutable_sites_bubble, immutable_sites_oscillator, immutable_sites_radial};
+    const unsigned complete[] = {265,190,1397,711,699,322,956,590,89,394,2193};
+    unsigned counts[11] = {0}, total = 0;
+    assert(!p->effective_fps && p->rate == 60);
+    assert(DOA3_ADOPTION_BYTES == 8191 && sizeof(p->index)/sizeof(p->index[0]) == 16384);
+    for (unsigned i=0;i<p->count;i++) {
+        unsigned owners=0;assert(p->bytes[i].code);
+        for(unsigned j=0;j<11;j++)if(member[j](p->bytes[i].address)){counts[j]++;owners++;}
+        assert(owners==1); /* No unknown address, overlap or host counter write. */
+    }
+    for(unsigned j=0;j<11;j++) {
+        if(counts[j]) {
+            bool installed=retained[j](p);
+            unsigned pending=sites[j](p);
+            assert(counts[j]==(installed?pending:complete[j]));
+        }
+        total+=counts[j];
+    }
+    assert(total==p->count && total<=7806);
+}
 static bool changing_stage_read(void *o,uint32_t a,void *d,unsigned n)
 {
     if(!doa3_cloth_guest_read(o,a,d,n))return false;
@@ -341,6 +442,213 @@ static bool changing_stage_read(void *o,uint32_t a,void *d,unsigned n)
 static void fixture_word(uint32_t a,uint32_t v,unsigned n)
 {
     for(unsigned i=0;i<n;i++){hwaddr p;assert(!virt_to_phys(a+i,&p));ram[p]=v>>(8*i);}
+}
+
+static bool is_debris_byte(uint32_t a)
+{
+ for(unsigned i=0;i<sizeof(doa3_debris_helpers)/sizeof(doa3_debris_helpers[0]);i++)if(a>=doa3_debris_helpers[i].address&&a-doa3_debris_helpers[i].address<doa3_debris_helpers[i].size)return true;
+ for(unsigned i=0;i<sizeof(doa3_debris_sites)/sizeof(doa3_debris_sites[0]);i++)if(a>=doa3_debris_sites[i].address&&a-doa3_debris_sites[i].address<doa3_debris_sites[i].size)return true;
+ return false;
+}
+static void debris_staging(void)
+{
+ unsigned char *incoming=malloc(length),*before=malloc(length);assert(incoming&&before);memcpy(incoming,ram,length);unsigned faults=0;
+ for(unsigned fps=90;fps<=120;fps+=30){
+  memcpy(ram,incoming,length);bool installed=false,hooked=false;assert(doa3_debris_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&!installed);
+  bool seen=false,high=false;
+  for(unsigned n=0;n<24;n++){
+   Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
+   assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_debris_byte(p.bytes[i].address);
+   if(bytes){
+    immutable_union(&p);assert(!seen&&bytes==DOA3_DEBRIS_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    memcpy(before,ram,length);
+    uint8_t original=0;assert(doa3_cloth_guest_read(NULL,0x111d70,&original,1));fixture_word(0x111d70,original^1,1);
+    assert(!doa3_adoption_sources(doa3_cloth_guest_read,NULL));fixture_word(0x111d70,original,1);
+    uint32_t native_rate=0;assert(doa3_cloth_guest_read(NULL,0x2fd55c,&native_rate,4)&&native_rate==60);
+    p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;
+    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);unsigned required=translates;
+    assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
+    for(unsigned fault=1;fault<=required;fault++){
+     counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
+     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+    }
+    for(unsigned fault=2;fault<=required;fault++){
+     counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
+     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+    }
+   }
+   counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
+   if(effective==fps){assert(seen);high=true;break;}
+  }
+  assert(seen&&high);unsigned effective=999;counters();assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);
+  assert(doa3_debris_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked);counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+ }
+ memcpy(ram,incoming,length);free(before);free(incoming);
+ printf("PASS Debris%u native staging, complete-overlay corruption, %u missing-map/alias refusals, retained OFF and index8191\n",(unsigned)DOA3_DEBRIS_BYTES,faults);
+}
+static void fixture_retained_debris(void)
+{
+ /* The independent test above proves actual staged publication. Older fixture
+  * assertions below intentionally test contact/winner/mode4, so give those
+  * unrelated cases a validated retained debris epoch instead of adding another
+  * debris preparation callback to each historical one/two-step expectation. */
+ Doa3DebrisPlan p;assert(doa3_debris_plan(doa3_cloth_guest_read,NULL,120,&p));
+ for(unsigned i=0;i<p.count;i++)for(unsigned k=0;k<p.writes[i].size;k++)fixture_word(p.writes[i].address+k,p.writes[i].bytes[k],1);
+ assert(doa3_debris_supported(doa3_cloth_guest_read,NULL));
+}
+
+static bool is_debris_byte(uint32_t);
+static bool is_bubble_byte(uint32_t);
+static bool is_bubble_byte(uint32_t a)
+{
+ for(unsigned i=0;i<sizeof(doa3_bubble_helpers)/sizeof(doa3_bubble_helpers[0]);i++)if(a>=doa3_bubble_helpers[i].address&&a-doa3_bubble_helpers[i].address<doa3_bubble_helpers[i].size)return true;
+ for(unsigned i=0;i<sizeof(doa3_bubble_sites)/sizeof(doa3_bubble_sites[0]);i++)if(a>=doa3_bubble_sites[i].address&&a-doa3_bubble_sites[i].address<doa3_bubble_sites[i].size)return true;
+ return false;
+}
+static void bubble_staging(void)
+{
+ unsigned char *incoming=malloc(length),*before=malloc(length);assert(incoming&&before);memcpy(incoming,ram,length);unsigned faults=0;
+ for(unsigned fps=90;fps<=120;fps+=30){
+  memcpy(ram,incoming,length);bool installed=false,hooked=false;assert(doa3_bubble_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&!installed);
+  bool seen=false,high=false;
+  for(unsigned n=0;n<24;n++){
+   Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
+   assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_bubble_byte(p.bytes[i].address);
+   if(bytes){
+    immutable_union(&p);assert(!seen&&bytes==DOA3_BUBBLE_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    memcpy(before,ram,length);
+    uint8_t original=0;assert(doa3_cloth_guest_read(NULL,0x114f82,&original,1));fixture_word(0x114f82,original^1,1);
+    assert(!doa3_adoption_sources(doa3_cloth_guest_read,NULL));fixture_word(0x114f82,original,1);
+    uint32_t native_rate=0;assert(doa3_cloth_guest_read(NULL,0x2fd55c,&native_rate,4)&&native_rate==60);
+    p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;
+    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);unsigned required=translates;
+    assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
+    for(unsigned fault=1;fault<=required;fault++){
+     counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
+     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+    }
+    for(unsigned fault=2;fault<=required;fault++){
+     counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
+     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+    }
+   }
+   counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
+   if(effective==fps){assert(seen);high=true;break;}
+  }
+  assert(seen&&high);unsigned effective=999;counters();assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);
+  assert(doa3_bubble_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked);counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+ }
+ memcpy(ram,incoming,length);free(before);free(incoming);
+ printf("PASS Bubble%u native staging, complete-overlay corruption, %u missing-map/alias refusals, retained OFF and index8191\n",(unsigned)DOA3_BUBBLE_BYTES,faults);
+}
+static void fixture_retained_bubble(void)
+{
+ /* The independent test above proves actual staged publication. Older fixture
+  * assertions below intentionally test contact/winner/mode4, so give those
+  * unrelated cases a validated retained bubble epoch instead of adding another
+  * bubble preparation callback to each historical one/two-step expectation. */
+ Doa3BubblePlan p;assert(doa3_bubble_plan(doa3_cloth_guest_read,NULL,120,&p));
+ for(unsigned i=0;i<p.count;i++)for(unsigned k=0;k<p.writes[i].size;k++)fixture_word(p.writes[i].address+k,p.writes[i].bytes[k],1);
+ assert(doa3_bubble_supported(doa3_cloth_guest_read,NULL));
+}
+
+static bool is_debris_byte(uint32_t);
+static bool is_bubble_byte(uint32_t);
+static bool is_oscillator_byte(uint32_t a)
+{
+ for(unsigned i=0;i<sizeof(doa3_oscillator_helpers)/sizeof(doa3_oscillator_helpers[0]);i++)if(a>=doa3_oscillator_helpers[i].address&&a-doa3_oscillator_helpers[i].address<doa3_oscillator_helpers[i].size)return true;
+ for(unsigned i=0;i<sizeof(doa3_oscillator_sites)/sizeof(doa3_oscillator_sites[0]);i++)if(a>=doa3_oscillator_sites[i].address&&a-doa3_oscillator_sites[i].address<doa3_oscillator_sites[i].size)return true;
+ return false;
+}
+static bool is_radial_byte(uint32_t a)
+{
+ for(unsigned i=0;i<sizeof(doa3_radial_helpers)/sizeof(doa3_radial_helpers[0]);i++)if(a>=doa3_radial_helpers[i].address&&a-doa3_radial_helpers[i].address<doa3_radial_helpers[i].size)return true;
+ for(unsigned i=0;i<sizeof(doa3_radial_sites)/sizeof(doa3_radial_sites[0]);i++)if(a>=doa3_radial_sites[i].address&&a-doa3_radial_sites[i].address<doa3_radial_sites[i].size)return true;
+ return false;
+}
+static void fx_no_publication(const unsigned char *before,unsigned effective)
+{
+ assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+}
+static void fx_immutable_staging(void)
+{
+ uint8_t area,stage;assert(doa3_cloth_guest_read(NULL,0x48e611,&area,1)&&area<2&&doa3_cloth_guest_read(NULL,0x484d74+area,&stage,1));
+ if(stage!=0x49)return;
+ unsigned char *incoming=malloc(length),*before=malloc(length);assert(incoming&&before);memcpy(incoming,ram,length);unsigned faults=0;
+ for(unsigned fps=90;fps<=120;fps+=30){
+  memcpy(ram,incoming,length);bool installed=false;assert(doa3_oscillator_profile(doa3_cloth_guest_read,NULL,&installed)&&!installed);assert(doa3_radial_profile(doa3_cloth_guest_read,NULL,&installed)&&!installed);
+  bool seen[2]={false,false},high=false;
+  for(unsigned n=0;n<24;n++){
+   counters();Doa3AdoptionPlan p;assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p)&&doa3_adoption_proposed_sources(&p));
+   unsigned bytes[2]={0,0};for(unsigned i=0;i<p.count;i++){bytes[0]+=is_oscillator_byte(p.bytes[i].address);bytes[1]+=is_radial_byte(p.bytes[i].address);}
+   if(bytes[0]||bytes[1]){
+    immutable_union(&p);assert(!p.effective_fps&&p.rate==60);
+    if(bytes[0]){assert(!seen[0]&&bytes[0]==DOA3_OSCILLATOR_BYTES);bool genra=false;assert(doa3_genra_profile(p.read,p.opaque,&genra)&&genra);seen[0]=true;}
+    if(bytes[1]){assert(!seen[1]&&bytes[1]==DOA3_RADIAL_BYTES);seen[1]=true;}
+    for(unsigned i=0;i<p.count;i++)assert((p.bytes[i].address<0x492338||p.bytes[i].address>=0x49233c)&&(p.bytes[i].address<0x86cd50||p.bytes[i].address>=0x86cd54)&&(p.bytes[i].address<0x86cf6c||p.bytes[i].address>=0x86cf70)&&(p.bytes[i].address<0x373e28||p.bytes[i].address>=0x373e2a));
+    p.full_overlay=true;assert(doa3_oscillator_supported(doa3_adoption_read,&p)&&doa3_radial_supported(doa3_adoption_read,&p));p.full_overlay=false;
+    memcpy(before,ram,length);
+    for(unsigned owner=0;owner<2;owner++)if(bytes[owner]){
+     bool found=false;for(unsigned i=0;i<p.count;i++)if(owner?is_radial_byte(p.bytes[i].address):is_oscillator_byte(p.bytes[i].address)){p.bytes[i].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[i].value^=1;found=true;break;}assert(found);
+     uint32_t a=owner?doa3_radial_sites[0].address:doa3_oscillator_sites[0].address;unsigned size=owner?5:6;uint8_t old[6];unsigned matches=0;
+     for(unsigned i=0;i<p.count;i++)if(p.bytes[i].address>=a&&p.bytes[i].address-a<size){unsigned k=p.bytes[i].address-a;old[k]=p.bytes[i].value;p.bytes[i].value=owner?doa3_radial_sites[0].native[k]:doa3_oscillator_sites[0].native[k];matches++;}
+     assert(matches==size&&!doa3_adoption_proposed_sources(&p));
+     for(unsigned i=0;i<p.count;i++)if(p.bytes[i].address>=a&&p.bytes[i].address-a<size)p.bytes[i].value=old[p.bytes[i].address-a];
+     assert(doa3_adoption_proposed_sources(&p));
+    }
+    uint32_t old_clock=0;assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,0x492338,&old_clock));fixture_word(0x492338,0x80000013u,4);assert(!doa3_adoption_proposed_sources(&p));fixture_word(0x492338,old_clock,4);
+    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);unsigned required=translates;assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
+    for(unsigned fault=1;fault<=required;fault++){
+     counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));fx_no_publication(before,effective);assert(!doa3_fps_validated);faults++;
+    }
+    for(unsigned fault=2;fault<=required;fault++){
+     counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));fx_no_publication(before,effective);assert(!doa3_fps_validated);faults++;
+    }
+   }
+   counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
+   if(effective==fps){assert(seen[0]&&seen[1]);high=true;break;}
+  }
+  assert(high);unsigned effective=999;
+  /* Synthetic valid retained words: cadence adoption may not rewrite them.
+   * This models domains, not a gameplay replay or inferred historical age. */
+  fixture_word(0x86cd50,DOA3_GENRA_OWNED|39u,4);fixture_word(0x492338,0x80000027u,4);
+  assert(doa3_radial_supported(doa3_cloth_guest_read,NULL));
+  const unsigned requests[]={0,60,90,120,0};
+  for(unsigned k=0;k<5;k++){
+   bool adopted=false;for(unsigned retry=0;retry<24;retry++){
+    Doa3AdoptionPlan p;assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,requests[k],&p)&&doa3_adoption_proposed_sources(&p));
+    for(unsigned i=0;i<p.count;i++)assert((p.bytes[i].address<0x492338||p.bytes[i].address>=0x49233c)&&(p.bytes[i].address<0x86cd50||p.bytes[i].address>=0x86cd54)&&!is_oscillator_byte(p.bytes[i].address)&&!is_radial_byte(p.bytes[i].address));
+    counters();assert(xemu_doa3_adopt_transaction(requests[k],&effective));uint32_t a,b;assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,0x86cd50,&a)&&doa3_wait_u32(doa3_cloth_guest_read,NULL,0x492338,&b)&&a==(DOA3_GENRA_OWNED|39u)&&b==0x80000027u);
+    if(effective==requests[k]){adopted=true;break;}
+   }
+   assert(adopted);
+  }
+  /* These permanent callers have no public retained-native format. A manual
+   * restoration is refused atomically, rather than inventing a repair epoch. */
+  for(unsigned owner=0;owner<2;owner++){
+   uint32_t a=owner?doa3_radial_sites[0].address:doa3_oscillator_sites[0].address;unsigned size=owner?5:6;
+   uint8_t old[6];assert(doa3_cloth_guest_read(NULL,a,old,size));
+   for(unsigned k=0;k<size;k++)fixture_word(a+k,owner?doa3_radial_sites[0].native[k]:doa3_oscillator_sites[0].native[k],1);
+   memcpy(before,ram,length);counters();doa3_fps_validated=false;effective=999;assert(!xemu_doa3_adopt_transaction(120,&effective));fx_no_publication(before,effective);
+   for(unsigned k=0;k<size;k++)fixture_word(a+k,old[k],1);
+  }
+  const uint32_t malformed[]={0x80000013u,0x80000100u,0x800000c0u,0x80000200u};
+  for(unsigned k=0;k<4;k++){
+   fixture_word(0x492338,malformed[k],4);memcpy(before,ram,length);counters();doa3_fps_validated=false;effective=999;assert(!xemu_doa3_adopt_transaction(0,&effective));fx_no_publication(before,effective);
+  }
+  fixture_word(0x492338,0x80000027u,4);counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+ }
+ memcpy(ram,incoming,length);free(before);free(incoming);
+ printf("PASS Oscillator394/Radial2193 complete proposed epochs, %u map/alias refusals, OFF/60/90/120 retained clocks and mixed-caller refusals\n",faults);
+}
+static void fixture_retained_fx(void)
+{
+ /* Independent aggregate publication above covers the actual new epochs.
+  * Historical contact/mode4 expectations receive validated retained code. */
+ uint8_t area,stage;assert(doa3_cloth_guest_read(NULL,0x48e611,&area,1)&&area<2&&doa3_cloth_guest_read(NULL,0x484d74+area,&stage,1));if(stage!=0x49)return;
+ Doa3OscillatorPlan o;assert(doa3_oscillator_plan(doa3_cloth_guest_read,NULL,120,&o));for(unsigned i=0;i<o.count;i++)for(unsigned k=0;k<o.writes[i].size;k++)fixture_word(o.writes[i].address+k,o.writes[i].bytes[k],1);
+ Doa3RadialPlan r;assert(doa3_radial_plan(doa3_cloth_guest_read,NULL,true,&r));for(unsigned i=0;i<r.count;i++)for(unsigned k=0;k<r.writes[i].size;k++)fixture_word(r.writes[i].address+k,r.writes[i].bytes[k],1);
+ assert(doa3_oscillator_supported(doa3_cloth_guest_read,NULL)&&doa3_radial_supported(doa3_cloth_guest_read,NULL));
 }
 
 static bool is_glass_byte(uint32_t a)
@@ -359,7 +667,7 @@ static void glass_staging(void)
    Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
    assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_glass_byte(p.bytes[i].address);
    if(bytes){
-    assert(!seen&&bytes==DOA3_GLASS_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    immutable_union(&p);assert(!seen&&bytes==DOA3_GLASS_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
     memcpy(before,ram,length);
     uint8_t original=0;assert(doa3_cloth_guest_read(NULL,0x110b4d,&original,1));fixture_word(0x110b4d,original^1,1);
     assert(!doa3_adoption_sources(doa3_cloth_guest_read,NULL));fixture_word(0x110b4d,original,1);
@@ -412,7 +720,7 @@ static void fog_staging(void)
    Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
    assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_fog_byte(p.bytes[i].address);
    if(bytes){
-    assert(!seen&&bytes==DOA3_FOG_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    immutable_union(&p);assert(!seen&&bytes==DOA3_FOG_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
     memcpy(before,ram,length);
     uint8_t original=0;assert(doa3_cloth_guest_read(NULL,0x115342,&original,1));fixture_word(0x115342,original^1,1);
     assert(!doa3_adoption_sources(doa3_cloth_guest_read,NULL));fixture_word(0x115342,original,1);
@@ -465,7 +773,7 @@ static void iron_staging(void)
    Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
    assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_iron_byte(p.bytes[i].address);
    if(bytes){
-    assert(!seen&&bytes==DOA3_IRON_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    immutable_union(&p);assert(!seen&&bytes==DOA3_IRON_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
     memcpy(before,ram,length);p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;
     counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);unsigned required=translates;
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
@@ -529,7 +837,7 @@ static void cloth_staging(void)
    unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_cloth_tick_byte(p.bytes[i].address);
 #ifdef DOA3_CLOTH_UNCANONICAL_NEGATIVE
    if(!doa3_adoption_proposed_sources(&p)){
-    assert(bytes==DOA3_CLOTH_TICK_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);
+    immutable_union(&p);assert(bytes==DOA3_CLOTH_TICK_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);
     memcpy(before,ram,length);counters();unsigned effective=999;
     assert(!xemu_doa3_adopt_transaction(fps,&effective));
     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
@@ -539,7 +847,7 @@ static void cloth_staging(void)
 #endif
    assert(doa3_adoption_proposed_sources(&p));
    if(bytes){
-    assert(!seen&&bytes==DOA3_CLOTH_TICK_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    immutable_union(&p);assert(!seen&&bytes==DOA3_CLOTH_TICK_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
     /* Native cleanup has already restored both authored gi response rows. */
     Doa3ClothPlan native;assert(doa3_cloth_plan(doa3_cloth_guest_read,NULL,0,&native)&&!native.count);restored+=owners;
     assert(!p.water.active||p.water.rate==60);assert(!p.snow.active||p.snow.rate==60);memcpy(before,ram,length);
@@ -591,7 +899,7 @@ static void blink_staging(void)
    Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
    assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_blink_byte(p.bytes[i].address);
    if(bytes){
-    assert(!seen&&bytes==DOA3_BLINK_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    immutable_union(&p);assert(!seen&&bytes==DOA3_BLINK_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
     memcpy(before,ram,length);
     uint8_t opcode=0;assert(doa3_cloth_guest_read(NULL,0x12a590,&opcode,1));fixture_word(0x12a590,opcode^1,1);assert(!doa3_adoption_sources(doa3_cloth_guest_read,NULL));fixture_word(0x12a590,opcode,1);
     p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;
@@ -661,7 +969,7 @@ static void genra_staging(void)
    Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
    assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_genra_byte(p.bytes[i].address);
    if(bytes){
-    assert(!seen&&bytes==DOA3_GENRA_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    immutable_union(&p);assert(!seen&&bytes==DOA3_GENRA_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
     memcpy(before,ram,length);
     uint8_t opcode=0;assert(doa3_cloth_guest_read(NULL,0xe9285,&opcode,1));fixture_word(0xe9285,opcode^1,1);assert(!doa3_adoption_sources(doa3_cloth_guest_read,NULL));fixture_word(0xe9285,opcode,1);
     p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;
@@ -731,7 +1039,7 @@ static void tank_staging(void)
    Doa3AdoptionPlan p;counters();assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));assert(p.count<=DOA3_ADOPTION_BYTES&&DOA3_ADOPTION_BYTES<=8191);
    assert(doa3_adoption_proposed_sources(&p));unsigned bytes=0;for(unsigned i=0;i<p.count;i++)bytes+=is_tank_byte(p.bytes[i].address);
    if(bytes){
-    assert(!seen&&bytes==DOA3_TANK_BYTES&&p.count==bytes&&!p.effective_fps&&p.rate==60);seen=true;
+    immutable_union(&p);assert(!seen&&bytes==DOA3_TANK_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);seen=true;
     memcpy(before,ram,length);p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;
     counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);unsigned required=translates;
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
@@ -764,6 +1072,55 @@ static void fixture_retained_tank(void)
  Doa3TankPlan p;assert(doa3_tank_plan(doa3_cloth_guest_read,NULL,true,&p));
  for(unsigned i=0;i<p.count;i++)for(unsigned k=0;k<p.writes[i].size;k++)fixture_word(p.writes[i].address+k,p.writes[i].bytes[k],1);
  assert(doa3_tank_supported(doa3_cloth_guest_read,NULL));
+}
+static void retained_source_repair(void)
+{
+ unsigned char *incoming=malloc(length),*native=malloc(length),*expected=malloc(length);
+ assert(incoming&&native&&expected);memcpy(incoming,ram,length);bool high=false;
+ for(unsigned n=0;n<24;n++){
+  counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(120,&effective));
+  if(effective==120){high=true;break;}
+ }
+ assert(high);counters();unsigned effective=999;
+ assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);
+ assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+ memcpy(native,ram,length);unsigned cases=0;
+ for(unsigned fps=90;fps<=120;fps+=30)for(unsigned mask=1;mask<=3;mask++){
+  memcpy(ram,native,length);doa3_fps_validated=false;
+  if(mask&1)for(unsigned i=0;i<5;i++)fixture_word(0x111d3e + i,doa3_debris_sites[0].original[i],1);
+  if(mask&2)for(unsigned i=0;i<5;i++)fixture_word(0x114f18+i,doa3_bubble_sites[0].original[i],1);
+  bool installed=false,hooked=false;
+  assert(doa3_debris_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked==!(mask&1));
+  assert(doa3_bubble_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked==!(mask&2));
+  assert(doa3_adoption_sources(doa3_cloth_guest_read,NULL));bool repaired=false,ready=false;
+  for(unsigned n=0;n<24;n++){
+   counters();Doa3AdoptionPlan p;assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,fps,&p));
+   assert(doa3_adoption_proposed_sources(&p));unsigned debris=0,bubble=0;
+   for(unsigned i=0;i<p.count;i++){debris+=is_debris_byte(p.bytes[i].address);bubble+=is_bubble_byte(p.bytes[i].address);}
+   if(debris||bubble){
+    unsigned bytes=5*((mask&1)!=0)+5*((mask&2)!=0);
+    assert(!repaired&&p.count==bytes&&debris==((mask&1)?5u:0u)&&bubble==((mask&2)?5u:0u));
+    immutable_union(&p);assert(!p.effective_fps&&p.rate==60);
+    p.full_overlay=true;
+    assert(doa3_debris_profile(doa3_adoption_read,&p,&installed,&hooked)&&installed&&hooked);
+    assert(doa3_bubble_profile(doa3_adoption_read,&p,&installed,&hooked)&&installed&&hooked);
+    p.full_overlay=false;memcpy(expected,ram,length);
+    for(unsigned i=0;i<p.count;i++){hwaddr physical;assert(!virt_to_phys(p.bytes[i].address,&physical));expected[physical]=p.bytes[i].value;}
+    p.bytes[0].value^=1;assert(!doa3_adoption_proposed_sources(&p));p.bytes[0].value^=1;
+    counters();effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);
+    assert(stores&&invalidations==1&&!conversions&&!memcmp(ram,expected,length));
+    assert(doa3_debris_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked);
+    assert(doa3_bubble_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked);
+    repaired=true;
+   }else{
+    counters();effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
+    if(effective==fps){assert(repaired);ready=true;break;}
+   }
+  }
+  assert(repaired&&ready);assert(xemu_doa3_probe_adoption(fps,&effective)==XEMU_DOA3_ADOPTION_CLEAN);cases++;
+ }
+ memcpy(ram,incoming,length);doa3_fps_validated=false;free(expected);free(native);free(incoming);
+ printf("PASS retained caller repairs5/5/10 across %u rate/mask contexts: no helper/data writes, hooked final profiles, bounded high adoption\n",cases);
 }
 static bool is_contact_byte(uint32_t a)
 {
@@ -868,6 +1225,42 @@ static void contact_staging(void)
  printf("PASS contact/period%u/%u staged: %u cleanup/install/high transactions, %u missing-map/alias refusals, retained OFF and index8191\n",(unsigned)DOA3_CONTACT_BYTES,(unsigned)DOA3_CAMERA_PERIOD_BYTES,stages,faults);
  free(before);free(incoming);
 }
+#if defined(DOA3_MODE4_UNCANONICAL_NEGATIVE) || defined(DOA3_PERIOD_UNCANONICAL_NEGATIVE)
+static bool restored_checkpoint_negative(void)
+{
+    if (doa3_adoption_sources(doa3_cloth_guest_read,NULL)) return false;
+    /* A supplied save may already own the very caller this mutant omits.
+     * Prove that restoring only the omitted canonicalizer repairs every
+     * checkpoint fingerprint, rather than expecting a pristine first install. */
+    static const struct { uint32_t address,size;uint64_t hash; } spans[]={
+#define DOA3_CHECKPOINT_CODE(a,n,h) {a,n,h},
+#include "../../patches/doa3/xemu-doa3-checkpoint-code.inc"
+#undef DOA3_CHECKPOINT_CODE
+    };
+    unsigned repaired=0;
+    for(unsigned i=0;i<sizeof(spans)/sizeof(spans[0]);i++) {
+        uint8_t bytes[128];assert(spans[i].size<=sizeof(bytes));
+        assert(doa3_cloth_guest_read(NULL,spans[i].address,bytes,spans[i].size));
+        doa3_checkpoint_canonical(spans[i].address,bytes,spans[i].size);
+        uint64_t omitted=doa3_fps_fingerprint(bytes,spans[i].size);
+#ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
+        doa3_mode4_canonical(spans[i].address,bytes,spans[i].size);
+#else
+        doa3_camera_period_canonical(spans[i].address,bytes,spans[i].size);
+#endif
+        assert(doa3_fps_fingerprint(bytes,spans[i].size)==spans[i].hash);
+        repaired+=omitted!=spans[i].hash;
+    }
+    assert(repaired);
+    unsigned char *before=malloc(length);assert(before);memcpy(before,ram,length);
+    counters();unsigned effective=999;
+    assert(!xemu_doa3_adopt_transaction(120,&effective));
+    assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+    free(before);
+    printf("PASS restored owned checkpoint needs omitted canonicalizer (%u source spans); no stores\n",repaired);
+    return true;
+}
+#endif
 static void actual(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -880,6 +1273,10 @@ static void actual(const char *path)
     assert(fread(ram, 1, length, f) == length);
     fclose(f);
     virtual_pages = true;
+#ifdef DOA3_FX_AGGREGATE_ONLY
+    fixture_retained_cloth();fixture_retained_iron();fixture_retained_blink();
+    fx_immutable_staging();free(ram);return;
+#endif
 #if !defined(DOA3_MODE4_UNCANONICAL_NEGATIVE) && !defined(DOA3_PERIOD_UNCANONICAL_NEGATIVE)
 #ifndef DOA3_CLOTH_UNCANONICAL_NEGATIVE
     blink_staging();
@@ -894,15 +1291,27 @@ static void actual(const char *path)
     fixture_retained_iron();
     fixture_retained_blink();
 #if !defined(DOA3_MODE4_UNCANONICAL_NEGATIVE) && !defined(DOA3_PERIOD_UNCANONICAL_NEGATIVE)
+    debris_staging();
+    bubble_staging();
     fog_staging();
     glass_staging();
     tank_staging();
     genra_staging();
+    fx_immutable_staging();
 #endif
+    fixture_retained_debris();
+    fixture_retained_bubble();
     fixture_retained_fog();
     fixture_retained_glass();
     fixture_retained_tank();
     fixture_retained_genra();
+    fixture_retained_fx();
+#if !defined(DOA3_MODE4_UNCANONICAL_NEGATIVE) && !defined(DOA3_PERIOD_UNCANONICAL_NEGATIVE)
+    retained_source_repair();
+#endif
+#if defined(DOA3_MODE4_UNCANONICAL_NEGATIVE) || defined(DOA3_PERIOD_UNCANONICAL_NEGATIVE)
+    if(restored_checkpoint_negative()){free(ram);return;}
+#endif
     contact_staging();
 #ifdef DOA3_PERIOD_UNCANONICAL_NEGATIVE
     free(ram);return;
@@ -1135,6 +1544,53 @@ static void actual(const char *path)
 #define PACKET_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 static void exact_packet_ceilings(void)
 {
+    unsigned immutable_bytes=0, owner_bytes=0;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_tank_helpers);i++)owner_bytes+=doa3_tank_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_tank_sites);i++)owner_bytes+=doa3_tank_sites[i].size;
+    assert(owner_bytes==265);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_cloth_tick_helpers);i++)owner_bytes+=doa3_cloth_tick_helpers[i].size;
+    owner_bytes+=6; /* Exact original JLE/CS CALL instruction. */
+    assert(owner_bytes==190);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_iron_helpers);i++)owner_bytes+=doa3_iron_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_iron_sites);i++)owner_bytes+=doa3_iron_sites[i].size;
+    assert(owner_bytes==1397);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_glass_helpers);i++)owner_bytes+=doa3_glass_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_glass_sites);i++)owner_bytes+=doa3_glass_sites[i].size;
+    assert(owner_bytes==711);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_fog_helpers);i++)owner_bytes+=doa3_fog_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_fog_sites);i++)owner_bytes+=doa3_fog_sites[i].size;
+    assert(owner_bytes==699);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_genra_helpers);i++)owner_bytes+=doa3_genra_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_genra_sites);i++)owner_bytes+=doa3_genra_sites[i].size;
+    assert(owner_bytes==322);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_blink_helpers);i++)owner_bytes+=doa3_blink_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_blink_sites);i++)owner_bytes+=doa3_blink_sites[i].size;
+    assert(owner_bytes==956);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_debris_helpers);i++)owner_bytes+=doa3_debris_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_debris_sites);i++)owner_bytes+=doa3_debris_sites[i].size;
+    assert(owner_bytes==590);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_bubble_helpers);i++)owner_bytes+=doa3_bubble_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_bubble_sites);i++)owner_bytes+=doa3_bubble_sites[i].size;
+    assert(owner_bytes==89);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_oscillator_helpers);i++)owner_bytes+=doa3_oscillator_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_oscillator_sites);i++)owner_bytes+=doa3_oscillator_sites[i].size;
+    assert(owner_bytes==394);immutable_bytes+=owner_bytes;
+    owner_bytes=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_radial_helpers);i++)owner_bytes+=doa3_radial_helpers[i].size;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_radial_sites);i++)owner_bytes+=doa3_radial_sites[i].size;
+    assert(owner_bytes==2193);immutable_bytes+=owner_bytes;
+    assert(immutable_bytes==7806 && immutable_bytes<=DOA3_ADOPTION_BYTES);
+
     unsigned n = 0;
     for (unsigned i = 0; i < PACKET_COUNT(doa3_command_words); i++)
         n += doa3_command_words[i].size;
@@ -1186,6 +1642,7 @@ static void exact_packet_ceilings(void)
 }
 int main(int argc, char **argv)
 {
+    setvbuf(stdout,NULL,_IONBF,0);
     exact_packet_ceilings();
     assert(DOA3_ADOPTION_BYTES < 8192);
     basic();

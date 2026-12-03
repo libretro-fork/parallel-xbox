@@ -4,7 +4,7 @@ from pathlib import Path
 import math
 import re
 import struct
-text=(Path(__file__).parents[2]/'xemu-doa3-wave.h').read_text()
+text=(Path(__file__).parents[2] / 'patches/doa3/xemu-doa3-wave.h').read_text()
 block=text.split('doa3_wave_coefficients[3][3] = {',1)[1].split('};',1)[0]
 words=[int(x,16) for x in re.findall(r'0x[0-9a-f]+',block)]
 assert len(words)==9

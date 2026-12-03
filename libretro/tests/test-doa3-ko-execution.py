@@ -3,7 +3,7 @@
 """Execute the owned KO helper and 7-byte immediate instructions without game bytes."""
 import os,re,shlex,subprocess,tempfile
 from pathlib import Path
-root=Path(__file__).resolve().parents[2];h=(root/'xemu-doa3-ko-code.h').read_text()
+root=Path(__file__).resolve().parents[2];h=(root / 'patches/doa3/xemu-doa3-ko-code.h').read_text()
 blocks=re.findall(r'\{(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\}',h.split('doa3_ko_helpers[]=')[1].split('};')[0]);assert len(blocks)==8
 arrays=[];installs=[]
 for i,(a,n,b)in enumerate(blocks):

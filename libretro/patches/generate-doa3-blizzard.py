@@ -21,7 +21,7 @@ parser.add_argument("--cc", default="gcc")
 parser.add_argument("--ld", default="ld")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-header_path = root / "xemu-doa3-blizzard-code.h"
+header_path = root / "patches/doa3/xemu-doa3-blizzard-code.h"
 header = header_path.read_text()
 helpers = []
 for m in re.finditer(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}", header):
@@ -29,7 +29,7 @@ for m in re.finditer(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}", header)
     assert len(data) == int(m[2])
     helpers.append((int(m[1],16), data))
 assert len(helpers) > 40
-assert sum(len(b) for _,b in helpers)+18 == int(re.search(r"DOA3_BLIZZARD_BYTES\s*=\s*(\d+)", (root/"xemu-doa3-blizzard.h").read_text())[1])
+assert sum(len(b) for _,b in helpers)+18 == int(re.search(r"DOA3_BLIZZARD_BYTES\s*=\s*(\d+)", (root / "patches/doa3/xemu-doa3-blizzard.h").read_text())[1])
 image = args.xbe.read_bytes()
 u32 = lambda offset: struct.unpack_from("<I", image, offset)[0]
 sections = []

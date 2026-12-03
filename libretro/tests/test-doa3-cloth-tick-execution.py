@@ -3,7 +3,7 @@
 """Execute retained cloth cadence packets without game assets (Linux i386)."""
 import os,re,shlex,subprocess,tempfile
 from pathlib import Path
-r=Path(__file__).resolve().parents[2];h=(r/'xemu-doa3-cloth-tick-code.h').read_text()
+r=Path(__file__).resolve().parents[2];h=(r / 'patches/doa3/xemu-doa3-cloth-tick-code.h').read_text()
 blocks=re.findall(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\}\}',h.split('doa3_cloth_tick_helpers[]=')[1].split('};')[0])
 entry=int(re.search(r'DOA3_CLOTH_TICK_ENTRY=(0x[0-9a-f]+)',h)[1],16)
 a=[];install=[]

@@ -7,7 +7,7 @@ from unicorn import *
 from unicorn.x86_const import *
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--ram',type=Path,required=True);p.add_argument('--output',type=Path);args=p.parse_args()
 r=args.ram.read_bytes();assert len(r)==128*1024*1024
-root=Path(__file__).resolve().parents[2];h=(root/'xemu-doa3-genra-code.h').read_text();decode=lambda s:bytes(int(v,16)for v in s.split(','))
+root=Path(__file__).resolve().parents[2];h=(root / 'patches/doa3/xemu-doa3-genra-code.h').read_text();decode=lambda s:bytes(int(v,16)for v in s.split(','))
 helpers=re.findall(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\}\}',h.split('doa3_genra_helpers[]=')[1].split('};')[0])
 sites=re.findall(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\},\{([^}]+)\}\}',h.split('doa3_genra_sites[]=')[1].split('};')[0])
 j={'helpers':[(a,decode(b).hex())for a,n,b in helpers],'entries':{}}

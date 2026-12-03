@@ -9,7 +9,7 @@
 typedef bool(*Doa3Read)(void*,uint32_t,void*,unsigned);
 static uint32_t doa3_fps_u32(const uint8_t*b){return b[0]|(uint32_t)b[1]<<8|(uint32_t)b[2]<<16|(uint32_t)b[3]<<24;}
 static uint64_t doa3_fps_fingerprint(const uint8_t*b,unsigned n){uint64_t h=UINT64_C(14695981039346656037);while(n--)h=(h^*b++)*UINT64_C(1099511628211);return h;}
-#include "../../xemu-doa3-wait.h"
+#include "../../patches/doa3/xemu-doa3-wait.h"
 static uint8_t mem[0xa00000];
 static bool readmem(void*p,uint32_t a,void*b,unsigned n){(void)p;if(a>sizeof(mem)||n>sizeof(mem)-a||(a>>12)!=((a+n-1)>>12))return false;memcpy(b,mem+a,n);return true;}
 static void put(uint32_t a,uint32_t v){memcpy(mem+a,&v,4);}

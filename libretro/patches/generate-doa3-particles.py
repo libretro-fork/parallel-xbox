@@ -22,7 +22,7 @@ parser.add_argument("--ld", default="ld")
 parser.add_argument("--write", action="store_true", help="requires compatibility audit before delivery")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-header_path = root / "xemu-doa3-particles.h"
+header_path = root / "patches/doa3/xemu-doa3-particles.h"
 header = header_path.read_text()
 helpers = []
 for m in re.finditer(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}", header):

@@ -48,7 +48,7 @@ static float absolute(float f) { return f < 0 ? -f : f; }
 
 
 
-#include "../../xemu-doa3-glass-code.h"
+#include "../../patches/doa3/xemu-doa3-glass-code.h"
 static void put32(U a,U v){*(U*)a=v;}
 static void install(U enabled){
  for(U i=0;i<sizeof(doa3_glass_helpers)/sizeof(doa3_glass_helpers[0]);i++)copy((B*)doa3_glass_helpers[i].address,doa3_glass_helpers[i].bytes,doa3_glass_helpers[i].size);
@@ -95,6 +95,8 @@ static int probe(void){
  output("PASS glass exact frozen guard tuple admission (no scope normalization)\n");
  }}
 #endif
+ /* Released tail-JMP padding must never execute in original RNG paths. */
+ for(U i=0;i<11;i++)*(B*)(0x159d15+i)=0xcc;
  /* Keep the original LCG and float conversion, replacing only TLS lookup. */
  {B tls[]={0xb8,0,0,0x98,0,0xc3};copy((B*)0x1924f0,tls,sizeof(tls));}
  copy(initial,(B*)0x897d88,56000);

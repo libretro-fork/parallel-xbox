@@ -4,7 +4,7 @@
 import os,re,struct,shlex,subprocess,tempfile
 from pathlib import Path
 root=Path(__file__).resolve().parents[2]
-h=(root/'xemu-doa3-genra-code.h').read_text()
+h=(root / 'patches/doa3/xemu-doa3-genra-code.h').read_text()
 blocks=re.findall(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}",h.split('doa3_genra_helpers[]=')[1].split('};')[0])
 assert len(blocks)==29
 arrays=[];installs=[]

@@ -8,11 +8,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
-header = (root / 'xemu-doa3-mode4-code.h').read_text()
+header = (root / 'patches/doa3/xemu-doa3-mode4-code.h').read_text()
 blocks = re.findall(r'\{(0x[0-9a-f]+), (\d+), \{([^}]+)\}\}',
                     header.split('doa3_mode4_helpers[] = {')[1].split('\n};')[0])
 assert len(blocks) == 24
-reset_header = (root / 'xemu-doa3-mode4-reset-code.h').read_text()
+reset_header = (root / 'patches/doa3/xemu-doa3-mode4-reset-code.h').read_text()
 blocks += re.findall(r'\{(0x[0-9a-f]+), (\d+), \{([^}]+)\}\}',
                      reset_header.split('doa3_mode4_reset_helpers[] = {')[1].split('\n};')[0])
 assert len(blocks) == 31

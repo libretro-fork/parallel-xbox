@@ -47,7 +47,7 @@ static U bits(float f) {
 static float absolute(float f) { return f < 0 ? -f : f; }
 
 
-#include "../../xemu-doa3-iron-code.h"
+#include "../../patches/doa3/xemu-doa3-iron-code.h"
 static void put32(U a,U v){*(U*)a=v;}
 static void install(U enabled){
  for(U i=0;i<sizeof(doa3_iron_helpers)/sizeof(doa3_iron_helpers[0]);i++)copy((B*)doa3_iron_helpers[i].address,doa3_iron_helpers[i].bytes,doa3_iron_helpers[i].size);

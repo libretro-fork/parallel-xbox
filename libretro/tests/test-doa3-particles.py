@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-particles-") as temporary:
     runner = shlex.split(os.environ.get("DOA3_STAGE_RUNNER", ""))
     subprocess.run(runner + [str(executable)] + ([str(args.xbe.resolve())] if args.xbe else []), check=True)
 if os.name == "posix" and platform.machine().lower() in ("x86_64", "i386", "i686") and not runner:
-    header = (source.parents[2] / "xemu-doa3-particles.h").read_text()
+    header = (source.parents[2] / "patches/doa3/xemu-doa3-particles.h").read_text()
     helpers = []
     for match in re.finditer(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}", header):
         data = bytes(int(v.strip(), 16) for v in match[3].split(",") if v.strip())

@@ -4,9 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
 #define doa3_snow_supported actual_snow_supported
-#include "../../xemu-doa3-snow.h"
+#include "../../patches/doa3/xemu-doa3-snow.h"
 #undef doa3_snow_supported
 static bool source_supported = true;
 static bool doa3_snow_supported(Doa3Read read, void *opaque)

@@ -22,6 +22,9 @@
 #include "xemu-doa3-fog.h"
 #include "xemu-doa3-genra.h"
 #include "xemu-doa3-blink.h"
+#include "xemu-doa3-debris.h"
+#include "xemu-doa3-bubble.h"
+#include "xemu-doa3-radial.h"
 #define DOA3_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 /* A fresh camera install and a fresh KO/winner install occupy different scenes.
  * Count the actual pair before appending either plan. A legacy KO cleanup
@@ -80,7 +83,16 @@ _Static_assert((unsigned)DOA3_TANK_BYTES <= (unsigned)DOA3_ADOPTION_BYTES &&
                (unsigned)DOA3_FOG_INSTALL_BYTES <= (unsigned)DOA3_ADOPTION_BYTES &&
                (unsigned)DOA3_GENRA_BYTES <= (unsigned)DOA3_ADOPTION_BYTES &&
                (unsigned)DOA3_BLINK_BYTES <= (unsigned)DOA3_ADOPTION_BYTES,
-               "serial visual and physics owners fit existing adoption workspace");
+               "individual visual and physics owners fit existing adoption workspace");
+/* Independent immutable epochs can share one native transaction after ordinary
+ * cleanup. This is their complete union, without relying on stage exclusion. */
+_Static_assert((unsigned)DOA3_TANK_BYTES + DOA3_CLOTH_TICK_BYTES +
+               DOA3_IRON_INSTALL_BYTES + DOA3_GLASS_INSTALL_BYTES +
+               DOA3_FOG_INSTALL_BYTES + DOA3_GENRA_BYTES + DOA3_BLINK_BYTES +
+               DOA3_DEBRIS_INSTALL_BYTES + DOA3_BUBBLE_INSTALL_BYTES +
+               DOA3_OSCILLATOR_BYTES + DOA3_RADIAL_BYTES <=
+               (unsigned)DOA3_ADOPTION_BYTES,
+               "complete immutable epoch union fits existing adoption workspace");
 typedef struct Doa3AdoptionByte {
     uint32_t address;
     uint8_t value;
@@ -273,7 +285,10 @@ static bool doa3_adoption_sources(Doa3Read read, void *opaque)
            doa3_iron_supported(read, opaque) &&
            doa3_glass_supported(read, opaque) &&
            doa3_fog_supported(read, opaque) &&
-           doa3_genra_supported(read, opaque) &&
+           doa3_debris_supported(read, opaque) &&
+           doa3_bubble_supported(read, opaque) &&
+           /* Radial validates the full oscillator and Genra dependency chain. */
+           doa3_radial_supported(read, opaque) &&
            doa3_blink_supported(read, opaque) &&
            doa3_checkpoint_immutable(read, opaque);
 }
@@ -288,6 +303,12 @@ retry_scene_cleanup:
     unsigned domain;
     if (!doa3_adoption_stage_check(p) || (fps && fps != 60 && fps != 90 && fps != 120) ||
         !doa3_adoption_domain(read, opaque, &domain))
+        return false;
+    bool preparing_debris, preparing_bubble, preparing_oscillator, preparing_radial;
+    if (!doa3_debris_preparing(read, opaque, fps, &preparing_debris) ||
+        !doa3_bubble_preparing(read, opaque, fps, &preparing_bubble) ||
+        !doa3_oscillator_preparing(read, opaque, fps, &preparing_oscillator) ||
+        !doa3_radial_preparing(read, opaque, fps, &preparing_radial))
         return false;
     bool preparing_blink;
     if (!doa3_blink_preparing(read, opaque, fps, &preparing_blink))
@@ -336,7 +357,9 @@ retry_scene_cleanup:
                               preparing_ready || preparing_contact ||
                               preparing_period || preparing_tank ||
                               preparing_cloth || preparing_iron || preparing_glass ||
-                              preparing_genra || preparing_blink || preparing_fog;
+                              preparing_genra || preparing_blink || preparing_fog ||
+                              preparing_debris || preparing_bubble ||
+                              preparing_oscillator || preparing_radial;
     bool accepted = doa3_fps_apply_verified_mode(doa3_adoption_read,
                        doa3_adoption_write, p, native_preparation ? 0 : fps, true);
     p->effective_fps = accepted && !native_preparation ? fps : 0;
@@ -581,110 +604,140 @@ retry_scene_cleanup:
             doa3_adoption_write(p, w->address, w->bytes, w->size);
         }
         p->code = false;
-    } else if (preparing_tank && !p->failed && !p->changed &&
+    } else if ((preparing_tank || preparing_cloth || preparing_iron ||
+                preparing_glass || preparing_fog || preparing_genra ||
+                preparing_blink || preparing_debris || preparing_bubble ||
+                preparing_oscillator || preparing_radial) && !p->failed && !p->changed &&
                (!p->water.active || p->water.rate == p->rate) &&
                (!p->snow.active || p->snow.rate == p->rate)) {
-        /* Admit the immutable tank epoch separately, after native cleanup.
-         * Retained code is checked on every later proposed image, while the
-         * countdown remains in its constructor-established domain. */
-        if (!doa3_tank_plan(read, opaque, true, &tank))
-            return false;
         p->count = 0;
         memset(p->index, 0, sizeof(p->index));
-        for (unsigned i = 0; i < tank.count; i++) {
-            const Doa3TankWrite *w = &tank.writes[i];
-            p->code = w->code;
-            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        /* Reserve and validate every participating owner before publishing
+         * any byte. No counter or clock is converted by this code-only union. */
+        if (preparing_tank) {
+            if (!doa3_tank_plan(read, opaque, true, &tank))
+                return false;
+            for (unsigned i = 0; i < tank.count; i++) {
+                const Doa3TankWrite *w = &tank.writes[i];
+                p->code = w->code;
+                doa3_adoption_write(p, w->address, w->bytes, w->size);
+            }
+            p->code = false;
         }
-        p->code = false;
-    } else if (preparing_cloth && !p->failed && !p->changed &&
-               (!p->water.active || p->water.rate == p->rate) &&
-               (!p->snow.active || p->snow.rate == p->rate)) {
-        /* Legacy gi coefficients are native before the complete nonlinear
-         * recurrence owner can be published. Mesh publication stays on every
-         * draw, while only native integration opportunities are gated. */
-        Doa3ClothTickPlan tick;
-        if (!doa3_cloth_tick_plan(read, opaque, true, &tick))
-            return false;
-        p->count = 0;
-        memset(p->index, 0, sizeof(p->index));
-        p->code = true;
-        for (unsigned i = 0; i < tick.count; i++)
-            doa3_adoption_write(p, tick.writes[i].address, tick.writes[i].bytes,
-                               tick.writes[i].size);
-        p->code = false;
-    } else if (preparing_iron && !p->failed && !p->changed &&
-               (!p->water.active || p->water.rate == p->rate) &&
-               (!p->snow.active || p->snow.rate == p->rate)) {
-        Doa3IronPlan iron;
-        if (!doa3_iron_plan(read, opaque, fps, &iron))
-            return false;
-        p->count = 0;
-        memset(p->index, 0, sizeof(p->index));
-        for (unsigned i = 0; i < iron.count; i++) {
-            const Doa3IronWrite *w = &iron.writes[i];
-            p->code = w->code;
-            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        if (preparing_cloth) {
+            /* Legacy gi coefficients are native before the complete nonlinear
+             * recurrence owner can be published. Mesh publication stays on every
+             * draw, while only native integration opportunities are gated. */
+            Doa3ClothTickPlan tick;
+            if (!doa3_cloth_tick_plan(read, opaque, true, &tick))
+                return false;
+            p->code = true;
+            for (unsigned i = 0; i < tick.count; i++)
+                doa3_adoption_write(p, tick.writes[i].address, tick.writes[i].bytes,
+                                   tick.writes[i].size);
+            p->code = false;
         }
-        p->code = false;
-    } else if (preparing_glass && !p->failed && !p->changed &&
-               (!p->water.active || p->water.rate == p->rate) &&
-               (!p->snow.active || p->snow.rate == p->rate)) {
-        Doa3GlassPlan glass;
-        if (!doa3_glass_plan(read, opaque, fps, &glass))
-            return false;
-        p->count = 0;
-        memset(p->index, 0, sizeof(p->index));
-        for (unsigned i = 0; i < glass.count; i++) {
-            const Doa3GlassWrite *w = &glass.writes[i];
-            p->code = w->code;
-            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        if (preparing_iron) {
+            Doa3IronPlan iron;
+            if (!doa3_iron_plan(read, opaque, fps, &iron))
+                return false;
+            for (unsigned i = 0; i < iron.count; i++) {
+                const Doa3IronWrite *w = &iron.writes[i];
+                p->code = w->code;
+                doa3_adoption_write(p, w->address, w->bytes, w->size);
+            }
+            p->code = false;
         }
-        p->code = false;
-    } else if (preparing_fog && !p->failed && !p->changed &&
-               (!p->water.active || p->water.rate == p->rate) &&
-               (!p->snow.active || p->snow.rate == p->rate)) {
-        Doa3FogPlan fog;
-        if (!doa3_fog_plan(read, opaque, fps, &fog))
-            return false;
-        p->count = 0;
-        memset(p->index, 0, sizeof(p->index));
-        for (unsigned i = 0; i < fog.count; i++) {
-            const Doa3FogWrite *w = &fog.writes[i];
-            p->code = w->code;
-            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        if (preparing_glass) {
+            Doa3GlassPlan glass;
+            if (!doa3_glass_plan(read, opaque, fps, &glass))
+                return false;
+            for (unsigned i = 0; i < glass.count; i++) {
+                const Doa3GlassWrite *w = &glass.writes[i];
+                p->code = w->code;
+                doa3_adoption_write(p, w->address, w->bytes, w->size);
+            }
+            p->code = false;
         }
-        p->code = false;
-    } else if (preparing_genra && !p->failed && !p->changed &&
-               (!p->water.active || p->water.rate == p->rate) &&
-               (!p->snow.active || p->snow.rate == p->rate)) {
-        Doa3GenraPlan genra;
-        if (!doa3_genra_plan(read, opaque, true, &genra))
-            return false;
-        p->count = 0;
-        memset(p->index, 0, sizeof(p->index));
-        for (unsigned i = 0; i < genra.count; i++) {
-            const Doa3GenraWrite *w = &genra.writes[i];
-            p->code = w->code;
-            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        if (preparing_fog) {
+            Doa3FogPlan fog;
+            if (!doa3_fog_plan(read, opaque, fps, &fog))
+                return false;
+            for (unsigned i = 0; i < fog.count; i++) {
+                const Doa3FogWrite *w = &fog.writes[i];
+                p->code = w->code;
+                doa3_adoption_write(p, w->address, w->bytes, w->size);
+            }
+            p->code = false;
         }
-        p->code = false;
-    } else if (preparing_blink && !p->failed && !p->changed &&
-               (!p->water.active || p->water.rate == p->rate) &&
-               (!p->snow.active || p->snow.rate == p->rate)) {
-        /* Counter epochs are constructor/transition owned. Install only code,
-         * after every ordinary owner has completed native cleanup. */
-        Doa3BlinkPlan blink;
-        if (!doa3_blink_plan(read, opaque, fps, &blink))
-            return false;
-        p->count = 0;
-        memset(p->index, 0, sizeof(p->index));
-        for (unsigned i = 0; i < blink.count; i++) {
-            const Doa3BlinkWrite *w = &blink.writes[i];
-            p->code = w->code;
-            doa3_adoption_write(p, w->address, w->bytes, w->size);
+        if (preparing_genra) {
+            Doa3GenraPlan genra;
+            if (!doa3_genra_plan(read, opaque, true, &genra))
+                return false;
+            for (unsigned i = 0; i < genra.count; i++) {
+                const Doa3GenraWrite *w = &genra.writes[i];
+                p->code = w->code;
+                doa3_adoption_write(p, w->address, w->bytes, w->size);
+            }
+            p->code = false;
         }
-        p->code = false;
+        if (preparing_blink) {
+            /* Counter epochs are constructor/transition owned. Install only code,
+             * after every ordinary owner has completed native cleanup. */
+            Doa3BlinkPlan blink;
+            if (!doa3_blink_plan(read, opaque, fps, &blink))
+                return false;
+            for (unsigned i = 0; i < blink.count; i++) {
+                const Doa3BlinkWrite *w = &blink.writes[i];
+                p->code = w->code;
+                doa3_adoption_write(p, w->address, w->bytes, w->size);
+            }
+            p->code = false;
+        }
+        if (preparing_debris) {
+            Doa3DebrisPlan debris;
+            if (!doa3_debris_plan(read, opaque, fps, &debris))
+                return false;
+            for (unsigned i=0;i<debris.count;i++) {
+                const Doa3DebrisWrite *w=&debris.writes[i];
+                p->code=w->code;
+                doa3_adoption_write(p,w->address,w->bytes,w->size);
+            }
+            p->code=false;
+        }
+        if (preparing_bubble) {
+            Doa3BubblePlan bubble;
+            if (!doa3_bubble_plan(read, opaque, fps, &bubble))
+                return false;
+            for (unsigned i=0;i<bubble.count;i++) {
+                const Doa3BubbleWrite *w=&bubble.writes[i];
+                p->code=w->code;
+                doa3_adoption_write(p,w->address,w->bytes,w->size);
+            }
+            p->code=false;
+        }
+        if (preparing_oscillator) {
+            Doa3OscillatorPlan oscillator;
+            if (!doa3_oscillator_plan(read, opaque, fps, &oscillator))
+                return false;
+            for (unsigned i=0;i<oscillator.count;i++) {
+                const Doa3OscillatorWrite *w=&oscillator.writes[i];
+                p->code=w->code;
+                doa3_adoption_write(p,w->address,w->bytes,w->size);
+            }
+            p->code=false;
+        }
+        if (preparing_radial) {
+            Doa3RadialPlan radial;
+            if (!doa3_radial_plan(read, opaque, true, &radial))
+                return false;
+            for (unsigned i=0;i<radial.count;i++) {
+                const Doa3RadialWrite *w=&radial.writes[i];
+                p->code=w->code;
+                doa3_adoption_write(p,w->address,w->bytes,w->size);
+            }
+            p->code=false;
+        }
     }
     return !p->failed && doa3_adoption_stage_check(p);
 }

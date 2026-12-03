@@ -134,6 +134,24 @@ jobs:
           python3 libretro/tests/test-doa3-genra.py
           python3 libretro/tests/test-doa3-blink.py
           python3 libretro/tests/test-doa3-camera-particle.py
+      - name: DOA3 debris, bubble and feedback source ownership
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+          DEBRIS_CC: cc -fsanitize=address,undefined -fno-sanitize-recover=all
+          BUBBLE_CC: cc -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: |
+          python3 libretro/tests/test-doa3-debris.py
+          python3 libretro/tests/test-doa3-bubble.py
+          python3 libretro/tests/test-doa3-packet-read.py
+          python3 libretro/tests/test-doa3-oscillator.py
+          python3 libretro/tests/test-doa3-radial.py
+      - name: Execute and reproduce retained DOA3 feedback instructions without game data
+        env:
+          READY_EXEC_CC: cc -static
+        run: |
+          python3 libretro/tests/test-doa3-oscillator-execution.py
+          python3 libretro/tests/test-doa3-radial-execution.py
+          python3 libretro/tests/test-doa3-radial-reproduce.py
       - name: Execute retained DOA3 stage controller instructions without game data
         run: |
           python3 libretro/tests/test-doa3-tank-execution.py
@@ -310,6 +328,20 @@ jobs:
           python3 libretro/tests/test-doa3-snowfall.py
           python3 libretro/tests/test-doa3-snowterrain.py
           python3 libretro/tests/test-doa3-wave-owner.py
+      - name: ARM64 DOA3 debris, bubble and feedback source ownership
+        env:
+          CC: aarch64-linux-gnu-gcc
+          DOA3_STAGE_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: |
+          temporary=$(mktemp -d)
+          trap 'rm -rf "$temporary"' EXIT
+          for owner in debris bubble; do
+            "$CC" -O2 -Wall -Wextra -Werror "libretro/tests/test-doa3-$owner.c" -o "$temporary/$owner"
+            qemu-aarch64 -L /usr/aarch64-linux-gnu "$temporary/$owner"
+          done
+          python3 libretro/tests/test-doa3-packet-read.py
+          python3 libretro/tests/test-doa3-oscillator.py
+          python3 libretro/tests/test-doa3-radial.py
       - name: ARM64 read-only DOA3 checkpoint ownership
         env:
           CC: aarch64-linux-gnu-gcc
@@ -569,6 +601,8 @@ jobs:
             mesa-vulkan-drivers strace qemu-utils
           if [ "$(uname -m)" = aarch64 ]; then
             sudo apt-get -qy install gcc-x86-64-linux-gnu binutils-x86-64-linux-gnu
+            # Native ARM objdump cannot decode the embedded x86 suspension sites.
+            echo "DOA3_SELECT_OBJDUMP=x86_64-linux-gnu-objdump" >> "$GITHUB_ENV"
           fi
 
       - name: Validate frontend Vulkan dispatch without a loader

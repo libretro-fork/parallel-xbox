@@ -14,7 +14,7 @@ Runtime guards require battle phase 1, stage 3B, no auxiliary area, recording mo
 
 ## Retained code and adoption
 
-The component has 165 immutable variable-size RET-padding packets (1354 bytes) and eight exact-boundary source splices (43 bytes). Its 1397-byte installation is a separate coherent native preparation transaction; steady adoption needs no additional byte-index reservation. Complete source, all padding predecessors and each native/owned splice form are validated before planning. Mixed helper epochs refuse. Bodies remain retained when source callers are restored, to keep suspended helper returns valid.
+The component has 165 immutable variable-size RET-padding packets (1354 bytes) and eight exact-boundary source splices (43 bytes). Its complete1397-byte epoch participates in coherent native preparation and can share a transaction with other independent code epochs; steady adoption needs no additional byte-index reservation. Complete source, all padding predecessors and each native/owned splice form are validated before planning. Mixed helper epochs refuse. Bodies remain retained when source callers are restored, to keep suspended helper returns valid.
 
 The piston height wrapper consumes the following 7-byte FADD and unconditionally advances its saved return by 7, including after OFF restores the caller. The light renderer entry wrapper similarly consumes its following 3-byte FILD without changing that instruction boundary. Its loop wrapper replaces a complete 6-byte branch and preserves the original loop flags and exit stack.
 

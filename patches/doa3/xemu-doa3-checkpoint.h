@@ -99,7 +99,8 @@ static bool doa3_checkpoint_immutable(Doa3Read read, void *opaque)
 {
     bool tick_installed=false,tick_hooked=false;
     if (!doa3_cloth_tick_profile(read,opaque,&tick_installed,&tick_hooked)) return false;
-    bool ko_owned,ko_helpers;
+    /* Conservative defaults also keep cross-compiler out-parameter analysis sound. */
+    bool ko_owned=false,ko_helpers=false;
     if (!doa3_ko_profile(read,opaque,&ko_owned,&ko_helpers)) return false;
     uint32_t mode4_mask; bool mode4_installed;
     if (!doa3_mode4_profile(read,opaque,&mode4_mask,&mode4_installed)) return false;

@@ -9,7 +9,7 @@ flags=['-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function']
 # Only expected source/prefix hashes are substituted to describe a NOP fixture;
 # helper payloads, caller identities, ranges and all validation branches remain.
 def public_test():
- headers={n:(r/n).read_text()for n in ['xemu-doa3-particles.h','xemu-doa3-camera-period.h','xemu-doa3-camera-period-code.h']}
+ headers={n:(r/'patches/doa3'/n).read_text()for n in ['xemu-doa3-particles.h','xemu-doa3-camera-period.h','xemu-doa3-camera-period-code.h']}
  image=bytearray(b'\x90'*0xa00000)
  callers=re.findall(r'\{\s*(0x[0-9a-f]+),\s*(0x[0-9a-f]+),\s*(0x[0-9a-f]+)\s*\}',headers['xemu-doa3-particles.h'].split('doa3_particle_callers[] =')[1].split('};')[0])
  for address,native,owned in callers:struct.pack_into('<I',image,int(address,16),int(native,16))
@@ -46,7 +46,10 @@ with tempfile.TemporaryDirectory(prefix='doa3-camera-particle-') as d:
  for f in r.glob('xemu*'):
   if f.is_file():(t/f.name).write_bytes(f.read_bytes())
  for name in ['test-doa3-adoption.c','test-doa3-camera-particle.c']:(t/'libretro/tests'/name).write_bytes((r/'libretro/tests'/name).read_bytes())
- h=t/'xemu-doa3-camera-period.h';original=h.read_text()
+ (t/'patches/doa3').mkdir(parents=True)
+ for f in (r/'patches/doa3').iterdir():
+  if f.is_file():(t/'patches/doa3'/f.name).write_bytes(f.read_bytes())
+ h=t/'patches/doa3/xemu-doa3-camera-period.h';original=h.read_text()
  for negative in [False,True]:
   if negative:
    mutant=original.replace('bytes[address - a] = 0x90;','/* Deliberately omit the typed owner canonicalization. */')

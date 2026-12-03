@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-select-") as temporary:
     test = temporary / "test.c"
     test.write_text(source)
     executable = temporary / "test.exe"
-    subprocess.run(cc + ["-I", str(root), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+    subprocess.run(cc + ["-I", str(root), "-I", str(root / "patches/doa3"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-function", "-Wno-unused-parameter", *flags,
                         str(test), "-o", str(executable)], check=True)
     subprocess.run(runner + [str(executable)] + ([str(args.xbe.resolve())] if args.xbe else []),
@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-select-boundaries-") as temporary:
                   re.findall(r"^\s*([0-9a-f]+):\s", output, re.M)}
         return starts | {len(code)}
 
-    header = (root / "xemu-doa3-select.h").read_text()
+    header = (root / "patches/doa3/xemu-doa3-select.h").read_text()
     native, enabled = bytes.fromhex("74 53"), bytes.fromhex("66 90")
     assert "{{0x74, 0x53}, {0x66, 0x90}}" in header
     assert boundaries(native) == boundaries(enabled) == {0, 2}

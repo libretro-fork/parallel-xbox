@@ -51,7 +51,7 @@ for k,(a,n,items) in enumerate(blocks):
   assert len(v)==size(i);b+=v
  if items[-1][0].mnemonic not in ['jmp','ret']:b+=b'\xe9'+struct.pack('<i',blocks[k+1][0]-(a+len(b)+5))
  assert len(b)==n;out.append((a,bytes(b)))
-header=(R/'xemu-doa3-winner-code.h').read_text()
+header=(R / 'patches/doa3/xemu-doa3-winner-code.h').read_text()
 expected=[(int(m[1],16),bytes(int(v,16) for v in m[3].split(',') if v)) for m in re.finditer(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\}\}',header)]
 assert out==expected
 actual_resumes={mp[i.address]+5 for i in ins if i.mnemonic=='call' and i.operands[0].imm==0x9e562}

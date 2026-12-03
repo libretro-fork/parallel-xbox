@@ -6,7 +6,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[2]
 blocks=[]
 for name,symbol in [('ko','doa3_ko_helpers'),('ready','doa3_ready_helpers')]:
-    h=(root/f'xemu-doa3-{name}-code.h').read_text()
+    h=(root/f'patches/doa3/xemu-doa3-{name}-code.h').read_text()
     blocks+=re.findall(r'\{(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\}',h.split(symbol+'[]=')[1].split('};')[0])
 assert len(blocks)==23
 arrays=[];installs=[]
@@ -14,7 +14,7 @@ for i,(a,n,b) in enumerate(blocks):
     assert len(b.split(','))==int(n)
     arrays.append(f'static const unsigned char code{i}[]={{{b}}};')
     installs.append(f'copy({a},code{i},sizeof(code{i}));')
-h=(root/'xemu-doa3-ready-code.h').read_text()
+h=(root / 'patches/doa3/xemu-doa3-ready-code.h').read_text()
 a,n,native,owned=re.findall(r'\{(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\},\s*\{([^}]+)\}\}',h.split('doa3_ready_sites[]=')[1].split('};')[0])[0]
 assert int(n)==7
 installs.append(f'{{const unsigned char load[]={{{owned},0xc3}};copy({a},load,sizeof(load));}}')

@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-wind-wisps-") as temporary:
 import re,platform
 runner=shlex.split(os.environ.get("DOA3_STAGE_RUNNER",""))
 if os.name=="posix" and platform.machine().lower() in ("x86_64","i386","i686") and not runner:
-    header=(source.parents[2]/"xemu-doa3-wind-wisps.h").read_text();helpers=[]
+    header=(source.parents[2] / "patches/doa3/xemu-doa3-wind-wisps.h").read_text();helpers=[]
     for match in re.finditer(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{\s*\{([^}]+)\},\s*\{([^}]+)\}\s*\}\s*\}",header):
         bodies=[bytes(int(v.strip(),16) for v in match[i].split(",")) for i in (3,4)]
         assert all(len(b)==int(match[2]) for b in bodies);helpers.append((int(match[1],16),bodies))

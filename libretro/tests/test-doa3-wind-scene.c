@@ -5,8 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../xemu-doa3-fps.h"
-#include "../../xemu-doa3-wind-scene.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-wind-scene.h"
 
 static uint8_t ram[0xa00000];
 static unsigned checks;

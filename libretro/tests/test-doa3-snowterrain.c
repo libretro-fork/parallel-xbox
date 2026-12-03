@@ -1,7 +1,7 @@
-#include "../../xemu-doa3-fps.h"
-#include "../../xemu-doa3-snowfall.h"
-#include "../../xemu-doa3-hair.h"
-#include "../../xemu-doa3-checkpoint.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-snowfall.h"
+#include "../../patches/doa3/xemu-doa3-hair.h"
+#include "../../patches/doa3/xemu-doa3-checkpoint.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>

@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-wind-scene-") as temporary:
 # header is parsed here, so a changed helper cannot silently use a stale probe.
 runner = shlex.split(os.environ.get("DOA3_STAGE_RUNNER", ""))
 if os.name == "posix" and platform.machine().lower() in ("x86_64", "i386", "i686") and not runner:
-    header = (source.parents[2] / "xemu-doa3-wind-scene.h").read_text()
+    header = (source.parents[2] / "patches/doa3/xemu-doa3-wind-scene.h").read_text()
     helpers = []
     for match in re.finditer(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}", header):
         data = bytes(int(value.strip(), 16) for value in match[3].split(","))

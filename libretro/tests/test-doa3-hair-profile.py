@@ -4,7 +4,7 @@
 import os,shlex,subprocess,tempfile
 from pathlib import Path
 root=Path(__file__).resolve().parents[2]
-header=(root/'xemu-doa3-hair.h').read_text()
+header=(root / 'patches/doa3/xemu-doa3-hair.h').read_text()
 source=Path(__file__).with_suffix('.c').read_text()
 compiler=shlex.split(os.environ.get('CC','cc'))
 def run(text,label,expected):

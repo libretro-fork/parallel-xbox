@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include "../../xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
 
 static uint8_t memory[0xd00000];
 static unsigned writes;
@@ -462,7 +462,7 @@ static void test_command_page_metadata(void)
 {
     static const struct { uint32_t address; unsigned size; } spans[] = {
 #define DOA3_COMMAND_PURE(address, size, hash) {address, size},
-#include "../../xemu-doa3-command-pure.inc"
+#include "../../patches/doa3/xemu-doa3-command-pure.inc"
 #undef DOA3_COMMAND_PURE
         {0x11fd0, 48},
         {0x12000, 128},
@@ -1201,10 +1201,10 @@ int main(int argc, char **argv)
             {0x6d9e2, 14},
             {0x6db20, 16},
 #define DOA3_COMMAND_PURE(address, size, hash) {address, size},
-#include "../../xemu-doa3-command-pure.inc"
+#include "../../patches/doa3/xemu-doa3-command-pure.inc"
 #undef DOA3_COMMAND_PURE
 #define DOA3_LOCOMOTION_CODE(address, size, hash) {address, size},
-#include "../../xemu-doa3-locomotion-code.inc"
+#include "../../patches/doa3/xemu-doa3-locomotion-code.inc"
 #undef DOA3_LOCOMOTION_CODE
             {0x1dd70, 16}, {0x1bba0, 16},
             {0x1b497, 9},

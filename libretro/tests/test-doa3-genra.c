@@ -5,8 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../xemu-doa3-fps.h"
-#include "../../xemu-doa3-genra.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-genra.h"
 static uint8_t ram[0xa00000];
 static bool read_ram(void*o,uint32_t a,void*b,unsigned n){(void)o;if(a>sizeof(ram)-n||n>4096-(a&4095))return false;memcpy(b,ram+a,n);return true;}
 static void apply(const Doa3GenraPlan*p){for(unsigned i=0;i<p->count;i++)memcpy(ram+p->writes[i].address,p->writes[i].bytes,p->writes[i].size);}

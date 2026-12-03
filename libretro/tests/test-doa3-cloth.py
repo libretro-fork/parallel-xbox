@@ -7,7 +7,7 @@ An optional private raw state exercises the actual positive geometry/build guard
 from pathlib import Path
 import math,os,re,shlex,struct,subprocess,sys,tempfile
 root=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 else 'cc');runner=shlex.split(os.environ.get('DOA3_CLOTH_RUNNER',''));flags=shlex.split(os.environ.get('DOA3_CLOTH_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
-s=(root/'xemu-xbe.c').read_text();header=(root/'xemu-doa3-cloth.h').read_text()
+s=(root/'xemu-xbe.c').read_text();header=(root / 'patches/doa3/xemu-doa3-cloth.h').read_text()
 def function(name):
  m=re.search(r'^(?:static )?bool '+name+r'\([^;{]*\)\s*\{',s,re.M);assert m,name
  end=s.index('{',m.start())+1;d=1
@@ -33,9 +33,9 @@ def run_case(label, source, h, private=False, must_pass=True):
  with tempfile.TemporaryDirectory(prefix='doa3-cloth-') as name:
   tmp=Path(name);exe=tmp/'test.exe';test=tmp/'test.c';test.write_text(source)
   for filename in ('xemu-doa3-fps.h','xemu-doa3-camera.h','xemu-doa3-wave.h'):
-   (tmp/filename).write_text((root/filename).read_text())
+   (tmp/filename).write_text((root/'patches/doa3'/filename).read_text())
   (tmp/'xemu-doa3-cloth.h').write_text(instrument_header(h));(tmp/'cloth-response-oracle.inc').write_text(oracle)
-  command=cc+['-I',str(root),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-unused-function',*flags,str(test),'-o',str(exe)]
+  command=cc+['-I',str(root),'-I',str(root/'patches/doa3'),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-unused-function',*flags,str(test),'-o',str(exe)]
   subprocess.run(command,check=True)
   result=subprocess.run(runner+[str(exe)]+(sys.argv[3:] if private else []),cwd=root,capture_output=True,text=True,timeout=60)
   if must_pass:

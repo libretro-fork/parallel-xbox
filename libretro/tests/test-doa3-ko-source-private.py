@@ -8,7 +8,7 @@ import argparse,re
 parser=argparse.ArgumentParser(description='Optional private original-USA physical RAM source-execution probe; requires Unicorn, no game bytes distributed.')
 parser.add_argument('--ram',type=Path,required=True);args=parser.parse_args()
 r=args.ram.read_bytes();assert len(r)==128*1024*1024
-root=Path(__file__).resolve().parents[2];h=(root/'xemu-doa3-ko-code.h').read_text()
+root=Path(__file__).resolve().parents[2];h=(root / 'patches/doa3/xemu-doa3-ko-code.h').read_text()
 helpers=re.findall(r'\{(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\}',h.split('doa3_ko_helpers[]=')[1].split('};')[0])
 sites=re.findall(r'\{(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\},\s*\{([^}]+)\},(?:true|false)\}',h.split('doa3_ko_sites[]=')[1].split('};')[0])
 decode=lambda s:bytes(int(v,16)for v in s.split(','))

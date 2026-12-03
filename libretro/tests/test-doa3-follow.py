@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parents[2]
 runtime = (root / "xemu-xbe.c").read_text()
 # The production RAM reader refuses any request spanning two guest pages.
 # Check the immutable guard metadata even when no private executable is supplied.
-header = (root / "xemu-doa3-follow.h").read_text()
+header = (root / "patches/doa3/xemu-doa3-follow.h").read_text()
 spans = re.search(r"spans\[\] = \{(.*?)\n    \};", header, re.S).group(1)
 for address, size in re.findall(r"\{(0x[0-9a-f]+), (\d+), UINT64_C", spans):
     assert int(address, 16) % 4096 + int(size) <= 4096, "cross-page RAM guard"
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-follow-") as temporary:
     test = temporary / "test.c"
     test.write_text(source)
     executable = temporary / "test.exe"
-    subprocess.run(cc + ["-I", str(root), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+    subprocess.run(cc + ["-I", str(root), "-I", str(root / "patches/doa3"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-function", "-Wno-unused-parameter", *flags,
                         str(test), "-o", str(executable)], check=True)
     subprocess.run(runner + [str(executable)] + ([str(args.xbe.resolve())] if args.xbe else []),

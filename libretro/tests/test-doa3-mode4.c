@@ -8,7 +8,7 @@
 typedef bool (*Doa3Read)(void*,uint32_t,void*,unsigned);
 static uint32_t doa3_fps_u32(const uint8_t*b){return (uint32_t)b[0]|(uint32_t)b[1]<<8|(uint32_t)b[2]<<16|(uint32_t)b[3]<<24;}
 static uint64_t doa3_fps_fingerprint(const uint8_t*b,unsigned n){uint64_t h=UINT64_C(14695981039346656037);for(unsigned i=0;i<n;i++)h=(h^b[i])*UINT64_C(1099511628211);return h;}
-#include "../../xemu-doa3-mode4.h"
+#include "../../patches/doa3/xemu-doa3-mode4.h"
 static uint8_t memory[0x500000];
 static uint32_t reject;
 static bool read_memory(void*o,uint32_t a,void*b,unsigned n){(void)o;if(a==reject||a>sizeof(memory)||n>sizeof(memory)-a||(a&4095)+n>4096)return false;memcpy(b,memory+a,n);return true;}

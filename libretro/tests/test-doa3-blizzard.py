@@ -13,10 +13,10 @@ if os.name!='posix' or platform.machine().lower() not in ('i386','i686','x86_64'
  raise SystemExit(0)
 rows=[]
 for file in ['xemu-doa3-blizzard-code.h','xemu-doa3-snowterrain.h']:
- h=(root/file).read_text()
+ h=(root/'patches/doa3'/file).read_text()
  for q in re.finditer(r'\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}',h):
   b=bytes(int(v.strip(),16)for v in q[3].split(',')if v.strip());assert len(b)==int(q[2]);rows.append((int(q[1],16),b))
-h=(root/'xemu-doa3-blizzard-code.h').read_text();sites=re.findall(r'\{\s*0x[0-9a-f]+,\s*\{[^}]+\},\s*\{([^}]+)\}\s*\}',h)
+h=(root / 'patches/doa3/xemu-doa3-blizzard-code.h').read_text();sites=re.findall(r'\{\s*0x[0-9a-f]+,\s*\{[^}]+\},\s*\{([^}]+)\}\s*\}',h)
 assert len(sites)==3
 entries=[]
 for site,v in zip([0x145346,0x145362,0x14537e],sites):

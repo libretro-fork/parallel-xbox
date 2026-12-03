@@ -179,17 +179,17 @@ bool xemu_get_xbe_title_id(uint32_t *title_id)
 /* Timing experiment for the exact USA1.0 executable. The caller owns BQL and
  * keeps the libretro guest CPU stopped for this entire operation. Owned operands
  * use normal code stores; no mapping or host backup survives the call. */
-#include "xemu-doa3-fps.h"
-#include "xemu-doa3-hair.h"
-#include "xemu-doa3-reticle.h"
-#include "xemu-doa3-crowd.h"
-#include "xemu-doa3-wind.h"
-#include "xemu-doa3-wind-scene.h"
-#include "xemu-doa3-wind-wisps.h"
-#include "xemu-doa3-snow-ambient.h"
-#include "xemu-doa3-snow.h"
-#include "xemu-doa3-blizzard.h"
-#include "xemu-doa3-checkpoint.h"
+#include "patches/doa3/xemu-doa3-fps.h"
+#include "patches/doa3/xemu-doa3-hair.h"
+#include "patches/doa3/xemu-doa3-reticle.h"
+#include "patches/doa3/xemu-doa3-crowd.h"
+#include "patches/doa3/xemu-doa3-wind.h"
+#include "patches/doa3/xemu-doa3-wind-scene.h"
+#include "patches/doa3/xemu-doa3-wind-wisps.h"
+#include "patches/doa3/xemu-doa3-snow-ambient.h"
+#include "patches/doa3/xemu-doa3-snow.h"
+#include "patches/doa3/xemu-doa3-blizzard.h"
+#include "patches/doa3/xemu-doa3-checkpoint.h"
 
 enum { DOA3_FPS_RANGES = 15 + 3 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES + DOA3_COMMAND_WORDS + 2 + 2 * DOA3_COMMAND_STATE_WRITES + 2 * DOA3_CAMERA_WRITES };
 typedef struct Doa3FpsMemory {
@@ -1267,4 +1267,4 @@ bool xemu_doa3_set_hair_rate(unsigned fps)
     return !fps || fps == 60 || enabled;
 }
 
-#include "xemu-doa3-adoption.inc"
+#include "patches/doa3/xemu-doa3-adoption.inc"

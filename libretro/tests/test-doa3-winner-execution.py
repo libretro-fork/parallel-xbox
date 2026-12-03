@@ -5,7 +5,7 @@ from pathlib import Path
 from unicorn import *
 from unicorn.x86_const import *
 p=argparse.ArgumentParser();p.add_argument('--xbe',required=True,type=Path);args=p.parse_args()
-R=Path(__file__).resolve().parents[2];H=R/'xemu-doa3-wait.h';header=(R/'xemu-doa3-winner-code.h').read_text()
+R=Path(__file__).resolve().parents[2];H=R / 'patches/doa3/xemu-doa3-wait.h';header=(R / 'patches/doa3/xemu-doa3-winner-code.h').read_text()
 helpers=[(int(m[1],16),int(m[2]),m[3].replace('0x','').replace(',','')) for m in re.finditer(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\}\}',header)]
 entry=int(re.search('DOA3_WINNER_ENTRY=(0x[0-9a-f]+)',header)[1],16);man={'entry':entry,'helpers':helpers}
 resume_pcs={int(v,16) for v in re.findall(r'DOA3_WINNER_RESUME[12]=(0x[0-9a-f]+)',header)}

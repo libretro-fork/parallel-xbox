@@ -50,7 +50,7 @@ static U bits(float f) {
 }
 static float absolute(float f) { return f < 0 ? -f : f; }
 
-#include "../../xemu-doa3-camera-period-code.h"
+#include "../../patches/doa3/xemu-doa3-camera-period-code.h"
 static void put32(U a,U v){*(U*)a=v;}
 static void __attribute__((naked,noinline)) run_curve(void){__asm__ volatile("pushal;movl 0x910008,%ebx;call 0x34a70;movl %eax,0x910004;popal;ret");}
 static U descriptor;

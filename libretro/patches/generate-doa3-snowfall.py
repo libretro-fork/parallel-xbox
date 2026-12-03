@@ -21,7 +21,7 @@ parser.add_argument("--cc", default="gcc")
 parser.add_argument("--ld", default="ld")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-header_path = root / "xemu-doa3-snowfall.h"
+header_path = root / "patches/doa3/xemu-doa3-snowfall.h"
 header = header_path.read_text()
 helpers = []
 for m in re.finditer(r"\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}", header):

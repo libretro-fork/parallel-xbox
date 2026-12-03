@@ -1,5 +1,21 @@
 # DOA3 coherent timing adoption
 
+Independent tank, cloth, Iron Hell, glass, fog, Genra sheet and blink code
+epochs now share a preparation transaction once ordinary native cleanup has
+completed. Their full union is at most4540 bytes, including every complete
+helper and splice. The existing8191-byte intent ceiling and16384-slot index
+are unchanged. Contact/camera and clock-domain cleanup retain their preceding
+barriers. A partial owner is never published to fill leftover space.
+
+Every participating owner is validated in the complete proposed image, and all
+maps and aliases are checked before the first store. This union installs only
+code; it neither converts a live counter nor changes native physics, draws,
+pause policy or historical clock units. Retained OFF/load ownership is the same
+as before. Private tests classify every union byte into exactly one complete
+owner, reject unrelated/data writes and exercise mapping/alias refusal across
+the combined transaction. Runtime timing qualification remains separate; fewer
+preparation transactions alone are not a cold-play recovery claim.
+
 The aggregate adoption API prepares one bounded plan for the verified USA
 executable. The frontend probes for CLEAN, DIRTY or REFUSED, requests a
 one-shot completed-update checkpoint only for DIRTY, then replans and commits

@@ -246,7 +246,7 @@ static const struct {uint32_t address;unsigned size;uint64_t hash;} doa3_blink_s
 {0x192570,2,UINT64_C(0x9578d07b5e507a6)},
 {0xde340,128,UINT64_C(0x4af70afb2e9cad3f)},
 {0xde3c0,11,UINT64_C(0xd518cd5734adc1e4)},
-{0xde680,48,UINT64_C(0x3a4a050c5e994ead)},
+{0xde680,40,UINT64_C(0x04ab286a7965da0d)},
 {0xdf83e,5,UINT64_C(0x2052179704c32c09)},
 {0xdfa76,5,UINT64_C(0x6dfabd93c9dd852e)},
 {0xdf914,4,UINT64_C(0x48e1a8286a6750e6)},

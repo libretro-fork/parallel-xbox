@@ -16,5 +16,5 @@ source=Path(__file__).with_suffix('.c').read_text().replace('/* GLOBALS */',runt
 cc=shlex.split(os.environ.get('CC','cc'));flags=shlex.split(os.environ.get('CFLAGS',''));runner=shlex.split(os.environ.get('DOA3_CHECKPOINT_RUNNER',''))
 with tempfile.TemporaryDirectory(prefix='doa3-checkpoint-')as d:
  code=Path(d)/'test.c';exe=Path(d)/'test';code.write_text(source)
- subprocess.run(cc+['-I',str(root),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-parameter',*flags,str(code),'-o',str(exe)],check=True)
+ subprocess.run(cc+['-I',str(root),'-I',str(root/'patches/doa3'),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-parameter',*flags,str(code),'-o',str(exe)],check=True)
  subprocess.run(runner+[str(exe)]+([str(args.xbe.resolve())]if args.xbe else[]),check=True,timeout=180)

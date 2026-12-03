@@ -16,7 +16,7 @@ Original 1156F5 first marks nearby fog countdowns 110, then emits unrelated foot
 
 Both original sorted near/far render batches remain every selected draw. Fog world poses are native 60 Hz samples; this is not interpolated 120 Hz simulation. No render is skipped, velocity domain changed or new mutable phase/history allocated. Existing saved descriptor values continue from their current native units; past accelerated progress is not rewound. Other phases/replay modes remain original and unqualified by this ordinary-phase recipe.
 
-The 699-byte immutable owner consists of 83 variable RET-padding packets (689 bytes) and two 5-byte splices. Complete native/owned source forms, all 16-byte predecessor spans, both source slices and unchanged renderer/caller/constructor source are validated before planning. It installs in its own coherent native preparation stage, retaining all bodies through OFF/load. The ordinary 8191-byte adoption workspace/index ceiling is unchanged.
+The 699-byte immutable owner consists of 83 variable RET-padding packets (689 bytes) and two 5-byte splices. Complete native/owned source forms, all 16-byte predecessor spans, both source slices and unchanged renderer/caller/constructor source are validated before planning. Its complete epoch participates in coherent native preparation and can share a transaction with other independent code epochs, retaining all bodies through OFF/load. The ordinary 8191-byte adoption workspace/index ceiling is unchanged.
 
 ## CPU qualification
 

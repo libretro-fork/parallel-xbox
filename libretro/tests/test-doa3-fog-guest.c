@@ -49,7 +49,7 @@ static float absolute(float f) { return f < 0 ? -f : f; }
 
 
 
-#include "../../xemu-doa3-fog-code.h"
+#include "../../patches/doa3/xemu-doa3-fog-code.h"
 static void put32(U a,U v){*(U*)a=v;}
 static void install(U enabled){
  for(U i=0;i<sizeof(doa3_fog_helpers)/sizeof(doa3_fog_helpers[0]);i++)copy((B*)doa3_fog_helpers[i].address,doa3_fog_helpers[i].bytes,doa3_fog_helpers[i].size);

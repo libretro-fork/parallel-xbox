@@ -8,7 +8,7 @@
 typedef bool(*Doa3Read)(void*,uint32_t,void*,unsigned);
 static uint32_t doa3_fps_u32(const uint8_t*b){return (uint32_t)b[0]|(uint32_t)b[1]<<8|(uint32_t)b[2]<<16|(uint32_t)b[3]<<24;}
 static uint64_t doa3_fps_fingerprint(const uint8_t*b,unsigned n){uint64_t h=UINT64_C(14695981039346656037);for(unsigned i=0;i<n;i++)h=(h^b[i])*UINT64_C(1099511628211);return h;}
-#include "../../xemu-doa3-glass.h"
+#include "../../patches/doa3/xemu-doa3-glass.h"
 static uint8_t memory[0x900000];static uint32_t fail_address;
 static bool read_memory(void*o,uint32_t a,void*b,unsigned n){(void)o;if(a==fail_address||a>sizeof(memory)||n>sizeof(memory)-a||(a&4095)+n>4096)return false;memcpy(b,memory+a,n);return true;}
 static unsigned apply(const Doa3GlassPlan*p){unsigned n=0;assert(p->count<=DOA3_GLASS_WRITES);for(unsigned i=0;i<p->count;i++){const Doa3GlassWrite*w=&p->writes[i];assert(w->size<=15&&w->code);n+=w->size;memcpy(memory+w->address,w->bytes,w->size);}assert(n<=DOA3_GLASS_BYTES);return n;}
@@ -17,10 +17,12 @@ int main(int argc,char**argv){
  FILE*f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);uint8_t*x=malloc(n);assert(x&&fread(x,1,n,f)==(unsigned long)n);fclose(f);uint32_t b=doa3_fps_u32(x+0x104),t=doa3_fps_u32(x+0x120)-b,c=doa3_fps_u32(x+0x11c);for(unsigned i=0;i<c;i++){uint8_t*s=x+t+56*i;uint32_t a=doa3_fps_u32(s+4),z=doa3_fps_u32(s+16),o=doa3_fps_u32(s+12);if(a<sizeof(memory)&&z<=sizeof(memory)-a)memcpy(memory+a,x+o,z);}free(x);
  Doa3GlassPlan p;bool prep,installed,hooked;unsigned cases=0;
  assert(doa3_glass_supported(read_memory,0));
+ for(unsigned k=0;k<11;k++){memory[0x159d15+k]^=1;assert(doa3_glass_supported(read_memory,0));memory[0x159d15+k]^=1;cases++;}
  assert(doa3_glass_preparing(read_memory,0,120,&prep)&&prep);
  assert(doa3_glass_plan(read_memory,0,0,&p)&&!p.count);
  assert(doa3_glass_plan(read_memory,0,120,&p));assert(apply(&p)==DOA3_GLASS_BYTES);
  assert(doa3_glass_profile(read_memory,0,&installed,&hooked)&&installed&&hooked);
+ for(unsigned k=0;k<11;k++){memory[0x159d15+k]^=1;assert(doa3_glass_supported(read_memory,0));memory[0x159d15+k]^=1;cases++;}
  for(unsigned fps=0;fps<=120;fps+=30)if(fps!=30){assert(doa3_glass_plan(read_memory,0,fps,&p)&&!p.count);cases++;}
  assert(!doa3_glass_plan(read_memory,0,45,&p));cases++;
  for(unsigned i=0;i<sizeof(doa3_glass_source)/sizeof(doa3_glass_source[0]);i++)for(unsigned k=0;k<doa3_glass_source[i].size;k++){

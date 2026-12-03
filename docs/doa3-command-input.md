@@ -237,7 +237,7 @@ limited to these live-domain regions. Suspended round-fiber native wait locals
 belong to a separate cadence owner.
 
 The implementation pins4,906 reachable/writer instructions and three dispatch
-tables with172 bounded canonical fingerprints inxemu-doa3-command-pure.inc.
+tables with172 bounded canonical fingerprints in `patches/doa3/xemu-doa3-command-pure.inc`.
 Owned immediates and instruction substitutions normalize to original bytes;
 changed branches, callees or dispatch targets refuse the patch. Successful
 immutable image validation uses the core's existing load/reset cache, with

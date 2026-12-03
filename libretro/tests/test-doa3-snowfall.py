@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='doa3-snowfall-owner-')as tmp:
  subprocess.run(cc+flags+[str(source),'-o',str(exe)],check=True)
  subprocess.run(runner+[str(exe)]+([str(args.xbe.resolve())]if args.xbe else[]),check=True)
 if os.name=='posix'and platform.machine().lower()in('i386','i686','x86_64')and not runner:
- header=(source.parents[2]/'xemu-doa3-snowfall.h').read_text()
+ header=(source.parents[2] / 'patches/doa3/xemu-doa3-snowfall.h').read_text()
  helpers=[]
  for m in re.finditer(r'\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}',header):
   b=bytes(int(v.strip(),16)for v in m[3].split(',')if v.strip());assert len(b)==int(m[2]);helpers.append((int(m[1],16),b))

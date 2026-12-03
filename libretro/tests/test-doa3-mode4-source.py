@@ -53,7 +53,7 @@ for g,(indices,size)in enumerate(groups):
 calls=[(a,(b'\x2e\xe8'+struct.pack('<i',labels[t]-a-6)).hex())for a,t in [(0x33a12,'counter'),(0x33eff,'counter'),(0x2484f,'producer')]]
 report={'marker':marker,'entry':labels,'helpers':helpers,'calls':calls,'reserved_bytes':15*len(helpers)+4,'actual_plan_bound':max(sum(len(bytes.fromhex(h))for _,h in helpers)+18+4+8,18+4+5*8)}
 
-h=(root/'xemu-doa3-mode4-code.h').read_text()
+h=(root / 'patches/doa3/xemu-doa3-mode4-code.h').read_text()
 blocks=re.findall(r'\{(0x[0-9a-f]+), (\d+), \{([^}]+)\}\}',h.split('doa3_mode4_helpers[] = {')[1].split('\n};')[0])
 actual=[(int(a,16),bytes(int(v,16)for v in data.split(',')).hex())for a,n,data in blocks]
 assert actual==helpers,'Owned packet assembler differs from production'

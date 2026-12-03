@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-header = (root / "xemu-doa3-hair.h").read_text()
+header = (root / "patches/doa3/xemu-doa3-hair.h").read_text()
 helpers = re.search(r"doa3_hair_helpers\[\] = \{(.*?)\n\};", header, re.S).group(1)
 blocks = re.findall(r"\{(0x[0-9a-f]+), (\d+), \{([^}]+)\}\}", helpers)
 assert len(blocks) == 7

@@ -15,7 +15,7 @@ for src in [source,source.with_name('test-doa3-stage-budget.c')]:
 if os.name!='posix'or platform.machine().lower()not in('i386','i686','x86_64')or runner:
  print('Actual i386 terrain execution requires native Linux x86; skipped on this host')
  raise SystemExit(0)
-header=(root/'xemu-doa3-snowterrain.h').read_text();helpers=[]
+header=(root / 'patches/doa3/xemu-doa3-snowterrain.h').read_text();helpers=[]
 for m in re.finditer(r'\{\s*(0x[0-9a-f]+),\s*(\d+),\s*\{([^}]+)\}\s*\}',header):
  b=bytes(int(v.strip(),16)for v in m[3].split(',')if v.strip());assert len(b)==int(m[2]);helpers.append((int(m[1],16),b))
 assert sum(len(b)for a,b in helpers)+8==int(re.search(r'DOA3_SNOWTERRAIN_BYTES = (\d+)',header)[1])

@@ -3,7 +3,7 @@
 """Execute retained blink packets with code RX and only original counters RW."""
 import os,re,struct,shlex,subprocess,tempfile
 from pathlib import Path
-root=Path(__file__).resolve().parents[2];h=(root/'xemu-doa3-blink-code.h').read_text()
+root=Path(__file__).resolve().parents[2];h=(root / 'patches/doa3/xemu-doa3-blink-code.h').read_text()
 helpers=re.findall(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\}\}',h.split('doa3_blink_helpers[]=')[1].split('};')[0]);arrays=[];installs=[]
 for i,(a,n,b)in enumerate(helpers):
  arrays.append(f'static const unsigned char code{i}[]={{{b}}};');installs.append(f'copy({a},code{i},sizeof(code{i}));')

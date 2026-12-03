@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
 #define TARGET_PAGE_SIZE 4096u
 #define TARGET_PAGE_MASK (~(hwaddr)(TARGET_PAGE_SIZE-1))
 #define MIN(a,b) ((a)<(b)?(a):(b))

@@ -5,8 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../xemu-doa3-fps.h"
-#include "../../xemu-doa3-particles.h"
+#include "../../patches/doa3/xemu-doa3-fps.h"
+#include "../../patches/doa3/xemu-doa3-particles.h"
 static uint8_t ram[0xd00000];
 static uint32_t fail_address = UINT32_MAX;
 static unsigned checks;
