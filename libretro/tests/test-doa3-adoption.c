@@ -7,7 +7,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../xemu-xbe.h"
+#ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
+#include "../../xemu-doa3-fps.h"
+static void fixture_old_mode4_canonical(uint32_t a,uint8_t*b,unsigned n)
+{(void)a;(void)b;(void)n;}
+#define doa3_mode4_canonical fixture_old_mode4_canonical
+#endif
 #include "../../xemu-doa3-adoption.h"
+#ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
+#undef doa3_mode4_canonical
+#endif
 #define TARGET_PAGE_SIZE 4096u
 #define TARGET_PAGE_MASK (~UINT64_C(4095))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -268,6 +277,10 @@ static bool changing_stage_read(void *o,uint32_t a,void *d,unsigned n)
     }
     return true;
 }
+static void fixture_word(uint32_t a,uint32_t v,unsigned n)
+{
+    for(unsigned i=0;i<n;i++){hwaddr p;assert(!virt_to_phys(a+i,&p));ram[p]=v>>(8*i);}
+}
 static void actual(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -283,6 +296,32 @@ static void actual(const char *path)
     unsigned char *original = malloc(length);
     assert(original);
     memcpy(original, ram, length);
+    /* Force only the scene owner's selector tuple in a private executable RAM
+     * fixture. No claim is made about gameplay produced by this synthetic tuple. */
+    fixture_word(0x480b70,1,1);fixture_word(0x4a0474,0,4);fixture_word(0x3c7ed8,0,4);
+    fixture_word(DOA3_MODE4_BASE+0xaf4,1,1);fixture_word(DOA3_MODE4_BASE+0xaf7,4,1);
+    fixture_word(DOA3_MODE4_BASE+0xafa,0,1);fixture_word(DOA3_MODE4_BASE+0xb02,0,1);
+    fixture_word(DOA3_MODE4_BASE+0x806,0,2);fixture_word(DOA3_MODE4_BASE+0x73c,0x24f6e4,4);
+    fixture_word(DOA3_MODE4_BASE+0x7fc,60,4);fixture_word(DOA3_MODE4_BASE+0x800,18,4);
+    Doa3AdoptionPlan proposal;counters();
+    assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&proposal));
+#ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
+    assert(!doa3_adoption_proposed_sources(&proposal));
+    unsigned refused=999;assert(!xemu_doa3_adopt_transaction(120,&refused));
+    assert(refused==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
+    puts("old uncanonicalized mode4 proposal refused before publication PASS");
+    free(original);free(ram);return;
+#else
+    assert(doa3_adoption_proposed_sources(&proposal));
+    unsigned accepted=999;assert(xemu_doa3_adopt_transaction(120,&accepted)&&accepted==120);
+    fixture_word(DOA3_MODE4_BASE+0xaf7,1,1);counters();
+    assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&proposal));
+    assert(doa3_adoption_proposed_sources(&proposal));
+    assert(xemu_doa3_adopt_transaction(120,&accepted));
+    uint32_t mask;bool installed;assert(doa3_mode4_profile(doa3_cloth_guest_read,NULL,&mask,&installed)&&!mask&&installed);
+    puts("proposed checkpoint identity accepts owned and retained-native mode4 forms PASS");
+    memcpy(ram,original,length);
+#endif
     Doa3AdoptionPlan stable;
     counters();
     assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&stable));
@@ -408,8 +447,61 @@ static void actual(const char *path)
     free(original);
     free(ram);
 }
+#define PACKET_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+static void exact_packet_ceilings(void)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_command_words); i++)
+        n += doa3_command_words[i].size;
+    assert(n == DOA3_COMMAND_WORD_BYTES);
+    assert(15 * PACKET_COUNT(doa3_follow_helpers) +
+           4 * PACKET_COUNT(doa3_follow_callers) == DOA3_FOLLOW_BYTES);
+    n = 0;
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_ambient_helpers); i++)
+        n += doa3_ambient_helpers[i].size;
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_ambient_callers); i++)
+        n += doa3_ambient_callers[i].size;
+    assert(n == DOA3_AMBIENT_BYTES);
+    assert(DOA3_CAMERA_BYTES==4*(DOA3_CAMERA_WRITES-2)+2);
+    n=0;for(unsigned i=0;i<PACKET_COUNT(doa3_crowd_sites);i++)n+=doa3_crowd_sites[i].size;
+    assert(n==DOA3_CROWD_BYTES);
+    unsigned changing=0;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_reticle_sites);i++) {
+        bool changes=doa3_reticle_word(i,60)!=doa3_reticle_word(i,90)||
+                     doa3_reticle_word(i,60)!=doa3_reticle_word(i,120);
+        changing+=changes;
+        if(!changes)assert(doa3_reticle_sites[i].kind==3);
+    }
+    assert(changing==11);
+    n=4*changing+6*2;
+    for(unsigned i=0;i<PACKET_COUNT(doa3_reticle_helpers);i++)n+=doa3_reticle_helpers[i].size;
+    assert(n==DOA3_RETICLE_BYTES);
+
+    n = 6;
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_hair_helpers); i++)
+        n += doa3_hair_helpers[i].size;
+    assert(n == DOA3_HAIR_BYTES);
+    assert(15 * PACKET_COUNT(doa3_blend_helpers) + 8 == DOA3_BLEND_BYTES);
+    n = 5; /* conservative caller ceiling: actual CALL operand is four */
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_wind_helpers); i++)
+        n += doa3_wind_helpers[i].size;
+    assert(n == DOA3_WIND_BYTES);
+    n = 11; /* five-byte CALL and six-byte threshold instruction */
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_snow_ambient_helpers); i++)
+        n += doa3_snow_ambient_helpers[i].size;
+    assert(n == DOA3_SNOW_AMBIENT_BYTES);
+    n = 17;
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_wind_scene_helpers); i++)
+        n += doa3_wind_scene_helpers[i].size;
+    assert(n == DOA3_WIND_SCENE_BYTES);
+    n = 10;
+    for (unsigned i = 0; i < PACKET_COUNT(doa3_wind_wisps_helpers); i++)
+        n += doa3_wind_wisps_helpers[i].size;
+    assert(n == DOA3_WIND_WISPS_BYTES);
+}
 int main(int argc, char **argv)
 {
+    exact_packet_ceilings();
     assert(DOA3_ADOPTION_BYTES < 8192);
     basic();
     if (argc == 2)

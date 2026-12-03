@@ -188,7 +188,7 @@ bool xemu_get_xbe_title_id(uint32_t *title_id)
 #include "xemu-doa3-wind-wisps.h"
 #include "xemu-doa3-snow-ambient.h"
 #include "xemu-doa3-snow.h"
-#include "xemu-doa3-snowfall.h"
+#include "xemu-doa3-blizzard.h"
 #include "xemu-doa3-checkpoint.h"
 
 enum { DOA3_FPS_RANGES = 15 + 3 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES + DOA3_COMMAND_WORDS + 2 + 2 * DOA3_COMMAND_STATE_WRITES + 2 * DOA3_CAMERA_WRITES };
@@ -609,6 +609,7 @@ static bool doa3_checkpoint_sources(void)
            doa3_wind_scene_supported(doa3_checkpoint_read, NULL) &&
            doa3_snow_supported(doa3_checkpoint_read, NULL) &&
            doa3_snowfall_supported(doa3_checkpoint_read, NULL) &&
+           doa3_blizzard_supported(doa3_checkpoint_read, NULL) &&
            doa3_snowterrain_supported(doa3_checkpoint_read, NULL) &&
            doa3_wind_wisps_supported(doa3_checkpoint_read, NULL) &&
            doa3_checkpoint_immutable(doa3_checkpoint_read, NULL);

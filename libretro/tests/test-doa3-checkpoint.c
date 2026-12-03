@@ -15,6 +15,7 @@
 #include "xemu-doa3-wind-wisps.h"
 #include "xemu-doa3-snow.h"
 #include "xemu-doa3-snowfall.h"
+#include "xemu-doa3-blizzard.h"
 #include "xemu-doa3-checkpoint.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
@@ -121,6 +122,26 @@ static void private_xbe(const char*path)
  memcpy(memory+0x8c65e,doa3_select_branch[1],2);memcpy(memory+0x8c6a4,doa3_blend_caller[1],6);
  for(unsigned i=0;i<ARRAY_SIZE(doa3_hair_helpers);i++)memcpy(memory+doa3_hair_helpers[i].address,doa3_hair_helpers[i].bytes,doa3_hair_helpers[i].size);
  memcpy(memory+0x42595,doa3_hair_caller[1],6);xemu_doa3_fps_invalidate();assert(xemu_doa3_checkpoint_valid());
+ /* A new owner must remain an accepted checkpoint after its first adoption.
+  * Otherwise exit/OFF probes keep requesting a checkpoint which always refuses. */
+ memory[0x480b70]=1;put(0x4a0474,0);put(0x3c7ed8,0);
+ memory[DOA3_MODE4_BASE+0xaf4]=1;memory[DOA3_MODE4_BASE+0xaf7]=4;
+ memory[DOA3_MODE4_BASE+0xafa]=0;memory[DOA3_MODE4_BASE+0xb02]=0;
+ memory[DOA3_MODE4_BASE+0x806]=memory[DOA3_MODE4_BASE+0x807]=0;
+ put(DOA3_MODE4_BASE+0x73c,0x24f6e4);put(DOA3_MODE4_BASE+0x7fc,60);put(DOA3_MODE4_BASE+0x800,18);
+ Doa3Mode4Plan mode4;assert(doa3_mode4_plan(doa3_checkpoint_read,NULL,120,&mode4));
+ for(unsigned i=0;i<mode4.count;i++)memcpy(memory+mode4.writes[i].address,mode4.writes[i].bytes,mode4.writes[i].size);
+ xemu_doa3_fps_invalidate();assert(xemu_doa3_checkpoint_valid());
+ for(unsigned i=0;i<3;i++) {
+  memcpy(memory+doa3_mode4_callers[i].address,doa3_mode4_callers[i].bytes[0],6);
+  xemu_doa3_fps_invalidate();assert(!xemu_doa3_checkpoint_valid());
+  memcpy(memory+doa3_mode4_callers[i].address,doa3_mode4_callers[i].bytes[1],6);
+ }
+ memory[doa3_mode4_helpers[0].address]^=1;xemu_doa3_fps_invalidate();assert(!xemu_doa3_checkpoint_valid());memory[doa3_mode4_helpers[0].address]^=1;
+ memory[DOA3_MODE4_BASE+0xaf7]=1;assert(doa3_mode4_plan(doa3_checkpoint_read,NULL,0,&mode4));
+ for(unsigned i=0;i<mode4.count;i++)memcpy(memory+mode4.writes[i].address,mode4.writes[i].bytes,mode4.writes[i].size);
+ xemu_doa3_fps_invalidate();assert(xemu_doa3_checkpoint_valid());
+ printf("Checkpoint mode4 installed/high and retained/native epochs PASS; mixed CALL/helper controls rejected\n");
  printf("Checkpoint private USA completed-writer guards:%u mutations plus native/owned canonical forms PASS\n",mutations);
 }
 int main(int argc,char**argv)

@@ -17,3 +17,8 @@ with tempfile.TemporaryDirectory(prefix="doa3-adoption-") as temporary:
     command += shlex.split(os.environ.get("CFLAGS", ""))
     subprocess.run(command + [str(source), "-o", str(executable)], check=True)
     subprocess.run(shlex.split(os.environ.get("DOA3_STAGE_RUNNER", "")) + [str(executable)] + ([str(args.ram.resolve())] if args.ram else []), check=True)
+
+    if args.ram:
+        negative=Path(temporary)/("negative.exe" if os.name=="nt" else "negative")
+        subprocess.run(command+["-DDOA3_MODE4_UNCANONICAL_NEGATIVE",str(source),"-o",str(negative)],check=True)
+        subprocess.run(shlex.split(os.environ.get("DOA3_STAGE_RUNNER",""))+[str(negative),str(args.ram.resolve())],check=True)

@@ -39,14 +39,63 @@ attract sequence, including subsequent scripts and their outer waits. The
 frontend keeps its accepted refresh rate and audio budgets, and high-rate guest
 execution resumes automatically when leaving title state 2.
 
-The verified character entrance also switches from mode 3 to mode 4 before
-the recognized Get Ready fiber wait has finished. Mode 4 counts raw draws
-at `0x33a12`. The uncorrected 120 FPS run finishes its 60-draw transition in
-half the native duration. This entrance transition retains native guest
-cadence while battle phase 0, mode 4 and its exact entrance script agree.
-The native-scene guard runs before the high-rate fiber-wait planner. Once
-the transition ends, the recognized Get Ready wait resumes high-rate
-rendering with its existing duration correction.
+The verified character entrance switches from mode 3 to mode 4 during normal
+Get Ready. Holding that whole transition at native cadence also holds its
+rendering at 60 FPS. The supplied mode-4 checkpoint uses selector `+0x806 == 0`,
+duration `+0x7fc == 60` and elapsed `+0x800 == 18`, with initialization complete.
+Its elapsed load/increment is `0x33eff/0x33f0b`, rather than the alternate
+selector's `0x33a12/0x33a1e`. Both branches interpolate elapsed/duration ratios
+and compare the same values for completion. `0x2484f` writes fresh native
+constructor durations; it must share the counter owner.
+
+The exact entrance profile now admits high-rate rendering after initialization.
+Its two counters use integer sixths of a native frame: each update advances by
+6, 4 or 3 at 60, 90 or 120 FPS. The original interpolation and completion code
+therefore retains the authored duration and produces intermediate camera poses.
+Three complete six-byte instructions become six-byte CALLs; the one-byte INCs
+and all subsequent instruction boundaries remain intact. The duration producer
+scales new arguments in the same domain, preserving the original one-tick
+fallback for nonpositive durations. A five-bit owned-camera mask carries
+the domain for each of the five fixed array members through saves and camera
+selection changes. Entry converts elapsed and duration together at the existing
+complete-frame checkpoint. OFF keeps an active mode-4 camera in that domain
+with native increments until it exits; restoration cannot round a live
+fractional phase or change units beneath cached guest registers. Completed or
+abandoned mode-4 fields return to native units after exit. All helpers remain
+immutable for suspended guest PCs.
+
+Fresh admission is restricted to the supplied selector-zero, initialized,
+active phase-0 entrance with script `0x24f6e4`. The alternate mode-4 branch is
+wrapped only to keep an already-owned camera coherent if its selector changes;
+it is not a new unverified scene admission. Authored title/attract sequences,
+movies and speaking character introductions keep their native policies. In
+particular, Forest script `0x2412e8` is a subtitled character close-up with a
+separate input-skip wait, not normal Get Ready.
+
+A private execution probe starts from the actual public-release mode-4 save and
+runs the complete original routine and its original math callees with identical
+held actor inputs. All 42 remaining native camera samples match the 120 FPS
+pairs exactly through completion; 21 pairs of two native/three 90 FPS updates
+also match exactly. These are source-execution correctness results, not new
+physical gameplay qualification. Public tests execute the owned wrappers across
+6,720 mask/camera/rate/producer/duration contexts and check GPRs, flags, stack and x87;
+three deliberately wrong helpers are rejected. Planner tests cover fresh and
+retained profiles, all five owners, OFF/exit, mixed CALL refusals and read
+failures. The checkpoint validator recognizes the complete owned CALL epoch;
+its static source identity is also checked against every complete proposed
+adoption before publication. A deliberately uncanonicalized mode-4 checkpoint
+proposal is rejected before any store or owner publication. Source identities
+are bounded and split at guest pages. Whole-core captures now confirm actual
+90/120 mode4 execution, natural exit cleanup on the next completed checkpoint,
+OFF during mode4, owned120-to90 reload and OFF-owned reload. All three native
+instructions and native 60/60 counters return after exit. Matched camera phases
+stay within 2.21e-6 world units of native. All18 GetReady and 11 Fight reference
+chunks are present at 90/120 and during the OFF transition; every offered PCM
+frame is accepted by the frontend sink. This does not claim physical playback.
+The intrusive OFF/save continuation matches all camera/owner fields across 105
+common Presents. One Present differs in four P2 animation fields by one native
+tick; full actor bit-identity is not claimed. No persistent owner/domain mismatch
+remains in those captures.
 
 The original camera script (`0x39350`) and curve evaluators use integer source
 frames, independently of the fractional actor pose clock. On the untouched
@@ -84,7 +133,17 @@ while accepted frontend callbacks and 48 kHz audio retain their proper budgets.
 The requested high rate resumes automatically after the shot. Other moves and
 ordinary gameplay retain their existing policy.
 
-The sealed runtime OFF/120/90 replays used the original untouched state3.
+The sealed runtime OFF/120/90 replays used the original untouched state3,
+compressed-source SHA-256 `fa3298a33db665f529fbb64431ac31f9bb7bced71be776a0ba7305b2640982a0`.
+This frozen snapshot contains player 2 Hayabusa (character 4), action 432, and
+player 1 character 14, action 433. It is not the earlier slow-motion snapshot
+or a later overwritten slot 3. The same-DLL `five-state3-camera-runtime-`
+`off/120/90-01` cohorts independently reproduce 80 exact eye/target pairs:
+120 FPS rows align at `high_index = 2 * native_index + 1`, with maximum actual
+attacker-clock error 0.000771 native units. The supplied snapshot starts after
+the preceding 476/477 phase, so it does not qualify that throw's setup. This
+is retained historical evidence, not a new replay on the current public build.
+
 All 80 aligned scripted-shot eye/target samples matched OFF byte-for-byte at
 120 Hz, while intermediate half-key samples remained available. The 90 Hz
 native fallback matched 81 aligned samples and resumed 90 Hz after the camera

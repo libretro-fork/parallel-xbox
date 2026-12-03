@@ -76,6 +76,7 @@ int main(int argc, char **argv)
                     INSTALL_HELPERS(doa3_particle);
                     INSTALL_HELPERS(doa3_snowfall);
                     INSTALL_HELPERS(doa3_snowterrain);
+                    INSTALL_HELPERS(doa3_blizzard);
 #undef INSTALL_HELPERS
                     for (unsigned i = 0; i < 5; i++) {
                         uint32_t a = doa3_particle_callers[i].address,
@@ -90,6 +91,7 @@ int main(int argc, char **argv)
                     INSTALL_SITES(doa3_snowfall);
                     INSTALL_SITES(doa3_snowterrain);
 #undef INSTALL_SITES
+                    for(unsigned i=0;i<3;i++)memcpy(ram+doa3_blizzard_sites[i].address,doa3_blizzard_sites[i].owned,6);
                 }
                 unsigned stage = stagecase == 0 ? 0x37 :
                                  stagecase == 1 ? 0x44 :
@@ -117,12 +119,18 @@ int main(int argc, char **argv)
                 Doa3ParticlePlan particles;
                 Doa3SnowfallPlan flakes;
                 Doa3SnowterrainPlan terrain;
+                Doa3BlizzardPlan blizzard;
                 assert(doa3_particle_supported(read_ram, 0));
                 assert(doa3_snowfall_supported(read_ram, 0));
                 assert(doa3_snowterrain_supported(read_ram, 0));
                 assert(doa3_particle_plan(read_ram, 0, rate, &particles));
                 assert(doa3_snowfall_plan(read_ram, 0, rate, &flakes));
                 assert(doa3_snowterrain_plan(read_ram, 0, rate, &terrain));
+                assert(doa3_blizzard_plan(read_ram,0,rate,&blizzard));
+                unsigned bb=0;for(unsigned i=0;i<blizzard.count;i++)bb+=blizzard.writes[i].size;
+                if(!rate||stage!=0x44){assert(bb==DOA3_BLIZZARD_NATIVE_BYTES&&blizzard.count==3);
+                  for(unsigned i=0;i<3;i++)assert(blizzard.writes[i].address==doa3_blizzard_sites[i].address&&blizzard.writes[i].size==6&&!memcmp(blizzard.writes[i].bytes,doa3_blizzard_sites[i].native,6));}
+                else assert(bb==DOA3_BLIZZARD_BYTES);
                 unsigned pb = 0, fb = 0, tb = 0;
                 for (unsigned i = 0; i < particles.count; i++)
                     pb += particles.writes[i].size;
@@ -166,7 +174,7 @@ int main(int argc, char **argv)
                     CHECK_NATIVE_ONLY(terrain, doa3_snowterrain_sites);
                 }
 #undef CHECK_NATIVE_ONLY
-                assert(pb + fb + tb <= DOA3_STAGE_BYTES);
+                assert(pb + fb + tb + bb <= DOA3_STAGE_BYTES);
                 /* Retained inactive helper identities remain mandatory
                  * read-side owners. */
 #define CHECK_INACTIVE(owner)                    \
@@ -182,6 +190,7 @@ int main(int argc, char **argv)
                 if (stage != 0x44) {
                     CHECK_INACTIVE(doa3_snowfall);
                     CHECK_INACTIVE(doa3_snowterrain);
+                    CHECK_INACTIVE(doa3_blizzard);
                 }
 #undef CHECK_INACTIVE
                 checks++;

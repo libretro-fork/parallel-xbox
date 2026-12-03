@@ -1,7 +1,7 @@
 /* USA Snow0x44: native-unit phase forcing with high-rate XYZ integration. */
 #ifndef XEMU_DOA3_SNOWFALL_H
 #define XEMU_DOA3_SNOWFALL_H
-#include "xemu-doa3-snowterrain.h"
+#include "xemu-doa3-blizzard-code.h"
 /* These helpers retain no guest state and survive OFF for suspended returns. */
 static const struct {
     uint32_t address;
@@ -221,7 +221,8 @@ static bool doa3_snowfall_mode(Doa3Read read, void *opaque, bool *high) {
 }
 static bool doa3_snowfall_supported(Doa3Read read, void *opaque) {
     bool high;
-    if (!doa3_snowfall_mode(read, opaque, &high))
+    if (!doa3_blizzard_mode(read, opaque, &high) ||
+        !doa3_snowfall_mode(read, opaque, &high))
         return false;
     static const struct {
         uint32_t address;
@@ -258,6 +259,7 @@ static bool doa3_snowfall_supported(Doa3Read read, void *opaque) {
                         bytes[doa3_snowfall_sites[j].address + k - a] =
                             doa3_snowfall_sites[j].native[k];
             doa3_snowterrain_canonical(a, bytes, n);
+            doa3_blizzard_canonical(a, bytes, n);
             for (unsigned k = 0; k < n; k++) {
                 hash ^= bytes[k];
                 hash *= UINT64_C(1099511628211);

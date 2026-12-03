@@ -89,9 +89,12 @@ static void doa3_checkpoint_canonical(uint32_t first, uint8_t *bytes, unsigned s
     doa3_checkpoint_patch(first, bytes, size, 0x8c65e, doa3_select_branch[0], 2);
     doa3_checkpoint_patch(first, bytes, size, 0x8c6a4, doa3_blend_caller[0], 6);
     doa3_checkpoint_patch(first, bytes, size, 0x42595, doa3_hair_caller[0], 6);
+    doa3_mode4_canonical(first, bytes, size);
 }
 static bool doa3_checkpoint_immutable(Doa3Read read, void *opaque)
 {
+    uint32_t mode4_mask; bool mode4_installed;
+    if (!doa3_mode4_profile(read,opaque,&mode4_mask,&mode4_installed)) return false;
     static const struct { uint32_t address, size; uint64_t hash; } spans[] = {
 #define DOA3_CHECKPOINT_CODE(a, n, h) {a, n, h},
 #include "xemu-doa3-checkpoint-code.inc"

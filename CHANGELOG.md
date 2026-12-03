@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- DOA3 Get Ready changes reserve temporary workspace for the writes that can coexist, without increasing its allocation.
+
+- DOA3 frame-rate changes remain usable after Get Ready ends, and camera resets retain their original minimum duration.
+
+- The verified Dead or Alive 3 Get Ready camera transition can render at the selected unlocked rate while preserving its original duration, including FPS changes during the transition.
+- DOA3 frame-rate adoption reserves exact camera, crowd and reticle packet lengths when combining game patches.
+
+- DOA3 blizzard wind accelerates at its native rate at 90 and 120 FPS while snowflake positions continue updating every frame.
+
+- DOA3 frame-rate adoption sizes retained helper packets by their actual byte lengths, keeping the temporary transaction workspace bounded as patches are combined.
+
+- DOA3 frame-rate changes reserve a tighter temporary workspace based on the wait patch bytes that can coexist.
+
 - Snow surface contacts in Dead or Alive 3 retain their authored cadence and displacement thresholds at unlocked frame rates; 90 FPS samples intermediate joint poses at uniform native contact times.
 - Dead or Alive 3 refuses incomplete strand-helper code in restored states while retaining complete helper bodies for safe OFF transitions.
 
@@ -625,6 +638,12 @@
 - Scale vertex-program point sizes with internal resolution in both renderers, matching fixed-function and register-sized points. This keeps particles using shader-provided sizes from shrinking relative to the scene above 1x. Sprite coordinates and fog behavior are unchanged.
 
 ## Unreleased
+
+- DOA3 frame-rate adoption reserves exact camera, crowd and reticle packet lengths when combining game patches.
+
+- DOA3 blizzard wind accelerates at its native rate at 90 and 120 FPS while snowflake positions continue updating every frame.
+
+- DOA3 frame-rate adoption sizes retained helper packets by their actual byte lengths, keeping the temporary transaction workspace bounded as patches are combined.
 
 - OpenGL recycles eligible single-level 2D RGBA8 conversion textures through the existing 16-texture/4 MiB pool after flip completion. Matching scaled storage can be reused without another allocation or guest-RAM upload. Depth, cubemap, bordered, mipmapped and oversized storage keep their existing lifetimes; no new fences, waits or shader variants are added.
 
@@ -1452,6 +1471,12 @@
 
 ## Unreleased
 
+- DOA3 frame-rate adoption reserves exact camera, crowd and reticle packet lengths when combining game patches.
+
+- DOA3 blizzard wind accelerates at its native rate at 90 and 120 FPS while snowflake positions continue updating every frame.
+
+- DOA3 frame-rate adoption sizes retained helper packets by their actual byte lengths, keeping the temporary transaction workspace bounded as patches are combined.
+
 - DSP: compile the remaining instruction forms recorded in the OutRun 2 startup fallback audit, including control-register and peripheral transfers. Preserve scaling, stack and repeat-count changes, with 45,632 focused headless regression boundaries and production-block fixtures. This does not establish zero fallback for every game.
 
 - Vulkan image allocation pressure now reclaims deferred images whose draw, display and upload work has finished, instead of failing while reusable memory is waiting in the retirement list. Driver image-creation memory errors receive one reclamation retry, with allocation-stage diagnostics if recovery fails. Headless regression tests protect live and in-flight images.
@@ -1507,6 +1532,12 @@
 What changed in the libretro core of this fork, newest first. Changes that come with a merge of upstream xemu are in upstream's own history; a merge is noted here with the upstream version it brought in.
 
 ## Unreleased
+
+- DOA3 frame-rate adoption reserves exact camera, crowd and reticle packet lengths when combining game patches.
+
+- DOA3 blizzard wind accelerates at its native rate at 90 and 120 FPS while snowflake positions continue updating every frame.
+
+- DOA3 frame-rate adoption sizes retained helper packets by their actual byte lengths, keeping the temporary transaction workspace bounded as patches are combined.
 
 - Vulkan: specialize compressed-volume CPU reordering for 8/16-byte BC blocks, reducing runtime copy-size dispatch while retaining direct VRAM and generic fallback behavior.
 

@@ -137,6 +137,13 @@ jobs:
         run: |
           python3 libretro/tests/test-doa3-locomotion-source.py
           python3 libretro/tests/test-doa3-locomotion-execution.py
+      - name: DOA3 Get Ready camera units and source reproduction
+        env:
+          MODE4_CC: cc -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: |
+          python3 libretro/tests/test-doa3-mode4.py
+          python3 libretro/tests/test-doa3-mode4-source.py
+          python3 libretro/tests/test-doa3-mode4-execution.py
       - name: Verified DOA3 throw camera retains mapped code and phase ownership
         run: python3 libretro/tests/test-doa3-camera.py . cc
       - name: DOA3 native strand ticks and executable ownership
@@ -293,6 +300,11 @@ jobs:
           CC: aarch64-linux-gnu-gcc
           DOA3_SELECT_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
         run: python3 libretro/tests/test-doa3-select.py
+      - name: ARM64 DOA3 Get Ready camera domains
+        env:
+          MODE4_CC: aarch64-linux-gnu-gcc
+          MODE4_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: python3 libretro/tests/test-doa3-mode4.py
       - name: ARM64 per-title AV cadence and migration streams
         env:
           TITLE_CADENCE_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu

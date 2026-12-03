@@ -8,7 +8,7 @@ typedef bool (*Doa3Read)(void *, uint32_t, void *, unsigned);
 /* write is infallible after all eight writable RAM ranges were reserved by caller. */
 typedef void (*Doa3Write)(void *, uint32_t, const void *, unsigned);
 /* FNV-1a is a compact build discriminator, not a cryptographic signature.
- * No copyrighted executable bytes are distributed in this helper. */
+ * Source guards retain fingerprints rather than copies of executable bodies. */
 static uint64_t doa3_fps_fingerprint(const uint8_t *bytes, unsigned size)
 {
     uint64_t hash = UINT64_C(14695981039346656037);
@@ -27,6 +27,7 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
 
 #include "xemu-doa3-wait.h"
 #include "xemu-doa3-camera.h"
+#include "xemu-doa3-mode4.h"
 #include "xemu-doa3-ambient.h"
 #include "xemu-doa3-follow.h"
 #include "xemu-doa3-select.h"
@@ -142,7 +143,8 @@ static void doa3_fish_apply(Doa3Write write, void *opaque, unsigned fps,
 static bool doa3_fps_supported(Doa3Read read, void *opaque)
 {
     if (!doa3_command_supported(read, opaque) || !doa3_wait_supported(read, opaque) ||
-        !doa3_locomotion_supported(read, opaque)) return false;
+        !doa3_locomotion_supported(read, opaque) ||
+        !doa3_mode4_supported(read, opaque)) return false;
     static const struct {
         uint32_t address, value;
     } identity[] = {
@@ -202,6 +204,7 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
     for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {
         if (!read(opaque, spans[i].address, bytes, spans[i].size)) return false;
         doa3_wait_canonical(spans[i].address, bytes, spans[i].size);
+        doa3_mode4_canonical(spans[i].address, bytes, spans[i].size);
         if (doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash) return false;
     }
     Doa3FishClock fish;
@@ -248,8 +251,8 @@ static bool doa3_round_transition_verified(Doa3Read read, void *opaque, bool *ac
 /* State 2 executes title/attract tasks with independent raw frame waits.
  * Scaling camera curves alone lets those waits terminate a half-finished
  * flyby, so the complete title sequence keeps native guest cadence. The
- * entrance's mode4 transition also has a raw duration after Get Ready's
- * fiber wait is already eligible for high-rate rendering. */
+ * unrecognized entrance mode4 transitions retain native cadence. The verified
+ * selector-zero Get Ready path has a separate exact-duration owner. */
 static inline bool doa3_native_scene_verified(Doa3Read read, void *opaque,
                                                bool *active)
 {
@@ -278,6 +281,11 @@ static inline bool doa3_native_scene_verified(Doa3Read read, void *opaque,
     if (!read(opaque, camera + 0x73c, bytes, 4))
         return false;
     *active = doa3_fps_u32(bytes) == 0x24f6e4;
+    uint32_t mode4_index; bool mode4_eligible=false;
+    if (*active && !doa3_mode4_scene(read, opaque, &mode4_eligible, &mode4_index)) {
+        *active=false; return false;
+    }
+    if (mode4_eligible) *active=false;
     return true;
 }
 

@@ -44,6 +44,10 @@ static const struct { uint32_t address, original, patched, return_pc; } doa3_wai
     {0x71cb3, 0x0002c8ab, 0x000fc46a, 0x71cb7},
 };
 
+/* High adoption installs helpers and three CALL operands. Native restoration
+ * never installs helpers: its three operands and one sleep word total16 bytes. */
+enum { DOA3_WAIT_NATIVE_BYTES = 16,
+       DOA3_WAIT_BYTES = 15 * (sizeof(doa3_wait_helpers)/sizeof(doa3_wait_helpers[0])) + 12 };
 enum { DOA3_WAIT_WRITES = sizeof(doa3_wait_helpers)/sizeof(doa3_wait_helpers[0]) + 4 };
 typedef struct Doa3WaitWrite {uint32_t address;unsigned size;bool code;uint8_t bytes[15];} Doa3WaitWrite;
 typedef struct Doa3WaitPlan {unsigned count;Doa3WaitWrite writes[DOA3_WAIT_WRITES];} Doa3WaitPlan;

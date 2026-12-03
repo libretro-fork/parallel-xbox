@@ -220,9 +220,13 @@ static void test_round_wait(void)
         }
         store_u32(remaining,1);store_u32(sp+52,2);store_u32(task+4,2);
         Doa3WaitPlan plan;assert(doa3_wait_plan(read_memory,NULL,120,&plan));
+        unsigned wait_bytes=0;for(unsigned i=0;i<plan.count;i++)wait_bytes+=plan.writes[i].size;
+        assert(wait_bytes<=DOA3_WAIT_BYTES);if(phase==0)assert(wait_bytes==DOA3_WAIT_BYTES);
         assert(plan.count==(phase==0?37u:3u));for(unsigned i=0;i<plan.count;i++)write_memory(NULL,plan.writes[i].address,plan.writes[i].bytes,plan.writes[i].size);
         assert(doa3_wait_plan(read_memory,NULL,120,&plan)&&plan.count==0);
         assert(doa3_wait_plan(read_memory,NULL,0,&plan)&&plan.count==4);
+        wait_bytes=0;for(unsigned i=0;i<plan.count;i++)wait_bytes+=plan.writes[i].size;
+        assert(wait_bytes==DOA3_WAIT_NATIVE_BYTES && wait_bytes<=DOA3_WAIT_BYTES);
         assert(!plan.writes[3].code&&plan.writes[3].address==task+4&&plan.writes[3].bytes[0]==1);
         for(unsigned i=0;i<plan.count;i++)write_memory(NULL,plan.writes[i].address,plan.writes[i].bytes,plan.writes[i].size);
         assert(doa3_wait_plan(read_memory,NULL,0,&plan)&&plan.count==0);
@@ -523,10 +527,17 @@ int main(int argc, char **argv)
             memory[camera + 0xaf4] = 1;
             memory[camera + 0xaf7] = 4;
             store_u32(camera + 0x73c, 0x24f6e4);
+            store_u32(camera + 0x7fc, 60);
+            store_u32(camera + 0x800, 18);
+            memory[camera + 0x806] = 0;
+            memory[camera + 0x807] = 0;
             assert(doa3_native_scene_verified(read_memory, NULL, &active));
-            assert(active == (phase == 0));
+            assert(!active);
         }
         store_u32(0x4a0474, 0);
+        memory[camera + 0x806] = 1;
+        assert(doa3_native_scene_verified(read_memory, NULL, &active) && active);
+        memory[camera + 0x806] = 0;
         memory[camera + 0xaf7] = 3;
         assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
         memory[camera + 0xaf7] = 4;

@@ -1,10 +1,12 @@
 # DOA3 unlocked FPS: incremental qualification
 
-This delivery improves the verified USA executable. It does not close the full
+This historical first delivery improved the verified USA executable. It did not close the full
 unlocked-FPS investigation. The option remains under Patch Manager as Unlocked
 FPS, with OFF, 60, 90 and 120 values. High guest rates receive proportionate
 instruction capacity; movies and selected scripted scenes retain native guest
 timing while the frontend can continue at the selected rate.
+
+Current supplied-case completion is recorded in [the final qualification](doa3-final-qualification.md).
 
 ## Tested scope
 

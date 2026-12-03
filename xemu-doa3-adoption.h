@@ -12,30 +12,45 @@
 #include "xemu-doa3-wind-wisps.h"
 #include "xemu-doa3-snow.h"
 #include "xemu-doa3-particles.h"
+#include "xemu-doa3-blizzard.h"
 #include "xemu-doa3-snowfall.h"
+#include "xemu-doa3-checkpoint.h"
 #define DOA3_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 /* Stage recipes are mutually exclusive under the stopped-CPU immutable stage
  * tuple: Ice Cave37 owns particles; Snow44 owns snowfall and terrain. Every
  * inactive recipe still emits its native CALL/source operand intents. */
 #define DOA3_STAGE_BYTES \
-    ((DOA3_PARTICLE_BYTES + DOA3_SNOWFALL_NATIVE_BYTES + DOA3_SNOWTERRAIN_NATIVE_BYTES) > \
-     (DOA3_SNOWFALL_BYTES + DOA3_SNOWTERRAIN_BYTES + DOA3_PARTICLE_NATIVE_BYTES) ? \
-      (DOA3_PARTICLE_BYTES + DOA3_SNOWFALL_NATIVE_BYTES + DOA3_SNOWTERRAIN_NATIVE_BYTES) : \
-      (DOA3_SNOWFALL_BYTES + DOA3_SNOWTERRAIN_BYTES + DOA3_PARTICLE_NATIVE_BYTES))
+    ((DOA3_PARTICLE_BYTES + DOA3_SNOWFALL_NATIVE_BYTES + DOA3_SNOWTERRAIN_NATIVE_BYTES + DOA3_BLIZZARD_NATIVE_BYTES) > \
+     (DOA3_SNOWFALL_BYTES + DOA3_SNOWTERRAIN_BYTES + DOA3_PARTICLE_NATIVE_BYTES + DOA3_BLIZZARD_BYTES) ? \
+      (DOA3_PARTICLE_BYTES + DOA3_SNOWFALL_NATIVE_BYTES + DOA3_SNOWTERRAIN_NATIVE_BYTES + DOA3_BLIZZARD_NATIVE_BYTES) : \
+      (DOA3_SNOWFALL_BYTES + DOA3_SNOWTERRAIN_BYTES + DOA3_PARTICLE_NATIVE_BYTES + DOA3_BLIZZARD_BYTES))
 /* Source-derived upper bound, including mutually exclusive stage recipes. */
+/* Exact typed packet ceilings. Tests sum every variable-size packet and
+ * source operand independently; retained native bodies remain covered by guards.
+ * These are byte ceilings, not number-of-intents times a maximum packet size. */
 enum {
+    DOA3_COMMAND_WORD_BYTES = 734,
+    DOA3_FOLLOW_BYTES = 336,
+    DOA3_AMBIENT_BYTES = 54,
+    DOA3_HAIR_BYTES = 84,
+    DOA3_BLEND_BYTES = 443,
+    DOA3_WIND_BYTES = 50,
+    DOA3_SNOW_AMBIENT_BYTES = 73,
+    DOA3_WIND_SCENE_BYTES = 76,
+    DOA3_WIND_WISPS_BYTES = 55,
+    DOA3_CAMERA_BYTES = 158, /* thirty operands, nine data words, two byte endpoints */
+    DOA3_CROWD_BYTES = 16, /* two copies of 2+4+2 */
+    /* Kind3 is invariant: eleven changing source words, helper14+12,
+     * and six two-byte phase rebases. Tests prove all three rate values. */
+    DOA3_RETICLE_BYTES = 82,
     DOA3_ADOPTION_BYTES =
-        DOA3_STAGE_BYTES + 128 + 6 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES +
-        4 * DOA3_COMMAND_WORDS + 2 * DOA3_COMMAND_STATE_WRITES +
-        4 * DOA3_CAMERA_WRITES + 4 * DOA3_RETICLE_WRITES +
-        DOA3_LOCOMOTION_BYTES +
-        15 * DOA3_WAIT_WRITES + 24 + 75 + 6 * 17 +
-        8 * 15 + 4 * 15 + DOA3_CLOTH_MAX_WRITES * DOA3_CLOTH_PARAMETER_BYTES +
-        15 *
-            (DOA3_COUNT(doa3_follow_helpers) + DOA3_COUNT(doa3_follow_callers) +
-             DOA3_COUNT(doa3_ambient_helpers) +
-             DOA3_COUNT(doa3_ambient_callers) + DOA3_COUNT(doa3_hair_helpers) +
-             1 + DOA3_BLEND_WRITES)
+        DOA3_STAGE_BYTES + DOA3_MODE4_BYTES + 128 + 6 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES +
+        DOA3_COMMAND_WORD_BYTES + 2 * DOA3_COMMAND_STATE_WRITES +
+        DOA3_CAMERA_BYTES + DOA3_RETICLE_BYTES +
+        DOA3_LOCOMOTION_BYTES + DOA3_WAIT_BYTES + DOA3_CROWD_BYTES + DOA3_WIND_BYTES +
+        DOA3_WIND_SCENE_BYTES + DOA3_SNOW_AMBIENT_BYTES + DOA3_WIND_WISPS_BYTES +
+        DOA3_CLOTH_MAX_WRITES * DOA3_CLOTH_PARAMETER_BYTES +
+        DOA3_FOLLOW_BYTES + DOA3_AMBIENT_BYTES + DOA3_HAIR_BYTES + DOA3_BLEND_BYTES
 };
 _Static_assert(DOA3_ADOPTION_BYTES < 8192, "bounded half-full adoption index");
 typedef struct Doa3AdoptionByte {
@@ -218,10 +233,12 @@ static bool doa3_adoption_sources(Doa3Read read, void *opaque)
            doa3_wind_scene_supported(read, opaque) &&
            doa3_snow_supported(read, opaque) &&
            doa3_snowfall_supported(read, opaque) &&
+           doa3_blizzard_supported(read, opaque) &&
            doa3_snowterrain_supported(read, opaque) &&
            doa3_wind_wisps_supported(read, opaque) &&
            doa3_cloth_supported(read, opaque) &&
-           doa3_particle_supported(read, opaque);
+           doa3_particle_supported(read, opaque) &&
+           doa3_checkpoint_immutable(read, opaque);
 }
 static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
                                   Doa3AdoptionPlan *p)
@@ -248,6 +265,15 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
         !doa3_wave_values(read, opaque, &p->water) ||
         !doa3_snow_values(read, opaque, &p->snow))
         return false;
+    Doa3Mode4Plan mode4;
+    if (!doa3_mode4_plan(read, opaque, p->effective_fps, &mode4))
+        return false;
+    for (unsigned i=0;i<mode4.count;i++) {
+        p->code=mode4.writes[i].code;
+        doa3_adoption_write(p,mode4.writes[i].address,mode4.writes[i].bytes,
+                            mode4.writes[i].size);
+        p->code=false;
+    }
     Doa3WaitPlan waits;
     if (!doa3_wait_plan(read, opaque, p->effective_fps, &waits))
         return false;
@@ -353,6 +379,7 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
     Doa3WindScenePlan scene;
     Doa3SnowAmbientPlan ambient;
     Doa3SnowfallPlan snowfall;
+    Doa3BlizzardPlan blizzard;
     Doa3SnowterrainPlan terrain;
     Doa3WindWispsPlan wisps;
     Doa3ParticlePlan particles;
@@ -364,6 +391,7 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
         !doa3_snow_ambient_plan(doa3_adoption_read, p, p->effective_fps,
                                 &ambient) ||
         !doa3_snowfall_plan(doa3_adoption_read, p, p->effective_fps, &snowfall) ||
+        !doa3_blizzard_plan(doa3_adoption_read, p, p->effective_fps, &blizzard) ||
         !doa3_snowterrain_plan(doa3_adoption_read, p, p->effective_fps, &terrain) ||
         !doa3_wind_wisps_plan(doa3_adoption_read, p, p->effective_fps,
                               &wisps) ||
@@ -391,6 +419,7 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
     DOA3_COLLECT_PLAN(scene);
     DOA3_COLLECT_PLAN(ambient);
     DOA3_COLLECT_PLAN(snowfall);
+    DOA3_COLLECT_PLAN(blizzard);
     DOA3_COLLECT_PLAN(terrain);
     DOA3_COLLECT_PLAN(wisps);
     DOA3_COLLECT_PLAN(particles);
