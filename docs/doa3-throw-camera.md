@@ -1,3 +1,49 @@
+# General battle scripted-camera admission
+
+The original dispatcher at39930 selects mode 3 through39C34[3] to39350.
+That VM initializes its native script/curve periods without reading fighter or
+throw action IDs. During battle state 1/phase 1, this candidate admits the
+selected active mode 3 camera with alternate-script flag clear directly through
+that source contract. It retains the exact phase 0 entrance cue and excludes
+phase 2+, title, mode 1 follow, mode 4 transitions and alternate-script cameras.
+
+The existing immutable 120 FPS operand/endpoint correction and 90 FPS native
+fallback are reused. There are no new helpers, mutable data fields or plan
+intents. Native/OFF restoration and saved-domain period rebasing are unchanged.
+Dispatch, initializer and script-selector text/table fingerprints additionally
+pin the generic VM contract. Actor IDs and action numbers are not admission
+keys. Public tests cover 21 fighter identifiers on either side, all 5 camera
+indices, and confirm the predicate does not read unrelated actor RAM.
+
+The actual matched-input training case uses Retropad Y+B (IDs 1+0, mask 3),
+corresponding to Xbox X+A. Its startup action 312 leads to paired throw 132/133
+and a 68-native-frame mode 3 shot. The published predecessor did not admit it;
+its camera returned to mode 1 too early at unlocked rates. Same-fixture captures
+`slot25-yb-434-off/90/120-01` qualify this newly admitted shot by actual actor
+pose clock, rather than callback number. At 90 FPS, 67 coherent mode 3 pairs have
+maximum eye/target differences of 0.002663/0.001412 world units. The initial throw
+sample still has a mode 1/mode 3 handoff difference; this is not full first-entry
+or byte-for-byte camera parity. At 120 FPS, 68 coherent script pairs preserve the
+shot lifetime; target-relative-to-actual-actor-center difference is at most
+0.001942 world units. Other throws are admitted through the same source VM
+contract, not individually claimed as gameplay-qualified by this capture.
+
+## Terminal publication
+
+The final 120 FPS eye difference of 0.037134 world units is not curve retirement:
+the vector key is 7 while its endpoint is 11. At script expiry, original
+`39510..39534` tests camera+A31 and copies the prior processed eye from
+camera+A8/AC/B0 back to the raw eye. The native run's preceding work sample is
+at actor clock 67; the 120 FPS run also produces a legitimate 67.5 intermediate,
+which becomes its preceding sample at expiry at 68. The script lifetime is unchanged.
+A terminal clamp, invented history buffer or shortened VM would change that
+publication policy without evidence of an incorrect target calculation.
+
+Normal mode 1 follow remains a separate source path3995A/39900/39560. This
+qualification does not claim exact normal-follow trajectories or physical
+scanout/performance. The earlier narrowly qualified evidence below is retained
+as historical scope.
+
 # DOA3 scripted-camera timing
 
 The supported USA build stores five cameras at `0x3c29c0`, stride `0xcc0`.

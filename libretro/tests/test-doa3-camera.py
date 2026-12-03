@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='doa3-camera-') as tmp:
     subprocess.run(runner + [str(exe)] + sys.argv[3:], check=True, timeout=60)
     mutations = {'wrong-title-profile': ('header', 'if (state != 1) {', 'if (state != 1 && state != 2) {'),
      'wrong-intro-profile': ('header', 'script == 0x24f6e4', 'script == 0x24f6e0'),
-     'wrong-kasumi-profile': ('header', 'actors[attacker][1] == 5', 'actors[attacker][1] == 6'),
+     'wrong-mode3-contract': ('header', 'flags[3] != 3', 'flags[3] != 4'),
      'cross-scene-profile': ('header', '*active = script == 0x24f6e4;', '*active = script == 0x24f6e4 || script == 0x259eb0;'),
      'lost-code-invalidation': ('wrapper', 'if (memory->code[i]) {', 'if (false) {'),
      'lost-restore': ('header',
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='doa3-camera-') as tmp:
      'lost-period-rebase': ('header',
                             'unsigned next = value ? (enable ? 2 : 1) : 0;',
                             'unsigned next = value ? 1 : 0;'),
-     'wrong-attacker': ('header', 'actors[attacker][1] == 4', 'actors[attacker][1] == 14'),
+     'lost-battle-script-profile': ('header', '    *active = true;', '    *active = false;'),
      'premature-endpoint': ('header',
                             'uint8_t target = enable ? 0xeb : 0x7e;',
                             'uint8_t target = 0x7e;'),

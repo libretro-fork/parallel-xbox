@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- DOA3 accepts Start during the winner sequence at unlocked frame rates even when the press falls between its native script updates. Combat inputs and the original skip conditions are unchanged.
+
+- DOA3 applies the verified battle script-camera clock to the ordinary mode-3 VM instead of limiting it to particular fighters and throw action IDs.
+
 - Dead or Alive 3's KO overlay keeps its original animation duration at 90 and 120 FPS, including round-end rate resets and option changes during KO.
 
 - DOA3 Get Ready changes reserve temporary workspace for the writes that can coexist, without increasing its allocation.

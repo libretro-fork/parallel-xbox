@@ -1,0 +1,76 @@
+Winner Start edge handling
+=========================
+
+Scope and source
+----------------
+The supplied USA slot40 is KO phase2, followed by winner phase3 and replay
+phase4. Native phase3 loops in71960 with the EBP300 native countdown and yields
+at71CB2. The existing high-rate wait sleeps two render turns on selected90/120
+phases so its countdown and camera easing remain at60 native opportunities.
+
+Input producer9EB90 writes pad+8 as newheld & ~oldheld at9ECF2..9ED02. Winner
+Start checks read that draw-local edge at71D37..71DB4 or71E18..71E88. Therefore
+an edge on the intervening render turn can disappear before the task wakes,
+even while the button remains held. Replay phase4 instead uses ordinary yield1
+at78912 and705C0 after eligibility47E210; it is a separate path.
+
+Actual regression baseline (public2366175)
+----------------------------------------
+The sealed private replay-v2 observer recorded all four pads' held/pressed,
+routing, replay eligibility and completion. A single50ms Start hold passed OFF
+atcallback172. At90 the edge at242 passed but243 was lost through392; at120
+312 passed but313 was lost through512 despite continued held input. All five
+endpoint checks passed. Cohorts are slot40-winner-start-{rate}-phase{0,1}-01.
+A later phase4 pulse passed OFF/90/120; source eligibility opened33–50ms after
+phase4 and the unskipped replay lasted~5s at all rates. This does not establish
+an arbitrary late replay lockout.
+
+Implementation and ownership
+----------------------------
+Only winner CALL71CB2 changes to the new retained wrapper. For exactly the
+existing supported high-rate wait2 case, it yields1+1. Between those yields it
+reuses original pure705C0 and7E4E0 with the original local0/1 and human-player
+conditions. A valid original Start edge returns to71960 immediately; original
+720A0 cleanup remains responsible for skipping. No other input is latched,
+no pad/history data is changed, and ignored buttons keep the complete native
+wait. Unsupported entries tail the immutable legacy wait helper.
+
+The new46 fragments occupy586 original RET-following NOP bytes and retain
+all legacy helper bytes. Both suspended native-yield return PCs use the actual relocated CALL+5,
+including a fragment-tail JMP before the next logical instruction. They have the
+original winner return71CB7 and argument1 underneath them; the original EBP
+countdown is still the native saved frame+44. wait_context recognizes this
+profile explicitly. OFF restores the CALLs while all retained instructions
+remain available to suspended contexts.
+
+Fresh phase3 preparation installs only510 immutable legacy body bytes while
+all other aggregate owners stay native. The following checkpoint atomically
+installs586 new bytes and12 CALL bytes. Legacy old-high upgrades need590 bytes.
+The exact staged maximum is598, versus the previous522 bound. The aggregate
+must count its actual76-byte maximum excess inside the existing shared scene
+budget and validate the entire proposed image; no index capacity increase is
+required. doa3_wait_preparing exposes the first native preparation stage.
+
+Verification and limits
+-----------------------
+The generator reproduces315 logical bytes into all46 fixed fragments and
+checks original RET/NOP ownership and all16-byte predecessor fingerprints.
+Actual scattered x86 execution passed2880 cases using the original705C0 and
+7E4E0 with an owned native-yield ABI stub: native/90/120, both human/partner
+routes, local0/1/2, busy modes, accepted/rejected edges, register/flags/stack and
+exact1+1 sleep without a valid edge. The private source/profile test passed
+1322 prefix/payload mutations, staged510/598 plans, both suspended return PCs,
+corrupt outer-return rejection and retained native OFF. The complete existing
+FPS fixture passed asset-free and with the private original USA XBE, including
+43086 other source mutations and928256 input thresholds.
+
+No new runtime qualification is claimed until the integrated candidate repeats
+the actual winner pulses, unskipped duration and OFF/save/load controls. The
+private yield stub is an ABI/decision proof, not a physical gameplay result.
+
+The unpublished a60 integration exposed a second-return identity error: the
+initial symbolic LEA mapping skipped the scatter tail JMP at the actual saved
+return. It caused repeated native fallback and shortened winner timing. That
+prototype is rejected. The generator and execution test now independently
+check actual CALL+5 stack returns against declared context PCs; corrected
+duration, pulse and lifecycle runtime checks are required before delivery.

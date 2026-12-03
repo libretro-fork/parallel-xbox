@@ -350,6 +350,38 @@ static void actual(const char *path)
     puts("proposed checkpoint identity accepts owned and retained-native mode4 forms PASS");
     memcpy(ram,original,length);
 #endif
+    /* A fresh high-rate request during winner must first publish only the
+     * legacy immutable bodies at native cadence, then install the complete
+     * split-wait epoch. This exercises the aggregate, not just its subplanner. */
+    counters();
+    unsigned staged=999;
+    assert(xemu_doa3_adopt_transaction(0,&staged)&&staged==0);
+    for(unsigned i=0;i<sizeof(doa3_wait_helpers)/sizeof(doa3_wait_helpers[0]);i++)
+        for(unsigned j=0;j<15;j++)fixture_word(doa3_wait_helpers[i].address+j,0x90,1);
+    for(unsigned i=0;i<sizeof(doa3_winner_helpers)/sizeof(doa3_winner_helpers[0]);i++)
+        for(unsigned j=0;j<doa3_winner_helpers[i].size;j++)
+            fixture_word(doa3_winner_helpers[i].address+j,0x90,1);
+    for(unsigned i=0;i<3;i++)
+        fixture_word(doa3_wait_callers[i].address,doa3_wait_callers[i].original,4);
+    fixture_word(0x480b70,1,1);fixture_word(0x4a0474,3,4);
+    fixture_word(0x4705c2,20,1);fixture_word(0x4917c8,20,4);
+    fixture_word(0x4917cc,0xffffffff,4);
+    uint32_t winner_fiber,winner_sp;
+    assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,0x5e5a30,&winner_fiber));
+    assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,winner_fiber+12,&winner_sp));
+    fixture_word(0x5e5a28,1,4);fixture_word(0x5e5a2c,1,4);
+    fixture_word(0x5e5a34,0x79ce0,4);
+    fixture_word(winner_sp+20,0x9e560,4);fixture_word(winner_sp+32,0x9e595,4);
+    fixture_word(winner_sp+40,0x5e5a28,4);fixture_word(winner_sp+44,100,4);
+    fixture_word(winner_sp+48,0x71cb7,4);fixture_word(winner_sp+52,1,4);
+    counters();
+    assert(xemu_doa3_adopt_transaction(120,&staged)&&staged==0);
+    assert(doa3_wait_supported(doa3_cloth_guest_read,NULL));
+    counters();
+    assert(xemu_doa3_adopt_transaction(120,&staged)&&staged==120);
+    assert(doa3_wait_supported(doa3_cloth_guest_read,NULL));
+    puts("aggregate fresh winner native preparation then complete high upgrade PASS");
+    memcpy(ram,original,length);
     Doa3AdoptionPlan stable;
     counters();
     assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&stable));

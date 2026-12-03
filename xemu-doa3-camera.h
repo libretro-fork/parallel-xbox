@@ -96,6 +96,43 @@ static inline bool doa3_camera_supported(Doa3Read read, void *opaque)
             doa3_camera_endpoints[i].hash)
             return false;
     }
+    /* Generic VM ownership: mode3 dispatch, initialization and script
+     * selection. Canonicalize only the already-validated period operands. */
+    static const struct {
+        uint32_t address;
+        unsigned size;
+        uint64_t hash;
+    } vm[] = {
+        { 0x39350, 528, UINT64_C(0x079ec4b4d180f8d8) },
+        { 0x39930, 112, UINT64_C(0xf3ae97509c1d7451) },
+        { 0x39c34, 108, UINT64_C(0x054c954c8777c5e5) },
+        { 0x247f0, 73, UINT64_C(0x2ee47d19a2c0f41e) },
+    };
+    for (unsigned i = 0; i < sizeof(vm) / sizeof(vm[0]); i++) {
+        uint64_t hash = UINT64_C(14695981039346656037);
+        for (unsigned offset = 0; offset < vm[i].size;) {
+            uint8_t bytes[64];
+            unsigned n = vm[i].size - offset;
+            if (n > 64)
+                n = 64;
+            uint32_t a = vm[i].address + offset;
+            if (!read(opaque, a, bytes, n))
+                return false;
+            for (unsigned j = 0; j < DOA3_CAMERA_OPERANDS; j++)
+                for (unsigned k = 0; k < 4; k++) {
+                    uint32_t at = doa3_camera_operands[j].address + k;
+                    if (at >= a && at - a < n)
+                        bytes[at - a] = DOA3_CAMERA_ORIGINAL >> (8 * k);
+                }
+            for (unsigned k = 0; k < n; k++) {
+                hash ^= bytes[k];
+                hash *= UINT64_C(1099511628211);
+            }
+            offset += n;
+        }
+        if (hash != vm[i].hash)
+            return false;
+    }
     static const struct {
         uint32_t address;
         uint64_t hash;
@@ -112,16 +149,14 @@ static inline bool doa3_camera_supported(Doa3Read read, void *opaque)
     }
     return true;
 }
-/* Keep the exact intro/throw profiles separate from general mode3 cameras.
- * Intro uses its verified terminal script record while native
- * frame-counted waits and curves run. The two throw profiles use paired
- * attacker/victim action IDs, independent of player ordering. */
+/* Mode3 dispatch39970 always runs the ordinary script VM39350; its clock
+ * does not depend on fighter or action IDs. During battle phase1 admit that
+ * VM contract directly. Entrance phase0 retains its exact terminal cue. */
 static inline bool doa3_timed_camera(Doa3Read read, void *opaque, bool *active,
                                      uint32_t *camera)
 {
     uint8_t state;
     uint8_t flags[16];
-    uint8_t actors[2][48];
     uint32_t phase = 0;
     uint32_t index;
     *active = false;
@@ -156,25 +191,7 @@ static inline bool doa3_timed_camera(Doa3Read read, void *opaque, bool *active,
         *active = script == 0x24f6e4;
         return true;
     }
-    for (unsigned i = 0; i < 2; i++) {
-        if (!read(opaque, 0x484c48 + i * 0x68, actors[i], sizeof(actors[i]))) {
-            return false;
-        }
-    }
-    unsigned action[2] = { actors[0][46] | (unsigned)actors[0][47] << 8,
-                           actors[1][46] | (unsigned)actors[1][47] << 8 };
-    for (unsigned attacker = 0; attacker < 2; attacker++) {
-        unsigned victim = attacker ^ 1;
-        if (actors[attacker][1] == 4 &&
-            ((action[attacker] == 476 && action[victim] == 477) ||
-             (action[attacker] == 432 && action[victim] == 433))) {
-            *active = true;
-        }
-        if (actors[attacker][1] == 5 && action[attacker] == 371 &&
-            action[victim] == 372) {
-            *active = true;
-        }
-    }
+    *active = true;
     return true;
 }
 static inline void doa3_camera_add(Doa3CameraPlan *plan, uint32_t address,

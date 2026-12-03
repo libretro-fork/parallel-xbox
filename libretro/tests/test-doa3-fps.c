@@ -202,6 +202,10 @@ static void test_round_wait(void)
         memory[doa3_wait_helpers[i].address-1]=0xc3;
         memset(memory+doa3_wait_helpers[i].address,0x90,15);
     }
+    for(unsigned i=0;i<sizeof(doa3_winner_helpers)/sizeof(doa3_winner_helpers[0]);i++){
+        memory[doa3_winner_helpers[i].address-1]=0xc3;
+        memset(memory+doa3_winner_helpers[i].address,0x90,doa3_winner_helpers[i].size);
+    }
     for(unsigned i=0;i<3;i++){
         memory[doa3_wait_callers[i].address-1]=0xe8;
         store_u32(doa3_wait_callers[i].address,doa3_wait_callers[i].original);
@@ -221,8 +225,8 @@ static void test_round_wait(void)
         store_u32(remaining,1);store_u32(sp+52,2);store_u32(task+4,2);
         Doa3WaitPlan plan;assert(doa3_wait_plan(read_memory,NULL,120,&plan));
         unsigned wait_bytes=0;for(unsigned i=0;i<plan.count;i++)wait_bytes+=plan.writes[i].size;
-        assert(wait_bytes<=DOA3_WAIT_BYTES);if(phase==0)assert(wait_bytes==DOA3_WAIT_BYTES);
-        assert(plan.count==(phase==0?37u:3u));for(unsigned i=0;i<plan.count;i++)write_memory(NULL,plan.writes[i].address,plan.writes[i].bytes,plan.writes[i].size);
+        assert(wait_bytes<=DOA3_WAIT_MAX_BYTES);if(phase==0)assert(wait_bytes==DOA3_WAIT_BYTES);if(phase==3)assert(wait_bytes==DOA3_WAIT_MAX_BYTES);
+        assert(plan.count==(phase==0?37u:phase==3?sizeof(doa3_winner_helpers)/sizeof(doa3_winner_helpers[0])+3u:3u));for(unsigned i=0;i<plan.count;i++)write_memory(NULL,plan.writes[i].address,plan.writes[i].bytes,plan.writes[i].size);
         assert(doa3_wait_plan(read_memory,NULL,120,&plan)&&plan.count==0);
         assert(doa3_wait_plan(read_memory,NULL,0,&plan)&&plan.count==4);
         wait_bytes=0;for(unsigned i=0;i<plan.count;i++)wait_bytes+=plan.writes[i].size;
@@ -1281,6 +1285,18 @@ int main(int argc, char **argv)
         Doa3WaitPlan wait_plan;assert(doa3_wait_plan(read_memory,NULL,120,&wait_plan));
         for(unsigned j=0;j<wait_plan.count;j++)write_memory(NULL,wait_plan.writes[j].address,wait_plan.writes[j].bytes,wait_plan.writes[j].size);
         assert(doa3_wait_supported(read_page_memory,NULL));assert(doa3_fps_supported(read_memory,NULL));
+        memory[0x480b70]=1;store_u32(0x4a0474,3);store_u32(0x5e5a28,0);
+        assert(doa3_wait_plan(read_page_memory,NULL,120,&wait_plan));
+        unsigned winner_bytes=0;
+        for(unsigned j=0;j<wait_plan.count;j++){winner_bytes+=wait_plan.writes[j].size;write_memory(NULL,wait_plan.writes[j].address,wait_plan.writes[j].bytes,wait_plan.writes[j].size);}
+        assert(winner_bytes==DOA3_WINNER_BYTES);
+        assert(doa3_wait_supported(read_page_memory,NULL));assert(doa3_fps_supported(read_memory,NULL));
+        unsigned winner_mutations=0;
+        for(unsigned i=0;i<sizeof(doa3_winner_helpers)/sizeof(doa3_winner_helpers[0]);i++)for(unsigned j=0;j<doa3_winner_helpers[i].size+16;j++){
+            uint32_t a=doa3_winner_helpers[i].address-16+j;memory[a]^=1;
+            assert(!doa3_wait_supported(read_page_memory,NULL));memory[a]^=1;winner_mutations++;
+        }
+        printf("PASS retained winner wait profile and %u prefix/payload mutations\n",winner_mutations);
         unsigned wait_mutations=0;
         for(unsigned h=0;h<sizeof(doa3_wait_helpers)/sizeof(doa3_wait_helpers[0]);h++)for(unsigned b=0;b<16;b++){
             uint32_t a=doa3_wait_helpers[h].address-1+b;memory[a]^=1;

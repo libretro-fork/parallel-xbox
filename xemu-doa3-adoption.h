@@ -16,13 +16,16 @@
 #include "xemu-doa3-snowfall.h"
 #include "xemu-doa3-checkpoint.h"
 #define DOA3_COUNT(a) (sizeof(a) / sizeof((a)[0]))
-/* A fresh camera install and a fresh KO install occupy different scenes.
+/* A fresh camera install and a fresh KO/winner install occupy different scenes.
  * Count the actual pair before appending either plan. A legacy KO cleanup
  * crossing the first camera install commits natively first, then the next
  * completed-frame transaction may install the requested camera clock. */
 #define DOA3_SCENE_BYTES DOA3_MODE4_BYTES
 _Static_assert(DOA3_MODE4_RETAINED_BYTES + DOA3_KO_BYTES <= DOA3_SCENE_BYTES,
                "retained camera plus complete KO owner fits scene ceiling");
+_Static_assert(DOA3_MODE4_RETAINED_BYTES + DOA3_KO_NATIVE_BYTES +
+               DOA3_WAIT_MAX_BYTES - DOA3_WAIT_BYTES <= DOA3_SCENE_BYTES,
+               "winner upgrade plus retained scene cleanup fits scene ceiling");
 /* Stage recipes are mutually exclusive under the stopped-CPU immutable stage
  * tuple: Ice Cave37 owns particles; Snow44 owns snowfall and terrain. Every
  * inactive recipe still emits its native CALL/source operand intents. */
@@ -260,9 +263,12 @@ retry_scene_cleanup:
     if (!doa3_adoption_stage_check(p) || (fps && fps != 60 && fps != 90 && fps != 120) ||
         !doa3_adoption_domain(read, opaque, &domain))
         return false;
+    bool preparing_wait;
+    if (!doa3_wait_preparing(read, opaque, fps, &preparing_wait))
+        return false;
     bool accepted = doa3_fps_apply_verified_mode(doa3_adoption_read,
-                                            doa3_adoption_write, p, fps, true);
-    p->effective_fps = accepted ? fps : 0;
+                       doa3_adoption_write, p, preparing_wait ? 0 : fps, true);
+    p->effective_fps = accepted && !preparing_wait ? fps : 0;
     p->rate = p->effective_fps == 90 || p->effective_fps == 120 ?
                   p->effective_fps :
                   60;
@@ -281,9 +287,18 @@ retry_scene_cleanup:
     Doa3KoPlan ko;
     if (!doa3_ko_plan(read, opaque, p->effective_fps, &ko))
         return false;
+    Doa3WaitPlan waits;
+    if (!doa3_wait_plan(read, opaque, preparing_wait ? fps : p->effective_fps,
+                       &waits))
+        return false;
+    unsigned wait_bytes = 0;
+    for (unsigned i=0;i<waits.count;i++) wait_bytes += waits.writes[i].size;
+    if (wait_bytes > DOA3_WAIT_MAX_BYTES) return false;
     unsigned scene_bytes = 0;
     for (unsigned i=0;i<mode4.count;i++) scene_bytes += mode4.writes[i].size;
     for (unsigned i=0;i<ko.count;i++) scene_bytes += ko.writes[i].size;
+    if (wait_bytes > DOA3_WAIT_BYTES)
+        scene_bytes += wait_bytes - DOA3_WAIT_BYTES;
     if (scene_bytes > DOA3_SCENE_BYTES) {
         if (cleanup_retry || !fps) return false;
         cleanup_retry = true;
@@ -302,9 +317,6 @@ retry_scene_cleanup:
                             mode4.writes[i].size);
         p->code=false;
     }
-    Doa3WaitPlan waits;
-    if (!doa3_wait_plan(read, opaque, p->effective_fps, &waits))
-        return false;
     for (unsigned i = 0; i < waits.count; i++) {
         p->code = waits.writes[i].code;
         doa3_adoption_write(p, waits.writes[i].address, waits.writes[i].bytes,

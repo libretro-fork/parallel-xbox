@@ -248,6 +248,16 @@ int main(int argc, char **argv)
             verify_patch(false);
             cases++;
         }
+    /* The same VM contract admits every fighter/action pair, without
+     * acquiring ownership from an actor ID or reading unrelated actor RAM. */
+    for(unsigned character=0;character<21;character++)for(unsigned side=0;side<2;side++){
+        initialize(side,character%5);
+        actor(side,character,100+character);actor(side^1,(character+1)%21,200+character);
+        bool active;assert(xemu_doa3_get_timed_camera(&active)&&active);
+        failed_read=0x484c48;
+        assert(xemu_doa3_get_timed_camera(&active)&&active);
+        failed_read=0;cases++;
+    }
     /* Intro and Kasumi profiles share the same bounded clock owner. */
     for (unsigned profile = 0; profile < 2; profile++) {
         for (unsigned index = 0; index < 5; index++) {
@@ -274,9 +284,9 @@ int main(int argc, char **argv)
             } else {
                 actor(0, 5, 370);
             }
-            assert(xemu_doa3_get_timed_camera(&active) && !active);
+            assert(xemu_doa3_get_timed_camera(&active) && active == (profile == 1));
             assert(xemu_doa3_apply_fps(120, 0));
-            verify_patch(false);
+            verify_patch(profile == 1);
             cases++;
         }
     }
@@ -353,11 +363,11 @@ int main(int argc, char **argv)
     initialize(1, 0);
     actor(1, 14, 432);
     assert(xemu_doa3_apply_fps(120, 0));
-    verify_patch(false);
+    verify_patch(true);
     initialize(1, 0);
     actor(1, 4, 430);
     assert(xemu_doa3_apply_fps(120, 0));
-    verify_patch(false);
+    verify_patch(true);
     initialize(1, 0);
     memory[camera + 0xb02] = 1;
     assert(xemu_doa3_apply_fps(120, 0));
@@ -392,6 +402,13 @@ int main(int argc, char **argv)
         assert(doa3_camera_supported(doa3_guest_read, NULL));
         assert(xemu_doa3_apply_fps(120, 0));
         assert(doa3_camera_supported(doa3_guest_read, NULL));
+        static const struct {uint32_t address;unsigned size;} vm[] = {
+            {0x39350,0x210},{0x39930,0x70},{0x39c34,27*4},{0x247f0,0x49}};
+        for(unsigned v=0;v<sizeof(vm)/sizeof(vm[0]);v++)for(unsigned j=0;j<vm[v].size;j++) {
+            memory[vm[v].address+j]^=1;
+            assert(!doa3_camera_supported(doa3_guest_read,NULL));
+            memory[vm[v].address+j]^=1;cases++;
+        }
         for (unsigned i = 0; i < 30; i++) {
             memory[doa3_camera_operands[i].address - 1] ^= 1;
             assert(!doa3_camera_supported(doa3_guest_read, NULL));

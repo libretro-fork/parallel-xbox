@@ -5,6 +5,10 @@ addresses the supplied USA executable and saves; executable and owner guards
 refuse unsupported layouts. The earlier incremental reports remain historical
 evidence, not a claim that every scene or machine has been qualified.
 
+The later slot40, winner Start-edge and generic Y+B throw follow-up is recorded
+in `doa3-round-followup-qualification.md`; it supersedes the earlier narrow
+throw-profile scope and distinguishes winner skipping from replay eligibility.
+
 | Report | Completed evidence |
 | --- | --- |
 | Commands, doubletap and running | Matched native-time chord/recovery controls and controller phases; both directional sequences; Soan and four subsequent exercises pass at 90/120. Duplicate edge consumption is removed. Slot25 is the active exercise; slot24 is inactive. |
