@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- DOA3 Iron Hell's eight blinking lights retain their native visible durations and randomized wait timing with unlocked FPS.
+
+- DOA3 cloth timing validates its model-task and paused-redraw callers before applying unlocked-rate physics.
+
+- DOA3 admission checks avoid repeated page-identity searches while retaining fresh memory reads and ownership checks.
+
+- DOA3 type-5 cloth keeps its original 60 Hz simulation at unlocked frame rates while the original mesh publication continues every draw.
+
+- DOA3 Ice Cave can adopt unlocked frame rates when its particle helpers share guarded matrix-library padding.
+- DOA3 Unlocked FPS: keep the DOATEC tank character animation lifetime at native speed; older saves may finish one existing partial loop before the corrected lifetime starts.
+- DOA3's DOATEC lab floor mist keeps its original flow, bobbing and contact-fade timing at unlocked FPS. Both sorted fog batches still render every frame; mist simulation remains at native 60 Hz.
+
+- DOA3 DOATEC batched glass shards retain their original bounce, rotation and lifetime timing at unlocked FPS. Their batch still renders every frame; shard physics samples remain at the native 60 Hz.
+
+- DOA3 Iron Hell pistons, their positional sound and shake events, and 51 light-fade clocks retain native timing at unlocked FPS; piston positions and light curves still sample every rendered frame.
+- DOA3 Unlocked FPS: preserve the Genra arena texture-sheet animation speed and authored KO slowdown when changing frame rates.
+
 - DOA3 reversal cameras preserve native contact timing and curve handoff anchors while keeping intermediate unlocked-rate rendering.
 
 - DOA3 Get Ready and Fight transitions retain their original duration across later rounds and frame-rate changes, including when a message starts during a native-rate transition.

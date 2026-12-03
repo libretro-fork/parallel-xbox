@@ -1,6 +1,7 @@
 /* Verified USA completed-frame checkpoint; no guest state is changed here. */
 #ifndef XEMU_DOA3_CHECKPOINT_H
 #define XEMU_DOA3_CHECKPOINT_H
+#include "xemu-doa3-cloth-tick.h"
 #define DOA3_CHECKPOINT_PC UINT32_C(0xa0736)
 typedef struct Doa3CheckpointCpu {
     uint32_t pc, esp, cs_base, cs_limit, fs_base, fs_limit;
@@ -92,9 +93,12 @@ static void doa3_checkpoint_canonical(uint32_t first, uint8_t *bytes, unsigned s
     doa3_mode4_canonical(first, bytes, size);
     doa3_ko_canonical(first, bytes, size);
     doa3_camera_period_canonical(first, bytes, size);
+    doa3_cloth_tick_canonical(first, bytes, size);
 }
 static bool doa3_checkpoint_immutable(Doa3Read read, void *opaque)
 {
+    bool tick_installed=false,tick_hooked=false;
+    if (!doa3_cloth_tick_profile(read,opaque,&tick_installed,&tick_hooked)) return false;
     bool ko_owned,ko_helpers;
     if (!doa3_ko_profile(read,opaque,&ko_owned,&ko_helpers)) return false;
     uint32_t mode4_mask; bool mode4_installed;

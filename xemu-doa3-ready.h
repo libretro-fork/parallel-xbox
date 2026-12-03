@@ -21,7 +21,7 @@ static inline bool doa3_ready_profile(Doa3Read read,void*o,bool*installed)
   native&=!memcmp(b,doa3_ready_sites[i].native,n);owned&=!memcmp(b,doa3_ready_sites[i].owned,n);
  }
  for(unsigned i=0;i<sizeof(doa3_ready_helpers)/sizeof(doa3_ready_helpers[0]);i++) {
-  uint8_t b[16];unsigned n=doa3_ready_helpers[i].size;
+  uint8_t b[16]={0};unsigned n=doa3_ready_helpers[i].size;
   if(!read(o,doa3_ready_helpers[i].address-1,b,n+1)||b[0]!=0xc3)return false;
   for(unsigned k=0;k<n;k++){native&=b[k+1]==0x90;owned&=b[k+1]==doa3_ready_helpers[i].bytes[k];}
  }

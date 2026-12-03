@@ -5,9 +5,13 @@
 /* Track bounded ordinary-RAM read pages as well as writable intents. An
  * unchanged owner still must not alias a converted grid through another VA.
  * These are page identities, never a payload snapshot or a retained lend. */
+/* Optional fixture-only work counts; the release expansion does nothing. */
+#ifndef DOA3_ADOPTION_LOOKUP_WORK
+#define DOA3_ADOPTION_LOOKUP_WORK(last) ((void)0)
+#endif
 enum { DOA3_ADOPTION_READ_PAGES = 512 };
 typedef struct Doa3AdoptionReadContext {
-    unsigned count;
+    unsigned count, last;
     bool failed;
     struct {
         uint32_t guest;
@@ -31,10 +35,20 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
         uint32_t guest = (address + done) & (uint32_t)TARGET_PAGE_MASK;
         unsigned n = MIN(size - done, TARGET_PAGE_SIZE - ((address + done) &
                                                           ~TARGET_PAGE_MASK));
-        unsigned i;
-        for (i = 0; i < r->count; i++)
-            if (r->pages[i].guest == guest)
-                break;
+        /* This caches only the index of an existing identity record. The
+         * actual cloth reader below still translates and notifies every read. */
+        unsigned i = r->count;
+        if (r->last < r->count) {
+            DOA3_ADOPTION_LOOKUP_WORK(true);
+            if (r->pages[r->last].guest == guest)
+                i = r->last;
+        }
+        if (i == r->count)
+            for (i = 0; i < r->count; i++) {
+                DOA3_ADOPTION_LOOKUP_WORK(false);
+                if (r->pages[i].guest == guest)
+                    break;
+            }
         if (i == r->count) {
             if (r->count == DOA3_ADOPTION_READ_PAGES)
                 return doa3_adoption_read_refuse(r);
@@ -57,6 +71,7 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
             r->pages[r->count].guest = guest;
             r->pages[r->count++].host = host;
         }
+        r->last = i;
         done += n;
     }
     if (!doa3_cloth_guest_read(NULL, address, data, size))

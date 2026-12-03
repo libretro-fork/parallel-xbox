@@ -717,7 +717,7 @@ static void doa3_particle_add(Doa3ParticlePlan *p, uint32_t a,
     w->code = true;
     memcpy(w->bytes, bytes, n);
 }
-static bool doa3_particle_plan(Doa3Read read, void *opaque, unsigned fps,
+static inline bool doa3_particle_plan(Doa3Read read, void *opaque, unsigned fps,
                                Doa3ParticlePlan *p)
 {
     memset(p, 0, sizeof(*p));

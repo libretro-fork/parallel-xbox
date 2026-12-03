@@ -87,3 +87,64 @@ identities refuse the complete plan before stores. Private original-slot9 and
 post-init Snow14 RAM pass the added binding source fingerprints; all575 single
 byte changes across those six instruction spans are refused. Snow14 has no
 matching Hitomi gi and produces no response writes at60/90/120.
+
+
+## Whole type-5 native simulation clock
+
+New immutable source/call ownership covers the full original type-5 solver
+`42A90..42D16`. Its six-byte `JLE` at `42AF4` becomes one six-byte CS-prefixed
+CALL. The retained gate preserves all GPRs, flags, stack and x87 state. The
+original zero-node branch still goes to `42CDF`. At90 FPS the original nonlinear
+integration runs on two of each three draw opportunities; at120 it runs on even
+opportunities. Native60 and nonfractional modes take the original integration.
+The original pause branch is before the hook and is unchanged. The original
+matrix setup and `42CDF` mesh publication tail execute on every unpaused draw.
+This provides native60 simulation, not90/120 simulation or interpolation.
+
+The complete original recurrence includes all descriptor coefficients, spatial
+wind/random-history sampling and native collision. It is not replaced with the
+older linear two-root response approximation. Installation must follow a whole
+native cleanup transaction; when the new caller is owned, the existing
+model-bank/geometry-bound gi planner receives nativefps0. That restores existing
+legacy high-rate gi coefficients and prevents applying both corrections. The
+new owner writes code only, never descriptor/node/anchor data; existing gi RAM
+mapping, alias and geometry controls remain unchanged.
+
+All helper packets and their preceding16 bytes are verified, and mixed or
+partially installed epochs refuse. Native caller with a complete retained
+helper set remains recognized for suspended saved PCs. Helpers stay immutable
+through OFF and later high-rate adoption. The completed-frame checkpoint
+canonicalizes the hook only after validating this complete profile, so an
+installation cannot silently invalidate future adoption checkpoints. Exact
+installation is190 bytes and uses the existing bounded workspace.
+
+The asset-free execution fixture exercises12,336 native/zero/rate/phase/GPR/
+flags/x87/stack cases, including counter0 and32-bit boundary values. Wrong90-rate
+and wrong-counter mutants must fail. Optional private RAM checks cover the full
+solver/helper source guards, OFF/rate transitions, retained/native callers,
+corruptions and real gi coefficient restoration. A private repeated-original-
+solver study covers all22 live type-5 records in the eight December3 saves
+(32/33/34/35/37/38/40/42), including32/40/42/60/109-node records. Across44 record/
+rate cases, controlled moving anchors and pause/unpause, all64 bytes of every
+node match the original native recurrence after every draw. Every native game
+callee and the original mesh publisher execute; no physics stub is used. This
+is source/CPU evidence, not whole-core visual or frame-time qualification.
+
+
+### Consumed caller cadence guards
+
+The type5 source profile also pins the complete consumed bodies of the alternate
+paused pass (`47B30..47BB1`), the temporary paused redraw (`48020..48077`), and the
+one-yield model task (`48140..4815A`). The latter calls the ordinary two-player
+model update once per world-task dispatch. These bind the integration hook to
+the same world-loop cadence as the already-guarded SDK Present counter. They
+include both pause restoration branches and end at consumed return/jump
+instructions, leaving adjacent RET/NOP allocation padding outside the guard.
+
+All nine supplied private RAM inputs match these bytes, as do the current
+owned profiles. No new canonicalization, helper, guest instruction, data write,
+index capacity or cadence policy is introduced. Every byte in these caller
+spans is independently mutation/refusal-tested alongside the original solver.
+The phase2 slot38 observations advance the Present counter once per four
+frontend callbacks and cover all required90/120 counter residues; this is a
+cadence/source determination, not a physical cloth interpolation claim.

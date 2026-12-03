@@ -7,6 +7,7 @@
 #ifndef XEMU_DOA3_CAMERA_PERIOD_H
 #define XEMU_DOA3_CAMERA_PERIOD_H
 #include "xemu-doa3-camera-period-code.h"
+#include "xemu-doa3-particles.h"
 static inline bool doa3_camera_period_read(Doa3Read read, void *opaque,
                                           uint32_t address, uint8_t *bytes,
                                           unsigned size)
@@ -125,6 +126,7 @@ static inline bool doa3_camera_period_supported(Doa3Read read, void *opaque)
         (doa3_fps_u32(wait_operand) != 0x4a0d94u &&
          doa3_fps_u32(wait_operand) != 0x203560u))
         return false;
+    bool particles_validated = false;
     for (unsigned i = 0; i < sizeof(doa3_camera_period_source) /
                                  sizeof(doa3_camera_period_source[0]); i++) {
         uint8_t bytes[128];
@@ -133,6 +135,31 @@ static inline bool doa3_camera_period_supported(Doa3Read read, void *opaque)
         if (!read(opaque, a, bytes, n))
             return false;
         doa3_camera_period_canonical(a, bytes, n);
+        if (doa3_fps_fingerprint(bytes, n) == doa3_camera_period_source[i].hash)
+            continue;
+        /* Matrix-library source spans also contain two original RET-padding
+         * slots owned by the independent Ice Cave particle profile. Validate
+         * that complete owner before treating its exact packets as padding;
+         * arbitrary edits, hooked partial sets and bad callers still refuse. */
+        for (unsigned j = 0; j < sizeof(doa3_particle_helpers) /
+                                     sizeof(doa3_particle_helpers[0]); j++) {
+            uint32_t first = doa3_particle_helpers[j].address;
+            unsigned size = doa3_particle_helpers[j].size;
+            if ((uint64_t)first + size <= a || (uint64_t)a + n <= first)
+                continue;
+            for (unsigned k = 0; k < size; k++) {
+                uint32_t address = first + k;
+                if (address < a || address - a >= n ||
+                    bytes[address - a] == 0x90)
+                    continue;
+                if (!particles_validated) {
+                    if (!doa3_particle_supported(read, opaque))
+                        return false;
+                    particles_validated = true;
+                }
+                bytes[address - a] = 0x90;
+            }
+        }
         if (doa3_fps_fingerprint(bytes, n) != doa3_camera_period_source[i].hash)
             return false;
     }

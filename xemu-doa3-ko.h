@@ -39,7 +39,7 @@ static inline void doa3_ko_canonical(uint32_t a,uint8_t*b,unsigned n)
 }
 static inline bool doa3_ko_supported(Doa3Read read,void*o)
 {
- bool owned,helpers;if(!doa3_ko_profile(read,o,&owned,&helpers))return false;
+ bool owned=false,helpers=false;if(!doa3_ko_profile(read,o,&owned,&helpers))return false;
  for(unsigned i=0;i<sizeof(doa3_ko_source)/sizeof(doa3_ko_source[0]);i++){
   uint8_t b[128];if(!read(o,doa3_ko_source[i].address,b,doa3_ko_source[i].size))return false;
   doa3_ko_canonical(doa3_ko_source[i].address,b,doa3_ko_source[i].size);

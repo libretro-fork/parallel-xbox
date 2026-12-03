@@ -119,6 +119,26 @@ jobs:
           python3 libretro/tests/test-doa3-snow-owner.py
           python3 libretro/tests/test-doa3-snowfall.py
           python3 libretro/tests/test-doa3-snowterrain.py
+      - name: DOA3 additional stage controllers and source ownership
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+          IRON_CC: cc -fsanitize=address,undefined -fno-sanitize-recover=all
+          GLASS_CC: cc -fsanitize=address,undefined -fno-sanitize-recover=all
+          FOG_CC: cc -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: |
+          python3 libretro/tests/test-doa3-tank.py
+          python3 libretro/tests/test-doa3-cloth-tick.py
+          python3 libretro/tests/test-doa3-iron.py
+          python3 libretro/tests/test-doa3-glass.py
+          python3 libretro/tests/test-doa3-fog.py
+          python3 libretro/tests/test-doa3-genra.py
+          python3 libretro/tests/test-doa3-blink.py
+          python3 libretro/tests/test-doa3-camera-particle.py
+      - name: Execute retained DOA3 stage controller instructions without game data
+        run: |
+          python3 libretro/tests/test-doa3-tank-execution.py
+          python3 libretro/tests/test-doa3-genra-execution.py
+          python3 libretro/tests/test-doa3-blink-execution.py
       - name: DOA3 read-only completed-frame ownership validator
         env:
           CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all

@@ -44,3 +44,47 @@ mapping point refused as short, non-RAM, ROM, device or alias. It verifies no
 patch writes, dirty/TB publication, grid conversion or owner-key publication
 on refusal. Private RAM is read into an independent test buffer and never
 modified on disk. These checks do not replace physical gameplay qualification.
+
+
+### Ice Cave particle and matrix-source coexistence
+
+The supplied December 3 slot40 Ice Cave save exposed a source-identity collision,
+not a slower guest simulation. The complete proposed high-rate image installs
+existing particle packets at `1546F2..1546FE` and `154722..15472E`. Those original
+RET-padding slots are also inside the newly pinned matrix-library source span
+`1546F0/128`. The old period validator accepted the original image, then rejected
+the correct proposed image at both90 and120 FPS. Atomic adoption therefore kept
+the guest native; frontend delivery could repeat those native frames.
+
+The period validator now checks the pristine source hash first. Only a mismatch
+intersecting a known particle helper invokes the complete existing particle
+owner validator. It then treats only those typed helper bytes as original NOP
+padding and checks the full source hash again. Unknown callee edits, corrupt
+helpers, invalid callers and hooked incomplete helper sets still refuse. Native
+source validation adds no particle-profile work. No guest instruction, timing
+constant, allocation, adoption workspace or index bound changes.
+
+`libretro/tests/test-doa3-camera-particle.py --ram <private-128MiB-RAM>` checks the
+actual slot40 proposed image at90/120, unrelated matrix-text corruption, remote
+helper/caller corruption, missing hooked helpers and retained OFF ownership. A
+negative build omitting the new canonicalization must fail the exact positive
+image. These are CPU/source-ownership checks; they do not prove physical scanout,
+frame-time improvement or all-stage performance. The private RAM is not shipped.
+
+
+### Invocation-local read lookup hint
+
+A read context remembers only the index of its last page-identity record. It
+checks that index against the current count, then compares the guest page; a
+miss takes the original bounded linear search. The hint is local to one
+stopped-CPU invocation and resets with the context. It caches no payload, new
+pointer or mapping, extends no lend lifetime and does not change capacity.
+Every logical read still calls the original cloth reader with fresh page
+translation, ordinary-RAM checks, ownership notifications and copies.
+
+The fixture covers repeated reads observing changed data, repeated-read byte
+failure, sticky refusal, page switching, an invalid hint, cross-page reads, new
+page aliasing and RAM/ROM/device/short-map refusal after a same-page hit.
+Test-only comparison counters demonstrate reduced identity-search work for
+clustered reads while retaining all leaf reads and first-page admissions. This
+is an operation-count result, not a measured latency improvement.
