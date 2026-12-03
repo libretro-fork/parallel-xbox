@@ -5,7 +5,8 @@ import subprocess,sys,tempfile
 repo=Path(sys.argv[1]).resolve()
 source=(repo/'ui/libretro.c').read_text(encoding='utf-8',errors='surrogateescape')
 a=source.index('static void lr_finish_frame(void)')
-b=source.index('/* One frame of guest time,',a)
+b=source.index('{',a)+1;depth=1
+while depth:depth+=(source[b]=='{')-(source[b]=='}');b+=1
 code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */',source[a:b])
 request=(repo/'hw/xbox/nv2a/nv2a.c').read_text()
 a=request.index('int nv2a_libretro_frame_end(void)');b=request.index('{',a)+1;depth=1

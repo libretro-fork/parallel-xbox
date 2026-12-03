@@ -297,6 +297,17 @@ int cpu_breakpoint_insert(CPUState *cpu, vaddr pc, int flags,
     return 0;
 }
 
+/* A bounded host owner can arm/disarm this node without gameplay allocation.
+ * flags == 0 denotes an unlinked host node, including after remove_all. */
+void cpu_breakpoint_insert_host(CPUState *cpu, vaddr pc, CPUBreakpoint *bp)
+{
+    g_assert(bp->flags == 0);
+    bp->pc = pc;
+    bp->flags = BP_HOST_YIELD;
+    QTAILQ_INSERT_TAIL(&cpu->breakpoints, bp, entry);
+    trace_breakpoint_insert(cpu->cpu_index, pc, bp->flags);
+}
+
 /* Remove a specific breakpoint.  */
 int cpu_breakpoint_remove(CPUState *cpu, vaddr pc, int flags)
 {
@@ -321,7 +332,11 @@ void cpu_breakpoint_remove_by_ref(CPUState *cpu, CPUBreakpoint *bp)
     QTAILQ_REMOVE(&cpu->breakpoints, bp, entry);
 
     trace_breakpoint_remove(cpu->cpu_index, bp->pc, bp->flags);
-    g_free(bp);
+    if (bp->flags & BP_HOST_YIELD) {
+        bp->flags = 0;
+    } else {
+        g_free(bp);
+    }
 }
 
 /* Remove all matching breakpoints. */

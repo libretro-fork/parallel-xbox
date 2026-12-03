@@ -17,7 +17,7 @@ void lr_vcpu_process_work(CPUState *cpu);
 bool lr_vcpu_runnable(CPUState *cpu);
 /* Runs the guest for at most ns of its time (its instructions, icount),
  * less when something calls cpu_exit() or it halts; the BQL is
- * held on entry and on return, and dropped while the guest runs. The caller
+ * held throughout the slice, including guest execution. The caller
  * clears cpu->exit_request before it publishes anything a kick for this
  * slice depends on, so no kick between the two is lost. Returns
  * the cpu_exec() exit code, EXCP_HALTED when it could not run. */

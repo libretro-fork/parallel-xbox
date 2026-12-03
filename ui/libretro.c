@@ -63,6 +63,7 @@
 #include "xemu-version.h"
 #include "system/cpu-timers.h"
 #include "exec/icount.h"
+#include "exec/breakpoint.h"
 #include "system/libretro-vcpu.h"
 #include "qemu/timer.h"
 #include "block/aio.h"
@@ -1121,39 +1122,31 @@ static int opt_aspect = 0; /* 0 auto, 1 4:3, 2 16:9 */
 static retro_atomic_int_t guest_title_id;
 static unsigned opt_doa3_fps;
 static int doa3_patch_visible = -1;
-static retro_atomic_int_t doa3_supported, doa3_available, doa3_reset_pending;
+static retro_atomic_int_t doa3_supported, doa3_reset_pending;
 /* Owned by the BQL frame runner, including state load and shutdown. */
-static bool doa3_restore_rate;
+static CPUBreakpoint doa3_checkpoint;
+static CPUState *doa3_checkpoint_cpu;
+static bool doa3_clock_recover;
 
 static unsigned libretro_doa3_requested_fps(void)
 {
-    /* A scene can temporarily require native Xbox timing. Keep RetroArch on
-     * the selected output grid across those transitions. */
     return retro_atomic_load_acquire_int(&doa3_supported) ? opt_doa3_fps : 0;
 }
 
-/* Called before the next guest CPU slice and before scheduling its vblank. */
-static bool libretro_doa3_prepare_guest(unsigned fps, unsigned round_delay)
+/* BQL-owned host node only; no guest plan or mapping survives a CPU slice. */
+static void libretro_doa3_cancel_checkpoint(void)
 {
-    if (!fps && !doa3_restore_rate && !round_delay) {
-        return true;
+    if (doa3_checkpoint.flags) {
+        g_assert(doa3_checkpoint_cpu);
+        cpu_breakpoint_remove_by_ref(doa3_checkpoint_cpu, &doa3_checkpoint);
     }
-    if (!retro_atomic_load_acquire_int(&doa3_supported)) {
-        return fps == 0;
-    }
-    if (!xemu_doa3_apply_fps(fps, round_delay)) {
-        retro_atomic_store_release_int(&doa3_available, 0);
-        return false;
-    }
-    doa3_restore_rate = fps > 60;
-    return true;
+    doa3_checkpoint_cpu = NULL;
 }
 
 static void invalidate_doa3_patch(void)
 {
+    libretro_doa3_cancel_checkpoint();
     xemu_doa3_fps_invalidate();
-    doa3_restore_rate = true;
-    retro_atomic_store_release_int(&doa3_available, 0);
     retro_atomic_store_release_int(&doa3_supported, 0);
 }
 
@@ -1235,7 +1228,6 @@ static void poll_guest_title(void)
     bool supported = title_id == 0x54430001 && xemu_doa3_fps_supported();
     retro_atomic_store_relaxed_int(&guest_title_id, (int)title_id);
     retro_atomic_store_release_int(&doa3_supported, supported);
-    retro_atomic_store_release_int(&doa3_available, supported && xemu_doa3_fps_ready());
     if (smbus_storage_peek(EEPROM_VIDEO_FLAGS, &flags, sizeof(flags))) {
         retro_atomic_store_relaxed_int(&guest_video_flags, (int)(le32_to_cpu(flags)));
     }
@@ -1700,7 +1692,6 @@ static void populate_config(const char *dvd_path)
 
 /* The option/patch owner supplies these in this translation unit. */
 static unsigned libretro_doa3_requested_fps(void);
-static bool libretro_doa3_prepare_guest(unsigned fps, unsigned round_delay);
 static retro_atomic_int_t lr_accepted_fps, lr_effective_fps, lr_guest_candidate_fps;
 static retro_atomic_int_t lr_cadence_epoch;
 static unsigned lr_frame_grid_fps, lr_guest_grid_fps;
@@ -1800,7 +1791,7 @@ static int lr_frame_cadence_post_load(void *opaque, int version_id)
     LRFrameState *state = opaque;
     (void)version_id;
     if (!lr_cadence_valid(state->run_fps) || !lr_cadence_valid(state->guest_fps) ||
-        (state->guest_fps && state->guest_fps != state->run_fps) ||
+        (version_id == 1 && state->guest_fps && state->guest_fps != state->run_fps) ||
         state->vblank_next_vt < 0 ||
         state->vblank_next_vt > INT64_MAX - 2 * LR_FRAME_NS_NUM || state->frame_rem9 < 0 ||
         state->frame_rem9 >= 9 || state->audio_rem15 < 0 || state->audio_rem15 >= 15 ||
@@ -1835,14 +1826,16 @@ static int lr_frame_post_load(void *opaque, int version_id)
                 ? state->end_vt + lr_cadence_step_ns(0, &lr_vblank_rem) - LR_VBLANK_LEAD_NS
                 : 0;
     }
+    doa3_clock_recover = !state->cadence_loaded;
     lr_frame_end_vt = state->end_vt;
     lr_frame_rebase = false;
+    libretro_instruction_clock_set_fps(lr_guest_grid_fps);
     retro_atomic_store_release_int(&lr_effective_fps, (int)lr_guest_grid_fps);
     return 0;
 }
 static const VMStateDescription vmstate_lr_frame_cadence = {
     .name = "libretro-frame/cadence",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .needed = lr_frame_cadence_needed,
     .post_load = lr_frame_cadence_post_load,
@@ -1995,6 +1988,86 @@ static void lr_finish_frame(void)
     }
 }
 
+/* Keep the existing deadline and fractional phase. The new interval begins
+ * after that already scheduled vblank, never at an arbitrary host observation. */
+static void lr_doa3_publish_cadence(unsigned fps)
+{
+    libretro_instruction_clock_set_fps(fps);
+    if (fps != lr_guest_grid_fps) {
+        LRLOG_INFO("[xemu] Xbox vblank %.6g Hz after timing adoption (frontend %.6g Hz)\n",
+                   lr_cadence_fps(fps), lr_cadence_fps(libretro_doa3_accepted_fps()));
+        lr_guest_grid_fps = fps;
+    }
+    retro_atomic_store_release_int(&lr_effective_fps, (int)fps);
+}
+
+static unsigned lr_doa3_choose_guest(void)
+{
+    unsigned fps = (unsigned)retro_atomic_load_acquire_int(&lr_guest_candidate_fps);
+    bool movie, native_scene, transition, timed_camera;
+    unsigned ignored_delay;
+    if (!fps || !retro_atomic_load_acquire_int(&doa3_supported)) return 0;
+    if (!xemu_doa3_get_fmv_active(&movie) || movie ||
+        !xemu_doa3_get_native_scene(&native_scene) || native_scene ||
+        !xemu_doa3_get_round_transition(&transition) ||
+        (transition && !xemu_doa3_plan_round_wait(fps, &ignored_delay))) return 0;
+    if (fps == 90 && (!xemu_doa3_get_timed_camera(&timed_camera) || timed_camera)) return 0;
+    return fps;
+}
+
+static void lr_doa3_prepare_checkpoint(CPUState *cpu)
+{
+    if (!retro_atomic_load_acquire_int(&doa3_supported)) {
+        libretro_doa3_cancel_checkpoint();
+        lr_doa3_publish_cadence(0);
+        return;
+    }
+    if (doa3_clock_recover) {
+        unsigned domain;
+        if (xemu_doa3_classify_domain(&domain)) {
+            /* Legacy saves lack a high-rate cadence phase. Reconstruct it at
+             * load time before resuming the saved old-domain instruction. */
+            unsigned old = domain > 60 ? domain : 0;
+            if (old != lr_guest_grid_fps) {
+                lr_guest_grid_fps = old;
+                lr_vblank_rem = 0;
+                lr_vblank_next_vt = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                    lr_cadence_step_ns(old, &lr_vblank_rem) - LR_VBLANK_LEAD_NS;
+            }
+            doa3_clock_recover = false;
+            lr_doa3_publish_cadence(old);
+        }
+    }
+    unsigned desired = lr_doa3_choose_guest(), effective;
+    XemuDoa3AdoptionStatus status = xemu_doa3_probe_adoption(desired, &effective);
+    if (status == XEMU_DOA3_ADOPTION_REFUSED && desired)
+        status = xemu_doa3_probe_adoption(0, &effective);
+    if (status == XEMU_DOA3_ADOPTION_CLEAN) {
+        libretro_doa3_cancel_checkpoint();
+        lr_doa3_publish_cadence(effective);
+    } else if (status == XEMU_DOA3_ADOPTION_DIRTY) {
+        if (!doa3_checkpoint.flags) {
+            doa3_checkpoint_cpu = cpu;
+            cpu_breakpoint_insert_host(cpu, XEMU_DOA3_CHECKPOINT_PC, &doa3_checkpoint);
+        }
+    } else {
+        /* No stores were made. Preserve the old coherent guest image/grid. */
+        libretro_doa3_cancel_checkpoint();
+    }
+}
+
+static void lr_doa3_consume_checkpoint(CPUState *cpu, int result)
+{
+    if (!doa3_checkpoint.flags || result != EXCP_INTERRUPT ||
+        cpu->cc->get_pc(cpu) != doa3_checkpoint.pc) return;
+    libretro_doa3_cancel_checkpoint();
+    if (!xemu_doa3_checkpoint_valid()) return;
+    unsigned desired = lr_doa3_choose_guest(), effective;
+    bool adopted = xemu_doa3_adopt_transaction(desired, &effective);
+    if (!adopted && desired) adopted = xemu_doa3_adopt_transaction(0, &effective);
+    if (adopted) lr_doa3_publish_cadence(effective);
+}
+
 /* One frame of guest time, from the end of the last one on a grid of
  * exactly 1001/60 ms. Under the BQL. */
 static void lr_run_frame(void)
@@ -2022,37 +2095,8 @@ static void lr_run_frame(void)
      * idle intervals to the next guest deadline. Host device wait duration
      * does not advance guest time. */
     qemu_libretro_handle_requests();
-    unsigned guest_fps = (unsigned)retro_atomic_load_acquire_int(&lr_guest_candidate_fps);
-    if (!retro_atomic_load_acquire_int(&doa3_available)) {
-        guest_fps = 0;
-    }
-    bool movie_active = false, round_transition = false, throw_camera = false;
-    unsigned round_delay = 0;
-    if (guest_fps || doa3_restore_rate) {
-        if (!xemu_doa3_get_fmv_active(&movie_active) || movie_active ||
-            !xemu_doa3_get_round_transition(&round_transition) ||
-            (round_transition && !xemu_doa3_plan_round_wait(guest_fps, &round_delay)))
-            guest_fps = 0;
-    }
-    if (guest_fps == 90 && (!xemu_doa3_get_throw_camera(&throw_camera) || throw_camera))
-        guest_fps = 0;
-    unsigned old_guest = libretro_doa3_effective_fps();
-    if ((guest_fps || old_guest != guest_fps || doa3_restore_rate) &&
-        !libretro_doa3_prepare_guest(guest_fps, round_delay))
-        guest_fps = 0;
-    /* Cached assets may reappear after OFF; normalize only currently
-     * reachable verified cloth owners, never stale retained guest pointers. */
-    if (retro_atomic_load_acquire_int(&doa3_supported))
-        xemu_doa3_normalize_cloth(guest_fps);
-    if (guest_fps != lr_guest_grid_fps) {
-        LRLOG_INFO("[xemu] Xbox vblank %.6g Hz%s (frontend %.6g Hz)\n",
-                   lr_cadence_fps(guest_fps), movie_active ? " for movie playback" : round_transition ? " for round transition" : throw_camera ? " for airborne throw camera" : "",
-                   lr_cadence_fps(libretro_doa3_accepted_fps()));
-        lr_guest_grid_fps = guest_fps;
-        lr_vblank_next_vt = 0;
-        lr_vblank_rem = 0;
-    }
-    retro_atomic_store_release_int(&lr_effective_fps, (int)guest_fps);
+    lr_doa3_prepare_checkpoint(cpu);
+    unsigned guest_fps = libretro_doa3_effective_fps();
     unsigned run_fps = libretro_doa3_accepted_fps();
     now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     if (lr_frame_rebase || lr_frame_grid_fps != run_fps) {
@@ -2131,7 +2175,9 @@ static void lr_run_frame(void)
              * itself after the instructions that take it there */
             lr_next_stop_vt = now + until;
             lr_gpu_completed_at_slice = nv2a_libretro_guest_completed();
-            lr_vcpu_run_slice(cpu, until);
+            int result = lr_vcpu_run_slice(cpu, until);
+            lr_doa3_consume_checkpoint(cpu, result);
+            guest_fps = libretro_doa3_effective_fps();
             continue;
         }
 
@@ -2204,10 +2250,12 @@ static bool lr_start_machine(void)
     }
     snprintf(machine_image, sizeof(machine_image), "%s", opt_dvd_path);
 
+    doa3_clock_recover = false;
     lr_frame_end_vt = 0;
     lr_vblank_next_vt = 0;
     lr_vblank_rem = 0;
     lr_guest_grid_fps = 0;
+    libretro_instruction_clock_set_fps(0);
     retro_atomic_store_release_int(&lr_effective_fps, 0);
     libretro_doa3_invalidate_cadence();
     lr_title_poll = 0;
@@ -2581,7 +2629,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
     environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
 
-    /* Set input descriptors — Xbox controller button labels */
+    /* Set input descriptors â€” Xbox controller button labels */
     {
         struct retro_input_descriptor desc[] = {
 #define PORT_DESCS(p) \
@@ -3354,7 +3402,6 @@ RETRO_API void retro_reset(void)
     LRLOG_INFO("[xemu] retro_reset\n");
     libretro_doa3_invalidate_cadence();
     if (emu_initialized) {
-        retro_atomic_store_release_int(&doa3_available, 0);
         retro_atomic_store_release_int(&doa3_supported, 0);
         retro_atomic_store_release_int(&doa3_reset_pending, 1);
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);

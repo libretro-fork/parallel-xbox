@@ -1,4 +1,4 @@
-/* Verified USA Hayabusa airborne-throw camera clocks. */
+/* Verified USA scripted-camera clocks. */
 #ifndef XEMU_DOA3_CAMERA_H
 #define XEMU_DOA3_CAMERA_H
 #define DOA3_CAMERA_OPERANDS 30
@@ -96,44 +96,84 @@ static inline bool doa3_camera_supported(Doa3Read read, void *opaque)
             doa3_camera_endpoints[i].hash)
             return false;
     }
+    static const struct {
+        uint32_t address;
+        uint64_t hash;
+    } scenes[] = {
+        { 0x259e94, UINT64_C(0xbe9930fa0064a604) },
+        { 0x24f6c8, UINT64_C(0x32beaa2d87b248e0) },
+    };
+    for (unsigned i = 0; i < 2; i++) {
+        uint8_t bytes[32];
+        if (!read(opaque, scenes[i].address, bytes, sizeof(bytes)) ||
+            doa3_fps_fingerprint(bytes, sizeof(bytes)) != scenes[i].hash) {
+            return false;
+        }
+    }
     return true;
 }
-/* The observed Izuna-drop pair changes from victim477/attacker476 to
- * victim433/attacker432. Hayabusa is character4; the victim is unrestricted.
- * Do not turn every mode3 camera or every throw into this exception. */
-static inline bool doa3_throw_camera(Doa3Read read, void *opaque, bool *active,
+/* Keep the exact intro/throw profiles separate from general mode3 cameras.
+ * Intro uses its verified terminal script record while native
+ * frame-counted waits and curves run. The two throw profiles use paired
+ * attacker/victim action IDs, independent of player ordering. */
+static inline bool doa3_timed_camera(Doa3Read read, void *opaque, bool *active,
                                      uint32_t *camera)
 {
-    uint8_t state, flags[16], actors[2][48];
-    uint32_t phase, index;
+    uint8_t state;
+    uint8_t flags[16];
+    uint8_t actors[2][48];
+    uint32_t phase = 0;
+    uint32_t index;
     *active = false;
     *camera = 0;
-    if (!read(opaque, 0x480b70, &state, 1) || state > 4)
+    if (!read(opaque, 0x480b70, &state, 1) || state > 4) {
         return false;
-    if (state != 1)
+    }
+    if (state != 1) {
         return true;
-    if (!doa3_camera_u32(read, opaque, 0x4a0474, &phase) || phase > 6)
+    }
+    if (!doa3_camera_u32(read, opaque, 0x4a0474, &phase) || phase > 6) {
         return false;
-    if (phase != 1)
+    }
+    if (phase > 1) {
         return true;
-    if (!doa3_camera_u32(read, opaque, 0x3c7ed8, &index) || index >= 5)
+    }
+    if (!doa3_camera_u32(read, opaque, 0x3c7ed8, &index) || index >= 5) {
         return false;
+    }
     *camera = 0x3c29c0 + index * 0xcc0;
-    if (!read(opaque, *camera + 0xaf4, flags, sizeof(flags)) || flags[0] > 1)
+    if (!read(opaque, *camera + 0xaf4, flags, sizeof(flags)) || flags[0] > 1) {
         return false;
-    if (!flags[0] || flags[3] != 3 || flags[14])
+    }
+    if (!flags[0] || flags[3] != 3 || flags[14]) {
         return true;
-    for (unsigned i = 0; i < 2; i++)
-        if (!read(opaque, 0x484c48 + i * 0x68, actors[i], sizeof(actors[i])))
+    }
+    if (phase == 0) {
+        uint32_t script;
+        if (!doa3_camera_u32(read, opaque, *camera + 0x73c, &script)) {
             return false;
+        }
+        *active = script == 0x24f6e4;
+        return true;
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        if (!read(opaque, 0x484c48 + i * 0x68, actors[i], sizeof(actors[i]))) {
+            return false;
+        }
+    }
     unsigned action[2] = { actors[0][46] | (unsigned)actors[0][47] << 8,
                            actors[1][46] | (unsigned)actors[1][47] << 8 };
     for (unsigned attacker = 0; attacker < 2; attacker++) {
         unsigned victim = attacker ^ 1;
         if (actors[attacker][1] == 4 &&
             ((action[attacker] == 476 && action[victim] == 477) ||
-             (action[attacker] == 432 && action[victim] == 433)))
+             (action[attacker] == 432 && action[victim] == 433))) {
             *active = true;
+        }
+        if (actors[attacker][1] == 5 && action[attacker] == 371 &&
+            action[victim] == 372) {
+            *active = true;
+        }
     }
     return true;
 }
@@ -164,7 +204,7 @@ static inline bool doa3_camera_plan(Doa3Read read, void *opaque, unsigned fps,
         return false;
     bool shot;
     uint32_t camera, literal, current = 0;
-    if (!doa3_throw_camera(read, opaque, &shot, &camera) ||
+    if (!doa3_timed_camera(read, opaque, &shot, &camera) ||
         !doa3_camera_u32(read, opaque, DOA3_CAMERA_HALF, &literal) ||
         literal != 1)
         return false;

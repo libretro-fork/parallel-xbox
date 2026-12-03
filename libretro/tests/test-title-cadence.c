@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+static void libretro_instruction_clock_set_fps(unsigned fps) { (void)fps; }
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -21,11 +22,20 @@ typedef int retro_atomic_int_t;
 #define retro_atomic_thread_fence_seq_cst() ((void)0)
 typedef int QEMUTimer;
 typedef int QemuConsole;
-typedef struct CPUState {
+typedef struct CPUState CPUState;
+typedef struct CPUClass { uint64_t (*get_pc)(CPUState *); } CPUClass;
+typedef struct CPUBreakpoint { uint64_t pc; unsigned flags; } CPUBreakpoint;
+#define XEMU_DOA3_CHECKPOINT_PC 0xa0736u
+#define EXCP_INTERRUPT 0x10000
+#define g_assert assert
+struct CPUState {
+    CPUClass *cc;
     int exit_request;
     bool stop;
-} CPUState;
-static CPUState cpu;
+};
+static uint64_t fixture_pc(CPUState *c) { return 0; }
+static CPUClass cpu_class = {fixture_pc};
+static CPUState cpu = {.cc=&cpu_class};
 static CPUState *first_cpu = &cpu;
 static QemuConsole console;
 static int64_t virtual_now, service_now, last_vblank;
@@ -39,12 +49,9 @@ static uint64_t lr_gpu_completed_at_slice;
 #define QEMU_CLOCK_VIRTUAL 0
 #define QEMU_TIMER_ATTR_ALL 0
 static int doa3_supported = 1;
-static bool xemu_doa3_normalize_cloth(unsigned fps)
-{
-    assert(bql);
-    assert(fps == 0 || fps == 60 || fps == 90 || fps == 120);
-    return true;
-}
+
+
+
 static bool runstate_is_running(void)
 {
     return running;
@@ -99,10 +106,11 @@ static uint64_t nv2a_libretro_guest_completed(void)
 {
     return 0;
 }
-static void lr_vcpu_run_slice(CPUState *c, int64_t until)
+static int lr_vcpu_run_slice(CPUState *c, int64_t until)
 {
     assert(until > 0);
     virtual_now += until;
+    return 0;
 }
 static void lr_idle_wait(CPUState *c, int64_t now, int64_t until)
 {
@@ -139,21 +147,21 @@ static unsigned libretro_doa3_requested_fps(void)
     return request;
 }
 static bool round_transition, throw_camera;
-static bool libretro_doa3_prepare_guest(unsigned fps, unsigned round_delay)
-{
-    assert(bql);
-    assert(round_delay == (round_transition ? 2u : 0u));
-    prepare_calls++;
-    return !fps || guard;
-}
+static bool follow_guard = true;
+
+static bool title_playing, title_readable = true;
+static bool select_guard = true;
+
+
 static void g_libretro_advance_time_ns(int64_t delta)
 {
     assert(delta > 0);
     service_now += delta;
 }
-static bool doa3_restore_rate;
+static bool doa3_clock_recover;
+static CPUBreakpoint doa3_checkpoint;
+static CPUState *doa3_checkpoint_cpu;
 static int doa3_reset_pending;
-static int doa3_available = 1;
 static bool movie_playing;
 static bool xemu_doa3_get_fmv_active(bool *active)
 {
@@ -165,13 +173,18 @@ static bool xemu_doa3_get_round_transition(bool *active)
     *active = round_transition;
     return true;
 }
+static bool xemu_doa3_get_native_scene(bool *active)
+{
+    *active = title_playing;
+    return title_readable;
+}
 static bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay)
 {
     assert(bql);
     *delay = 2;
     return true;
 }
-static bool xemu_doa3_get_throw_camera(bool *active)
+static bool xemu_doa3_get_timed_camera(bool *active)
 {
     *active = throw_camera;
     return true;
@@ -179,17 +192,36 @@ static bool xemu_doa3_get_throw_camera(bool *active)
 #define retro_atomic_store_relaxed_int(p, v) (*(p) = (v))
 static void invalidate_doa3_patch(void)
 {
-    doa3_restore_rate = true;
+
 }
+typedef enum XemuDoa3AdoptionStatus { XEMU_DOA3_ADOPTION_CLEAN, XEMU_DOA3_ADOPTION_DIRTY, XEMU_DOA3_ADOPTION_REFUSED } XemuDoa3AdoptionStatus;
+/* This fixture exercises clean timing grids. Pending adoption and refusals
+ * are checked by test-doa3-checkpoint-owner against these production helpers. */
+static XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps, unsigned *out)
+{
+    assert(bql); prepare_calls++;
+    *out=guard && follow_guard && select_guard ? fps : 0;
+    return XEMU_DOA3_ADOPTION_CLEAN;
+}
+static bool xemu_doa3_adopt_transaction(unsigned fps,unsigned *out) { assert(!"unexpected dirty owner"); return false; }
+static bool xemu_doa3_classify_domain(unsigned *out) { *out=60;return true; }
+static bool xemu_doa3_checkpoint_valid(void) { return false; }
+static void cpu_breakpoint_insert_host(CPUState *cpu,uint64_t pc,CPUBreakpoint *bp) { assert(!"unexpected dirty owner"); }
+static void cpu_breakpoint_remove_by_ref(CPUState *cpu,CPUBreakpoint *bp) { bp->flags=0; }
 /* GLOBALS */
 /* FUNCTIONS */
-static uint64_t expected_ns9, expected_samples15, callbacks;
+static uint64_t expected_ns9, expected_samples15, callbacks, oracle_vblanks;
 static void callback(void)
 {
     lr_update_cadence();
     unsigned fps = libretro_doa3_accepted_fps();
     int64_t before = virtual_now;
-    unsigned old_guest = lr_guest_grid_fps;
+    unsigned expected_guest = request == fps && guard && follow_guard && select_guard &&
+        doa3_supported && !movie_playing && !title_playing && title_readable &&
+        !(request == 90 && throw_camera) ? request : 0;
+    int64_t first_deadline = lr_vblank_next_vt;
+    int32_t first_rem = lr_vblank_rem;
+
     bql = true;
     lr_run_frame();
     bql = false;
@@ -206,14 +238,38 @@ static void callback(void)
     sample_sum += samples;
     assert(sample_sum == expected_samples15 / 15);
     assert(finishes == ++callbacks);
-    if (lr_guest_grid_fps == fps)
-        assert(last_vblank == virtual_now - LR_VBLANK_LEAD_NS);
+    assert(last_vblank <= virtual_now && lr_vblank_next_vt > virtual_now);
+    /* Count exact rational deadlines from the retained old first deadline.
+     * Subsequent intervals use the new grid; changing rate does not create
+     * a new first deadline at this arbitrary observation point. */
+    int64_t step9 = lr_cadence(expected_guest).ns9;
+    if (!first_deadline) {
+        if (fps == expected_guest) {
+            first_deadline = virtual_now - LR_VBLANK_LEAD_NS;
+            first_rem = lr_frame_rem;
+        } else {
+            first_deadline = before + step9 / 9 - LR_VBLANK_LEAD_NS;
+            first_rem = step9 % 9;
+        }
+    }
+    if (virtual_now >= first_deadline) {
+        int64_t intervals = ((virtual_now - first_deadline + 1) * 9 - 1 - first_rem) / step9;
+        oracle_vblanks += 1 + intervals;
+        assert(last_vblank == first_deadline + (first_rem + intervals * step9) / 9);
+        assert(lr_vblank_next_vt == first_deadline + (first_rem + (intervals + 1) * step9) / 9);
+        assert(lr_vblank_rem == (first_rem + (intervals + 1) * step9) % 9);
+    } else {
+        assert(lr_vblank_next_vt == first_deadline && lr_vblank_rem == first_rem);
+    }
+    assert(vblanks == oracle_vblanks);
+
     assert(libretro_doa3_effective_fps() ==
-           (request == fps && guard && doa3_available && !movie_playing &&
+           (request == fps && guard && follow_guard && select_guard && doa3_supported && !movie_playing &&
+                    !title_playing && title_readable &&
                     !(request == 90 && throw_camera) ?
                 request :
                 0));
-    (void)old_guest;
+
 }
 static void mode(unsigned fps)
 {
@@ -262,6 +318,7 @@ static void states(void)
     assert(lr_frame_cadence_post_load(&bad, 1) == -EINVAL);
     bad = (LRFrameState){ .run_fps = 120, .guest_fps = 90 };
     assert(lr_frame_cadence_post_load(&bad, 1) == -EINVAL);
+    assert(lr_frame_cadence_post_load(&bad, 2) == 0);
     bad = (LRFrameState){ .audio_rem15 = 15 };
     assert(lr_frame_cadence_post_load(&bad, 1) == -EINVAL);
     bad = (LRFrameState){ .vblank_rem9 = -1 };
@@ -277,7 +334,7 @@ int main(void)
         unsigned old = vblanks;
         for (unsigned n = 0; n < 1200; n++)
             callback();
-        assert(vblanks == old + 1200);
+        assert(vblanks == oracle_vblanks && vblanks >= old + 1199 && vblanks <= old + 1201);
         assert(libretro_guest_vblank_interval_ns() ==
                (modes[m] ? lr_cadence(modes[m]).ns9 / 9 : 16666666));
     }
@@ -310,7 +367,7 @@ int main(void)
     unsigned expected =
         (unsigned)(((duration + LR_VBLANK_LEAD_NS + 1) * 9 - 1) /
                    lr_cadence(0).ns9);
-    assert(vblanks - old == expected && libretro_doa3_accepted_fps() == 120 &&
+    assert(vblanks == oracle_vblanks && vblanks - old + 1 >= expected && vblanks - old <= expected + 1 && libretro_doa3_accepted_fps() == 120 &&
            !libretro_doa3_effective_fps());
     request = 0;
     guest_title_id++;
@@ -325,6 +382,12 @@ int main(void)
     guard = true;
     callback();
     assert(libretro_doa3_effective_fps() == 120);
+    select_guard = false;
+    callback();
+    assert(!libretro_doa3_effective_fps());
+    select_guard = true;
+    callback();
+    assert(libretro_doa3_effective_fps() == 120);
     unsigned av_calls_before_movie = env_calls;
     movie_playing = true;
     unsigned movie_vblanks = vblanks;
@@ -333,11 +396,31 @@ int main(void)
         assert(libretro_doa3_accepted_fps() == 120);
         assert(!libretro_doa3_effective_fps());
     }
-    assert(vblanks - movie_vblanks == 60);
+    assert(vblanks == oracle_vblanks && vblanks - movie_vblanks >= 59 && vblanks - movie_vblanks <= 61);
     movie_playing = false;
     callback();
     assert(libretro_doa3_effective_fps() == 120);
     assert(env_calls == av_calls_before_movie);
+    follow_guard = false;
+    callback();
+    assert(!libretro_doa3_effective_fps());
+    follow_guard = true;
+    callback();
+    assert(libretro_doa3_effective_fps() == 120);
+    title_playing = true;
+    unsigned title_vblanks = vblanks;
+    for (unsigned i = 0; i < 120; i++)
+        callback();
+    assert(vblanks == oracle_vblanks && vblanks - title_vblanks >= 59 && vblanks - title_vblanks <= 61);
+    title_playing = false;
+    callback();
+    assert(libretro_doa3_effective_fps() == 120);
+    title_readable = false;
+    callback();
+    assert(!libretro_doa3_effective_fps());
+    title_readable = true;
+    callback();
+    assert(libretro_doa3_effective_fps() == 120);
     round_transition = true;
     for (unsigned i = 0; i < 120; i++) {
         callback();
@@ -350,7 +433,7 @@ int main(void)
         callback();
         assert(libretro_doa3_effective_fps() == 0);
     }
-    assert(vblanks - before_throw == 60);
+    assert(vblanks == oracle_vblanks && vblanks - before_throw >= 59 && vblanks - before_throw <= 61);
     throw_camera = false;
     callback();
     assert(libretro_doa3_effective_fps() == 90);

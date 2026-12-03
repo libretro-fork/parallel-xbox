@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='doa3-wave-owner-') as temporary:
     command+=['-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+temporary]
     command+=shlex.split(os.environ.get('CFLAGS',''))
     subprocess.run(command+[str(source),'-o',str(binary)],check=True)
-    subprocess.run([str(binary)],check=True)
+    subprocess.run(shlex.split(os.environ.get("DOA3_STAGE_RUNNER", ""))+[str(binary)],check=True)
     original='\n'.join(parts)
     controls=[
         ('height-write','index * DOA3_WAVE_STRIDE + 4','index * DOA3_WAVE_STRIDE + 0',
@@ -52,6 +52,6 @@ with tempfile.TemporaryDirectory(prefix='doa3-wave-owner-') as temporary:
         assert original.count(before)==1,(name,'source scope')
         (Path(temporary)/'doa3-wave-owner.inc').write_text(original.replace(before,after))
         subprocess.run(command+[str(source),'-o',str(binary)],check=True)
-        result=subprocess.run([str(binary)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        result=subprocess.run(shlex.split(os.environ.get("DOA3_STAGE_RUNNER", ""))+[str(binary)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         assert result.returncode!=0 and marker in result.stderr,(name,result.returncode,result.stderr)
         print('PASS exact wave owner fault:',name)

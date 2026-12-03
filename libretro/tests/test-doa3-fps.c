@@ -20,6 +20,11 @@ static bool read_memory(void *opaque, uint32_t address, void *data, unsigned siz
     memcpy(data, memory + address, size);
     return true;
 }
+static bool read_page_memory(void *opaque, uint32_t address, void *data, unsigned size)
+{
+    if ((address & 4095) + size > 4096) return false;
+    return read_memory(opaque, address, data, size);
+}
 static void write_memory(void *opaque, uint32_t address,
                          const void *data, unsigned size)
 {
@@ -40,6 +45,115 @@ static void store_u32(uint32_t address, uint32_t value)
 {
     for (unsigned i = 0; i < 4; i++) memory[address + i] = value >> (8 * i);
 }
+static void set_command_marker(unsigned rate)
+{
+    store_u32(DOA3_COMMAND_SCALE_ADDRESS, doa3_command_scale_value(rate));
+    memory[DOA3_COMMAND_AGE_LIMIT_ADDRESS] = doa3_command_age_limit(rate);
+    memory[DOA3_COMMAND_AGE_LIMIT_ADDRESS + 1] = doa3_command_age_limit(rate) >> 8;
+    for (unsigned i = 0; i < DOA3_COMMAND_SITES; i++) {
+        memory[doa3_command_sib[i]] = rate == 90 || rate == 120 ? 0xc0 : 0x80;
+        store_u32(doa3_command_magic[i], rate == 120 ? 0x38e38e39 : 0x2aaaaaab);
+        memory[doa3_command_sib[i] + 1] = doa3_command_round(i, rate);
+    }
+    for (unsigned i = 0; i < DOA3_COMMAND_GATES; i++)
+        memory[doa3_command_gates[i].address] = doa3_command_gate_value(i, rate);
+    for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++) {
+        uint32_t value = rate == 90 || rate == 120 ?
+                         doa3_command_words[i].wide : doa3_command_words[i].native;
+        for (unsigned b = 0; b < doa3_command_words[i].size; b++)
+            memory[doa3_command_words[i].address + b] = value >> (8 * b);
+    }
+}
+/* Decode the operands actually emitted into the original multiply-high
+ * sequence. Test boundaries against independently scaled native intervals. */
+static unsigned command_threshold(unsigned site, unsigned ticks)
+{
+    unsigned multiplier = memory[doa3_command_sib[site]] == 0xc0 ? 9 : 5;
+    int bias = (int8_t)memory[doa3_command_sib[site] + 1];
+    uint32_t magic = doa3_fps_u32(memory + doa3_command_magic[site]);
+    int64_t product = (int64_t)magic * ((int64_t)multiplier * ticks + bias);
+    int32_t high = (int32_t)(product >> 32);
+    return high + ((uint32_t)high >> 31);
+}
+static void test_command_boundaries(void)
+{
+    unsigned checks = 0;
+    for (unsigned rate = 90; rate <= 120; rate += 30) {
+        set_command_marker(rate);
+        assert(doa3_command_rate(read_memory, NULL) == rate);
+        for (unsigned site = 0; site < DOA3_COMMAND_SITES; site++) {
+            for (unsigned limit = 0; limit <= 255; limit++) {
+                unsigned threshold = command_threshold(site, limit);
+                unsigned expected = site >= 5 ? (limit ? (limit - 1) * rate / 60 + 1 : 0) :
+                                    doa3_command_minimum[site] ? limit * rate / 60 :
+                                    (limit * rate + 59) / 60;
+                assert(threshold == expected);
+                for (unsigned ticks = 1; ticks <= limit + 2; ticks++) {
+                    for (unsigned phase = 0; phase < 2; phase++) {
+                        unsigned elapsed = site >= 5 ?
+                            1 + ((phase + ticks - 1) * rate + 59) / 60 - (phase * rate + 59) / 60 :
+                            ((phase + ticks) * rate + 59) / 60 - (phase * rate + 59) / 60;
+                        bool native = doa3_command_minimum[site] ? ticks >= limit : ticks <= limit;
+                        bool selected = doa3_command_minimum[site] ?
+                                        elapsed >= threshold : elapsed <= threshold;
+                        assert(selected == native);
+                        checks++;
+                    }
+                }
+            }
+        }
+    }
+    printf("PASS %u phase-aware command threshold boundaries\n", checks);
+}
+/* Execute only our small clamp stub. The original x87 converter's result
+ * is supplied as EAX so this asset-free check runs on every host CPU. */
+static uint32_t execute_metadata_clamp(uint32_t value)
+{
+    uint32_t pc = 0xa6b41;
+    bool below_or_equal = false;
+    for (unsigned instruction = 0; instruction < 8; instruction++) {
+        switch (memory[pc]) {
+        case 0xe8:
+            assert(pc + 5 + (int32_t)doa3_fps_u32(memory + pc + 1) == 0x18db30);
+            pc += 5;
+            break;
+        case 0x3d:
+            below_or_equal = value <= doa3_fps_u32(memory + pc + 1);
+            pc += 5;
+            break;
+        case 0x76:
+            pc += 2 + (below_or_equal ? (int8_t)memory[pc + 1] : 0);
+            break;
+        case 0xeb:
+            pc += 2 + (int8_t)memory[pc + 1];
+            break;
+        case 0x83:
+            assert(memory[pc + 1] == 0xc8 && memory[pc + 2] == 0xff);
+            value = UINT32_MAX;
+            pc += 3;
+            break;
+        case 0xc3:
+            return value;
+        default:
+            assert(false);
+        }
+    }
+    assert(false);
+    return 0;
+}
+static void test_metadata_clamp(void)
+{
+    set_command_marker(120);
+    for (uint32_t value = 0; value < 131072; value++) {
+        uint32_t actual = execute_metadata_clamp(value);
+        assert((actual & 0xffff) == (value > 0xffff ? 0xffff : value));
+    }
+    assert(execute_metadata_clamp(UINT32_MAX) == UINT32_MAX);
+    assert(execute_metadata_clamp(UINT32_C(0x80000000)) == UINT32_MAX);
+    assert(doa3_command_age_limit(120) > 600 * 2);
+    assert(doa3_command_age_limit(90) > 600 * 3 / 2);
+    puts("PASS 131074 actual clamp-code results and long action-age caps");
+}
 static void set_tuple(unsigned rate, uint32_t step)
 {
     memory[0x2fd55c] = memory[0x480d5e] = rate;
@@ -48,6 +162,7 @@ static void set_tuple(unsigned rate, uint32_t step)
     memory[0x48e613] = rate != 60;
     memory[0x85ceae] = 0;
     memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(rate);
+    set_command_marker(rate);
 }
 static bool apply(unsigned fps)
 {
@@ -81,43 +196,257 @@ static void load_private_xbe(const char *path)
 static void test_round_wait(void)
 {
     unsigned delay;
-    const uint32_t task = 0x5e5a28, fiber = 0x200000, sp = 0x210000;
-    store_u32(task, 1);
-    store_u32(task + 4, 1);
-    store_u32(task + 8, fiber);
-    store_u32(task + 12, 0x79ce0);
-    store_u32(fiber + 12, sp);
-    store_u32(sp + 20, 0x9e560);
-    store_u32(sp + 32, 0x9e595);
-    store_u32(sp + 40, task);
-    store_u32(sp + 52, 1);
-    const uint32_t pc[] = {0x7951e, 0, 0x71714, 0x71cb7};
-    for (unsigned phase = 0; phase < 4; phase++) {
-        if (phase == 1) continue;
-        store_u32(0x4a0474, phase);
-        store_u32(sp + 48, pc[phase]);
-        uint32_t remaining = phase == 2 ? 0x4a04dc : sp + (phase == 0 ? 12 : 44);
-        store_u32(remaining, 30);
-        for (unsigned fps = 90; fps <= 120; fps += 30) {
-            unsigned extra = 0;
-            for (unsigned present = 0; present < fps; present++) {
-                store_u32(0x1c3360, present);
-                assert(doa3_round_wait(read_memory, NULL, fps, &delay));
-                extra += delay == 2;
-            }
-            assert(fps - extra == 60);
-        }
-        store_u32(task + 4, 2);
-        assert(!doa3_round_wait(read_memory, NULL, 0, &delay) && delay == 1);
-        store_u32(remaining, 2);
-        assert(!doa3_round_wait(read_memory, NULL, 120, &delay) && delay == 1);
-        store_u32(task + 4, 1);
+    const uint32_t task=0x5e5a28,fiber=0x200000,sp=0x210000;
+    memory[0x480b70]=1;
+    for(unsigned i=0;i<sizeof(doa3_wait_helpers)/sizeof(doa3_wait_helpers[0]);i++){
+        memory[doa3_wait_helpers[i].address-1]=0xc3;
+        memset(memory+doa3_wait_helpers[i].address,0x90,15);
     }
-    store_u32(sp + 48, 0);
-    assert(!doa3_round_wait(read_memory, NULL, 120, &delay) && !delay);
-    store_u32(task + 8, UINT32_MAX);
-    assert(!doa3_round_wait(read_memory, NULL, 120, &delay) && !delay);
+    for(unsigned i=0;i<3;i++){
+        memory[doa3_wait_callers[i].address-1]=0xe8;
+        store_u32(doa3_wait_callers[i].address,doa3_wait_callers[i].original);
+    }
+    store_u32(task,1);store_u32(task+4,1);store_u32(task+8,fiber);store_u32(task+12,0x79ce0);
+    store_u32(fiber+12,sp);store_u32(sp+20,0x9e560);store_u32(sp+32,0x9e595);store_u32(sp+40,task);
+    const uint32_t pc[]={0x7951e,0,0x71714,0x71cb7};
+    for(unsigned phase=0;phase<4;phase++){
+        if(phase==1)continue;
+        store_u32(0x4a0474,phase);store_u32(sp+48,pc[phase]);
+        uint32_t remaining=phase==2?0x4a04dc:sp+(phase==0?12:44);
+        for(unsigned n=0;n<302;n++)for(unsigned arg=1;arg<=2;arg++){
+            store_u32(remaining,n);store_u32(sp+52,arg);
+            assert(doa3_round_wait(read_memory,NULL,120,&delay)==(n>=1&&n<=300));assert(!delay);
+            assert(!doa3_round_wait(read_memory,NULL,0,&delay)&&!delay);
+        }
+        store_u32(remaining,1);store_u32(sp+52,2);store_u32(task+4,2);
+        Doa3WaitPlan plan;assert(doa3_wait_plan(read_memory,NULL,120,&plan));
+        assert(plan.count==(phase==0?37u:3u));for(unsigned i=0;i<plan.count;i++)write_memory(NULL,plan.writes[i].address,plan.writes[i].bytes,plan.writes[i].size);
+        assert(doa3_wait_plan(read_memory,NULL,120,&plan)&&plan.count==0);
+        assert(doa3_wait_plan(read_memory,NULL,0,&plan)&&plan.count==4);
+        assert(!plan.writes[3].code&&plan.writes[3].address==task+4&&plan.writes[3].bytes[0]==1);
+        for(unsigned i=0;i<plan.count;i++)write_memory(NULL,plan.writes[i].address,plan.writes[i].bytes,plan.writes[i].size);
+        assert(doa3_wait_plan(read_memory,NULL,0,&plan)&&plan.count==0);
+        /* Immutable helpers survive OFF and a paused instruction/return. */
+        assert(!memcmp(memory+doa3_wait_helpers[0].address,doa3_wait_helpers[0].bytes,15));
+    }
+    store_u32(sp+48,0);assert(!doa3_round_wait(read_memory,NULL,120,&delay)&&!delay);
+    store_u32(task+8,UINT32_MAX);assert(!doa3_round_wait(read_memory,NULL,120,&delay)&&!delay);writes=0;
+
 }
+static bool read_command_fixture(void *opaque, uint32_t a, void *b, unsigned n)
+{
+    return read_memory(opaque, a & 0x7fffffff, b, n);
+}
+static void store_u16(uint32_t a, unsigned v)
+{
+    memory[a] = v; memory[a + 1] = v >> 8;
+}
+static void set_command_state_fixture(unsigned rate, bool legacy)
+{
+    set_tuple(rate, rate == 120 ? 0x3f000000 : rate == 90 ? 0x3f2aaaab : 0x3f800000);
+    if (!legacy) return;
+    for (unsigned i = 12; i < DOA3_COMMAND_WORDS; i++)
+        for (unsigned b = 0; b < doa3_command_words[i].size; b++)
+            memory[doa3_command_words[i].address + b] = doa3_command_words[i].native >> (8 * b);
+    for (unsigned i = 25; i < DOA3_COMMAND_GATES; i++)
+        memory[doa3_command_gates[i].address] = doa3_command_gate_value(i, 60);
+    memory[doa3_command_sib[5] + 1] = memory[doa3_command_sib[6] + 1] = 0;
+    store_u16(DOA3_COMMAND_AGE_LIMIT_ADDRESS, 999);
+    store_u32(DOA3_COMMAND_SCALE_ADDRESS, 0x90909090);
+}
+
+static void test_command_state(void)
+{
+    const uint32_t cache[3] = {0x3c258c, 0x3c2398, 0x3c2384};
+    const unsigned native[3] = {10, 2, 13};
+    unsigned checks = 0;
+    for (unsigned from = 60; from <= 120; from += 30)
+    for (unsigned legacy = 0; legacy <= (from != 60); legacy++)
+    for (unsigned to = 60; to <= 120; to += 30)
+    for (unsigned phase = 0; phase < 3; phase++)
+    for (unsigned elapsed = 0; elapsed < 4; elapsed++) {
+        set_command_state_fixture(from, legacy);
+        assert(doa3_command_rate(read_memory, NULL) == from);
+        store_u16(0x3c2580, 1); store_u16(0x3c2582, 0x401e);
+        store_u16(0x484c76, 1); store_u16(0x484cde, 0x401e);
+        memset(memory + 0x3c23e8, 0, 0x104);
+        memory[0x484c4b] = 0;
+        memory[0x484c7b] = 3; memory[0x484ce3] = 9;
+        store_u32(0x4889bc, 0x800f0000);
+        store_u32(0xf0050, 0x800f1000); store_u32(0xf0054, 0x800f1018);
+        for (unsigned j = 0; j < 3; j++) {
+            store_u16(0xf100c + 2 * j, native[j]);
+            store_u16(cache[j], doa3_command_duration(native[j], from, legacy));
+        }
+        unsigned total = doa3_command_duration(native[phase], from, legacy);
+        if (elapsed > total) continue;
+        store_u16(0x3c2558, total - elapsed);
+        memory[0x484c81] = memory[0x3c257c] = phase;
+        Doa3CommandStatePlan plan;
+        assert(doa3_command_state_plan(read_command_fixture, NULL, to, &plan));
+        if (from == to && !legacy) { assert(!plan.count); continue; }
+        unsigned prefix = from != to ? 36 : 0;
+        assert(plan.count == prefix + 4);
+        unsigned fresh = (native[phase] * to + 30) / 60;
+        unsigned passed = (elapsed * to + from / 2) / from;
+        assert(plan.writes[prefix].address == 0x3c2558);
+        assert(plan.writes[prefix].value == (fresh > passed ? fresh - passed : 0));
+        doa3_command_state_apply(write_memory, NULL, &plan);
+        for (unsigned j = 0; j < 3; j++)
+            assert((unsigned)(memory[cache[j]] | memory[cache[j] + 1] << 8) == (native[j] * to + 30) / 60);
+        checks++;
+    }
+    /* Scene-reset aliases retain parser-owned history units. A stale dash
+     * key without a complete reset/timer tuple is insufficient evidence. */
+    for (unsigned rate = 90; rate <= 120; rate += 30) {
+        unsigned domain; bool alias;
+        set_command_state_fixture(rate, false);
+        memory[0x2fd55c] = 60;
+        assert(doa3_command_domain(read_memory, NULL, &domain, &alias));
+        assert(domain == rate && alias);
+        memory[0x2fd55c] = rate == 90 ? 120 : 90;
+        assert(!doa3_command_domain(read_memory, NULL, &domain, &alias));
+        set_command_state_fixture(60, false);
+        memory[0x3393bf] = memory[0x3393cb] = rate == 90 ? 29 : 38;
+        assert(!doa3_command_domain(read_memory, NULL, &domain, &alias));
+        uint32_t step = rate == 90 ? 0x3f2aaaab : 0x3f000000;
+        store_u32(0x30a420, step);
+        assert(doa3_command_domain(read_memory, NULL, &domain, &alias));
+        assert(domain == rate && alias);
+        store_u32(0x2fd558, step); memory[0x48e613] = 1;
+        assert(doa3_command_domain(read_memory, NULL, &domain, &alias));
+        assert(domain == rate && alias);
+        store_u32(0x2fd558, 0x3f800000); store_u32(0x30a420, 0x3f800000);
+        memory[0x48e613] = 0; memory[0x480d5e] = rate;
+        assert(doa3_command_domain(read_memory, NULL, &domain, &alias));
+        assert(domain == rate && alias);
+    }
+    /* A single matching field cannot authorize a mixed three-field cache;
+     * signed expired countdowns retain their elapsed time rather than clamp. */
+    set_command_state_fixture(120, true);
+    store_u16(0x3c2580, 1); store_u16(0x484c76, 1);
+    memory[0x484c7b] = 3; memory[0x484ce3] = 9;
+    store_u32(0x4889bc, 0x800f0000);
+    store_u32(0xf0050, 0x800f1000); store_u32(0xf0054, 0x800f1018);
+    for (unsigned j = 0; j < 3; j++) {
+        store_u16(0xf100c + 2*j, native[j]);
+        store_u16(cache[j], doa3_command_duration(native[j], 120, true));
+    }
+    memory[0x484c81] = memory[0x3c257c] = 2;
+    store_u16(0x3c2558, (uint16_t)-3);
+    Doa3CommandStatePlan expired;
+    assert(doa3_command_state_plan(read_command_fixture, NULL, 60, &expired));
+    assert(expired.writes[36].value == 8); /* 13 - (7-(-3))/2 */
+    store_u16(cache[1], native[1]);
+    assert(!doa3_command_state_plan(read_command_fixture, NULL, 60, &expired));
+    set_command_state_fixture(120, true);
+    /* Actual capture: legacy120 recovery7 with5 remaining becomes26/24. */
+    memory[0x2fd55c] = 120; memory[0x48e613] = 1;
+    store_u32(0xa7115, 0x2fd558);
+    for (unsigned j = 0; j < 3; j++) store_u16(cache[j], (native[j] + 1) / 2);
+    memory[0x484c81] = memory[0x3c257c] = 2; store_u16(0x3c2558, 5);
+    Doa3CommandStatePlan plan;
+    assert(doa3_command_state_plan(read_command_fixture, NULL, 120, &plan));
+    assert(plan.count == 4 && plan.writes[0].value == 24);
+    /* Unproven cache content fails before the caller can apply any write. */
+    store_u16(cache[1], 23);
+    assert(!doa3_command_state_plan(read_command_fixture, NULL, 120, &plan));
+    store_u16(cache[1], 1); failed_read = 0xf1010;
+    assert(!doa3_command_state_plan(read_command_fixture, NULL, 120, &plan));
+    failed_read = 0;
+    memory[0x3c257c] = 1;
+    assert(doa3_command_state_plan(read_command_fixture, NULL, 120, &plan));
+    assert(plan.count == 3); /* The guest reloads a changed phase itself. */
+    memory[0x484c7b] = 1; store_u16(cache[1], 23);
+    assert(doa3_command_state_plan(read_command_fixture, NULL, 120, &plan) && !plan.count);
+    assert(doa3_command_state_plan(read_command_fixture, NULL, 90, &plan) && plan.count == 36);
+    memory[0x484c7b] = 3;
+    store_u16(0x3c2580, 0); store_u16(0x3c2582, 0);
+    for (unsigned from = 60; from <= 120; from += 30)
+    for (unsigned to = 60; to <= 120; to += 30) {
+        if (from == to) continue;
+        set_command_state_fixture(from, false);
+        memset(memory + 0x3c23e8, 0, 0x104);
+        memory[0x3c2468] = memory[0x3c24ea] = 7;
+        for (unsigned p = 0; p < 2; p++) {
+            uint32_t ring = 0x3c23e8 + p * 0x82;
+            for (unsigned i = 0; i < 16; i++) {
+                store_u16(ring + i * 8, i % 4);
+                for (unsigned j = 2; j < 8; j++) memory[ring + i * 8 + j] = i * 8 + j;
+            }
+        }
+        store_u16(0x3c2590, 0); store_u16(0x3c2592, 1);
+        store_u16(0x3c2390, 2); store_u16(0x3c2392, 999);
+        assert(doa3_command_state_plan(read_command_fixture, NULL, to, &plan));
+        assert(plan.count == 36);
+        doa3_command_state_apply(write_memory, NULL, &plan);
+        for (unsigned p = 0; p < 2; p++) {
+            uint32_t ring = 0x3c23e8 + p * 0x82;
+            unsigned elapsed = 0, previous = 0;
+            for (unsigned back = 0; back < 16; back++) {
+                unsigned i = (23 - back) & 15, observed = 0;
+                elapsed += i % 4;
+                unsigned boundary = (elapsed * to + from / 2) / from;
+                assert(doa3_command_read16(read_command_fixture, NULL, ring + i * 8, &observed));
+                assert(observed == boundary - previous); previous = boundary;
+                for (unsigned j = 2; j < 8; j++) assert(memory[ring + i * 8 + j] == i * 8 + j);
+            }
+            assert(memory[ring + 128] == 7);
+        }
+        assert(memory[0x3c2590] == 0 && memory[0x3c2592] == 1);
+        unsigned current = 0;
+        assert(doa3_command_read16(read_command_fixture, NULL, 0x3c2390, &current) && current >= 2);
+    }
+    /* Recognize complete historical layouts; reject mixed owned arithmetic. */
+    const struct { unsigned words, gates; } old[] = {
+        {12,25}, {27,28}, {57,28}, {61,28}, {155,28}, {170,36},
+    };
+    for (unsigned rate = 90; rate <= 120; rate += 30) {
+        for (unsigned profile = 0; profile < sizeof(old) / sizeof(old[0]); profile++) {
+            set_command_marker(rate);
+            memory[doa3_command_sib[5] + 1] = memory[doa3_command_sib[6] + 1] = 0;
+            for (unsigned i = old[profile].words; i < DOA3_COMMAND_WORDS; i++)
+                for (unsigned b = 0; b < doa3_command_words[i].size; b++)
+                    memory[doa3_command_words[i].address + b] = doa3_command_words[i].native >> (8 * b);
+            for (unsigned i = old[profile].gates; i < DOA3_COMMAND_GATES; i++)
+                memory[doa3_command_gates[i].address] = doa3_command_gate_value(i, 60);
+            if (old[profile].words == 12) {
+                store_u16(DOA3_COMMAND_AGE_LIMIT_ADDRESS, 999);
+                store_u32(DOA3_COMMAND_SCALE_ADDRESS, 0x90909090);
+            }
+            assert(doa3_command_rate(read_memory, NULL) == rate);
+            memory[doa3_command_sib[0]] ^= 1;
+            assert(!doa3_command_rate(read_memory, NULL));
+            memory[doa3_command_sib[0]] ^= 1;
+            doa3_command_apply(read_memory, write_memory, NULL, rate, rate);
+            assert(doa3_command_rate(read_memory, NULL) == rate);
+            assert(doa3_command_words_profile(read_memory, NULL, rate, DOA3_COMMAND_WORDS));
+            assert(doa3_command_gates_profile(read_memory, NULL, rate, DOA3_COMMAND_GATES));
+            assert(doa3_command_age_limit_match(read_memory, NULL, rate));
+            assert(doa3_command_rounds_current(read_memory, NULL, rate));
+        }
+    }
+    printf("PASS %u typed live action-cache migrations,6 history envelopes and ownership controls\n", checks);
+}
+
+static void test_command_page_metadata(void)
+{
+    static const struct { uint32_t address; unsigned size; } spans[] = {
+#define DOA3_COMMAND_PURE(address, size, hash) {address, size},
+#include "../../xemu-doa3-command-pure.inc"
+#undef DOA3_COMMAND_PURE
+    };
+    for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {
+        assert(spans[i].size && spans[i].size <= 128);
+        assert((spans[i].address & 4095) + spans[i].size <= 4096);
+    }
+    uint8_t bytes[6] = {0xaa, 0xbb, 0, 0, 0xcc, 0xdd};
+    doa3_command_canonical_field(bytes + 2, 0x1000, 2, 0xffe, 0x11223344, 4);
+    assert(bytes[0] == 0xaa && bytes[1] == 0xbb && bytes[2] == 0x22 &&
+           bytes[3] == 0x11 && bytes[4] == 0xcc && bytes[5] == 0xdd);
+    puts("PASS bounded pure-code page metadata and partial-field canonicalization");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 1 || argc == 2);
@@ -157,6 +486,30 @@ int main(int argc, char **argv)
     active = true;
     assert(!doa3_fmv_active_verified(read_memory, NULL, &active) && !active);
     failed_read = 0;
+    for (unsigned index = 0; index < 5; index++) {
+        uint32_t camera = 0x3c29c0 + index * 0xcc0;
+        store_u32(0x3c7ed8, index);
+        for (unsigned phase = 0; phase <= 6; phase++) {
+            store_u32(0x4a0474, phase);
+            memory[0x480b70] = 1;
+            memory[camera + 0xaf4] = 1;
+            memory[camera + 0xaf7] = 4;
+            store_u32(camera + 0x73c, 0x24f6e4);
+            assert(doa3_native_scene_verified(read_memory, NULL, &active));
+            assert(active == (phase == 0));
+        }
+        store_u32(0x4a0474, 0);
+        memory[camera + 0xaf7] = 3;
+        assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+        memory[camera + 0xaf7] = 4;
+        memory[camera + 0xb02] = 1;
+        assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+        memory[camera + 0xb02] = 0;
+        store_u32(camera + 0x73c, 0x259eb0);
+        assert(doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+        memory[camera + 0xaf4] = 0;
+    }
+    memory[0x480b70] = 2;
     assert(writes == initial_writes);
     store_u32(0x5e597c, 0);
 #ifdef DOA3_FMV_WRAPPER_TEST
@@ -174,6 +527,24 @@ int main(int argc, char **argv)
     store_u32(0x5e597c, 0);
 #endif
     printf("PASS decoded-movie session start/stop, real-time/audio separation and invalid/read refusals\n");
+    for (unsigned state = 0; state < 5; state++) {
+        memory[0x480b70] = state;
+        assert(doa3_native_scene_verified(read_memory, NULL, &active));
+        assert(active == (state == 2));
+    }
+    memory[0x480b70] = 5;
+    assert(!doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+    memory[0x480b70] = 2;
+    failed_read = 0x480b70;
+    assert(!doa3_native_scene_verified(read_memory, NULL, &active) && !active);
+    failed_read = 0;
+#ifdef DOA3_FMV_WRAPPER_TEST
+    doa3_fps_validated = false;
+    assert(!xemu_doa3_get_native_scene(&active) && !active);
+    doa3_fps_validated = true;
+    assert(xemu_doa3_get_native_scene(&active) && active);
+    doa3_fps_validated = false;
+#endif
     /* Stale phase bytes outside battle state cannot select this route.
      * During state1 use the complete32-bit phase, not its low byte. */
     for (unsigned state = 0; state < 5; state++) {
@@ -366,8 +737,8 @@ int main(int argc, char **argv)
         }
     }
     const uint32_t data[] = {0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae,
-                             0x3393bf, 0x3393cb};
-    for (unsigned i = 0; i < 8; i++) {
+                             0x3393bf, 0x3393cb, 0x1b6bf, 0x1b6c2, 0x1b6fb, 0x1b6fe};
+    for (unsigned i = 0; i < sizeof(data) / sizeof(data[0]); i++) {
         set_tuple(60, 0x3f800000);
         failed_read = data[i];
         unsigned before = writes;
@@ -390,7 +761,7 @@ int main(int argc, char **argv)
         set_tuple(rate, rate == 90 ? 0x3f2aaaab : 0x3f000000);
         store_u32(0x30a420, 0x3e800001);
         before = writes;
-        assert(!apply(rate) && writes == before + 7);
+        assert(!apply(rate) && writes == before + 5 + 3 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES + DOA3_COMMAND_WORDS + 2);
         assert(memory[0x2fd55c] == 60 && memory[0x480d5e] == 60);
         assert(memory[0x48e613] == 0);
         assert(doa3_fps_u32(memory + 0x2fd558) == 0x3f800000);
@@ -473,7 +844,8 @@ int main(int argc, char **argv)
                     store_u32(0x30a420, stale);
                     memory[0x48e613] = copied;
                     memory[0x85ceae] = phase;
-                    memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
+                    memory[0x3393bf] = memory[0x3393cb] = 16;
+            set_command_marker(source);
                     assert(doa3_fps_ready_verified(read_memory, NULL));
                     unsigned actual = selected ? selected : 60;
                     assert(apply(selected));
@@ -492,9 +864,10 @@ int main(int argc, char **argv)
         for (unsigned fault = 0; fault < 5; fault++) {
             set_tuple(60, stale);
             memory[0x48e613] = 1;
-            memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
-            if (fault == 0) memory[0x3393bf] = memory[0x3393cb] = 16;
-            if (fault == 1) memory[0x3393cb] = 16;
+            memory[0x3393bf] = memory[0x3393cb] = 16;
+            set_command_marker(source);
+            if (fault == 0) set_command_marker(60);
+            if (fault == 1) memory[doa3_command_sib[1]] = 0x81;
             if (fault == 2) store_u32(0x30a420, 0x3e800000);
             if (fault == 3) memory[0x85ceae] = source;
             if (fault == 4) memory[0x480d5e] = 50;
@@ -514,7 +887,8 @@ int main(int argc, char **argv)
                     store_u32(0x30a420, stale);
                     memory[0x48e613] = copied;
                     memory[0x85ceae] = phase;
-                    memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
+                    memory[0x3393bf] = memory[0x3393cb] = 16;
+            set_command_marker(source);
                     writes = 0;
                     assert(doa3_fps_ready_verified(read_memory, NULL) && writes == 0);
                     assert(apply(selected));
@@ -533,10 +907,11 @@ int main(int argc, char **argv)
         for (unsigned fault = 0; fault < 6; fault++) {
             set_tuple(60, stale);
             memory[0x48e613] = 1;
-            memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(source);
+            memory[0x3393bf] = memory[0x3393cb] = 16;
+            set_command_marker(source);
             memory[0x85ceae] = source - 1;
-            if (fault == 0) memory[0x3393bf] = memory[0x3393cb] = 16;
-            if (fault == 1) memory[0x3393cb] = 16;
+            if (fault == 0) set_command_marker(60);
+            if (fault == 1) memory[doa3_command_sib[1]] = 0x81;
             if (fault == 2) store_u32(0x30a420, 0x3e800000);
             if (fault == 3) memory[0x85ceae] = source;
             if (fault == 4) memory[0x480d5e] = 50;
@@ -587,16 +962,20 @@ int main(int argc, char **argv)
         assert(memory[0x2fd55c] == 60 && memory[0x480d5e] == 60);
         assert(memory[0x85ceae] == 59 && memory[0x48e613] == 0);
     }
-    /* Exact two data operands only; native/PAL frames themselves are not
-     * aged differently and ordinary input edges remain one-poll events. */
+    test_command_page_metadata();
+    test_command_state();
+    test_command_boundaries();
+    test_metadata_clamp();
+    /* Migrate earlier recipe-only saves to the shared command clock. */
     assert(doa3_dash_window(0) == 16 && doa3_dash_window(60) == 16);
-    assert((5 * doa3_dash_window(90) + 3) / 6 == 24);
-    assert((5 * doa3_dash_window(120) + 3) / 6 == 32);
+    assert(doa3_dash_window(90) == 16 && doa3_dash_window(120) == 16);
     set_tuple(120, 0x3f000000);
-    memory[0x3393bf] = memory[0x3393cb] = 16;
+    set_command_marker(60);
+    memory[0x3393bf] = memory[0x3393cb] = 38;
     before = writes;
-    assert(apply(120) && writes == before + 2);
-    assert(memory[0x3393bf] == 38 && memory[0x3393cb] == 38);
+    assert(apply(120) && writes == before + 2 + 3 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES + DOA3_COMMAND_WORDS + 2);
+    assert(memory[0x3393bf] == 16 && memory[0x3393cb] == 16);
+    assert(doa3_command_rate(read_memory, NULL) == 120);
     for (unsigned field = 0; field < 2; field++) {
         set_tuple(60, 0x3f800000);
         memory[field ? 0x3393cb : 0x3393bf] = 17;
@@ -607,33 +986,181 @@ int main(int argc, char **argv)
     memory[0x3393bf] = 29;
     before = writes;
     assert(!apply(120) && writes == before);
-    printf("PASS exact dash operand inverse-PAL windows, old-save normalization and malformed refusals\n");
+    for (unsigned rate = 60; rate <= 120; rate += 30) {
+        for (unsigned site = 0; site < DOA3_COMMAND_SITES; site++) {
+            for (unsigned field = 0; field < 3; field++) {
+                set_tuple(rate, rate == 60 ? 0x3f800000 :
+                                rate == 90 ? 0x3f2aaaab : 0x3f000000);
+                uint32_t address = field == 0 ? doa3_command_sib[site] :
+                                   field == 1 ? doa3_command_magic[site] : doa3_command_sib[site] + 1;
+                memory[address] ^= 1;
+                before = writes;
+                assert(!apply(120) && writes == before);
+                set_tuple(rate, rate == 60 ? 0x3f800000 :
+                                rate == 90 ? 0x3f2aaaab : 0x3f000000);
+                failed_read = address;
+                assert(!apply(120) && writes == before);
+                failed_read = 0;
+            }
+        }
+    }
+    for (unsigned rate = 60; rate <= 120; rate += 30) {
+        for (unsigned site = 0; site < DOA3_COMMAND_GATES; site++) {
+            set_tuple(rate, rate == 60 ? 0x3f800000 :
+                            rate == 90 ? 0x3f2aaaab : 0x3f000000);
+            uint32_t address = doa3_command_gates[site].address;
+            memory[address] ^= 1;
+            before = writes;
+            assert(!apply(120) && writes == before);
+            set_tuple(rate, rate == 60 ? 0x3f800000 :
+                            rate == 90 ? 0x3f2aaaab : 0x3f000000);
+            failed_read = address;
+            assert(!apply(120) && writes == before);
+            failed_read = 0;
+        }
+    }
+    for (unsigned rate = 60; rate <= 120; rate += 30) {
+        for (unsigned site = 0; site < DOA3_COMMAND_WORDS; site++) {
+            set_tuple(rate, rate == 60 ? 0x3f800000 :
+                            rate == 90 ? 0x3f2aaaab : 0x3f000000);
+            uint32_t address = doa3_command_words[site].address;
+            memory[address] ^= 1;
+            before = writes;
+            assert(!apply(120) && writes == before);
+            set_tuple(rate, rate == 60 ? 0x3f800000 :
+                            rate == 90 ? 0x3f2aaaab : 0x3f000000);
+            failed_read = address;
+            assert(!apply(120) && writes == before);
+            failed_read = 0;
+        }
+    }
+    printf("PASS common command clocks, recipe-only save migration and malformed refusals\n");
     printf("PASS %u exact normal-speed requests including userOFF and special-speed preservation\n", normal_requests);
     printf("PASS %u exact elapsed-phase conversions plus observed119/120 repair and malformed refusals\n", phases);
     printf("PASS %u mode/read controls plus fingerprint, special-state and unwind checks\n", checks);
     if (argc == 2) {
         load_private_xbe(argv[1]);
         assert(doa3_fps_supported(read_memory, NULL));
+        assert(doa3_command_supported(read_page_memory, NULL));
         for (unsigned rate = 60; rate <= 120; rate += 30) {
-            memory[0x3393bf] = memory[0x3393cb] = doa3_dash_window(rate);
+            memory[0x3393bf] = memory[0x3393cb] = 16;
+            set_command_marker(rate);
             assert(doa3_fps_supported(read_memory, NULL));
+            assert(doa3_command_supported(read_page_memory, NULL));
         }
         memory[0x3393bf] = memory[0x3393cb] = 16;
         set_tuple(60, 0x3f800000);
         assert(doa3_fps_apply(read_memory, write_memory, NULL, 120));
         assert(doa3_fps_apply(read_memory, write_memory, NULL, 0));
         const struct { uint32_t address, size; } spans[] = {
+            {0x1cf24, 128},
+            {0x1cfa4, 128},
+            {0x1d024, 58},
+            {0x1d0d0, 128},
+            {0x1d150, 72},
+            {0x1400f, 48},
+            {0x20577, 48},
+            {0x20609, 48},
+            {0x207c3, 48},
+            {0xa6b40, 128},
+            {0xa70e0, 128},
+            {0xa7160, 128},
+            {0xa71e0, 78},
+            {0x18db30, 128},
+            {0x129c0, 48},
+            {0x12a29, 48},
+            {0x12a02, 48},
+            {0x12bf0, 32},
             {0x10000, 4}, {0x10104, 32}, {0x10178, 12},
+            {0x1152b, 48},
+            {0x131e6, 48},
+            {0x13b22, 48},
+            {0x13c09, 48},
+            {0x13c59, 48},
+            {0x141dc, 48},
+            {0x141fe, 48},
+            {0x1424f, 48},
+            {0x144fd, 48},
+            {0x15acf, 48},
+            {0x15d05, 48},
+            {0x1aea6, 48},
+            {0x1b30f, 48},
+            {0x1b33e, 48},
+            {0x1b368, 48},
+            {0x20261, 48},
+            {0x20338, 48},
+            {0x152f7, 48},
+            {0x15741, 48},
+            {0x17b98, 48},
+            {0x17f4d, 48},
+ {0x1b6a0, 125}, {0x1bd00, 122},
+            {0x1c5e0, 64}, {0x1ceb0, 116}, {0x1d060, 112},
             {0x9e552, 74}, {0x164fef, 63}, {0x9e6dc, 58}, {0x7170d, 35}, {0x71cb0, 17},
             {0x794fe, 47}, {0x79c8e, 78}, {0x79ce0, 49}, {0x79bde, 23},
             {0x70a9e, 59}, {0x84484, 118}, {0xa06d0, 20}, {0xb90e0, 75}, {0x9dda0, 6}, {0x9dd5f, 35},
             {0x9e1a7, 59}, {0x9e24e, 49}, {0x9e340, 59},
             {0x339c6c, 4}, {0x339c90, 4}, {0x3393b8, 23},
             {0x28566, 14}, {0x34d2b, 14}, {0x203560, 4},
+            {0x259e94, 32}, {0x24f6c8, 32}, {0x33a0c, 96},
             {0x43cb4, 59}, {0x42a90, 62}, {0x42b56, 115}, {0x42bc7, 96}, {0x42c99, 65},
             {0x1048a0, 136}, {0x105340, 128}, {0x1053c0, 41},
             {0xda770, 128}, {0xda7f0, 18}, {0x105b20, 46},
             {0x3a1220, 72}, {0x3a140c, 12}, {0x3a1268, 96},
+            {0x12780, 128}, {0x12800, 136}, {0x1b000, 116}, {0x128db, 128},
+ {0x1cd00, 128}, {0x1cd80, 128}, {0x1ce00, 128}, {0x1ce80, 37},
+            {0x8a100, 128}, {0x8a180, 128}, {0x8a300, 64}, {0x8b170, 64},
+            {0x886b0, 128}, {0x88730, 128}, {0x887b0, 89},
+            {0x1cea4, 11},
+            {0xa6b80, 16},
+            {0xa6a80, 15},
+            {0x1b400, 14},
+            {0x1b5d1, 14},
+            {0x1b641, 13},
+            {0x1b9c1, 12},
+            {0x92f30, 128},
+            {0x92fb0, 128},
+            {0xa94c0, 58},
+            {0x1ed554, 4},
+            {0x1ed8b0, 4},
+            {0x64ab2, 14},
+            {0x64b30, 16},
+            {0x64c51, 15},
+            {0x64ca1, 15},
+            {0x64cc0, 16},
+            {0x64ec2, 14},
+            {0x64ef2, 14},
+            {0x65032, 14},
+            {0x65082, 14},
+            {0x65291, 15},
+            {0x654f2, 14},
+            {0x65610, 16},
+            {0x66c00, 16},
+            {0x671e1, 15},
+            {0x672e2, 14},
+            {0x68032, 14},
+            {0x68930, 16},
+            {0x69091, 15},
+            {0x69341, 15},
+            {0x693d1, 15},
+            {0x69431, 15},
+            {0x6a321, 15},
+            {0x6bab2, 14},
+            {0x6c2d0, 16},
+            {0x6d221, 15},
+            {0x6d402, 14},
+            {0x6d550, 16},
+            {0x6d990, 16},
+            {0x6d9e2, 14},
+            {0x6db20, 16},
+#define DOA3_COMMAND_PURE(address, size, hash) {address, size},
+#include "../../xemu-doa3-command-pure.inc"
+#undef DOA3_COMMAND_PURE
+            {0x1dd70, 16}, {0x1bba0, 16},
+            {0x1b497, 9},
+            {0x1b51b, 5},
+            {0x59b60, 16},
+            {0x5ab85, 11},
+            {0x9e9a0, 96}, {0x12a80, 128}, {0x12b00, 96},
             {0x137810, 126}, {0x137976, 79}, {0x137b70, 92}, {0x133560, 126},
         };
         unsigned mutations = 0;
@@ -650,6 +1177,49 @@ int main(int argc, char **argv)
             }
         }
         assert(doa3_fps_supported(read_memory, NULL));
+        /* Installed helpers remain valid after caller restoration so a saved
+         * guest return address can finish its subroutine after switching OFF. */
+        unsigned ambient_mutations = 0;
+        for (unsigned i = 0; i < sizeof(doa3_ambient_helpers) / sizeof(doa3_ambient_helpers[0]); i++) {
+            const Doa3AmbientSite *site = &doa3_ambient_helpers[i];
+            memcpy(memory + site->address, site->bytes[0], site->size);
+            assert(doa3_ambient_supported(read_memory, NULL));
+            for (unsigned j = 0; j < site->size; j++) {
+                memory[site->address + j] ^= 0x80;
+                assert(!doa3_ambient_supported(read_memory, NULL));
+                memory[site->address + j] ^= 0x80;
+                ambient_mutations++;
+            }
+        }
+        for (unsigned i = 0; i < sizeof(doa3_ambient_callers) / sizeof(doa3_ambient_callers[0]); i++) {
+            const Doa3AmbientSite *site = &doa3_ambient_callers[i];
+            for (unsigned mode = 0; mode < 3; mode++) {
+                memcpy(memory + site->address, site->bytes[mode], site->size);
+                assert(doa3_ambient_supported(read_memory, NULL));
+                for (unsigned j = 0; j < site->size; j++) {
+                    memory[site->address + j] ^= 0x80;
+                    assert(!doa3_ambient_supported(read_memory, NULL));
+                    memory[site->address + j] ^= 0x80;
+                    ambient_mutations++;
+                }
+            }
+            memcpy(memory + site->address, site->bytes[0], site->size);
+        }
+        assert(doa3_ambient_supported(read_memory, NULL));
+        assert(doa3_wait_supported(read_page_memory,NULL));
+        Doa3WaitPlan wait_plan;assert(doa3_wait_plan(read_memory,NULL,120,&wait_plan));
+        for(unsigned j=0;j<wait_plan.count;j++)write_memory(NULL,wait_plan.writes[j].address,wait_plan.writes[j].bytes,wait_plan.writes[j].size);
+        assert(doa3_wait_supported(read_page_memory,NULL));assert(doa3_fps_supported(read_memory,NULL));
+        unsigned wait_mutations=0;
+        for(unsigned h=0;h<sizeof(doa3_wait_helpers)/sizeof(doa3_wait_helpers[0]);h++)for(unsigned b=0;b<16;b++){
+            uint32_t a=doa3_wait_helpers[h].address-1+b;memory[a]^=1;
+            assert(!doa3_wait_supported(read_page_memory,NULL));memory[a]^=1;wait_mutations++;
+        }
+        memory[0x480b70]=0;assert(doa3_wait_plan(read_memory,NULL,0,&wait_plan)&&wait_plan.count==3);
+        for(unsigned j=0;j<wait_plan.count;j++)write_memory(NULL,wait_plan.writes[j].address,wait_plan.writes[j].bytes,wait_plan.writes[j].size);
+        assert(doa3_wait_supported(read_page_memory,NULL));assert(doa3_fps_supported(read_memory,NULL));
+        printf("PASS retained wait source guards, OFF restoration and %u rejected mutations\n",wait_mutations);
+        printf("PASS installed ambient helpers, restored callers and %u rejected mutations\n", ambient_mutations);
         printf("PASS private original USA build plus %u independently mutated guard bytes\n", mutations);
     }
     return 0;

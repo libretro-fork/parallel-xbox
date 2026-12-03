@@ -22,7 +22,7 @@ def function(name):
     return s[m.start():end]
 header = (root / 'xemu-doa3-camera.h').read_text()
 extras=s[s.index('#define DOA3_WAVE_PAGES'):s.index('bool xemu_doa3_apply_fps')]
-fixture = Path(__file__).with_suffix('.c').read_text().replace('/* DECLARATIONS */', decl).replace('/* PRODUCTION */', function('doa3_guest_write')+'\n'+extras+'\n'+function('doa3_read_ram')+'\n'+function('xemu_doa3_apply_fps')+'\n'+function('xemu_doa3_get_throw_camera'))
+fixture = Path(__file__).with_suffix('.c').read_text().replace('/* DECLARATIONS */', decl).replace('/* PRODUCTION */', function('doa3_guest_write')+'\n'+extras+'\n'+function('doa3_read_ram')+'\n'+function('xemu_doa3_apply_fps')+'\n'+function('xemu_doa3_get_timed_camera'))
 with tempfile.TemporaryDirectory(prefix='doa3-camera-') as tmp:
     tmp = Path(tmp)
     test = tmp / 'test.c'
@@ -33,7 +33,11 @@ with tempfile.TemporaryDirectory(prefix='doa3-camera-') as tmp:
     command = cc + ['-I', str(root), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unused-function', *flags, str(test), '-o', str(exe)]
     subprocess.run(command, check=True)
     subprocess.run(runner + [str(exe)] + sys.argv[3:], check=True, timeout=60)
-    mutations = {'lost-code-invalidation': ('wrapper', 'if (memory->code[i]) {', 'if (false) {'),
+    mutations = {'wrong-title-profile': ('header', 'if (state != 1) {', 'if (state != 1 && state != 2) {'),
+     'wrong-intro-profile': ('header', 'script == 0x24f6e4', 'script == 0x24f6e0'),
+     'wrong-kasumi-profile': ('header', 'actors[attacker][1] == 5', 'actors[attacker][1] == 6'),
+     'cross-scene-profile': ('header', '*active = script == 0x24f6e4;', '*active = script == 0x24f6e4 || script == 0x259eb0;'),
+     'lost-code-invalidation': ('wrapper', 'if (memory->code[i]) {', 'if (false) {'),
      'lost-restore': ('header',
                       'uint32_t next = enable ? DOA3_CAMERA_HALF : DOA3_CAMERA_ORIGINAL;',
                       'uint32_t next = DOA3_CAMERA_HALF;'),

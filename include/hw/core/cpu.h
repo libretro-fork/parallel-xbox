@@ -1057,6 +1057,8 @@ void qemu_init_vcpu(CPUState *cpu);
 #define BP_GDB                0x10
 #define BP_CPU                0x20
 #define BP_ANY                (BP_GDB | BP_CPU)
+/* Preallocated host checkpoint; yields a slice without a guest debug event. */
+#define BP_HOST_YIELD         0x100
 #define BP_HIT_SHIFT          6
 #define BP_WATCHPOINT_HIT_READ  (BP_MEM_READ << BP_HIT_SHIFT)
 #define BP_WATCHPOINT_HIT_WRITE (BP_MEM_WRITE << BP_HIT_SHIFT)
@@ -1066,6 +1068,8 @@ int cpu_breakpoint_insert(CPUState *cpu, vaddr pc, int flags,
                           CPUBreakpoint **breakpoint);
 int cpu_breakpoint_remove(CPUState *cpu, vaddr pc, int flags);
 void cpu_breakpoint_remove_by_ref(CPUState *cpu, CPUBreakpoint *breakpoint);
+/* Caller owns a zero-initialized node through removal. Not part of BP_ANY. */
+void cpu_breakpoint_insert_host(CPUState *cpu, vaddr pc, CPUBreakpoint *breakpoint);
 void cpu_breakpoint_remove_all(CPUState *cpu, int mask);
 
 /* Return true if PC matches an installed breakpoint.  */

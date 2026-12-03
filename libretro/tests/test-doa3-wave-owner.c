@@ -72,7 +72,7 @@ static void stl_le_p(void *p,uint32_t value)
 #include "doa3-wave-owner.inc"
 int main(void)
 {
-    Doa3WaveClock clock = {.active=true, .rate=120, .base=0x900630};
+    Doa3WaveClock clock = {.active=true, .rate=120, .base=0x900630, .points=DOA3_WAVE_POINTS};
     memset(ram + clock.base, 0x35, DOA3_WAVE_BYTES);
     for (unsigned i=0; i<DOA3_WAVE_POINTS; i++) {
         float value=(float)((int)(i%31)-15)/64;
@@ -142,6 +142,21 @@ int main(void)
     ram[0x2fd55c]=ram[0x480d5e]=120;
     ram[0x48e613]=1;ram[0x85ceae]=98;
     ram[0x3393bf]=ram[0x3393cb]=38;
+    for (unsigned i=0;i<DOA3_COMMAND_SITES;i++) {
+        ram[doa3_command_sib[i]]=0x80;
+        stl_le_p(ram+doa3_command_magic[i],0x2aaaaaab);
+        ram[doa3_command_sib[i]+1]=3;
+    }
+    for (unsigned i=0;i<DOA3_COMMAND_GATES;i++)
+        ram[doa3_command_gates[i].address]=doa3_command_gate_value(i,60);
+    stl_le_p(ram+DOA3_COMMAND_SCALE_ADDRESS,doa3_command_scale_value(60));
+    ram[DOA3_COMMAND_AGE_LIMIT_ADDRESS]=doa3_command_age_limit(60);
+    ram[DOA3_COMMAND_AGE_LIMIT_ADDRESS+1]=doa3_command_age_limit(60)>>8;
+    for (unsigned i=0;i<DOA3_COMMAND_WORDS;i++) {
+        uint32_t value=doa3_command_words[i].native;
+        for (unsigned b=0;b<doa3_command_words[i].size;b++)
+            ram[doa3_command_words[i].address+b]=value>>(8*b);
+    }
     uint32_t half=0x3f000000;
     memcpy(ram+0x2fd558,&half,4);memcpy(ram+0x30a420,&half,4);
     uint32_t invalid=11;
@@ -172,6 +187,36 @@ int main(void)
     assert(!memcmp(ram+0x2fd558,&unity,4) && !memcmp(ram+0x30a420,&unity,4));
     assert(ram[0x85ceae]==49 && !code_writes);
     fail_address=0;
+    /* A real PAL tuple owns its original speed and fractional flag. Only
+     * the known high-rate parser operands are restored when rate admission
+     * refuses it. This exercises the public adapter's code-store route. */
+    ram[0x484d74]=0;
+    ram[0x2fd55c]=ram[0x480d5e]=50;
+    ram[0x48e613]=1;ram[0x85ceae]=0;
+    uint32_t pal=0x3f99999a;
+    stl_le_p(ram+0x2fd558,pal);stl_le_p(ram+0x30a420,pal);
+    ram[0x3393bf]=ram[0x3393cb]=16;
+    for (unsigned i=0;i<DOA3_COMMAND_SITES;i++) {
+        ram[doa3_command_sib[i]]=0xc0;
+        stl_le_p(ram+doa3_command_magic[i],0x38e38e39);
+        ram[doa3_command_sib[i]+1]=doa3_command_round(i,120);
+    }
+    for (unsigned i=0;i<DOA3_COMMAND_GATES;i++)
+        ram[doa3_command_gates[i].address]=doa3_command_gate_value(i,120);
+    stl_le_p(ram+DOA3_COMMAND_SCALE_ADDRESS,doa3_command_scale_value(120));
+    ram[DOA3_COMMAND_AGE_LIMIT_ADDRESS]=doa3_command_age_limit(120);
+    ram[DOA3_COMMAND_AGE_LIMIT_ADDRESS+1]=doa3_command_age_limit(120)>>8;
+    for (unsigned i=0;i<DOA3_COMMAND_WORDS;i++) {
+        uint32_t value=doa3_command_words[i].wide;
+        for (unsigned b=0;b<doa3_command_words[i].size;b++)
+            ram[doa3_command_words[i].address+b]=value>>(8*b);
+    }
+    code_writes=0;
+    assert(!xemu_doa3_apply_fps(120,0));
+    assert(ram[0x2fd55c]==50 && ram[0x480d5e]==50 && ram[0x48e613]==1);
+    assert(!memcmp(ram+0x2fd558,&pal,4) && !memcmp(ram+0x30a420,&pal,4));
+    assert(doa3_command_rate(doa3_guest_read,NULL)==60);
+    assert(code_writes==3*DOA3_COMMAND_SITES+DOA3_COMMAND_GATES+DOA3_COMMAND_WORDS+2);
     puts("PASS actual wave owner:21 pages,1681 bounded velocities,26 failed preflights,empty idle,ordinary code write");
     return 0;
 }

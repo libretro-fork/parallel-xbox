@@ -108,8 +108,34 @@ jobs:
       - name: Per-title patch guards, AV clocks and legacy state streams
         run: |
           python3 libretro/tests/test-doa3-fps.py
+          python3 libretro/tests/test-doa3-adoption.py
+          python3 libretro/tests/test-doa3-reticle.py
+          python3 libretro/tests/test-doa3-crowd.py
+          python3 libretro/tests/test-doa3-wind.py
+          python3 libretro/tests/test-doa3-wind-scene.py
+          python3 libretro/tests/test-doa3-wind-wisps.py
+          python3 libretro/tests/test-doa3-snow-ambient.py
+          python3 libretro/tests/test-doa3-snow-owner.py
+      - name: DOA3 read-only completed-frame ownership validator
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-doa3-checkpoint.py
+      - name: DOA3 joint blend ownership and instruction boundaries
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-doa3-select.py
+      - name: Execute owned DOA3 blend helpers without game data
+        run: python3 libretro/tests/test-doa3-blend-execution.py
       - name: Verified DOA3 throw camera retains mapped code and phase ownership
         run: python3 libretro/tests/test-doa3-camera.py . cc
+      - name: DOA3 native strand ticks and executable ownership
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-doa3-hair.py
+      - name: Execute owned DOA3 round wait helpers without game data
+        run: python3 libretro/tests/test-doa3-wait-execution.py
+      - name: Execute owned DOA3 x86 strand gates without game data
+        run: python3 libretro/tests/test-doa3-hair-execution.py
       - name: Reachable DOA3 cloth owners and RAM-only geometry reads
         env:
           DOA3_CLOTH_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -149,6 +175,10 @@ jobs:
         env:
           TB_MMU_CFLAGS: -fsanitize=address -fno-omit-frame-pointer
         run: python3 libretro/tests/test-generated-tb-lookup.py . cc
+      - name: DOA3 pending adoption retains coherent guest clocks and owners
+        run: python3 libretro/tests/test-doa3-checkpoint-owner.py
+      - name: Host checkpoints preserve debugger and preallocated-node ownership
+        run: python3 libretro/tests/test-host-checkpoint.py
       - name: Frame owner retains CPU device ownership across faults and interrupts
         run: python3 libretro/tests/test-owner-cpu-boundary.py . cc
       - name: CPU owner boundary under address and undefined behavior sanitizers
@@ -216,10 +246,39 @@ jobs:
         env:
           DOA3_CAMERA_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
         run: python3 libretro/tests/test-doa3-camera.py . aarch64-linux-gnu-gcc
+      - name: ARM64 DOA3 native strand ownership
+        env:
+          CC: aarch64-linux-gnu-gcc
+          DOA3_HAIR_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: python3 libretro/tests/test-doa3-hair.py
       - name: ARM64 reachable DOA3 cloth owners
         env:
           DOA3_CLOTH_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
         run: python3 libretro/tests/test-doa3-cloth.py . aarch64-linux-gnu-gcc
+      - name: ARM64 DOA3 stage animation and surface owners
+        env:
+          CC: aarch64-linux-gnu-gcc
+          DOA3_STAGE_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: |
+          python3 libretro/tests/test-doa3-adoption.py
+          python3 libretro/tests/test-doa3-reticle.py
+          python3 libretro/tests/test-doa3-crowd.py
+          python3 libretro/tests/test-doa3-wind.py
+          python3 libretro/tests/test-doa3-wind-scene.py
+          python3 libretro/tests/test-doa3-wind-wisps.py
+          python3 libretro/tests/test-doa3-snow-ambient.py
+          python3 libretro/tests/test-doa3-snow-owner.py
+          python3 libretro/tests/test-doa3-wave-owner.py
+      - name: ARM64 read-only DOA3 checkpoint ownership
+        env:
+          CC: aarch64-linux-gnu-gcc
+          DOA3_CHECKPOINT_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: python3 libretro/tests/test-doa3-checkpoint.py
+      - name: ARM64 joint DOA3 blend ownership
+        env:
+          CC: aarch64-linux-gnu-gcc
+          DOA3_SELECT_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: python3 libretro/tests/test-doa3-select.py
       - name: ARM64 per-title AV cadence and migration streams
         env:
           TITLE_CADENCE_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu

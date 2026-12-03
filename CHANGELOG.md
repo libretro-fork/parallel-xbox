@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- DOA3 adopted 90/120 Hz guest modes receive proportionate emulated CPU instruction capacity without changing guest time or the existing savestate wire format.
+
+- Dead or Alive 3 improves command, charge and action-buffer timing at 90 and 120 FPS, including double-direction moves. Active input comparisons retain distinct elapsed epochs while ring coordinates stay unchanged. Older input histories and live attack caches migrate in their verified timing domains. Some short staggered button chords still depend on controller polling phase.
+- Character-select previews finish their blends instead of freezing. Verified unit-speed combat controllers retain native event and recovery timing while poses advance fractionally.
+- Normal follow cameras use the selected timestep, and the verified Kasumi airborne throw retains its original camera speed. Title, attract and entrance sequences retain native timing; verified frame-counted throw shots temporarily use native guest cadence at 90 FPS.
+- Aquarium fins and bobbing, forest leaf rotation, crowd poses, ice animation cycles, shared wind gusts and storm scenery keep their authored speed. Forest wisps retain their native simulation cadence while rendering at the selected rate.
+- Ice Cave water-surface deformation and quiet disturbances use the correct timestep, including velocity conversion and settling thresholds. Strand physics, including Kasumi's ponytail, retain their original 60 Hz simulation while their attached meshes render at the selected rate.
+- Timing changes adopt all verified owners together at a completed game-frame boundary. Refused changes keep the prior coherent mode and scheduled vblank. Get Ready, KO and winner waits choose their render delay in the guest without host writes into suspended scheduler state.
+- Extended cadence saves preserve separate frontend and guest refresh rates during pending adoption. These version-2 extended saves require the updated core; original and version-1 saves remain readable.
+- Added regression coverage for instruction boundaries, suspended helpers, input epochs, ownership and atomic mapping refusals, exact audio/vblank phases, and x86/ARM64 timing behavior. Existing shader cold-play regression and unqualified reference-hardware status remain open.
+
 - Dead or Alive 3 adjusts the verified Hitomi gi response at 90 and 120 FPS, and restores native response when disabling the patch or revisiting a cached costume. Other garments are unchanged.
 
 - Regression checks now exercise the current round-delay and temporary throw-camera cadence interfaces, including resuming 90 FPS after the shot.

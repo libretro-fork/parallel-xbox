@@ -87,11 +87,20 @@ static void memory_region_set_dirty(MemoryRegion *region, hwaddr offset,
 static MemTxResult address_space_write(int *space, hwaddr physical, int attrs,
                                        const void *data, unsigned size)
 {
-    bool allowed = false;
+    bool allowed = (physical == DOA3_COMMAND_SCALE_ADDRESS && size == 4) ||
+                   (physical == DOA3_COMMAND_AGE_LIMIT_ADDRESS && size == 2);
     for (unsigned i = 0; i < 30; i++)
         allowed |= physical == doa3_camera_operands[i].address && size == 4;
     for (unsigned i = 0; i < 2; i++)
         allowed |= physical == doa3_camera_endpoints[i].address && size == 1;
+    for (unsigned i = 0; i < DOA3_COMMAND_SITES; i++)
+        allowed |= (physical == doa3_command_sib[i] && size == 1) ||
+                   (physical == doa3_command_sib[i] + 1 && size == 1) ||
+                   (physical == doa3_command_magic[i] && size == 4);
+    for (unsigned i = 0; i < DOA3_COMMAND_GATES; i++)
+        allowed |= physical == doa3_command_gates[i].address && size == 1;
+    for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++)
+        allowed |= physical == doa3_command_words[i].address && size == doa3_command_words[i].size;
     assert(allowed);
     memcpy(memory + physical, data, size);
     code_writes++;
@@ -132,6 +141,19 @@ static void initialize(unsigned attacker, unsigned index)
     store(0x2fd558, 0x3f800000);
     store(0x30a420, 0x3f800000);
     memory[0x3393bf] = memory[0x3393cb] = 16;
+    store(DOA3_COMMAND_SCALE_ADDRESS, doa3_command_scale_value(60));
+    memory[DOA3_COMMAND_AGE_LIMIT_ADDRESS] = 0xe7;
+    memory[DOA3_COMMAND_AGE_LIMIT_ADDRESS + 1] = 3;
+    for (unsigned i = 0; i < DOA3_COMMAND_SITES; i++) {
+        memory[doa3_command_sib[i]] = 0x80;
+        memory[doa3_command_sib[i] + 1] = 3;
+        store(doa3_command_magic[i], 0x2aaaaaab);
+    }
+    for (unsigned i = 0; i < DOA3_COMMAND_GATES; i++)
+        memory[doa3_command_gates[i].address] = doa3_command_gate_value(i, 60);
+    for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++)
+        for (unsigned b = 0; b < doa3_command_words[i].size; b++)
+            memory[doa3_command_words[i].address + b] = doa3_command_words[i].native >> (8 * b);
     for (unsigned i = 0; i < 18; i++)
         store(0x3a1220 + i * 4, doa3_fish_duration(i, 60));
     store(0x3a140c + 4, 200);
@@ -198,14 +220,16 @@ int main(int argc, char **argv)
         for (unsigned index = 0; index < 5; index++) {
             initialize(attacker, index);
             bool active;
-            assert(xemu_doa3_get_throw_camera(&active) && active);
+            assert(xemu_doa3_get_timed_camera(&active) && active);
             doa3_fps_validated = false;
             active = true;
-            assert(!xemu_doa3_get_throw_camera(&active) && !active);
+            assert(!xemu_doa3_get_timed_camera(&active) && !active);
             doa3_fps_validated = true;
             assert(xemu_doa3_apply_fps(120, 0));
             verify_patch(true);
-            assert(code_writes == 32 && invalidations == 32);
+            unsigned expected_code = 32 + 3 * DOA3_COMMAND_SITES +
+                                     DOA3_COMMAND_GATES + DOA3_COMMAND_WORDS + 2;
+            assert(code_writes == expected_code && invalidations == expected_code);
             assert(word(camera + 0x738) == 2 && word(camera + 0x468) == 2 &&
                    word(camera + 0x534) == 2);
             unsigned oldcode = code_writes, olddata = data_writes;
@@ -224,6 +248,51 @@ int main(int argc, char **argv)
             verify_patch(false);
             cases++;
         }
+    /* Intro and Kasumi profiles share the same bounded clock owner. */
+    for (unsigned profile = 0; profile < 2; profile++) {
+        for (unsigned index = 0; index < 5; index++) {
+            initialize(0, index);
+            if (profile == 0) {
+                store(0x4a0474, 0);
+                store(camera + 0x73c, 0x24f6e4);
+            } else {
+                actor(0, 5, 371);
+                actor(1, 12, 372);
+            }
+            bool active;
+            assert(xemu_doa3_get_timed_camera(&active) && active);
+            assert(xemu_doa3_apply_fps(120, 0));
+            verify_patch(true);
+            assert(word(camera + 0x738) == 2);
+            assert(xemu_doa3_apply_fps(0, 0));
+            verify_patch(false);
+            assert(word(camera + 0x738) == 1);
+            if (profile == 0) {
+                store(camera + 0x73c, 0x259eb0);
+                assert(xemu_doa3_get_timed_camera(&active) && !active);
+                store(camera + 0x73c, 0x259eb4);
+            } else {
+                actor(0, 5, 370);
+            }
+            assert(xemu_doa3_get_timed_camera(&active) && !active);
+            assert(xemu_doa3_apply_fps(120, 0));
+            verify_patch(false);
+            cases++;
+        }
+    }
+    initialize(0, 0);
+    memory[0x480b70] = 2;
+    store(camera + 0x73c, 0x259eb0);
+    bool title_active;
+    assert(xemu_doa3_get_timed_camera(&title_active) && !title_active);
+    assert(xemu_doa3_apply_fps(0, 0));
+    verify_patch(false);
+    initialize(0, 0);
+    store(0x4a0474, 2);
+    store(camera + 0x73c, 0x24f6e4);
+    bool active;
+    assert(xemu_doa3_get_timed_camera(&active) && !active);
+    cases++;
     /* Every mapping is reserved before tuple, operand or phase writes. */
     initialize(1, 0);
     assert(xemu_doa3_apply_fps(120, 0));

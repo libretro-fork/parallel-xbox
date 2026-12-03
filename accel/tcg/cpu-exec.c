@@ -283,7 +283,12 @@ static bool check_for_breakpoints_slow(CPUState *cpu, vaddr pc,
         if (pc == bp->pc) {
             bool match_bp = false;
 
-            if (bp->flags & BP_GDB) {
+            if (bp->flags & BP_HOST_YIELD) {
+                /* The host consumes the checkpoint under its normal frame
+                 * owner. Do not inject #DB or enter the debugger. */
+                cpu->exception_index = EXCP_INTERRUPT;
+                return true;
+            } else if (bp->flags & BP_GDB) {
                 match_bp = true;
             } else if (bp->flags & BP_CPU) {
                 const TCGCPUOps *tcg_ops = cpu->cc->tcg_ops;

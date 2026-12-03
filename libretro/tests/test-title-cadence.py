@@ -33,6 +33,11 @@ functions = "\n".join(
     for n in (
         "retro_get_system_av_info",
         "lr_update_cadence",
+        "libretro_doa3_cancel_checkpoint",
+        "lr_doa3_publish_cadence",
+        "lr_doa3_choose_guest",
+        "lr_doa3_prepare_checkpoint",
+        "lr_doa3_consume_checkpoint",
         "lr_run_frame",
         "lr_audio_frames_this_run",
         "lr_advance_service_clock",

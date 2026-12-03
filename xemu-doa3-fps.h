@@ -25,17 +25,24 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
            (uint32_t)bytes[3] << 24;
 }
 
+#include "xemu-doa3-wait.h"
 #include "xemu-doa3-camera.h"
+#include "xemu-doa3-ambient.h"
+#include "xemu-doa3-follow.h"
+#include "xemu-doa3-select.h"
 #include "xemu-doa3-cloth.h"
 
 #include "xemu-doa3-wave.h"
 
-/* Common forward/back dash recipes return actions3/4. Opcode0 loads a
- * 16-tick timeout through1B6A0. Existing PAL conversion isfloor((5*n+3)/6),
- * so29/38 encode24/32 high-rate ticks: the same16/60-second interval. */
+#include "xemu-doa3-command.h"
+
+/* Older saves carry29/38 in these two recipes. Recognize them for migration,
+ * then restore the original16 because the common parser now scales all input
+ * windows. The parser operands carry current rate ownership instead. */
 static uint8_t doa3_dash_window(unsigned fps)
 {
-    return fps == 90 ? 29 : fps == 120 ? 38 : 16;
+    (void)fps;
+    return 16;
 }
 
 static bool doa3_dash_window_owned(unsigned value)
@@ -132,6 +139,7 @@ static void doa3_fish_apply(Doa3Write write, void *opaque, unsigned fps,
 
 static bool doa3_fps_supported(Doa3Read read, void *opaque)
 {
+    if (!doa3_command_supported(read, opaque) || !doa3_wait_supported(read, opaque)) return false;
     static const struct {
         uint32_t address, value;
     } identity[] = {
@@ -173,6 +181,8 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
         {0x9e6dc, 58, UINT64_C(0x447bb66acf7c1596)},
         {0x7170d, 35, UINT64_C(0xafb56576323ef897)},
         {0x71cb0, 17, UINT64_C(0xc8b3eb89d6ffc161)},
+        /* Mode4 entrance transition increments its own raw draw counter. */
+        {0x33a0c, 96, UINT64_C(0x8f0f7b32c0e0e48e)},
         /* Sofdec getter, initialization, both starts, terminal path and stop. */
         {0x9dda0, 6, UINT64_C(0x7061f0175eae3f3a)},
         {0x9dd5f, 35, UINT64_C(0x5f5eb91fcd2a8e31)},
@@ -187,14 +197,15 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
             return false;
     }
     for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); i++) {
-        if (!read(opaque, spans[i].address, bytes, spans[i].size) ||
-            doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash)
-            return false;
+        if (!read(opaque, spans[i].address, bytes, spans[i].size)) return false;
+        doa3_wait_canonical(spans[i].address, bytes, spans[i].size);
+        if (doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash) return false;
     }
     Doa3FishClock fish;
     return doa3_dash_recipes_supported(read, opaque) && doa3_fish_values(read, opaque, &fish) &&
            doa3_camera_supported(read, opaque) && doa3_wave_supported(read, opaque) &&
-           doa3_cloth_supported(read, opaque);
+           doa3_cloth_supported(read, opaque) && doa3_ambient_supported(read, opaque) &&
+           doa3_follow_supported(read, opaque) && doa3_select_supported(read, opaque);
 }
 
 /* The actual game getter9DDA0 returns this movie-session flag. It is set
@@ -231,51 +242,52 @@ static bool doa3_round_transition_verified(Doa3Read read, void *opaque, bool *ac
     return true;
 }
 
+/* State 2 executes title/attract tasks with independent raw frame waits.
+ * Scaling camera curves alone lets those waits terminate a half-finished
+ * flyby, so the complete title sequence keeps native guest cadence. The
+ * entrance's mode4 transition also has a raw duration after Get Ready's
+ * fiber wait is already eligible for high-rate rendering. */
+static inline bool doa3_native_scene_verified(Doa3Read read, void *opaque,
+                                               bool *active)
+{
+    uint8_t state;
+    *active = false;
+    if (!read(opaque, 0x480b70, &state, 1) || state > 4)
+        return false;
+    *active = state == 2;
+    if (state != 1)
+        return true;
+    uint8_t bytes[4], flags[16];
+    if (!read(opaque, 0x4a0474, bytes, 4) || doa3_fps_u32(bytes) > 6)
+        return false;
+    if (doa3_fps_u32(bytes) != 0)
+        return true;
+    if (!read(opaque, 0x3c7ed8, bytes, 4))
+        return false;
+    uint32_t index = doa3_fps_u32(bytes);
+    if (index >= 5)
+        return false;
+    uint32_t camera = 0x3c29c0 + index * 0xcc0;
+    if (!read(opaque, camera + 0xaf4, flags, sizeof(flags)) || flags[0] > 1)
+        return false;
+    if (!flags[0] || flags[3] != 4 || flags[14])
+        return true;
+    if (!read(opaque, camera + 0x73c, bytes, 4))
+        return false;
+    *active = doa3_fps_u32(bytes) == 0x24f6e4;
+    return true;
+}
+
 /* Task 1 is the battle script. SwitchToFiber saves ESP at fiber+12.
  * Exactly these three callers suspend in yield(1), with the script's native
  * countdown in ESI (intro), game data (KO), or saved EBP (winner). */
 static bool doa3_round_wait(Doa3Read read, void *opaque, unsigned fps, unsigned *delay)
 {
-    uint8_t bytes[4], task[16], frame[56];
-    static const uint32_t return_pc[] = {0x7951e, 0, 0x71714, 0x71cb7};
-    *delay = 0;
-    if (!read(opaque, 0x4a0474, bytes, 4))
-        return false;
-    uint32_t phase = doa3_fps_u32(bytes);
-    if (phase >= 4 || phase == 1 || !read(opaque, 0x5e5a28, task, sizeof(task)) ||
-        doa3_fps_u32(task) != 1 || doa3_fps_u32(task + 12) != 0x79ce0)
-        return false;
-    uint32_t ticks = doa3_fps_u32(task + 4);
-    uint32_t fiber = doa3_fps_u32(task + 8);
-    if ((ticks != 1 && ticks != 2) || fiber > UINT32_MAX - 16 ||
-        !read(opaque, fiber + 12, bytes, 4))
-        return false;
-    uint32_t sp = doa3_fps_u32(bytes);
-    if (sp > UINT32_MAX - sizeof(frame) || !read(opaque, sp, frame, sizeof(frame)) ||
-        doa3_fps_u32(frame + 20) != 0x9e560 || doa3_fps_u32(frame + 32) != 0x9e595 ||
-        doa3_fps_u32(frame + 40) != 0x5e5a28 || doa3_fps_u32(frame + 48) != return_pc[phase] ||
-        doa3_fps_u32(frame + 52) != 1)
-        return false;
-    uint32_t remaining;
-    if (phase == 2) {
-        if (!read(opaque, 0x4a04dc, bytes, 4))
-            return false;
-        remaining = doa3_fps_u32(bytes);
-    } else {
-        remaining = doa3_fps_u32(frame + (phase == 0 ? 12 : 44));
-    }
-    /* Restore native before the next phase initializes its NTSC/PAL counters. */
-    if ((fps != 90 && fps != 120) || remaining <= 2 || remaining > 300) {
-        *delay = ticks == 2 ? 1 : 0;
-        return false;
-    }
-    if (!read(opaque, 0x1c3360, bytes, 4))
-        return false;
-    /* Extend one sleep every other rendered update (one in three at 90).
-     * This counter and the outstanding sleep both travel with the savestate. */
-    if (ticks == 1 && doa3_fps_u32(bytes) % (fps == 120 ? 2 : 3) == 0)
-        *delay = 2;
-    return true;
+    bool active;uint32_t ticks=0,argument=0,remaining=0;
+    *delay=0; /* Compatibility output: host sleep mutation was removed. */
+    return (fps==90||fps==120)&&
+        doa3_wait_context(read,opaque,&active,&ticks,&argument,&remaining)&&
+        active&&remaining>=1&&remaining<=300;
 }
 
 static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque,
@@ -298,6 +310,8 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
               (uint32_t)current[3][2] << 16 | (uint32_t)current[3][3] << 24;
     if (!doa3_dash_window_owned(current[6][0]) || current[6][0] != current[7][0])
         return false;
+    unsigned command_rate = doa3_command_rate(read, opaque);
+    if (!command_rate) return false;
     unsigned old = current[0][0];
     uint32_t old_step = old == 60    ? 0x3f800000
                         : old == 90  ? 0x3f2aaaab
@@ -313,21 +327,22 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
                        current[4][0] == 0 && (timer_rate == 90 || timer_rate == 120);
     /* Scene setup can restore native rate/effective speed without clearing
      * desired speed. The task then copies our old desired step back into the
-     * native tuple. Only our two matching movement operands establish ownership;
-     * original16 saves and genuine unrelated special-speed requests stay opaque.
+     * native tuple. A coherent command-parser marker or the earlier matching
+     * recipe-only marker pair establishes ownership of the requested step.
      * Accept both the pre-copyback and observed state3 post-copyback forms. */
-    uint32_t owned_step = current[6][0] == 29 ? 0x3f2aaaab
-                          : current[6][0] == 38 ? 0x3f000000 : 0;
+    unsigned owned_rate = command_rate != 60 ? command_rate :
+                          current[6][0] == 29 ? 90 : current[6][0] == 38 ? 120 : 0;
+    uint32_t owned_step = owned_rate == 90 ? 0x3f2aaaab
+                          : owned_rate == 120 ? 0x3f000000 : 0;
     bool owned_scene_reset = old == 60 && timer_rate == 60 && owned_step &&
         desired == owned_step &&
         ((step == 0x3f800000 && current[4][0] == 0) ||
          (step == owned_step && current[4][0] == 1));
     /* The same scene write can replace the denominator but retain a final
      * high-rate subtick (observed98 after120 ->60). Only an out-of-native-range
-     * phase and our matching operand pair prove its former domain. In-range
+     * phase and our verified parser/recipe marker prove its former domain. In-range
      * phases retain the native interpretation; arbitrary replay speeds do not
      * acquire ownership from a timer value alone. */
-    unsigned owned_rate = current[6][0] == 29 ? 90 : current[6][0] == 38 ? 120 : 0;
     if (owned_scene_reset && phase >= timer_rate && phase < owned_rate)
         timer_rate = owned_rate;
     if (!old_step || (!owned_scene_reset && step != old_step) ||
@@ -359,6 +374,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
                 write(opaque, address[7], &native_window, 1);
             }
         }
+        doa3_command_apply(read, write, opaque, command_rate, 60);
         return false;
     }
     if (!fps)
@@ -379,6 +395,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
             write(opaque, address[6], &dash_window, 1);
             write(opaque, address[7], &dash_window, 1);
         }
+        doa3_command_apply(read, write, opaque, command_rate, fps);
         return true;
     }
     write(opaque, address[0], &rate, 1);
@@ -397,6 +414,7 @@ static bool doa3_fps_apply_verified(Doa3Read read, Doa3Write write, void *opaque
         write(opaque, address[6], &dash_window, 1);
         write(opaque, address[7], &dash_window, 1);
     }
+    doa3_command_apply(read, write, opaque, command_rate, fps);
     return true;
 }
 static void doa3_fps_discard_write(void *opaque, uint32_t address, const void *data,

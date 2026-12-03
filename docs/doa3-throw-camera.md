@@ -1,4 +1,4 @@
-# DOA3 Hayabusa airborne throw camera
+# DOA3 scripted-camera timing
 
 The supported USA build stores five cameras at `0x3c29c0`, stride `0xcc0`.
 The current selection comes from `0x3c7ed8`. The verified throw uses the ordinary
@@ -7,6 +7,33 @@ flag `+0xb02 == 0`. Hayabusa is character 4. In the captured move the attacker
 changes from action 476 to 432 and the victim from 477 to 433. The predicate
 accepts either player as attacker, any victim, and these exact paired actions.
 It does not classify every mode-3 shot or every throw as this move.
+
+The same bounded camera override also covers the verified Kasumi airborne
+throw with paired attacker/victim actions 371/372. The character-entrance
+profile identifies its pending terminal script record, `0x24f6e4` in battle
+state 1, phase 0. The predicate retains the selected-camera, active, mode and
+alternate-script guards. Source fingerprints cover the scene records before admission.
+The character-entrance profile retains the existing battle-fiber cadence gate.
+The new profiles have focused helper coverage, with whole-core gameplay
+qualification pending for this candidate.
+
+Title state 2 retains native guest cadence at both unlocked rates. Its outer
+title task has frame-counted waits independent of the camera script. A rejected
+camera-only candidate reached the same title transition after 506 callbacks at
+both 60 and 120 callbacks per second, cutting off the 120 FPS flyby with 253
+camera ticks still pending. Native cadence covers the complete title and
+attract sequence, including subsequent scripts and their outer waits. The
+frontend keeps its accepted refresh rate and audio budgets, and high-rate guest
+execution resumes automatically when leaving title state 2.
+
+The verified character entrance also switches from mode 3 to mode 4 before
+the recognized Get Ready fiber wait has finished. Mode 4 counts raw draws
+at `0x33a12`. The uncorrected 120 FPS run finishes its 60-draw transition in
+half the native duration. This entrance transition retains native guest
+cadence while battle phase 0, mode 4 and its exact entrance script agree.
+The native-scene guard runs before the high-rate fiber-wait planner. Once
+the transition ends, the recognized Get Ready wait resumes high-rate
+rendering with its existing duration correction.
 
 The original camera script (`0x39350`) and curve evaluators use integer source
 frames, independently of the fractional actor pose clock. On the untouched

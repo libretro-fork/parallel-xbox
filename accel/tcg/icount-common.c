@@ -58,8 +58,26 @@ void icount_publish_time(void)
 /* Disabled until the core initializes its fixed Xbox instruction clock. */
 ICountMode use_icount = ICOUNT_DISABLED;
 
+/* Owner-only future execution policy. The historical count->ns conversion and
+ * VMState count/bias wire fields stay fixed; no additional migration state. */
+static unsigned lr_icount_fps;
+void libretro_instruction_clock_set_fps(unsigned fps)
+{
+    g_assert(fps == 0 || fps == 60 || fps == 90 || fps == 120);
+    g_assert(!current_cpu || !retro_atomic_load_relaxed_int(&current_cpu->running));
+    lr_icount_fps = fps;
+}
+static int64_t icount_budget_ns(int64_t count)
+{
+    unsigned num = lr_icount_fps == 90 ? 659 : 1977;
+    unsigned den = lr_icount_fps == 90 ? 500 : 2000;
+    /* Split the product to avoid an intermediate count*num overflow. */
+    return (count / den) * num + (count % den) * num / den;
+}
+
 void libretro_instruction_clock_init(void)
 {
+    libretro_instruction_clock_set_fps(0);
     use_icount = ICOUNT_PRECISE;
     /* Keep the legacy VMState fields and wire layout, with no host-paced
      * timers or adaptive rate changes attached to them. */
@@ -97,8 +115,18 @@ static void icount_update_owner(CPUState *cpu)
     }
     cpu->icount_budget -= executed;
 
-    TS_STORE64(qemu_icount,
-                    timers_state.qemu_icount + executed);
+    int64_t old = TS_LOAD64(qemu_icount);
+    int64_t next = old + executed;
+    if (lr_icount_fps == 90 || lr_icount_fps == 120) {
+        /* Account only this executed interval at the adopted guest rate.
+         * Floors of total counts make arbitrary accounting chunks exact.
+         * Bias is corrected before publishing the new complete timestamp. */
+        int64_t fixed_delta = icount_to_ns(next) - icount_to_ns(old);
+        int64_t scaled_delta = icount_budget_ns(next) - icount_budget_ns(old);
+        TS_STORE64(qemu_icount_bias,
+                   TS_LOAD64(qemu_icount_bias) + scaled_delta - fixed_delta);
+    }
+    TS_STORE64(qemu_icount, next);
     icount_publish_time();
 }
 
@@ -180,6 +208,12 @@ void icount_skip_to(int64_t vt)
 
 int64_t icount_round(int64_t count)
 {
+    if (lr_icount_fps == 90 || lr_icount_fps == 120) {
+        unsigned num = lr_icount_fps == 90 ? 659 : 1977;
+        unsigned den = lr_icount_fps == 90 ? 500 : 2000;
+        return (count / num) * den +
+               ((count % num) * den + num - 1) / num;
+    }
     /* the instructions that take at least count ns */
     return (count * LR_ICOUNT_NS_DEN + LR_ICOUNT_NS_NUM - 1) /
            LR_ICOUNT_NS_NUM;

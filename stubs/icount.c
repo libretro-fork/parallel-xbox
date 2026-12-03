@@ -9,6 +9,11 @@ void libretro_instruction_clock_init(void)
 {
     abort();
 }
+void libretro_instruction_clock_set_fps(unsigned fps)
+{
+    (void)fps;
+    abort();
+}
 int64_t icount_get_raw(void)
 {
     abort();

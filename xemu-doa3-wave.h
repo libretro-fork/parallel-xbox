@@ -10,7 +10,7 @@
 #define DOA3_WAVE_STRIDE 48u
 #define DOA3_WAVE_BYTES (DOA3_WAVE_POINTS * DOA3_WAVE_STRIDE)
 typedef struct Doa3WaveClock {
-    unsigned rate, interval;
+    unsigned rate, interval, points;
     bool active;
     uint32_t base;
 } Doa3WaveClock;
@@ -59,6 +59,7 @@ static bool doa3_wave_values(Doa3Read read, void *opaque, Doa3WaveClock *clock)
         doa3_fps_u32(bytes) != DOA3_WAVE_POINTS) return false;
     clock->base = arena + offset;
     if ((clock->base & 3) || clock->base > UINT32_MAX - DOA3_WAVE_BYTES) return false;
+    clock->points = DOA3_WAVE_POINTS;
     clock->active = true;
     return true;
 }

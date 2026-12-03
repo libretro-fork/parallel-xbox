@@ -105,7 +105,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xemu_doa3_unlocked_fps",
         "Dead or Alive 3 - Unlocked FPS",
         "Unlocked FPS",
-        "Choose a target frame rate for Dead or Alive 3 (USA). Higher rates adjust vblank, the round timer and character animation. OFF uses the original timing.",
+        "Choose a target frame rate for Dead or Alive 3 (USA). Higher rates adjust display timing, animation and input windows, and automatically increase emulated CPU capacity. Movies and certain scripted scenes keep their original timing. OFF uses the original timing.",
         NULL,
         "patch_manager",
         {

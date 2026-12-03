@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-fps-") as temporary:
     # shared-validation inputs replaced by bounded fixture stubs.
     runtime = (source.parents[2] / "xemu-xbe.c").read_text()
     wrappers = []
-    for name in ("xemu_doa3_get_fmv_active", "xemu_doa3_get_round_transition"):
+    for name in ("xemu_doa3_get_fmv_active", "xemu_doa3_get_round_transition", "xemu_doa3_get_native_scene"):
         start = runtime.index("bool " + name + "(bool *active)")
         body = runtime.index("{", start)
         depth, end = 1, body + 1
@@ -35,3 +35,7 @@ with tempfile.TemporaryDirectory(prefix="doa3-fps-") as temporary:
 
 subprocess.run([sys.executable, str(source.with_name("test-doa3-wave-owner.py"))], check=True)
 subprocess.run([sys.executable, str(source.with_name("test-doa3-wave-dynamics.py"))], check=True)
+subprocess.run([sys.executable, str(source.with_name("test-doa3-follow.py"))] +
+               (["--xbe", str(args.xbe.resolve())] if args.xbe else []), check=True)
+subprocess.run([sys.executable, str(source.with_name("test-doa3-select.py"))] +
+               (["--xbe", str(args.xbe.resolve())] if args.xbe else []), check=True)

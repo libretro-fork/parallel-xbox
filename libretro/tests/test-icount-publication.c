@@ -142,6 +142,46 @@ static void concurrency(void)
  retro_atomic_store_release_int(&stop_readers,1);for(unsigned i=0;i<6;i++)sthread_join(readers[i]);
 }
 #endif
+#ifdef ICOUNT_BUDGET
+static int64_t budget_reference(int64_t n,unsigned rate)
+{
+ return (int64_t)((__int128)n*(rate==90?659:rate==120?1977:1977)/(rate==90?500:rate==120?2000:1000));
+}
+static void budget_cases(void)
+{
+ CPUState cpu={0};cpu.neg.can_do_io=true;retro_atomic_store_relaxed_int(&cpu.running,1);
+ unsigned rates[]={0,60,90,120,90,0,120,60};
+ for(unsigned phase=0;phase<2000;phase+=7){
+  int64_t count=1000000000LL+phase,bias=1234567;restore(count,bias);
+  for(unsigned r=0;r<sizeof(rates)/sizeof(rates[0]);r++){
+   unsigned rate=rates[r];set_cpu(NULL);int64_t before=icount_get();
+   libretro_instruction_clock_set_fps(rate);assert(icount_get()==before);
+   int64_t start=count,total=0;
+   for(unsigned chunk=1;chunk<=17;chunk++){
+    int64_t executed=(chunk*97+phase)%1003+1;
+    int64_t old=count;count+=executed;total+=executed;
+    bias+=budget_reference(count,rate)-budget_reference(old,rate)-(icount_to_ns(count)-icount_to_ns(old));
+    cpu.icount_budget=executed+37;retro_atomic_store_relaxed_u16(&cpu.neg.icount_decr.u16.low,37);
+    set_cpu(&cpu);icount_update(&cpu);set_cpu(NULL);
+    assert(cpu.icount_budget==37&&TS_LOAD64(qemu_icount)==count);
+    assert(TS_LOAD64(qemu_icount_bias)==bias&&icount_get()==reference(count,bias));
+    assert(icount_get()==before+budget_reference(start+total,rate)-budget_reference(start,rate));
+    for(int64_t ns=0;ns<100;ns++){
+     int64_t n=icount_round(ns);assert(n>=0);
+     assert(budget_reference(n,rate)>=ns);
+     if(n)assert(budget_reference(n-1,rate)<ns);
+    }
+   }
+   /* Existing serialized fields reconstruct time before derived policy load. */
+   int64_t saved_time=icount_get(),saved_bias=bias,saved_count=count;
+   libretro_instruction_clock_set_fps(0);restore(saved_count,saved_bias);
+   assert(icount_get()==saved_time);libretro_instruction_clock_set_fps(rate);assert(icount_get()==saved_time);
+  }
+ }
+ set_cpu(NULL);libretro_instruction_clock_set_fps(0);
+ puts("DOA3 instruction capacity: exact phased deltas, native identity, chunking, no-jump switches, inverse budgets and historical count/bias restore PASS");
+}
+#endif
 static void benchmark(void)
 {
  CPUState cpu={0};restore(1000,100);unsigned count=1000000;
@@ -168,6 +208,9 @@ int main(int argc,char **argv)
 #endif
  if(argc>1){benchmark();return 0;}
  owner_cases();
+#ifdef ICOUNT_BUDGET
+ budget_cases();
+#endif
 #ifndef ICOUNT_BASELINE
  concurrency();
 #endif

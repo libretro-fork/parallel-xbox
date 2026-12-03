@@ -5943,3 +5943,43 @@ The startup rule is explicitly fork compatibility. The first bootstrap START is 
 Reset-held DSPs use the canonical representable phase; releasing bootstrap begins initialization. The optional frame-start state contains owed count and acknowledgement phase only when a legacy visible bit cannot reconstruct them. Ordinary representable states keep exact old bytes; unresolved startup and queued hidden starts require an updated reader. Legacy loads reconstruct at most their visible start, since older files contain no historical missed count. Actual QEMUFile/VMState tests cover all engine/GP/EP pairs, legacy loads over live state, held old-reader load followed by first bootstrap, and observed/blind startup restore. Twelve executable faults must fail by explicit assertions. Set DSP_FRAME_CONTINUATION_CFLAGS and DSP_FRAME_CONTINUATION_RUNNER for sanitized/emulated hosts.
 
 Bank flipping and VP fill retain their current ordering before DSP service. This change does not qualify late-frame input-bank identity or the final GP-to-EP ring slice; those remain separate investigations.
+
+
+### DOA3 stage clocks and snow surface ownership
+
+`test-doa3-reticle.py`, `test-doa3-crowd.py` and `test-doa3-wind.py` exercise
+reversible authored animation clocks and malformed code refusal.
+`test-doa3-snow-owner.py` compiles the production 1,305-node page lend and
+coefficient/velocity conversion, with mapping, owner, nonfinite and alias
+refusals. The existing water owner fixture also covers its 1,681-node extent.
+
+Each accepts `CC` and `CFLAGS`. `DOA3_STAGE_RUNNER` supplies an optional
+executable runner, such as `qemu-aarch64 -L /usr/aarch64-linux-gnu`.
+The stage clocks and snow owner accept `--xbe PATH` for a privately supplied
+original USA executable. Ordinary CI fixtures require no game files.
+
+
+`test-doa3-wind-scene.py` verifies the storm clock's source/phase guards and
+executes its generated guest instructions on native Linux x86 hosts through a
+freestanding i386 fixture. ARM64 and Windows runs exercise its portable planner
+and optional executable guards, and report the unavailable i386 execution step.
+
+`test-doa3-snow-ambient.py` covers the Snow quiet-node opportunity clock,
+velocity epsilon units, OFF/rate changes and source guards. On Linux x86 it
+also executes the exact generated i386 helper bytes with a synthetic RNG stub,
+checking retained RNG counts/results, native opportunity counts, scaled x87
+threshold and balanced stack. Other hosts explicitly skip that CPU probe.
+
+`test-doa3-wind-wisps.py` checks the Forest mode32 native-rate emission and
+integration gate, executable fingerprints, phase/area/timestep restoration and
+mode changes. Linux x86 additionally executes exact generated i386 helpers;
+portable and ARM64 runs check the controller and source guards.
+
+The Forest wisp i386 probe also covers source restoration while either original
+callee is active, saved PCs at the second CALL and accepted/rejected helper
+returns after OFF. A control reproducing the old double-update return bug is
+required to pass nominal cadence counts and fail the restoration probe.
+
+The ice-reticle test also executes exact generated i386 quotient/status helpers,
+retained phases, parity flags and original/suspended-helper instruction paths.
+Its source boundary assertion forbids changing any downstream native instruction.

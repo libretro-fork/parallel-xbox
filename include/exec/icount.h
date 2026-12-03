@@ -50,6 +50,10 @@ int64_t icount_to_ns(int64_t icount);
 /* Initialize the core's fixed Xbox instruction clock. No host pacing or
  * QEMU command-line timing policy participates in frame execution. */
 void libretro_instruction_clock_init(void);
+/* Set future instruction capacity after a slice was fully accounted and the
+ * CPU stopped. Only verified adopted DOA3 guest grids select90/120; restore
+ * this derived policy from that grid after load, never from frontend FPS. */
+void libretro_instruction_clock_set_fps(unsigned fps);
 
 /* used by tcg vcpu thread to calc icount budget */
 int64_t icount_round(int64_t count);

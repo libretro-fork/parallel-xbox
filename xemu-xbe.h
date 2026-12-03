@@ -113,6 +113,9 @@ bool xemu_get_xbe_title_id(uint32_t *title_id);
  * decline; restore baseline frontend/vblank cadence, never keep fast mode. */
 void xemu_doa3_fps_invalidate(void);
 bool xemu_doa3_fps_supported(void);
+/* Read-only; exact completed-frame/main-fiber boundary under BQL. */
+#define XEMU_DOA3_CHECKPOINT_PC 0xa0736u
+bool xemu_doa3_checkpoint_valid(void);
 bool xemu_doa3_fps_ready(void);
 /* Read-only after shared USA validation, adjacent to guarded frame apply.
  * false means unreadable/invalid: caller must decline the high-rate path. */
@@ -120,12 +123,42 @@ bool xemu_doa3_get_fmv_active(bool *active);
 /* Native guest cadence for verified noninteractive battle task phases.
  * false is unreadable/invalid and must decline the high-rate path. */
 bool xemu_doa3_get_round_transition(bool *active);
-/* Only the verified Hayabusa airborne-throw shot; 90 Hz uses native timing. */
-bool xemu_doa3_get_throw_camera(bool *active);
+/* Complete title/attract sequence and verified entrance transition keep
+ * native guest timing, including their independent outer task waits. */
+bool xemu_doa3_get_native_scene(bool *active);
+/* Verified intro and airborne-throw camera profiles. At 90 Hz these
+ * frame-counted scripts retain native guest timing. */
+bool xemu_doa3_get_timed_camera(bool *active);
+/* Normalize the normal-follow camera's scalar filter timestep. */
+bool xemu_doa3_set_follow_rate(unsigned fps);
+/* Restore or select the verified character-select fractional blend path. */
+bool xemu_doa3_set_select_rate(unsigned fps);
 /* Bounded reachable-owner maintenance, including OFF and newly linked models. */
 bool xemu_doa3_normalize_cloth(unsigned fps);
+void xemu_doa3_set_ambient_rate(unsigned fps);
+bool xemu_doa3_set_hair_rate(unsigned fps);
+bool xemu_doa3_normalize_snow(unsigned fps);
+bool xemu_doa3_normalize_snow_ambient(unsigned fps);
+bool xemu_doa3_normalize_reticles(unsigned fps);
+bool xemu_doa3_normalize_crowd(unsigned fps);
+bool xemu_doa3_normalize_wind(unsigned fps);
+bool xemu_doa3_normalize_wind_scene(unsigned fps);
+bool xemu_doa3_normalize_wind_wisps(unsigned fps);
 bool xemu_doa3_plan_round_wait(unsigned fps, unsigned *delay);
 bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay);
+/* Coherent timing adoption; preparation is read-only and retains no plan. */
+/* Aggregate domain migration. Caller owns BQL and a verified completed-game-
+ * update checkpoint. A refusal changes no guest bytes or owner cache keys.
+ * The retained guest wait-call owner supplies transient round delays. */
+typedef enum XemuDoa3AdoptionStatus {
+    XEMU_DOA3_ADOPTION_CLEAN,
+    XEMU_DOA3_ADOPTION_DIRTY,
+    XEMU_DOA3_ADOPTION_REFUSED
+} XemuDoa3AdoptionStatus;
+XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps, unsigned *effective_fps);
+bool xemu_doa3_adopt_transaction(unsigned fps, unsigned *effective_fps);
+/* Native domain60 leaves frontend OFF versus exact60 to saved cadence policy. */
+bool xemu_doa3_classify_domain(unsigned *domain);
 
 #ifdef __cplusplus
 }

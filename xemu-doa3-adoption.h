@@ -1,0 +1,335 @@
+/* All-owner logical adoption. No mutation until the caller reserves every map.
+ * Plans and mapped pages never survive a stopped-CPU invocation. */
+#ifndef XEMU_DOA3_ADOPTION_H
+#define XEMU_DOA3_ADOPTION_H
+#include "xemu-doa3-fps.h"
+#include "xemu-doa3-hair.h"
+#include "xemu-doa3-select.h"
+#include "xemu-doa3-reticle.h"
+#include "xemu-doa3-crowd.h"
+#include "xemu-doa3-wind.h"
+#include "xemu-doa3-wind-scene.h"
+#include "xemu-doa3-wind-wisps.h"
+#include "xemu-doa3-snow.h"
+#define DOA3_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+/* Source-derived upper bound, including mutually exclusive stage recipes. */
+enum {
+    DOA3_ADOPTION_BYTES =
+        128 + 6 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES +
+        4 * DOA3_COMMAND_WORDS + 2 * DOA3_COMMAND_STATE_WRITES +
+        4 * DOA3_CAMERA_WRITES + 4 * DOA3_RETICLE_WRITES +
+        15 * DOA3_WAIT_WRITES + 24 + 75 + 6 * 17 + 8 * 15 + 4 * 15 +
+        DOA3_CLOTH_MAX_WRITES * DOA3_CLOTH_PARAMETER_BYTES +
+        15 *
+            (DOA3_COUNT(doa3_follow_helpers) + DOA3_COUNT(doa3_follow_callers) +
+             DOA3_COUNT(doa3_ambient_helpers) +
+             DOA3_COUNT(doa3_ambient_callers) + DOA3_COUNT(doa3_hair_helpers) +
+             1 + DOA3_BLEND_WRITES)
+};
+_Static_assert(DOA3_ADOPTION_BYTES < 4096, "bounded half-full adoption index");
+typedef struct Doa3AdoptionByte {
+    uint32_t address;
+    uint8_t value;
+    bool code, changed;
+} Doa3AdoptionByte;
+typedef struct Doa3AdoptionPlan {
+    Doa3Read read;
+    void *opaque;
+    unsigned count, changed, effective_fps, rate;
+    uint16_t index[8192];
+    bool failed, overlay, code;
+    Doa3AdoptionByte bytes[DOA3_ADOPTION_BYTES];
+    Doa3WaveClock water, snow;
+} Doa3AdoptionPlan;
+static bool doa3_adoption_read(void *opaque, uint32_t address, void *data,
+                               unsigned size)
+{
+    Doa3AdoptionPlan *p = opaque;
+    if (!p->read(p->opaque, address, data, size))
+        return false;
+    if (!p->overlay)
+        return true;
+    /* Overlay only future global scalars. Each owner's old code/data domain
+     * remains visible while it computes its migration. */
+    for (unsigned b = 0; b < size; b++) {
+        uint32_t a = address + b;
+        if (!(a == 0x2fd55c || a == 0x480d5e ||
+              (a >= 0x2fd558 && a < 0x2fd55c) ||
+              (a >= 0x30a420 && a < 0x30a424) || a == 0x48e613))
+            continue;
+        for (unsigned i = 0; i < p->count; i++)
+            if (p->bytes[i].address == a)
+                ((uint8_t *)data)[b] = p->bytes[i].value;
+    }
+    return true;
+}
+static bool doa3_adoption_command_code(uint32_t a)
+{
+    if ((a >= DOA3_COMMAND_SCALE_ADDRESS &&
+         a < DOA3_COMMAND_SCALE_ADDRESS + 4) ||
+        (a >= DOA3_COMMAND_AGE_LIMIT_ADDRESS &&
+         a < DOA3_COMMAND_AGE_LIMIT_ADDRESS + 2))
+        return true;
+    for (unsigned i = 0; i < DOA3_COMMAND_SITES; i++)
+        if ((a >= doa3_command_sib[i] && a < doa3_command_sib[i] + 2) ||
+            (a >= doa3_command_magic[i] && a < doa3_command_magic[i] + 4))
+            return true;
+    for (unsigned i = 0; i < DOA3_COMMAND_GATES; i++)
+        if (a == doa3_command_gates[i].address)
+            return true;
+    for (unsigned i = 0; i < DOA3_COMMAND_WORDS; i++)
+        if (a >= doa3_command_words[i].address &&
+            a < doa3_command_words[i].address + doa3_command_words[i].size)
+            return true;
+    return false;
+}
+static void doa3_adoption_write(void *opaque, uint32_t address,
+                                const void *data, unsigned size)
+{
+    Doa3AdoptionPlan *p = opaque;
+    const uint8_t *bytes = data;
+    if (p->failed || size > UINT32_MAX - address) {
+        p->failed = true;
+        return;
+    }
+    uint8_t old[128];
+    if (size > sizeof(old) || !p->read(p->opaque, address, old, size)) {
+        p->failed = true;
+        return;
+    }
+    for (unsigned b = 0; b < size; b++) {
+        uint32_t a = address + b;
+        bool code = p->code || doa3_adoption_command_code(a);
+        unsigned slot = (a * UINT32_C(2654435761)) & 8191;
+        while (p->index[slot] && p->bytes[p->index[slot] - 1].address != a)
+            slot = (slot + 1) & 8191;
+        if (p->index[slot]) {
+            const Doa3AdoptionByte *prior = &p->bytes[p->index[slot] - 1];
+            if (prior->value != bytes[b] || prior->code != code)
+                p->failed = true;
+            continue;
+        }
+        if (p->count == DOA3_ADOPTION_BYTES) {
+            p->failed = true;
+            return;
+        }
+        bool changed = old[b] != bytes[b];
+        p->index[slot] = p->count + 1;
+        p->bytes[p->count++] = (Doa3AdoptionByte){ a, bytes[b], code, changed };
+        p->changed += changed;
+    }
+}
+static void doa3_adoption_word(Doa3AdoptionPlan *p, uint32_t a, uint32_t v,
+                               unsigned n, bool code)
+{
+    uint8_t bytes[4] = { v, v >> 8, v >> 16, v >> 24 };
+    p->code = code;
+    doa3_adoption_write(p, a, bytes, n);
+    p->code = false;
+}
+/* Return a data domain, not frontend OFF/exact-60 policy. Special native0.3
+ * is explicit. Never infer ownership from a lone denominator or stale key. */
+static bool doa3_adoption_domain(Doa3Read read, void *opaque, unsigned *domain)
+{
+    Doa3AdoptionPlan p = { .read = read, .opaque = opaque };
+    uint8_t rate;
+    if (!read(opaque, 0x2fd55c, &rate, 1))
+        return false;
+    bool ordinary = doa3_fps_apply_verified(doa3_adoption_read,
+                                            doa3_adoption_write, &p, 60);
+    if (p.failed)
+        return false;
+    if (ordinary || p.changed) {
+        *domain = rate;
+        return true;
+    }
+    uint8_t timer, fractional, phase, dash[2], step[4], desired[4];
+    if (rate != 60 || !read(opaque, 0x480d5e, &timer, 1) || timer != 60 ||
+        !read(opaque, 0x48e613, &fractional, 1) || fractional > 1 ||
+        !read(opaque, 0x85ceae, &phase, 1) || phase >= 60 ||
+        !read(opaque, 0x3393bf, dash, 1) ||
+        !read(opaque, 0x3393cb, dash + 1, 1) || dash[0] != 16 ||
+        dash[1] != 16 || doa3_command_rate(read, opaque) != 60 ||
+        !read(opaque, 0x2fd558, step, 4) ||
+        !read(opaque, 0x30a420, desired, 4) ||
+        !((doa3_fps_u32(step) == 0x3e99999a &&
+           (doa3_fps_u32(desired) == 0x3e99999a ||
+            doa3_fps_u32(desired) == 0x3f800000)) ||
+          (doa3_fps_u32(step) == 0x3f800000 &&
+           doa3_fps_u32(desired) == 0x3e99999a)))
+        return false;
+    *domain = 60;
+    return true;
+}
+static bool doa3_adoption_sources(Doa3Read read, void *opaque)
+{
+    return doa3_fps_supported(read, opaque) &&
+           doa3_camera_supported(read, opaque) &&
+           doa3_follow_supported(read, opaque) &&
+           doa3_ambient_supported(read, opaque) &&
+           doa3_hair_supported(read, opaque) &&
+           doa3_select_supported(read, opaque) &&
+           doa3_reticle_supported(read, opaque) &&
+           doa3_crowd_supported(read, opaque) &&
+           doa3_wind_supported(read, opaque) &&
+           doa3_wind_scene_supported(read, opaque) &&
+           doa3_snow_supported(read, opaque) &&
+           doa3_wind_wisps_supported(read, opaque) &&
+           doa3_cloth_supported(read, opaque);
+}
+static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
+                                  Doa3AdoptionPlan *p)
+{
+    memset(p, 0, sizeof(*p));
+    p->read = read;
+    p->opaque = opaque;
+    unsigned domain;
+    if ((fps && fps != 60 && fps != 90 && fps != 120) ||
+        !doa3_adoption_domain(read, opaque, &domain))
+        return false;
+    bool accepted = doa3_fps_apply_verified(doa3_adoption_read,
+                                            doa3_adoption_write, p, fps);
+    p->effective_fps = accepted ? fps : 0;
+    p->rate = p->effective_fps == 90 || p->effective_fps == 120 ?
+                  p->effective_fps :
+                  60;
+    Doa3CommandStatePlan commands;
+    Doa3CameraPlan camera;
+    Doa3FishClock fish;
+    if (!doa3_command_state_plan(read, opaque, p->rate, &commands) ||
+        !doa3_camera_plan(read, opaque, p->effective_fps, &camera) ||
+        !doa3_fish_values(read, opaque, &fish) ||
+        !doa3_wave_values(read, opaque, &p->water) ||
+        !doa3_snow_values(read, opaque, &p->snow))
+        return false;
+    Doa3WaitPlan waits;
+    if (!doa3_wait_plan(read, opaque, p->effective_fps, &waits))
+        return false;
+    for (unsigned i = 0; i < waits.count; i++) {
+        p->code = waits.writes[i].code;
+        doa3_adoption_write(p, waits.writes[i].address, waits.writes[i].bytes,
+                            waits.writes[i].size);
+        p->code = false;
+    }
+    doa3_command_state_apply(doa3_adoption_write, p, &commands);
+    doa3_fish_apply(doa3_adoption_write, p, p->effective_fps, &fish);
+    for (unsigned i = 0; i < camera.count; i++) {
+        const Doa3CameraWrite *w = &camera.writes[i];
+        doa3_adoption_word(p, w->address, w->value, w->size, w->code);
+    }
+    if (p->water.interval != (p->water.active ? p->rate / 6 : 10))
+        doa3_adoption_word(p, 0x1048af, p->water.active ? p->rate / 6 : 10, 4,
+                           true);
+    for (unsigned which = 0; which < 2; which++) {
+        const Doa3WaveClock *w = which ? &p->snow : &p->water;
+        if (w->active && w->rate != p->rate)
+            for (unsigned i = 0; i < 3; i++)
+                doa3_adoption_word(
+                    p, (which ? 0x871104 : 0x87cd0c) + 4 * i,
+                    doa3_wave_coefficients[(p->rate - 60) / 30][i], 4, false);
+    }
+    bool high = p->rate != 60;
+    for (unsigned i = 0; i < DOA3_COUNT(doa3_follow_helpers); i++)
+        if (high) {
+            p->code = true;
+            doa3_adoption_write(p, doa3_follow_helpers[i].address,
+                                doa3_follow_helpers[i].bytes, 15);
+            p->code = false;
+        }
+    for (unsigned i = 0; i < DOA3_COUNT(doa3_follow_callers); i++)
+        doa3_adoption_word(p, doa3_follow_callers[i].address,
+                           high ? doa3_follow_callers[i].patched :
+                                  doa3_follow_callers[i].original,
+                           4, true);
+    uint8_t area, stage, device[4];
+    if (!read(opaque, 0x48e611, &area, 1) || area > 1 ||
+        !read(opaque, 0x484d74 + area, &stage, 1))
+        return false;
+    unsigned mode = (p->rate - 60) / 30;
+    for (unsigned h = 0; h < 2; h++) {
+        unsigned n = h ? DOA3_COUNT(doa3_ambient_helpers) :
+                         DOA3_COUNT(doa3_ambient_callers);
+        for (unsigned i = 0; i < n; i++) {
+            const Doa3AmbientSite *s =
+                h ? &doa3_ambient_helpers[i] : &doa3_ambient_callers[i];
+            unsigned selected =
+                (s->fish ? stage == 0x48 : stage == 0x3a) ? mode : 0;
+            if (h && (!selected || (!s->fish && selected != 1)))
+                continue;
+            p->code = true;
+            doa3_adoption_write(p, s->address, s->bytes[h ? 0 : selected],
+                                s->size);
+            p->code = false;
+        }
+    }
+    if (high && (!read(opaque, 0x1c3390, device, 4) ||
+                 doa3_fps_u32(device) != 0x1c0800))
+        return false;
+    for (unsigned i = 0; i < DOA3_COUNT(doa3_hair_helpers); i++)
+        if (high) {
+            p->code = true;
+            doa3_adoption_write(p, doa3_hair_helpers[i].address,
+                                doa3_hair_helpers[i].bytes,
+                                doa3_hair_helpers[i].size);
+            p->code = false;
+        }
+    p->code = true;
+    doa3_adoption_write(p, 0x42595, doa3_hair_caller[high], 6);
+    p->code = false;
+    Doa3SelectPlan select;
+    if (!doa3_select_plan(read, opaque, p->effective_fps, &select))
+        return false;
+    for (unsigned i = 0; i < select.count; i++) {
+        p->code = true;
+        doa3_adoption_write(p, select.address[i], select.bytes[i],
+                            select.size[i]);
+        p->code = false;
+    }
+    Doa3ClothPlan cloth;
+    if (!doa3_cloth_plan(read, opaque, p->effective_fps, &cloth))
+        return false;
+    for (unsigned i = 0; i < cloth.count; i++)
+        doa3_adoption_write(p, cloth.writes[i].address, cloth.writes[i].bytes,
+                            20);
+    p->overlay = true;
+    Doa3ReticlePlan reticle;
+    Doa3CrowdPlan crowd;
+    Doa3WindPlan wind;
+    Doa3WindScenePlan scene;
+    Doa3SnowAmbientPlan ambient;
+    Doa3WindWispsPlan wisps;
+    if (!doa3_reticle_plan(doa3_adoption_read, p, p->effective_fps, &reticle) ||
+        !doa3_crowd_plan(doa3_adoption_read, p, p->effective_fps, &crowd) ||
+        !doa3_wind_plan(doa3_adoption_read, p, p->effective_fps, &wind) ||
+        !doa3_wind_scene_plan(doa3_adoption_read, p, p->effective_fps,
+                              &scene) ||
+        !doa3_snow_ambient_plan(doa3_adoption_read, p, p->effective_fps,
+                                &ambient) ||
+        !doa3_wind_wisps_plan(doa3_adoption_read, p, p->effective_fps, &wisps))
+        return false;
+    p->overlay = false;
+    for (unsigned i = 0; i < reticle.count; i++)
+        doa3_adoption_word(p, reticle.writes[i].address,
+                           reticle.writes[i].value, reticle.writes[i].size,
+                           reticle.writes[i].code);
+    for (unsigned i = 0; i < crowd.count; i++)
+        doa3_adoption_word(p, crowd.writes[i].address, crowd.writes[i].value,
+                           crowd.writes[i].size, true);
+#define DOA3_COLLECT_PLAN(o)                                                   \
+    do {                                                                       \
+        for (unsigned i = 0; i < (o).count; i++) {                             \
+            p->code = true;                                                    \
+            doa3_adoption_write(p, (o).writes[i].address, (o).writes[i].bytes, \
+                                (o).writes[i].size);                           \
+            p->code = false;                                                   \
+        }                                                                      \
+    } while (0)
+    DOA3_COLLECT_PLAN(wind);
+    DOA3_COLLECT_PLAN(scene);
+    DOA3_COLLECT_PLAN(ambient);
+    DOA3_COLLECT_PLAN(wisps);
+#undef DOA3_COLLECT_PLAN
+    return !p->failed;
+}
+#undef DOA3_COUNT
+#endif
