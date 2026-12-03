@@ -16,6 +16,13 @@
 #include "xemu-doa3-snowfall.h"
 #include "xemu-doa3-checkpoint.h"
 #define DOA3_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+/* A fresh camera install and a fresh KO install occupy different scenes.
+ * Count the actual pair before appending either plan. A legacy KO cleanup
+ * crossing the first camera install commits natively first, then the next
+ * completed-frame transaction may install the requested camera clock. */
+#define DOA3_SCENE_BYTES DOA3_MODE4_BYTES
+_Static_assert(DOA3_MODE4_RETAINED_BYTES + DOA3_KO_BYTES <= DOA3_SCENE_BYTES,
+               "retained camera plus complete KO owner fits scene ceiling");
 /* Stage recipes are mutually exclusive under the stopped-CPU immutable stage
  * tuple: Ice Cave37 owns particles; Snow44 owns snowfall and terrain. Every
  * inactive recipe still emits its native CALL/source operand intents. */
@@ -44,7 +51,7 @@ enum {
      * and six two-byte phase rebases. Tests prove all three rate values. */
     DOA3_RETICLE_BYTES = 82,
     DOA3_ADOPTION_BYTES =
-        DOA3_STAGE_BYTES + DOA3_MODE4_BYTES + 128 + 6 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES +
+        DOA3_STAGE_BYTES + DOA3_SCENE_BYTES + 128 + 6 * DOA3_COMMAND_SITES + DOA3_COMMAND_GATES +
         DOA3_COMMAND_WORD_BYTES + 2 * DOA3_COMMAND_STATE_WRITES +
         DOA3_CAMERA_BYTES + DOA3_RETICLE_BYTES +
         DOA3_LOCOMOTION_BYTES + DOA3_WAIT_BYTES + DOA3_CROWD_BYTES + DOA3_WIND_BYTES +
@@ -238,11 +245,14 @@ static bool doa3_adoption_sources(Doa3Read read, void *opaque)
            doa3_wind_wisps_supported(read, opaque) &&
            doa3_cloth_supported(read, opaque) &&
            doa3_particle_supported(read, opaque) &&
+           doa3_ko_supported(read, opaque) &&
            doa3_checkpoint_immutable(read, opaque);
 }
 static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
                                   Doa3AdoptionPlan *p)
 {
+    bool cleanup_retry = false;
+retry_scene_cleanup:
     memset(p, 0, sizeof(*p));
     p->read = read;
     p->opaque = opaque;
@@ -268,6 +278,24 @@ static bool doa3_adoption_prepare(Doa3Read read, void *opaque, unsigned fps,
     Doa3Mode4Plan mode4;
     if (!doa3_mode4_plan(read, opaque, p->effective_fps, &mode4))
         return false;
+    Doa3KoPlan ko;
+    if (!doa3_ko_plan(read, opaque, p->effective_fps, &ko))
+        return false;
+    unsigned scene_bytes = 0;
+    for (unsigned i=0;i<mode4.count;i++) scene_bytes += mode4.writes[i].size;
+    for (unsigned i=0;i<ko.count;i++) scene_bytes += ko.writes[i].size;
+    if (scene_bytes > DOA3_SCENE_BYTES) {
+        if (cleanup_retry || !fps) return false;
+        cleanup_retry = true;
+        fps = 0;
+        goto retry_scene_cleanup;
+    }
+    for (unsigned i=0;i<ko.count;i++) {
+        p->code=ko.writes[i].code;
+        doa3_adoption_write(p,ko.writes[i].address,ko.writes[i].bytes,
+                            ko.writes[i].size);
+        p->code=false;
+    }
     for (unsigned i=0;i<mode4.count;i++) {
         p->code=mode4.writes[i].code;
         doa3_adoption_write(p,mode4.writes[i].address,mode4.writes[i].bytes,

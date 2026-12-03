@@ -28,6 +28,7 @@ static uint32_t doa3_fps_u32(const uint8_t *bytes)
 #include "xemu-doa3-wait.h"
 #include "xemu-doa3-camera.h"
 #include "xemu-doa3-mode4.h"
+#include "xemu-doa3-ko.h"
 #include "xemu-doa3-ambient.h"
 #include "xemu-doa3-follow.h"
 #include "xemu-doa3-select.h"
@@ -144,7 +145,8 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
 {
     if (!doa3_command_supported(read, opaque) || !doa3_wait_supported(read, opaque) ||
         !doa3_locomotion_supported(read, opaque) ||
-        !doa3_mode4_supported(read, opaque)) return false;
+        !doa3_mode4_supported(read, opaque) ||
+        !doa3_ko_supported(read, opaque)) return false;
     static const struct {
         uint32_t address, value;
     } identity[] = {
@@ -205,6 +207,7 @@ static bool doa3_fps_supported(Doa3Read read, void *opaque)
         if (!read(opaque, spans[i].address, bytes, spans[i].size)) return false;
         doa3_wait_canonical(spans[i].address, bytes, spans[i].size);
         doa3_mode4_canonical(spans[i].address, bytes, spans[i].size);
+        doa3_ko_canonical(spans[i].address, bytes, spans[i].size);
         if (doa3_fps_fingerprint(bytes, spans[i].size) != spans[i].hash) return false;
     }
     Doa3FishClock fish;

@@ -303,6 +303,34 @@ static void actual(const char *path)
     fixture_word(DOA3_MODE4_BASE+0xafa,0,1);fixture_word(DOA3_MODE4_BASE+0xb02,0,1);
     fixture_word(DOA3_MODE4_BASE+0x806,0,2);fixture_word(DOA3_MODE4_BASE+0x73c,0x24f6e4,4);
     fixture_word(DOA3_MODE4_BASE+0x7fc,60,4);fixture_word(DOA3_MODE4_BASE+0x800,18,4);
+    /* A complete expired KO owner can meet the first camera install after a
+     * restored/skipped scene. Its43 cleanup bytes must commit before the305
+     * fresh camera bytes; a refused retry must not leave the owner stuck. */
+    for(unsigned i=0;i<(sizeof(doa3_mode4_helpers)/sizeof(doa3_mode4_helpers[0]));i++)
+        for(unsigned j=0;j<doa3_mode4_helpers[i].size;j++)
+            fixture_word(doa3_mode4_helpers[i].address+j,0x90,1);
+    fixture_word(DOA3_MODE4_MARKER,0x90909090,4);
+    for(unsigned i=0;i<(sizeof(doa3_mode4_callers)/sizeof(doa3_mode4_callers[0]));i++)
+        for(unsigned j=0;j<6;j++)
+            fixture_word(doa3_mode4_callers[i].address+j,doa3_mode4_callers[i].bytes[0][j],1);
+    for(unsigned i=0;i<(sizeof(doa3_ko_helpers)/sizeof(doa3_ko_helpers[0]));i++)
+        for(unsigned j=0;j<doa3_ko_helpers[i].size;j++)
+            fixture_word(doa3_ko_helpers[i].address+j,doa3_ko_helpers[i].bytes[j],1);
+    for(unsigned i=0;i<(sizeof(doa3_ko_sites)/sizeof(doa3_ko_sites[0]));i++)
+        for(unsigned j=0;j<doa3_ko_sites[i].size;j++)
+            fixture_word(doa3_ko_sites[i].address+j,doa3_ko_sites[i].owned[j],1);
+    fixture_word(0x4917c8,20,4);fixture_word(0x4917cc,0xffffffff,4);
+    fixture_word(0x4705c2,20,1);
+    Doa3AdoptionPlan cleanup;counters();
+    assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&cleanup));
+    assert(cleanup.effective_fps==0 && cleanup.count<DOA3_ADOPTION_BYTES);
+    assert(doa3_adoption_proposed_sources(&cleanup));
+    unsigned cleaned=999;
+    assert(xemu_doa3_adopt_transaction(120,&cleaned)&&cleaned==0);
+    bool ko_owned,ko_helpers;
+    assert(doa3_ko_profile(doa3_cloth_guest_read,NULL,&ko_owned,&ko_helpers));
+    assert(!ko_owned&&ko_helpers);
+    puts("expired KO cleanup precedes fresh camera install without increasing index PASS");
     Doa3AdoptionPlan proposal;counters();
     assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&proposal));
 #ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE

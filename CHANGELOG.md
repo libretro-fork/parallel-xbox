@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dead or Alive 3's KO overlay keeps its original animation duration at 90 and 120 FPS, including round-end rate resets and option changes during KO.
+
 - DOA3 Get Ready changes reserve temporary workspace for the writes that can coexist, without increasing its allocation.
 
 - DOA3 frame-rate changes remain usable after Get Ready ends, and camera resets retain their original minimum duration.
