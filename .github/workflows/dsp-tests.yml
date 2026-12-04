@@ -128,6 +128,16 @@ jobs:
           mkdir -p results
           python3 libretro/tests/test-aci-pcm.py . cc 2>&1 | tee results/aci-pcm.log
           python3 libretro/tests/test-aci-clock-owner.py . cc 2>&1 | tee results/aci-clock-owner.log
+      - name: Verify GP six-plane output and frontend acceptance
+        if: matrix.suite == 'machines'
+        timeout-minutes: 10
+        env:
+          GP51_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+          GP51_PRESENT_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          set -euo pipefail
+          python3 libretro/tests/test-gp51.py . cc 2>&1 | tee results/gp51.log
+          python3 libretro/tests/test-gp51-present.py . cc 2>&1 | tee results/gp51-present.log
       - name: Verify the DSP frame timer
         if: matrix.suite == 'machines'
         timeout-minutes: 10

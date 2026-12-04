@@ -6065,3 +6065,16 @@ missing re-entry guard, lost source-grid rounding and nested global timestamp.
 `ACI_CLOCK_OWNER_CFLAGS` and `ACI_CLOCK_OWNER_RUNNER` select sanitizer/architecture
 execution. The real ACI walker suite covers startup credits, eight sample rates,
 late logical deadlines, fallback exclusion, live rate changes and old ledgers.
+
+## GP surround and frontend acceptance
+
+`test-gp51.py CHECKOUT CC` runs the actual six-plane ROM program, real GP caller
+and final monitor queue in C/native-JIT and classic/native-channel configurations.
+`test-gp51-present.py` executes the real UI presentation path against the real
+queue with short returns, full refusal, bounded saturation and layout controls.
+GP51_CFLAGS/GP51_RUNNER and GP51_PRESENT_CFLAGS/GP51_PRESENT_RUNNER select
+sanitizers and emulated hosts. The output-state fixture additionally checks
+24 same/cross-source/layout streams, including saturated16384-frame snapshots.
+Build the real guest using flash.asm -DDSP -DGP51. Its program source is gp51.inc;
+expected bases[-12000,5000,3000,7000,-2000,11000] and steps[3,-5,7,-11,13,-17]
+are per-channel signed16 samples repeated each32-source-frame GP block.

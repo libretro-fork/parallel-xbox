@@ -313,6 +313,9 @@ static int mcpx_apu_pre_load(void *opaque)
     d->saved_output.tail_loaded = false;
     d->saved_output.aci = false;
     d->saved_output.analog = false;
+    d->saved_output.gp51 = false;
+    d->saved_output.surround_loaded = false;
+    d->saved_output.channels = 2;
     return 0;
 }
 
@@ -325,7 +328,9 @@ static int mcpx_apu_post_load(void *opaque, int version_id)
         /* the engine's next frame where it was, the queue as it was */
         timer_mod_ns(d->tick_timer, d->next_tick_ns);
         if (d->saved_output.aci == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_PCM) &&
-            d->saved_output.analog == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG)) {
+            d->saved_output.analog == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG) &&
+            d->saved_output.gp51 == libretro_audio_gp51_requested() &&
+            d->saved_output.channels == libretro_audio_channels()) {
             mcpx_apu_monitor_restore(d->saved_output.samples,
                                      d->saved_output.frames,
                                      d->saved_output.ahead);
@@ -349,6 +354,8 @@ static int mcpx_apu_output_pre_save(void *opaque)
 
     d->saved_output.aci = mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_PCM;
     d->saved_output.analog = mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG;
+    d->saved_output.gp51 = libretro_audio_gp51_requested();
+    d->saved_output.channels = libretro_audio_channels();
     d->saved_output.frames = mcpx_apu_monitor_save(
         d->saved_output.samples, MCPX_APU_MONITOR_STATE_FRAMES,
         &d->saved_output.ahead);
@@ -428,7 +435,11 @@ static int mcpx_apu_output_post_load(void *opaque, int version_id)
 {
     MCPXAPUState *d = opaque;
 
-    if (d->saved_output.frames > MCPX_APU_MONITOR_STATE_FRAMES ||
+    if ((d->saved_output.channels != 2 && d->saved_output.channels != 6) ||
+        (d->saved_output.channels == 6 &&
+         (!d->saved_output.gp51 || !d->saved_output.surround_loaded)) ||
+        (d->saved_output.gp51 && (d->saved_output.aci || d->saved_output.analog)) ||
+        d->saved_output.frames > MCPX_APU_MONITOR_STATE_FRAMES ||
         (!d->saved_output.tail_loaded && d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES)) {
         return -EINVAL;
     }
@@ -529,7 +540,8 @@ static bool mcpx_apu_output_needed(void *opaque)
 static bool mcpx_apu_output_tail_needed(void *opaque)
 {
     MCPXAPUState *d = opaque;
-    return d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES;
+    return d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES ||
+           d->saved_output.channels == 6;
 }
 
 static int mcpx_apu_output_tail_post_load(void *opaque, int version_id)
@@ -590,6 +602,58 @@ static const VMStateDescription vmstate_mcpx_apu_output_analog = {
     }
 };
 
+static bool mcpx_apu_output_gp51_needed(void *opaque)
+{
+    return ((MCPXAPUState *)opaque)->saved_output.gp51;
+}
+
+static bool mcpx_apu_output_surround_needed(void *opaque)
+{
+    return ((MCPXAPUState *)opaque)->saved_output.channels == 6;
+}
+
+static int mcpx_apu_output_surround_post_load(void *opaque, int version)
+{
+    ((MCPXAPUState *)opaque)->saved_output.surround_loaded = true;
+    return 0;
+}
+
+static const VMStateDescription vmstate_mcpx_apu_output_surround = {
+    .name = "mcpx-apu/output/gp51/samples",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_apu_output_surround_needed,
+    .post_load = mcpx_apu_output_surround_post_load,
+    .fields = (VMStateField[]) {
+        {
+            .name = "saved_output.samples.surround",
+            .num = MCPX_APU_MONITOR_STATE_FRAMES * 4,
+            .size = sizeof(int16_t),
+            .info = &vmstate_info_int16,
+            .flags = VMS_ARRAY,
+            .offset = offsetof(MCPXAPUState, saved_output.samples) +
+                      MCPX_APU_MONITOR_STATE_FRAMES * 2 * sizeof(int16_t),
+        },
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+static const VMStateDescription vmstate_mcpx_apu_output_gp51 = {
+    .name = "mcpx-apu/output/gp51",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_apu_output_gp51_needed,
+    .fields = (VMStateField[]) {
+        VMSTATE_BOOL(saved_output.gp51, MCPXAPUState),
+        VMSTATE_UINT8(saved_output.channels, MCPXAPUState),
+        VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const[]) {
+        &vmstate_mcpx_apu_output_surround,
+        NULL
+    }
+};
+
 static const VMStateDescription vmstate_mcpx_apu_output = {
     .name = "mcpx-apu/output",
     .version_id = 4,
@@ -622,6 +686,7 @@ static const VMStateDescription vmstate_mcpx_apu_output = {
         &vmstate_mcpx_apu_output_tail,
         &vmstate_mcpx_apu_output_aci,
         &vmstate_mcpx_apu_output_analog,
+        &vmstate_mcpx_apu_output_gp51,
         NULL,
     },
 };

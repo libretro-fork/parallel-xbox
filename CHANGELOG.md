@@ -13,6 +13,8 @@
 
 - DSP regression coverage now follows late GP output through the EP ring reader and checks source-time bounds and cross-engine restores without adding guest execution time.
 
+- Added an opt-in GP 5.1 diagnostic monitor, negotiated per content load with six-channel frontends and folded to stereo on classic frontends. Defaults are unchanged. Queued audio preserves its layout across saves, and declined frontend frames remain queued instead of being lost.
+
 - Added two optional AC97 audio sources for 48 kHz stereo. Raw PCM plays the DMA samples directly. Analog applies the guest master and PCM mixer levels. APU remains the default.
 
 - AC97 DMA follows the active sound-engine clock, honors descriptor alignment and loops through the last valid index. Odd descriptor lengths preserve stereo pairing. Content reload clears playback and mixer state. Probing unused registers returns the appropriate byte values.

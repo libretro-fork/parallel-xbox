@@ -70,6 +70,10 @@ schema = apu[apu.index("static int mcpx_apu_pre_load("):apu.index("/* Fixed-poin
 schema += apu[apu.index("static void vp_fixed_from_float_bits("):apu.index("static void mcpx_apu_realize(")]
 fixture = Path(__file__).with_suffix(".c").read_text()
 mutations = {
+    "clipped-surround-tail": (".num = MCPX_APU_MONITOR_STATE_FRAMES * 4,", ".num = MCPX_APU_MONITOR_STATE_FRAMES * 3,"),
+    "missing-GP51-tag": ("        &vmstate_mcpx_apu_output_gp51,\n", ""),
+    "missing-surround-tail": ("        &vmstate_mcpx_apu_output_surround,\n", ""),
+    "wrong-surround-stride": ("d->saved_output.channels == libretro_audio_channels()", "true"),
     "missing-analog-source": ("        &vmstate_mcpx_apu_output_analog,\n", ""),
     "stale-analog-source": ("    d->saved_output.analog = false;", "    d->saved_output.analog = true;"),
     "analog-preference-ignored": ("d->saved_output.analog == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG)", "true"),
@@ -83,6 +87,10 @@ mutations = {
     "accept-missing-tail": ("(!d->saved_output.tail_loaded && d->saved_output.frames > MCPX_APU_MONITOR_LEGACY_STATE_FRAMES)", "false"),
 }
 source_fault_markers = {
+    "clipped-surround-tail": "available==frames && !memcmp(p,samples,frames*formats[f][1]*2)",
+    "missing-GP51-tag": "target.saved_output.gp51==formats[f][0]",
+    "missing-surround-tail": "read_output(&vmstate_mcpx_apu_output,n,4)",
+    "wrong-surround-stride": "available==64",
     "missing-analog-source": "target.saved_output.analog == (saved_aci == MCPX_AUDIO_AC97_ANALOG)",
     "stale-analog-source": "target.saved_output.analog == (saved_aci == MCPX_AUDIO_AC97_ANALOG)",
     "analog-preference-ignored": "available==64",
