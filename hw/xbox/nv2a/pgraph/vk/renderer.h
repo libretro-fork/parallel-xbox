@@ -1351,6 +1351,7 @@ bool pgraph_vk_queue_pre_modules(PGRAPHState *pg, const ShaderState *state,
 bool pgraph_vk_pre_library_ready(PGRAPHState *pg, const VkPrewarmState *pipeline,
                                   ShaderModuleInfo *vsh, ShaderModuleInfo *geom);
 void pgraph_vk_seed_service(PGRAPHState *pg);
+void pgraph_vk_service_seed_words(PGRAPHState *pg);
 const ShaderState *pgraph_vk_seed_pump_states(unsigned *count);
 bool pgraph_vk_seed_spv_ready_hash(uint64_t hash);
 void pgraph_vk_spec_pipeline_queued(uint64_t state_hash);

@@ -6078,3 +6078,5 @@ sanitizers and emulated hosts. The output-state fixture additionally checks
 Build the real guest using flash.asm -DDSP -DGP51. Its program source is gp51.inc;
 expected bases[-12000,5000,3000,7000,-2000,11000] and steps[3,-5,7,-11,13,-17]
 are per-channel signed16 samples repeated each32-source-frame GP block.
+
+`test-seed-completion.py` exercises final-input exhaustion with delayed and split real-SPSC publications, exact key collisions and source ownership; six exact faults restore the parent starvation or break publication/lifetime/idle behavior. `test-seed-dispatch.py` executes the actual FIFO prefix and word-only service with 12-record/four-tail/free-slot bounds, wrap, partial lends, queue framing, saturation, renderer teardown and 13 exact fault controls. Both run in shader CI, including AArch64. MinGW uses fail-fast UBSan traps because it has no ASan runtime; Linux uses ASan plus fail-fast UBSan. No compiler or GPU API is used by the bounded hook.

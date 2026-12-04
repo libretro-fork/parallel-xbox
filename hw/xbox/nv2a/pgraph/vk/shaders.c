@@ -776,6 +776,8 @@ typedef struct VkSpecDone {
 
 #define VK_SPEC_RING 256   /* states queued and not yet drained, at most */
 #define VK_SPEC_READY (3 * VK_SPEC_RING) /* modules landed, to be made */
+#define VK_SPEC_PENDING_WORDS 12
+#define VK_SPEC_PENDING_STATES 4
 static retro_spsc_t vk_spec_in;   /* ShaderState: render thread -> worker */
 static retro_spsc_t vk_spec_out;  /* VkSpecDone: worker -> render thread */
 static retro_eventcount_t vk_spec_ec;      /* the worker's sleep */
@@ -1229,7 +1231,8 @@ static void vk_spec_compile_state(const ShaderState *st, unsigned native_kind)
          * and the state stays drawn as its sibling. */
         if (reserved) {
             retro_spsc_write_end(&vk_spec_out, sizeof(VkSpecDone));
-        } else if (retro_spsc_write(&vk_spec_out, &fallback, sizeof(fallback)) !=
+        } else if (retro_spsc_write_pair(&vk_spec_out, &fallback,
+                                         sizeof(fallback), NULL, 0) !=
                    sizeof(fallback)) {
             pgraph_vk_shader_source_unref(spv);
         }
@@ -1335,22 +1338,82 @@ static void vk_spec_ready_push(const VkSpecDone *done)
 
 /* Lands what the worker handed back: the modules into the ready table,
  * the states' tracks to ADOPTED. Render thread only. */
+static inline void vk_spec_finish_word_state(const VkSpecDone *done)
+{
+    if (done->state_hash) {
+        vk_spec_undrained--;
+        int t = vk_spec_find(done->state_hash);
+        if (t >= 0) {
+            vk_spec_track[t].phase = VK_SPEC_ADOPTED;
+        }
+    }
+}
+
+static inline void vk_spec_accept_word(const VkSpecDone *done)
+{
+    vk_spec_ready_push(done);
+    vk_spec_finish_word_state(done);
+}
+
+static void vk_spec_drain_words(void)
+{
+    if (!vk_spec_started || vk_spec_undrained == 0) {
+        return;
+    }
+    VkSpecDone d;
+    while (retro_spsc_read(&vk_spec_out, &d, sizeof(d)) == sizeof(d)) {
+        vk_spec_accept_word(&d);
+    }
+}
+
+/* PFIFO owner only, before subsequent methods. Never retire a ready source
+ * under its lock: full storage defers optional adoption to the existing flip
+ * drain. Bounds are per invocation, not per outer PFIFO service pass. */
+void pgraph_vk_service_seed_words(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    if (!r || !r->shader_objects.enabled || !vk_spec_started ||
+        !vk_spec_undrained || vk_spec_ready_n >= VK_SPEC_READY) {
+        return;
+    }
+    unsigned records = MIN(VK_SPEC_PENDING_WORDS,
+                           VK_SPEC_READY - vk_spec_ready_n);
+    unsigned states = VK_SPEC_PENDING_STATES;
+    while (records && states) {
+        const void *first, *second;
+        size_t first_bytes;
+        size_t bytes = retro_spsc_read_begin_pair(&vk_spec_out, &first,
+            &first_bytes, &second, sizeof(VkSpecDone));
+        if (bytes != sizeof(VkSpecDone)) {
+            if (bytes) {
+                retro_spsc_read_end(&vk_spec_out, 0);
+            }
+            break;
+        }
+        VkSpecDone *done =
+            &vk_spec_ready[vk_spec_ready_order[vk_spec_ready_n]];
+        /* One copy into the final free owner, including a wrapped record.
+         * Publish that owner before ending the queue's immutable lend. */
+        memcpy(done, first, first_bytes);
+        if (bytes > first_bytes) {
+            memcpy((char *)done + first_bytes, second, bytes - first_bytes);
+        }
+        vk_spec_ready_n++;
+        retro_spsc_read_end(&vk_spec_out, bytes);
+        records--;
+        vk_spec_finish_word_state(done);
+        if (done->state_hash) {
+            states--;
+        }
+    }
+}
+
 static void vk_spec_drain(void)
 {
     if (!vk_spec_started) {
         return;
     }
-    VkSpecDone d;
-    while (retro_spsc_read(&vk_spec_out, &d, sizeof(d)) == sizeof(d)) {
-        vk_spec_ready_push(&d);
-        if (d.state_hash) {
-            vk_spec_undrained--;
-            int t = vk_spec_find(d.state_hash);
-            if (t >= 0) {
-                vk_spec_track[t].phase = VK_SPEC_ADOPTED;
-            }
-        }
-    }
+    vk_spec_drain_words();
     /* Binding already services this completion path on unseen states. Adopt
      * pre-raster words here as well, before a draw could compile them again. */
     if (vk_pre_owner) {
@@ -1799,6 +1862,9 @@ static void vk_seed_siblings(void)
 static void vk_seed_step(void)
 {
     if (!vk_seed_pending) {
+        /* The last worker may publish after the input array was released.
+         * Service words only: native prewarm already has its own flip owner. */
+        vk_spec_drain_words();
         return;
     }
     vk_spec_drain();

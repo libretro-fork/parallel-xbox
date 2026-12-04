@@ -164,6 +164,8 @@ static void pgraph_vk_process_pending(NV2AState *d)
 {
     PGRAPHVkState *r = d->pgraph.vk_renderer_state;
 
+    pgraph_vk_service_seed_words(&d->pgraph);
+
     bool scanout = retro_atomic_load_relaxed_int(&d->pgraph.scanout_changed) ||
                    retro_atomic_load_relaxed_int(&r->display.check_pending);
     if (retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending) ||

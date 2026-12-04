@@ -91,12 +91,28 @@ static void correctness(void){
   reset(pos,occupied);
   if(trial&2)vk_spec_out.cached_tail=pos-vk_spec_out.capacity;
   vk_spec_compile_state(&state);
+#ifdef ATOMIC_PUBLICATION
+  if(room[trial%6] && room[trial%6]<sizeof(VkSpecDone)) {
+   /* Frozen writes a corrupt short prefix then releases its source. The
+    * guarded producer deliberately publishes nothing, including at wrap. */
+   assert(head==pos+room[trial%6]);
+   assert(retro_atomic_load_relaxed_size(&vk_spec_out.head)==pos);
+   memset(expected,0xa5,vk_spec_out.capacity);
+   assert(!memcmp(expected,vk_spec_out.buffer,vk_spec_out.capacity));
+   for(unsigned i=0;i<3;i++)assert(refs[i]==1&&retro_atomic_load_relaxed_int(&sources[i].refs)==1);
+   continue;
+  }
+#endif
   assert(head==retro_atomic_load_relaxed_size(&vk_spec_out.head));
   assert(!memcmp(expected,vk_spec_out.buffer,vk_spec_out.capacity));
   for(unsigned i=0;i<3;i++)assert(refs[i]==retro_atomic_load_relaxed_int(&sources[i].refs));
  }
  free(expected);
+#ifdef ATOMIC_PUBLICATION
+ puts("20000 real-queue states: complete-record capacities match frozen; synthetic short-space prefixes are rejected atomically with unchanged buffer/head and returned refs; wrap/rollover checked");
+#else
  puts("20000 real-queue states: full buffer bytes, partial/full drops, reference counts, unaligned/wrapped cursors and size_t rollover match frozen builder");
+#endif
 }
 #ifdef BENCHMARK
 enum {STATES=131072};

@@ -24,6 +24,12 @@ globals=s[s.index('static VkSpecDone vk_spec_ready['):s.index('static void vk_sp
 shared=['vk_spec_find','vk_spec_ready_remove_order','vk_spec_ready_clear','vk_spec_ready_take_at','vk_spec_take_ready']
 functions='\n'.join(function(s,n) for n in shared)+'\n'+function(reference,'vk_spec_ready_push').replace('vk_spec_ready_push','reference_push')+'\n'+function(reference,'vk_spec_drain').replace('vk_spec_ready_push','reference_push').replace('vk_spec_drain','reference_drain')
 current=function(s,'vk_spec_drain')
+if 'static void vk_spec_drain_words(' in s:
+ current=function(s,'vk_spec_drain_words')+'\n'+current
+if 'static inline void vk_spec_accept_word(' in s:
+ current=function(s,'vk_spec_accept_word')+'\n'+current
+if 'static inline void vk_spec_finish_word_state(' in s:
+ current=function(s,'vk_spec_finish_word_state')+'\n'+current
 view_drain='static VkSpecDone *vk_spec_ready_slot(' in s and '--copy-control' not in sys.argv[3:]
 slot=None
 if '--copy-control' in sys.argv[3:]:
@@ -66,10 +72,11 @@ with tempfile.TemporaryDirectory(prefix='worker-drain-') as tmp:
     ('missing state marker',current,'if (d->state_hash)', 'if (false)'),
     ('leaked eviction',free_target,free,'/* leaked eviction */')]
   else:
+   state_marker=next(marker for marker in ('if (d.state_hash)', 'if (d->state_hash)', 'if (done->state_hash)') if marker in current)
    controls=[
     ('skipping pending work',current,'vk_spec_undrained == 0','vk_spec_undrained <= 1'),
     ('missing ready copy',slot,'vk_spec_ready[slot] = *done;','(void)done;'),
-    ('missing state marker',current,'if (d.state_hash)', 'if (false)'),
+    ('missing state marker',current,state_marker, 'if (false)'),
     ('leaked eviction',slot,'pgraph_vk_shader_source_unref(vk_spec_ready[slot].spirv);','/* leaked eviction */')]
   controls=[c for c in controls if c[0]!='skipping pending work' or 'vk_spec_undrained == 0' in current]
   for label,target,old,new in controls:

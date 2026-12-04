@@ -368,6 +368,8 @@ python3 "$here/test-vk-vertex-formats.py" "$here/../.." "$cc"
 python3 "$here/test-vk-worker-modules.py" "$here/../.." "$cc"
 python3 "$here/test-worker-direct.py" "$here/../.." "$cc"
 python3 "$here/test-worker-drain.py" "$here/../.." "$cc"
+python3 "$here/test-seed-completion.py" "$here/../.." "$cc"
+python3 "$here/test-seed-dispatch.py" "$here/../.." "$cc"
 python3 "$here/test-worker-key-hash.py" "$here/../.." "$cc" --clear-baseline --check-only
 python3 "$here/test-pre-module-keys.py" "$here/../.." "$cc" --fragment-clear-baseline --check-only
 python3 "$here/test-pre-module-keys.py" "$here/../.." "$cc" --geometry-clear-baseline --check-only

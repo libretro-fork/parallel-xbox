@@ -26,6 +26,7 @@ h=(repo/'hw/xbox/nv2a/pgraph/vk/renderer.h').read_text(encoding='utf-8');key=re.
 glsl=(repo/'hw/xbox/nv2a/pgraph/vk/glsl.h').read_text(encoding='utf-8')
 source_type='typedef struct ShaderLayouts ShaderLayouts;\n'+re.search(r'typedef struct ShaderSource \{.*?\} ShaderSource;',glsl,re.S)[0]
 code=Path(__file__).with_suffix('.c').read_text(encoding='utf-8-sig').replace('/* SOURCE */',source_type).replace('/* KEY */',key).replace('/* RECORD */',record).replace('/* FUNCTIONS */',reference+'\n'+current)
+atomic_publication='retro_spsc_write_pair(&vk_spec_out' in current
 if typed_native:
  code=code.replace(' for(unsigned trial=0;trial<20000;trial++){',' for(unsigned k=0;k<3;k++)prepared[k].native_kind=0;\n for(unsigned trial=0;trial<20000;trial++){')
 env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')
@@ -33,6 +34,7 @@ with tempfile.TemporaryDirectory(prefix='worker-direct-') as tmp:
  p=Path(tmp);(p/'qemu').mkdir();(p/'qemu/osdep.h').write_bytes(b'#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n');(p/'qemu/mstring.h').write_bytes(b'typedef struct MString MString;\n');(p/'test.c').write_bytes(code.encode())
  for checked in [True,False]:
   exe=p/('test.exe' if os.name=='nt' else 'test');flags=['-DCHECKED','-fsanitize=undefined','-fsanitize-undefined-trap-on-error'] if checked else []
+  if atomic_publication:flags.append('-DATOMIC_PUBLICATION')
   if not checked and '--benchmark' in sys.argv[3:]: flags.append('-DBENCHMARK')
   command=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-pthread',*flags,'-I'+str(p),'-I'+str(repo),'-I'+str(repo/'include'),'-I'+str(repo/'libretro-common/include'),'-I'+str(repo/'deps/vulkan-headers'),str(p/'test.c'),str(repo/'libretro-common/encodings/encoding_xxh3.c'),str(repo/'libretro-common/queues/retro_spsc.c'),'-o',str(exe)]
   subprocess.run(command,env=env,check=True)
