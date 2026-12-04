@@ -29,6 +29,8 @@
 ;     (and run.sh has the direct core map those pages once, not each time)
 ; 16  a #PF in a block before the block sets the flags: the flags pushed
 ;     are the ones the block was entered with
+; 17  REP MOVS and REP STOS longer than the instructions the block may
+;     still run: the flags they were entered with are the flags after
 ;
 ; Results at 0x300000: R+0 "XDOK" when every case passed, R+4 the number
 ; of the case that failed, R+40 the #PFs taken.
@@ -406,6 +408,34 @@ start:
     jnz .flushes
     check dword [0x600000],2000
     check dword [0x63f000],2000
+    inc ebp
+
+    ; 17
+    mov edx,40
+.strings:
+    mov esi,0x600000
+    mov edi,0x700000
+    mov ecx,0x20000
+    cmp edx,edx                 ; ZF, PF; no CF, SF, OF
+    stc
+    rep movsd
+    jnz fail
+    jnc fail
+    jnp fail
+    js fail
+    jo fail
+    mov edi,0x700000
+    mov ecx,0x20000
+    mov eax,0x80000000
+    add eax,eax                 ; CF, ZF, PF, OF; no SF
+    rep stosd
+    jnz fail
+    jnc fail
+    jno fail
+    js fail
+    dec edx
+    jnz .strings
+    check dword [0x77fffc],0
 
     mov dword [R],0x4b4f4458    ; XDOK
 .halt:
