@@ -219,6 +219,57 @@ static bool doa3_guest_read(void *opaque, uint32_t address, void *data, unsigned
     return true;
 }
 
+/* Ninja Gaiden Black (USA) at 90 or 120 frames a second
+ * (patches/ngb/xemu-ngb-fps.h). The caller owns the BQL and the guest's
+ * processor is stopped between two slices. */
+#include "patches/ngb/xemu-ngb-fps.h"
+
+static int ngb_guest_read(void *opaque, unsigned long address, void *data,
+                          unsigned size)
+{
+    return doa3_guest_read(opaque, (uint32_t)address, data, size);
+}
+
+static int ngb_guest_write(void *opaque, unsigned long address,
+                           const void *data, unsigned size)
+{
+    (void)opaque;
+    /* (a store like the debugger's: translated blocks of the place go) */
+    return first_cpu &&
+           cpu_memory_rw_debug(first_cpu, address, (void *)data, size, true) == 0;
+}
+
+bool xemu_ngb_fps_supported(void)
+{
+    return ngb_fps_state(ngb_guest_read, NULL) != NGB_FPS_UNKNOWN;
+}
+
+unsigned xemu_ngb_fps_adopt(unsigned desired)
+{
+    int current = ngb_fps_current(ngb_guest_read, NULL);
+    unsigned char rate[4];
+
+    if (!ngb_fps_rate_valid(desired)) {
+        desired = 0;
+    }
+    if (current == (int)desired) {
+        return desired;
+    }
+    if (first_cpu &&
+        ngb_fps_state(ngb_guest_read, NULL) != NGB_FPS_UNKNOWN &&
+        !ngb_fps_pc_inside((unsigned long)first_cpu->cc->get_pc(first_cpu)) &&
+        ngb_fps_set(ngb_guest_read, ngb_guest_write, NULL, desired)) {
+        return desired;
+    }
+    /* Not now: the rate the game's code is at meanwhile. */
+    if (ngb_fps_state(ngb_guest_read, NULL) == NGB_FPS_PATCHED &&
+        ngb_guest_read(NULL, NGB_FPS_RATE, rate, 4) &&
+        ngb_fps_rate_valid(rate[0])) {
+        return rate[0];
+    }
+    return 0;
+}
+
 static bool doa3_fps_validated;
 static bool doa3_checkpoint_identity_validated;
 static unsigned doa3_ambient_key = UINT_MAX;

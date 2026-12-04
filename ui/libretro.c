@@ -1124,6 +1124,10 @@ static int opt_aspect = 0; /* 0 auto, 1 4:3, 2 16:9 */
 static retro_atomic_int_t guest_title_id;
 static unsigned opt_doa3_fps;
 static int doa3_patch_visible = -1;
+/* Ninja Gaiden Black (USA): Patch Manager > Unlocked FPS, as DOA3's. */
+static unsigned opt_ngb_fps;
+static int ngb_patch_visible = -1;
+static retro_atomic_int_t ngb_supported;
 static retro_atomic_int_t doa3_supported, doa3_reset_pending;
 /* Owned by the BQL frame runner, including state load and shutdown. */
 static CPUBreakpoint doa3_checkpoint;
@@ -1132,7 +1136,10 @@ static bool doa3_clock_recover;
 
 static unsigned libretro_doa3_requested_fps(void)
 {
-    return retro_atomic_load_acquire_int(&doa3_supported) ? opt_doa3_fps : 0;
+    if (retro_atomic_load_acquire_int(&doa3_supported)) {
+        return opt_doa3_fps;
+    }
+    return retro_atomic_load_acquire_int(&ngb_supported) ? opt_ngb_fps : 0;
 }
 
 /* BQL-owned host node only; no guest plan or mapping survives a CPU slice. */
@@ -1159,6 +1166,12 @@ static void update_doa3_patch_visibility(void)
         struct retro_core_option_display display = {"xemu_doa3_unlocked_fps", visible};
         environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
         doa3_patch_visible = visible;
+    }
+    visible = retro_atomic_load_acquire_int(&ngb_supported) != 0;
+    if (ngb_patch_visible != (int)visible) {
+        struct retro_core_option_display display = {"xemu_ngb_unlocked_fps", visible};
+        environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+        ngb_patch_visible = visible;
     }
 }
 
@@ -1230,6 +1243,8 @@ static void poll_guest_title(void)
     bool supported = title_id == 0x54430001 && xemu_doa3_fps_supported();
     retro_atomic_store_relaxed_int(&guest_title_id, (int)title_id);
     retro_atomic_store_release_int(&doa3_supported, supported);
+    retro_atomic_store_release_int(&ngb_supported,
+                                   title_id == 0x5443000d && xemu_ngb_fps_supported());
     if (smbus_storage_peek(EEPROM_VIDEO_FLAGS, &flags, sizeof(flags))) {
         retro_atomic_store_relaxed_int(&guest_video_flags, (int)(le32_to_cpu(flags)));
     }
@@ -1334,6 +1349,16 @@ static void update_variables(void)
             opt_doa3_fps = 90;
         else if (!strcmp(var.value, "120"))
             opt_doa3_fps = 120;
+    }
+
+    opt_ngb_fps = 0;
+    var.key = "xemu_ngb_unlocked_fps";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        if (!strcmp(var.value, "90"))
+            opt_ngb_fps = 90;
+        else if (!strcmp(var.value, "120"))
+            opt_ngb_fps = 120;
     }
 
     var.key = "xemu_renderer";
@@ -2036,8 +2061,17 @@ static unsigned lr_doa3_choose_guest(void)
 static void lr_doa3_prepare_checkpoint(CPUState *cpu)
 {
     if (!retro_atomic_load_acquire_int(&doa3_supported)) {
+        unsigned fps = 0;
+
         libretro_doa3_cancel_checkpoint();
-        lr_doa3_publish_cadence(0);
+        if (retro_atomic_load_acquire_int(&ngb_supported)) {
+            /* The rate the frontend runs at, once it has taken it: the
+             * game is brought to it here, between two slices, and the
+             * console's vertical blank follows what the game is at. */
+            fps = xemu_ngb_fps_adopt(
+                (unsigned)retro_atomic_load_acquire_int(&lr_guest_candidate_fps));
+        }
+        lr_doa3_publish_cadence(fps);
         return;
     }
     if (doa3_clock_recover) {
@@ -2620,6 +2654,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     bool categories_supported = false;
     libretro_set_core_options(environ_cb, &categories_supported);
     doa3_patch_visible = -1;
+    ngb_patch_visible = -1;
     update_doa3_patch_visibility();
 
     /* Get log interface */

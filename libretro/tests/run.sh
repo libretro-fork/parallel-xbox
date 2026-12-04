@@ -89,6 +89,7 @@ python3 "$here/test-xd-translate.py" "$here/../.." "$cc"
 python3 "$here/test-xd-host.py" "$here/../.." "$cc"
 python3 "$here/test-breakpoint-direct.py" "$here/../.." "$cc"
 python3 "$here/test-invalid-block-twice.py" "$here/../.." "$cc"
+python3 "$here/test-ngb-fps.py" "$here/../.." "$cc"
 python3 "$here/test-doa3-cloth.py" "$here/../.." "$cc"
 python3 "$here/test-guest-walk.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence.py" "$here/../.." "$cc"
@@ -676,6 +677,11 @@ nasm -f bin -I"$here/rom/" -o "$work/sysxd/xemu/Complex_4627v1.03.bin" "$here/ro
 mkdir -p "$work/sysd3d8/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysd3d8/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysd3d8/xemu/Complex_4627v1.03.bin" "$here/rom/d3d8-state.asm"
+# (the code Ninja Gaiden Black's Unlocked FPS puts into the game, as it is)
+mkdir -p "$work/sysngb/xemu" "$work/ngb"
+cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysngb/xemu/"
+nasm -f bin -o "$work/ngb/ngb-fps-code.bin" "$here/../../patches/ngb/xemu-ngb-fps-code.asm"
+nasm -f bin -I"$here/rom/" -I"$work/ngb/" -o "$work/sysngb/xemu/Complex_4627v1.03.bin" "$here/rom/ngb-fps.asm"
 mkdir -p "$work/sysxdbp/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxdbp/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysxdbp/xemu/Complex_4627v1.03.bin" "$here/rom/direct-breakpoint.asm"
@@ -924,7 +930,7 @@ xd_compare() { # rom, boost, Hard FPU option or nothing, frames
 }
 case $(uname -m) in
 x86_64|amd64)
-  for rom in sysxd sysxdfp sysxdbp sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
+  for rom in sysxd sysxdfp sysxdbp sysngb sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
              sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysapd syssb \
              sysec sysei sysaddzero syssubzero sysselfsub sysahf sysdl; do
     for boost in enabled disabled; do
@@ -952,6 +958,13 @@ x86_64|amd64)
        ! grep -q "peek_0x300000=0x4b4f5042" "$work/xd-direct.txt"; then
       cat "$work/xd-direct.txt"
       echo "FAIL: direct-breakpoint.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
+      exit 1
+    fi
+    # ... the counters Ninja Gaiden Black's Unlocked FPS holds to 60 a second
+    if [ "$rom" = sysngb ] &&
+       ! grep -q "peek_0x300000=0x4b4f474e" "$work/xd-direct.txt"; then
+      cat "$work/xd-direct.txt"
+      echo "FAIL: ngb-fps.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
       exit 1
     fi
     if [ "$rom" = sysxdfp ]; then

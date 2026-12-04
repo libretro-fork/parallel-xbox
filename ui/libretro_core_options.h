@@ -119,6 +119,21 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "disabled"
     },
     {
+        "xemu_ngb_unlocked_fps",
+        "Ninja Gaiden Black - Unlocked FPS (Experimental)",
+        "Unlocked FPS (Experimental)",
+        "Choose a target frame rate for Ninja Gaiden Black (USA). The game is run at its own speed with more frames: animation and what the game times in seconds follow, and so do the ticks of a character's motion and of a hit's stop. Other counters the game keeps in frames are not all adjusted yet (docs/ngb-unlocked-fps.md). Needs more emulated CPU: use CPU Boost.",
+        NULL,
+        "patch_manager",
+        {
+            { "disabled", "OFF" },
+            { "90", "90" },
+            { "120", "120" },
+            { NULL, NULL },
+        },
+        "disabled"
+    },
+    {
         "xemu_memory",
         "System Memory (MB)",
         NULL,

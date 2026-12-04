@@ -111,6 +111,12 @@ struct xbe *xemu_get_xbe_info(void);
 bool xemu_get_xbe_title_id(uint32_t *title_id);
 /* Exact USA build only. Caller owns BQL with guest CPU stopped. false means
  * decline; restore baseline frontend/vblank cadence, never keep fast mode. */
+/* Ninja Gaiden Black (USA) at 90 or 120 frames a second. Caller owns BQL
+ * with the guest CPU stopped. supported: this build of the game is what
+ * runs. adopt: bring the game to the rate (0: its own) and return the rate
+ * it is at after - the old one when its code could not be changed now. */
+bool xemu_ngb_fps_supported(void);
+unsigned xemu_ngb_fps_adopt(unsigned desired);
 void xemu_doa3_fps_invalidate(void);
 bool xemu_doa3_fps_supported(void);
 /* Read-only; exact completed-frame/main-fiber boundary under BQL. */
