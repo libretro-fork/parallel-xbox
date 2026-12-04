@@ -1566,6 +1566,11 @@ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, vaddr addr,
     CPUTLBEntryFull *full;
     void *p;
 
+    /* (nothing to fetch from but a device or nothing at all: no host
+     * address either, for the callers that look at one) */
+    if (hostp) {
+        *hostp = NULL;
+    }
     (void)probe_access_internal(env_cpu(env), addr, 1, MMU_INST_FETCH,
                                 cpu_mmu_index(env_cpu(env), true), false,
                                 &p, &full, 0, false);

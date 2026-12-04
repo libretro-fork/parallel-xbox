@@ -31,6 +31,8 @@
 ;     are the ones the block was entered with
 ; 17  REP MOVS and REP STOS longer than the instructions the block may
 ;     still run: the flags they were entered with are the flags after
+; 18  a jump to an address with nothing behind it: what is read there is
+;     run (zeroes: ADD [EAX],AL, and its #PF), not the end of the core
 ;
 ; Results at 0x300000: R+0 "XDOK" when every case passed, R+4 the number
 ; of the case that failed, R+40 the #PFs taken.
@@ -436,6 +438,29 @@ start:
     dec edx
     jnz .strings
     check dword [0x77fffc],0
+    inc ebp
+
+    ; 18
+    mov edi,0x7070
+    mov eax,.nothing
+    call gate
+    mov dword [PTE(A5)],0
+    mov eax,cr3
+    mov cr3,eax
+    split
+    mov [R+0x90],esp
+    mov dword [R+0x94],0x0c000001
+    mov eax,A5
+    jmp dword [R+0x94]
+.nothing:
+    mov eax,[esp+4]
+    mov esp,[R+0x90]
+    check eax,0x0c000001
+    mov eax,cr2
+    check eax,A5
+    mov edi,0x7070
+    mov eax,page_fault
+    call gate
 
     mov dword [R],0x4b4f4458    ; XDOK
 .halt:

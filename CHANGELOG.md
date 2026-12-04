@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A jump to an address with neither RAM nor ROM behind it no longer ends the core with a segmentation fault (both CPU cores). The translator is given the host address of the code it is to translate, and for such an address there is none: the variable was left as it was, and the two checks that look at a block's first bytes for a known wait loop read through whatever it held. No host address is one now, as the callers already took it to be. The guest runs what is read there, as before: `rom/direct-core.asm` case 18 jumps to 0x0C000001 and gets the page fault of the `ADD [EAX],AL` that zeroes are; the core before this does not survive the case.
+
 - DSP regression coverage now follows late GP output through the EP ring reader and checks source-time bounds and cross-engine restores without adding guest execution time.
 
 - GP DSP accesses to unpopulated X memory now return zero and discard writes, including DMA descriptor and payload crossings, instead of producing full-scale data or terminating the core.
