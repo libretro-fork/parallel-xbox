@@ -16,9 +16,12 @@ constants = source[source.index('#define SR_FIFOE'):source.index('/* codec regis
 registers = source[source.index('/* bus masters */'):source.index('/* PCM out pacing:')]
 types = source[source.index('typedef struct BD {'):source.index('typedef struct MCPXACIState {')]
 production = '\n'.join(function(name) for name in (
-    'static void update_sr(', 'static void reset_bm_regs(', 'static void reset_bus_masters(',
+    'static void advance_bd(', 'static void update_sr(', 'static void reset_bm_regs(', 'static void reset_bus_masters(',
+    'static uint32_t nabm_readb(', 'static uint32_t nabm_readw(', 'static uint32_t nabm_readl(',
     'static void nabm_writeb(', 'static void nabm_writew(', 'static void nabm_writel('))
-assert 'reset_bus_masters(d);' in function('static void mcpx_aci_realize(')
+assert 'mcpx_aci_reset_hold(OBJECT(dev), RESET_TYPE_COLD);' in function('static void mcpx_aci_realize(')
+assert 'reset_bus_masters(s);' in function('static void mcpx_aci_reset_hold(')
+assert 'RESETTABLE_CLASS(klass)->phases.hold = mcpx_aci_reset_hold;' in source
 fixture = Path(__file__).with_suffix('.c').read_text()
 code = fixture.replace('/* CONSTANTS */', constants).replace('/* REGISTERS */', registers).replace('/* TYPES */', types).replace('/* PRODUCTION */', production)
 compiler = shlex.split(sys.argv[2] if len(sys.argv) > 2 else 'cc')

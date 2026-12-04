@@ -24,18 +24,23 @@
  */
 
 /*
- * The core plays nothing that goes through here: the game's sound goes
- * from the APU to the frontend (apu/monitor.c). What the guest can see of
- * the PCM out bus master is how fast it takes samples: its position, its
- * buffer-complete status and interrupt. So the samples are never read
- * from guest memory; the bus master is credited 48 kHz (or the codec's
- * rate) worth of bytes in virtual time, every 10 ms, at most 1024 frames
- * ahead, and its position moves by what it takes. PCM in, mic in and
- * S/PDIF out keep their registers and never move, as before.
+ * The default source remains the APU monitor. A separate explicit 48-kHz
+ * stereo source reads PO samples directly into the final monitor queue.
+ * The analog path applies the guest codec levels there. Guest DMA clocks and
+ * descriptor progress are independent of selection and host queue pressure.
+ *
+ * PCM credit follows the codec rate at active sound-engine frame deadlines,
+ * with a 10-ms fallback while SE is stopped and at most 1024 frames of credit.
+ * SO has an independent 48-kHz carrier clock and consumes
+ * 16-bit DMA units without interpreting encoded payload. PI/MC stay register-only.
  */
 
 #include "qemu/osdep.h"
 #include "libretro/dsp-ownership.h"
+#include "apu/monitor.h"
+#include "aci-gain.h"
+#include "aci.h"
+#include "apu/apu.h"
 #include "hw/hw.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
@@ -50,6 +55,7 @@
 #define SR_DCH   1              /* ro */
 #define SR_WCLEAR_MASK (SR_FIFOE | SR_BCIS | SR_LVBCI)
 #define SR_RO_MASK (SR_DCH | SR_CELV)
+#define SR_VALID_MASK (SR_RO_MASK | SR_WCLEAR_MASK)
 #define SR_INT_MASK (SR_FIFOE | SR_BCIS | SR_LVBCI)
 
 #define CR_IOCE  16             /* rw */
@@ -193,6 +199,7 @@ typedef struct MCPXACIState {
     PCIDevice dev;
 
     AddressSpace *as;
+    PCIDevice *apu; /* Board-wired timer owner; not migration state. */
     uint32_t glob_cnt;
     uint32_t glob_sta;
     uint32_t cas;               /* codec access semaphore */
@@ -202,6 +209,9 @@ typedef struct MCPXACIState {
     /* PCM out pacing (above) */
     QEMUTimer *po_timer;
     bool po_open;               /* the codec's rate is valid */
+    bool po_left_pending;       /* next guest PCM word is the right channel */
+    uint16_t po_left_word;      /* raw S16 bits for the pending left word */
+    bool po_left_loaded;        /* optional PCM phase read during load */
     bool po_active;             /* the bus master is running */
     int64_t po_freq;
     int64_t po_cap;             /* credit limit, bytes */
@@ -220,10 +230,22 @@ typedef struct MCPXACIState {
 #define MCPX_ACI_DEVICE(obj) \
     OBJECT_CHECK(MCPXACIState, (obj), "mcpx-aci")
 
+static bool aci_sound_engine_active(MCPXACIState *s)
+{
+    return s->apu && mcpx_apu_sound_engine_active(s->apu);
+}
+
+static void aci_service_po(MCPXACIState *s, int64_t deadline_ns);
+static void aci_service_so(MCPXACIState *s, int64_t deadline_ns);
+
 /* --- PCM out pacing ------------------------------------------------------ */
 
 static void po_open(MCPXACIState *s, int freq)
 {
+    /* Settle elapsed source time at the old rate before changing it. */
+    if (s->po_active && freq != s->po_freq) {
+        aci_service_po(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    }
     if (freq <= 0) {
         s->po_open = false;
         s->po_active = false;
@@ -248,14 +270,16 @@ static void po_set_active(MCPXACIState *s, bool on)
     if (!s->po_open || s->po_active == on) {
         return;
     }
+    s->po_left_pending = false;
+    s->po_left_word = 0;
     s->po_active = on;
     if (!on) {
         timer_del(s->po_timer);
         return;
     }
-    /* a freshly started voice has an empty buffer to fill */
+    /* Only the stopped-SE fallback retains the historical startup prefill. */
     now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    s->po_credit = s->po_cap;
+    s->po_credit = aci_sound_engine_active(s) ? 0 : s->po_cap;
     s->po_last_ns = now;
     s->po_rem = 0;
     timer_mod(s->po_timer, now + PO_PERIOD_NS);
@@ -275,6 +299,12 @@ static void po_earn(MCPXACIState *s, int64_t now)
         s->po_rem = 0;
         return;
     }
+    if (ns >= ((s->po_cap / PO_FRAME_BYTES) * NANOSECONDS_PER_SECOND +
+               s->po_freq - 1) / s->po_freq) {
+        s->po_credit = s->po_cap;
+        s->po_rem = 0;
+        return;
+    }
     t = ns * s->po_freq + s->po_rem;
     s->po_rem = t % NANOSECONDS_PER_SECOND;
     s->po_credit = MIN(s->po_cap, s->po_credit +
@@ -286,13 +316,13 @@ static uint32_t po_take(MCPXACIState *s, uint32_t n)
 {
     int64_t got = MIN((int64_t)n, s->po_credit);
 
-    got -= got % PO_FRAME_BYTES;
+    got -= got % sizeof(uint16_t);
     s->po_credit -= got;
     return got;
 }
 
 /* S/PDIF has its own carrier clock; PCM-out may be stopped or use a
- * different codec rate. Payload comes from the APU, not this DMA walker. */
+ * different codec rate. Encoded payload is not interpreted by this walker. */
 static void so_set_active(MCPXACIState *s, bool on)
 {
     if (s->so_active == on) {
@@ -303,7 +333,7 @@ static void so_set_active(MCPXACIState *s, bool on)
         timer_del(s->so_timer);
         return;
     }
-    s->so_credit = SO_CAP_BYTES;
+    s->so_credit = aci_sound_engine_active(s) ? 0 : SO_CAP_BYTES;
     s->so_last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->so_rem = 0;
     timer_mod(s->so_timer, s->so_last_ns + PO_PERIOD_NS);
@@ -344,11 +374,23 @@ static uint32_t so_take(MCPXACIState *s, uint32_t n)
 
 /* --- Bus masters --------------------------------------------------------- */
 
+/* MCPX closes the descriptor ring at LVI, rather than halting there.
+ * xbtest aci/pcm-out behavior documented by upstream 23ea3c76099. */
+static void advance_bd(AC97BusMasterRegs *r)
+{
+    r->civ = r->civ == r->lvi ? 0 : (r->civ + 1) % 32;
+    r->piv = r->civ;
+}
+
 static void fetch_bd(MCPXACIState *s, AC97BusMasterRegs *r)
 {
     uint8_t b[8];
 
-    dma_memory_read(s->as, r->bdbar + r->civ * 8, b, 8, MEMTXATTRS_UNSPECIFIED);
+    if (dma_memory_read(s->as, r->bdbar + r->civ * 8, b, 8,
+                        MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+        /* An inaccessible descriptor is empty for this bounded service pass. */
+        memset(b, 0, sizeof(b));
+    }
     r->bd_valid = 1;
     r->bd.addr = ldl_le_p(&b[0]) & ~3;
     r->bd.ctl_len = ldl_le_p(&b[4]);
@@ -366,7 +408,7 @@ static void update_sr(MCPXACIState *s, AC97BusMasterRegs *r, uint32_t new_sr)
                    ((new_sr & SR_LVBCI) && (r->cr & CR_LVBIE)) ||
                    ((new_sr & SR_FIFOE) && (r->cr & CR_FEIE));
 
-    r->sr = new_sr;
+    r->sr = new_sr & SR_VALID_MASK;
     if (pending) {
         s->glob_sta |= mask;
     } else {
@@ -412,12 +454,80 @@ static void reset_bus_masters(MCPXACIState *s)
     reset_bm_regs(s, &s->bm_regs[SO_INDEX]);
 }
 
-/* Playback: the bus master takes what it may of the current buffer, up to
- * max bytes; the samples themselves are never read */
+/* Borrow final queue storage synchronously for either PCM source;
+ * no guest pointer or descriptor snapshot escapes this guarded timer. The
+ * default monitor and encoded SO stream never read a payload here. */
+static uint16_t mixer_load(MCPXACIState *s, uint32_t i);
+
+static void playback_payload(MCPXACIState *s, unsigned index,
+                             uint32_t address, uint32_t bytes)
+{
+    if (index != PO_INDEX) {
+        return;
+    }
+    bool had_left = s->po_left_pending;
+    uint16_t prev_left = s->po_left_word;
+    unsigned words = bytes / sizeof(uint16_t);
+    unsigned frames = (words + had_left) / 2;
+    s->po_left_pending = (words + had_left) % 2;
+    s->po_left_word = 0;
+
+    MCPXAudioSource source = mcpx_apu_monitor_aci_active();
+    if (s->po_freq != 48000 || source == MCPX_AUDIO_APU) {
+        return;
+    }
+    int16_t *out = frames ? mcpx_apu_monitor_aci_begin(frames) : NULL;
+    if (frames && !out) {
+        return;
+    }
+    unsigned body_bytes = bytes - (s->po_left_pending ? 2 : 0);
+    if (frames) {
+        if (had_left) {
+            out[0] = (int16_t)prev_left;
+        }
+        int16_t *dest = out + had_left;
+        if (dma_memory_read(s->as, address, dest, body_bytes,
+                            MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+            memset(dest, 0, body_bytes);
+        }
+#if HOST_BIG_ENDIAN
+        for (unsigned i = 0; i < body_bytes / 2; i++)
+            dest[i] = (int16_t)lduw_le_p((uint8_t *)dest + i * 2);
+#endif
+    }
+    if (s->po_left_pending) {
+        /* Only the last unpaired word outlives this DMA call. Read it after
+         * the body so guest address-space accesses retain bus order. */
+        uint8_t left[2];
+        if (dma_memory_read(s->as, address + body_bytes, left, sizeof(left),
+                            MEMTXATTRS_UNSPECIFIED) == MEMTX_OK) {
+            s->po_left_word = left[0] | ((uint16_t)left[1] << 8);
+        }
+    }
+    if (!frames) {
+        return;
+    }
+    if (source == MCPX_AUDIO_AC97_ANALOG) {
+        uint16_t master = mixer_load(s, AC97_Master_Volume_Mute);
+        uint16_t pcm = mixer_load(s, AC97_PCM_Out_Volume_Mute);
+        uint64_t left = aci_channel_gain(master, pcm, 8);
+        uint64_t right = aci_channel_gain(master, pcm, 0);
+        if (left != (UINT64_C(1) << 36) || right != (UINT64_C(1) << 36)) {
+            for (unsigned i = 0; i < frames * 2; i += 2) {
+                out[i] = aci_apply_gain(out[i], left);
+                out[i + 1] = aci_apply_gain(out[i + 1], right);
+            }
+        }
+    }
+    mcpx_apu_monitor_aci_end(out, frames);
+}
+
+/* Playback advances by its source-clock credit. The explicit 48-kHz PCM
+ * tap reads into final queue storage; default/other streams skip payload. */
 static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
 {
     AC97BusMasterRegs *r = &s->bm_regs[index];
-    int stop = 0;
+    unsigned empty_descriptors = 0;
 
     if (r->sr & SR_DCH) {
         if (r->cr & CR_RPBM) {
@@ -431,7 +541,7 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
         return;
     }
 
-    while ((elapsed >> 1) && !stop) {
+    while (elapsed >> 1) {
         uint32_t temp;
 
         if (!r->bd_valid) {
@@ -439,22 +549,28 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
         }
 
         if (!r->picb) {
+            uint32_t new_sr = r->sr & ~SR_CELV;
             if (r->civ == r->lvi) {
-                r->sr |= SR_DCH; /* CELV? */
-                break;
+                new_sr |= SR_LVBCI;
             }
-            r->sr &= ~SR_CELV;
-            r->civ = r->piv;
-            r->piv = (r->piv + 1) % 32;
+            update_sr(s, r, new_sr);
+            /* No source time elapses for empty entries. Bound a malformed or
+             * inaccessible all-empty ring independently of earned credit. */
+            if (++empty_descriptors >= 32) {
+                return;
+            }
+            advance_bd(r);
             fetch_bd(s, r);
-            return;
+            continue;
         }
+        empty_descriptors = 0;
 
         temp = MIN((uint32_t)r->picb << 1, (uint32_t)elapsed);
         temp = index == SO_INDEX ? so_take(s, temp) : po_take(s, temp);
         if (!temp) {
             break;
         }
+        playback_payload(s, index, r->bd.addr, temp);
         r->bd.addr += temp;
         elapsed -= temp;
         r->picb -= temp >> 1;
@@ -467,13 +583,10 @@ static void transfer_playback(MCPXACIState *s, unsigned index, int elapsed)
             }
 
             if (r->civ == r->lvi) {
-                new_sr |= SR_LVBCI | SR_DCH | SR_CELV;
-                stop = 1;
-            } else {
-                r->civ = r->piv;
-                r->piv = (r->piv + 1) % 32;
-                fetch_bd(s, r);
+                new_sr |= SR_LVBCI;
             }
+            advance_bd(r);
+            fetch_bd(s, r);
 
             update_sr(s, r, new_sr);
         }
@@ -490,18 +603,56 @@ static void transfer_so(MCPXACIState *s, int elapsed)
     transfer_playback(s, SO_INDEX, elapsed);
 }
 
+static void aci_service_po(MCPXACIState *s, int64_t deadline_ns)
+{
+    if (!s->po_active || deadline_ns < s->po_last_ns) {
+        return;
+    }
+    po_earn(s, deadline_ns);
+    if (s->po_credit >= (int64_t)sizeof(uint16_t)) {
+        transfer_po(s, s->po_credit);
+    }
+}
+
+static void aci_service_so(MCPXACIState *s, int64_t deadline_ns)
+{
+    if (!s->so_active || deadline_ns < s->so_last_ns) {
+        return;
+    }
+    so_earn(s, deadline_ns);
+    if (s->so_credit >= SO_DMA_UNIT_BYTES) {
+        transfer_so(s, s->so_credit);
+    }
+}
+
+void mcpx_aci_service(PCIDevice *dev, int64_t deadline_ns)
+{
+    if (!dev) {
+        return;
+    }
+    MCPXACIState *s = MCPX_ACI_DEVICE(dev);
+    /* Stay on the emulator's timer owner. Guarded DMA retains the existing
+     * per-page EP worker fences; no pointer escapes either transfer. */
+    aci_service_po(s, deadline_ns);
+    aci_service_so(s, deadline_ns);
+}
+
+void mcpx_aci_attach_apu(PCIDevice *dev, PCIDevice *apu)
+{
+    MCPX_ACI_DEVICE(dev)->apu = apu;
+}
+
 static void po_tick(void *opaque)
 {
     MCPXACIState *s = opaque;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-
     if (!s->po_active) {
         return;
     }
-    po_earn(s, now);
-    if (s->po_credit >= PO_FRAME_BYTES) {
-        transfer_po(s, s->po_credit);
+    if (!aci_sound_engine_active(s)) {
+        aci_service_po(s, now);
     }
+    /* Keep the fallback timer's own phase alive while SE owns consumption. */
     if (s->po_active) {
         timer_mod(s->po_timer, now + PO_PERIOD_NS);
     }
@@ -514,9 +665,8 @@ static void so_tick(void *opaque)
     if (!s->so_active) {
         return;
     }
-    so_earn(s, now);
-    if (s->so_credit >= SO_DMA_UNIT_BYTES) {
-        transfer_so(s, s->so_credit);
+    if (!aci_sound_engine_active(s)) {
+        aci_service_so(s, now);
     }
     if (s->so_active) {
         timer_mod(s->so_timer, now + PO_PERIOD_NS);
@@ -542,7 +692,7 @@ static uint16_t mixer_load(MCPXACIState *s, uint32_t i)
     return s->mixer_data[i + 0] | (s->mixer_data[i + 1] << 8);
 }
 
-/* the volumes are kept for the guest to read back; nothing is played */
+/* The analog PCM path reads the masked mixer registers at each transfer. */
 static void set_volume(MCPXACIState *s, int index, uint32_t val)
 {
     switch (index) {
@@ -660,7 +810,6 @@ static void nam_writew(MCPXACIState *s, uint32_t addr, uint32_t val)
         break;
     default:
         mixer_store(s, addr, val);
-        assert(0);
         break;
     }
 }
@@ -694,7 +843,7 @@ static void nam_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 static uint32_t nabm_readb(MCPXACIState *s, uint32_t addr)
 {
     AC97BusMasterRegs *r = &s->bm_regs[GET_BM(addr)];
-    uint32_t val = ~0U;
+    uint32_t val = UINT8_MAX;
 
     switch (addr) {
     case CAS:
@@ -717,7 +866,7 @@ static uint32_t nabm_readb(MCPXACIState *s, uint32_t addr)
     case PO_PIV:
     case MC_PIV:
     case SO_PIV:
-        val = r->piv;
+        val = r->civ;
         break;
     case PI_CR:
     case PO_CR:
@@ -732,7 +881,6 @@ static uint32_t nabm_readb(MCPXACIState *s, uint32_t addr)
         val = r->sr & 0xff;
         break;
     default:
-        assert(0);
         break;
     }
     return val;
@@ -777,7 +925,7 @@ static uint32_t nabm_readl(MCPXACIState *s, uint32_t addr)
     case PO_PICB:
     case MC_PICB:
     case SO_PICB:
-        return r->picb | (r->piv << 16) | (r->cr << 24);
+        return r->picb | (r->civ << 16) | (r->cr << 24);
     case GLOB_CNT:
         return s->glob_cnt;
     case GLOB_STA:
@@ -798,11 +946,18 @@ static void nabm_writeb(MCPXACIState *s, uint32_t addr, uint32_t val)
     case SO_LVI:
         if ((r->cr & CR_RPBM) && (r->sr & SR_DCH)) {
             r->sr &= ~(SR_DCH | SR_CELV);
-            r->civ = r->piv;
-            r->piv = (r->piv + 1) % 32;
+            advance_bd(r);
             fetch_bd(s, r);
         }
         r->lvi = val % 32;
+        break;
+    case PI_CIV:
+    case PO_CIV:
+    case MC_CIV:
+    case SO_CIV:
+        r->civ = val % 32;
+        r->piv = r->civ;
+        r->bd_valid = 0;
         break;
     case PI_CR:
     case PO_CR:
@@ -816,8 +971,6 @@ static void nabm_writeb(MCPXACIState *s, uint32_t addr, uint32_t val)
                 voice_set_active(s, r - s->bm_regs, false);
                 r->sr |= SR_DCH;
             } else {
-                r->civ = r->piv;
-                r->piv = (r->piv + 1) % 32;
                 fetch_bd(s, r);
                 r->sr &= ~SR_DCH;
                 voice_set_active(s, r - s->bm_regs, true);
@@ -830,7 +983,7 @@ static void nabm_writeb(MCPXACIState *s, uint32_t addr, uint32_t val)
     case PO_SR:
     case MC_SR:
     case SO_SR:
-        r->sr |= val & ~(SR_RO_MASK | SR_WCLEAR_MASK);
+        /* Only the three interrupt flags accept writes (write-one-to-clear). */
         update_sr(s, r, r->sr & ~(val & SR_WCLEAR_MASK));
         break;
     }
@@ -838,15 +991,12 @@ static void nabm_writeb(MCPXACIState *s, uint32_t addr, uint32_t val)
 
 static void nabm_writew(MCPXACIState *s, uint32_t addr, uint32_t val)
 {
-    AC97BusMasterRegs *r = &s->bm_regs[GET_BM(addr)];
-
     switch (addr) {
     case PI_SR:
     case PO_SR:
     case MC_SR:
     case SO_SR:
-        r->sr |= val & ~(SR_RO_MASK | SR_WCLEAR_MASK);
-        update_sr(s, r, r->sr & ~(val & SR_WCLEAR_MASK));
+        nabm_writeb(s, addr, val & 0xff);
         break;
     default:
         nabm_writeb(s, addr, val & 0xff);
@@ -864,7 +1014,7 @@ static void nabm_writel(MCPXACIState *s, uint32_t addr, uint32_t val)
     case PO_BDBAR:
     case MC_BDBAR:
     case SO_BDBAR:
-        r->bdbar = val & ~3;
+        r->bdbar = val & ~7u;
         break;
     case GLOB_CNT:
         /* TODO: Handle WR or CR being set (warm/cold reset requests) */
@@ -934,6 +1084,22 @@ static const MemoryRegionOps nabm_ops = {
 
 /* --- Device -------------------------------------------------------------- */
 
+static void mcpx_aci_reset_hold(Object *obj, ResetType type)
+{
+    MCPXACIState *s = MCPX_ACI_DEVICE(obj);
+
+    s->glob_cnt = 0;
+    s->glob_sta = 0;
+    s->cas = 0;
+    /* A machine reset also clears the enables preserved by stream reset. */
+    memset(s->bm_regs, 0, sizeof(s->bm_regs));
+    reset_bus_masters(s);
+    s->po_left_pending = false;
+    s->po_left_word = 0;
+    s->po_left_loaded = false;
+    mixer_reset(s);
+}
+
 static void mcpx_aci_realize(PCIDevice *dev, Error **errp)
 {
     MCPXACIState *d = MCPX_ACI_DEVICE(dev);
@@ -957,13 +1123,15 @@ static void mcpx_aci_realize(PCIDevice *dev, Error **errp)
     lr_dsp_register_guarded_timer(so_tick);
     d->so_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, so_tick, d);
 
-    reset_bus_masters(d);
-    mixer_reset(d);
+    mcpx_aci_reset_hold(OBJECT(dev), RESET_TYPE_COLD);
 }
 
 static void mcpx_aci_exit(PCIDevice *dev)
 {
     MCPXACIState *d = MCPX_ACI_DEVICE(dev);
+    if (d->apu) {
+        mcpx_apu_connect_aci(d->apu, NULL);
+    }
 
     timer_free(d->po_timer);
     d->po_timer = NULL;
@@ -993,6 +1161,26 @@ static const VMStateDescription vmstate_aci_bm_regs = {
 static int mcpx_aci_post_load(void *opaque, int version)
 {
     MCPXACIState *s = opaque;
+    if (version >= 2) {
+        if (!s->po_left_loaded) {
+            s->po_left_pending = false;
+            s->po_left_word = 0;
+        }
+        /* Earlier models admitted reserved status bits and BDBAR bit 2.
+         * Normalize restored register values without replaying or discarding
+         * a descriptor already prefetched before the save. The wire format
+         * is unchanged; v1 carries no bus-master registers to normalize.
+         * Neither correction changes pending sources: retain migrated global
+         * status/PCI IRQ state rather than republishing partial aggregates. */
+        static const unsigned streams[] = {
+            PI_INDEX, PO_INDEX, MC_INDEX, SO_INDEX,
+        };
+        for (unsigned i = 0; i < ARRAY_SIZE(streams); i++) {
+            AC97BusMasterRegs *r = &s->bm_regs[streams[i]];
+            r->bdbar &= ~7u;
+            r->sr &= SR_VALID_MASK;
+        }
+    }
     if (version < 3) {
         timer_del(s->so_timer);
         s->so_active = false;
@@ -1002,12 +1190,45 @@ static int mcpx_aci_post_load(void *opaque, int version)
     return 0;
 }
 
+static bool mcpx_aci_partial_pcm_needed(void *opaque)
+{
+    return ((MCPXACIState *)opaque)->po_left_pending;
+}
+
+static int mcpx_aci_pre_load(void *opaque)
+{
+    MCPXACIState *s = opaque;
+    s->po_left_loaded = false;
+    return 0;
+}
+
+static int mcpx_aci_partial_pcm_post_load(void *opaque, int version)
+{
+    MCPXACIState *s = opaque;
+    s->po_left_loaded = true;
+    s->po_left_pending = true;
+    return 0;
+}
+
+static const VMStateDescription vmstate_aci_partial_pcm = {
+    .name = "mcpx-aci/partial-pcm",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_aci_partial_pcm_needed,
+    .post_load = mcpx_aci_partial_pcm_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT16(po_left_word, MCPXACIState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 /* Version 1 had the PCI device alone: a state from then loads with the
  * AC97 link as the running session has it. Version 3 adds the independent
  * S/PDIF carrier clock; older streams restart from their restored CR. */
 static const VMStateDescription vmstate_mcpx_aci = {
     .name = "mcpx-aci",
     .version_id = 3,
+    .pre_load = mcpx_aci_pre_load,
     .post_load = mcpx_aci_post_load,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
@@ -1033,6 +1254,9 @@ static const VMStateDescription vmstate_mcpx_aci = {
         VMSTATE_TIMER_PTR_V(so_timer, MCPXACIState, 3),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * const[]) {
+        &vmstate_aci_partial_pcm, NULL
+    },
 };
 
 static void mcpx_aci_class_init(ObjectClass *klass, const void *data)
@@ -1047,6 +1271,7 @@ static void mcpx_aci_class_init(ObjectClass *klass, const void *data)
     k->realize = mcpx_aci_realize;
     k->exit = mcpx_aci_exit;
 
+    RESETTABLE_CLASS(klass)->phases.hold = mcpx_aci_reset_hold;
     dc->desc = "MCPX Audio Codec Interface";
     dc->vmsd = &vmstate_mcpx_aci;
 }

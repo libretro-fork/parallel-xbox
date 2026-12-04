@@ -10,7 +10,7 @@
 typedef struct { bool irq; } PCIDevice;
 typedef struct {
     PCIDevice dev;
-    uint32_t glob_sta, glob_cnt;
+    uint32_t glob_sta, glob_cnt, cas;
     AC97BusMasterRegs bm_regs[LAST_INDEX];
     unsigned int fetches, voice_updates;
 } MCPXACIState;
@@ -145,6 +145,23 @@ static void reset_paths(void)
 }
 int main(void)
 {
+    MCPXACIState probe = fresh();
+    probe.bm_regs[PO_INDEX].cr = 0x11;
+    REQUIRE(nabm_readb(&probe, PO_BDBAR + 3) == UINT8_MAX);
+    REQUIRE(nabm_readw(&probe, PO_CR) == 0xff11);
+    REQUIRE(nabm_readl(&probe, PO_CR) == UINT32_C(0xffffff11));
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned base = banks[i] * 16;
+        for (unsigned low = 0; low < 8; ++low) {
+            nabm_writel(&probe, base, 0x12345008 + low);
+            REQUIRE(nabm_readl(&probe, base) == 0x12345008);
+        }
+        update_sr(&probe, &probe.bm_regs[banks[i]], SR_DCH | SR_BCIS);
+        nabm_writeb(&probe, base + 6, 0xe7);
+        REQUIRE(nabm_readw(&probe, base + 6) == (SR_DCH | SR_BCIS));
+        nabm_writew(&probe, base + 6, 0xffff);
+        REQUIRE(nabm_readw(&probe, base + 6) == SR_DCH);
+    }
     status_matrix(); control_and_acknowledge(); reset_paths();
     printf("ACI IRQ: %u status/control/acknowledge/reset checks passed\n", checks);
     return 0;

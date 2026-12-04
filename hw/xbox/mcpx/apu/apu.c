@@ -22,6 +22,7 @@
 #include "apu_int.h"
 #include "monitor.h"
 #include "libretro/dsp-ownership.h"
+#include "hw/xbox/mcpx/aci.h"
 
 MCPXAPUState *g_state; /* for monitor.c */
 
@@ -66,6 +67,23 @@ static uint64_t mcpx_apu_read(void *opaque, hwaddr addr, unsigned int size)
     return r;
 }
 
+static void apu_catch_up(MCPXAPUState *d, int64_t now);
+
+static bool apu_controls_running(uint32_t sectl, uint32_t fectl)
+{
+    return GET_MASK(sectl, NV_PAPU_SECTL_XCNTMODE) !=
+               NV_PAPU_SECTL_XCNTMODE_OFF &&
+           !(fectl & (NV_PAPU_FECTL_FEMETHMODE_TRAPPED |
+                      NV_PAPU_FECTL_FEMETHMODE_HALTED));
+}
+
+bool mcpx_apu_sound_engine_active(PCIDevice *dev)
+{
+    MCPXAPUState *d = MCPX_APU_DEVICE(dev);
+    return apu_controls_running(apu_reg_r(d, NV_PAPU_SECTL),
+                                apu_reg_r(d, NV_PAPU_FECTL));
+}
+
 static void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
                            unsigned int size)
 {
@@ -86,9 +104,25 @@ static void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
         update_irq(d);
         break;
     case NV_PAPU_FECTL:
-    case NV_PAPU_SECTL:
+    case NV_PAPU_SECTL: {
+        uint32_t sectl = apu_reg_r(d, NV_PAPU_SECTL);
+        uint32_t fectl = apu_reg_r(d, NV_PAPU_FECTL);
+        bool old_running = apu_controls_running(sectl, fectl);
+        if (addr == NV_PAPU_SECTL) {
+            sectl = val;
+        } else {
+            fectl = val;
+        }
+        if (old_running != apu_controls_running(sectl, fectl)) {
+            /* Complete old-mode frames before switching cadence. A device
+             * write from inside a frame settles only that logical deadline. */
+            int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            apu_catch_up(d, now);
+            mcpx_aci_service(d->aci, d->tick_running ? d->tick_deadline_ns : now);
+        }
         apu_reg_w(d, addr, val);
         break;
+    }
     case NV_PAPU_FEMEMDATA:
         /* 'magic write'
          * This value is expected to be written to FEMEMADDR on completion of
@@ -111,7 +145,6 @@ static const MemoryRegionOps mcpx_apu_mmio_ops = {
 
 static void se_frame(MCPXAPUState *d)
 {
-    mcpx_apu_update_dsp_preference(d);
 
     /* EP can run while VP fills the CPU-owned mix buffer. GP consumes
      * it inline; EP never borrows this input. */
@@ -149,8 +182,9 @@ static void apu_tick_advance(MCPXAPUState *d)
     d->tick_rem %= APU_TICK_NS_DEN;
 }
 
-static void apu_step(MCPXAPUState *d)
+static void apu_step(MCPXAPUState *d, int64_t deadline_ns)
 {
+    mcpx_apu_update_dsp_preference(d);
     int xcntmode = GET_MASK(apu_reg_r(d, NV_PAPU_SECTL),
                             NV_PAPU_SECTL_XCNTMODE);
     uint32_t fectl = apu_reg_r(d, NV_PAPU_FECTL);
@@ -176,22 +210,33 @@ static void apu_step(MCPXAPUState *d)
     }
 
     se_frame(d);
+    mcpx_aci_service(d->aci, deadline_ns);
     if (retro_atomic_load_relaxed_int(&d->set_irq)) {
         update_irq(d);
         retro_atomic_store_relaxed_int(&d->set_irq, 0);
     }
 }
 
+static void apu_catch_up(MCPXAPUState *d, int64_t now)
+{
+    if (d->tick_running) {
+        return;
+    }
+    d->tick_running = true;
+    while (d->next_tick_ns <= now) {
+        /* Timer expiry rounds down the 1/3 ns source grid. Round source
+         * accounting up so an exact 48 kHz frame earns all 32 samples. */
+        d->tick_deadline_ns = d->next_tick_ns + (d->tick_rem != 0);
+        apu_tick_advance(d);
+        apu_step(d, d->tick_deadline_ns);
+    }
+    d->tick_running = false;
+    timer_mod_ns(d->tick_timer, d->next_tick_ns);
+}
+
 static void apu_tick_cb(void *opaque)
 {
-    MCPXAPUState *d = opaque;
-    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-
-    while (d->next_tick_ns <= now) {
-        apu_step(d);
-        apu_tick_advance(d);
-    }
-    timer_mod_ns(d->tick_timer, d->next_tick_ns);
+    apu_catch_up(opaque, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
 }
 
 bool lr_dsp_is_tick_callback(void (*cb)(void *)) {return cb==apu_tick_cb;}
@@ -266,6 +311,8 @@ static int mcpx_apu_pre_load(void *opaque)
     mcpx_apu_reset_locked(d);
     d->saved_output.loaded = false;
     d->saved_output.tail_loaded = false;
+    d->saved_output.aci = false;
+    d->saved_output.analog = false;
     return 0;
 }
 
@@ -277,9 +324,15 @@ static int mcpx_apu_post_load(void *opaque, int version_id)
     if (d->saved_output.loaded) {
         /* the engine's next frame where it was, the queue as it was */
         timer_mod_ns(d->tick_timer, d->next_tick_ns);
-        mcpx_apu_monitor_restore(d->saved_output.samples,
-                                 d->saved_output.frames,
-                                 d->saved_output.ahead);
+        if (d->saved_output.aci == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_PCM) &&
+            d->saved_output.analog == (mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG)) {
+            mcpx_apu_monitor_restore(d->saved_output.samples,
+                                     d->saved_output.frames,
+                                     d->saved_output.ahead);
+        } else {
+            /* A saved source cannot override the user's current monitor. */
+            libretro_audio_discard();
+        }
     } else {
         /* a state from before the subsection: the engine's frames start
          * again from now, the queue from its preroll */
@@ -294,6 +347,8 @@ static int mcpx_apu_output_pre_save(void *opaque)
     lr_dsp_ownership_fence(LR_DSP_FENCE_STATE);
     MCPXAPUState *d = opaque;
 
+    d->saved_output.aci = mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_PCM;
+    d->saved_output.analog = mcpx_apu_monitor_aci_active() == MCPX_AUDIO_AC97_ANALOG;
     d->saved_output.frames = mcpx_apu_monitor_save(
         d->saved_output.samples, MCPX_APU_MONITOR_STATE_FRAMES,
         &d->saved_output.ahead);
@@ -503,6 +558,38 @@ static const VMStateDescription vmstate_mcpx_apu_output_tail = {
     },
 };
 
+static bool mcpx_apu_output_aci_needed(void *opaque)
+{
+    return ((MCPXAPUState *)opaque)->saved_output.aci;
+}
+
+static const VMStateDescription vmstate_mcpx_apu_output_aci = {
+    .name = "mcpx-apu/output/aci",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_apu_output_aci_needed,
+    .fields = (VMStateField[]) {
+        VMSTATE_BOOL(saved_output.aci, MCPXAPUState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+static bool mcpx_apu_output_analog_needed(void *opaque)
+{
+    return ((MCPXAPUState *)opaque)->saved_output.analog;
+}
+
+static const VMStateDescription vmstate_mcpx_apu_output_analog = {
+    .name = "mcpx-apu/output/analog",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = mcpx_apu_output_analog_needed,
+    .fields = (VMStateField[]) {
+        VMSTATE_BOOL(saved_output.analog, MCPXAPUState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription vmstate_mcpx_apu_output = {
     .name = "mcpx-apu/output",
     .version_id = 4,
@@ -533,6 +620,8 @@ static const VMStateDescription vmstate_mcpx_apu_output = {
     },
     .subsections = (const VMStateDescription *const[]) {
         &vmstate_mcpx_apu_output_tail,
+        &vmstate_mcpx_apu_output_aci,
+        &vmstate_mcpx_apu_output_analog,
         NULL,
     },
 };
@@ -578,6 +667,7 @@ static void mcpx_apu_realize(PCIDevice *dev, Error **errp)
 
 static void mcpx_apu_exitfn(PCIDevice *dev)
 {
+    mcpx_apu_connect_aci(dev, NULL);
     MCPXAPUState *d = MCPX_APU_DEVICE(dev);
 
     timer_free(d->tick_timer);
@@ -913,7 +1003,7 @@ static void mcpx_apu_register(void)
 }
 type_init(mcpx_apu_register);
 
-void mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram)
+PCIDevice *mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram)
 {
     PCIDevice *dev = pci_create_simple(bus, devfn, "mcpx-apu");
     MCPXAPUState *d = MCPX_APU_DEVICE(dev);
@@ -922,4 +1012,17 @@ void mcpx_apu_init(PCIBus *bus, int devfn, MemoryRegion *ram)
 
     d->ram = ram;
     d->ram_ptr = memory_region_get_ram_ptr(d->ram);
+    return dev;
+}
+
+void mcpx_apu_connect_aci(PCIDevice *dev, PCIDevice *aci)
+{
+    MCPXAPUState *d = MCPX_APU_DEVICE(dev);
+    if (d->aci) {
+        mcpx_aci_attach_apu(d->aci, NULL);
+    }
+    d->aci = aci;
+    if (aci) {
+        mcpx_aci_attach_apu(aci, dev);
+    }
 }

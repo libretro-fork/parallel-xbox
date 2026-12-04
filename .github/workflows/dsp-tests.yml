@@ -117,6 +117,17 @@ jobs:
           python3 libretro/tests/test-dsp-frame-continuation.py . cc 2>&1 | tee results/dsp-frame-continuation.log
           python3 libretro/tests/test-dsp-node-interrupts.py . cc 2>&1 | tee results/dsp-node-interrupts.log
           python3 libretro/tests/test-dsp-alu-clocks.py . cc 2>&1 | tee results/dsp-alu-clocks.log
+      - name: Verify explicit ACI PCM source ownership and cadence
+        if: matrix.suite == 'machines'
+        timeout-minutes: 10
+        env:
+          ACI_PCM_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+          ACI_CLOCK_OWNER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 libretro/tests/test-aci-pcm.py . cc 2>&1 | tee results/aci-pcm.log
+          python3 libretro/tests/test-aci-clock-owner.py . cc 2>&1 | tee results/aci-clock-owner.log
       - name: Verify the DSP frame timer
         if: matrix.suite == 'machines'
         timeout-minutes: 10

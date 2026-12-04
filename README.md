@@ -561,3 +561,22 @@ direct DMA leases remain in effect. Callback removal adds no payload copy,
 bounce buffer, mutex/spinlock or GPU query.
 
 Retail 64 MiB sessions expose PRAMIN as reversed 16-byte blocks of unified RAM. Older savestates continue with their original separate instance memory until reset; 128 MiB configurations retain that model pending hardware verification. Current states preserve the selected model.
+
+## AC97 audio sources
+
+Audio Source defaults to APU, which selects the VP, GP or EP monitor. The two
+AC97 choices play 48 kHz signed stereo samples from the PCM-out bus master.
+AC97 PCM (48 kHz Tap) plays the raw samples. AC97 Analog (48 kHz) applies
+the guest's master and PCM-out mixer levels independently to the left and
+right channels. Either guest mute bit silences the analog pair. The core's
+Audio Volume applies after source selection. A game that uses its EP to fill
+PCM-out buffers requires DSP emulation. Other sample rates and encoded S/PDIF
+remain silent on both AC97 choices.
+
+Source changes drain DSP ownership and discard queued output from the previous
+source. Only the selected producer writes the existing monitor queue. Frontend
+callbacks keep their normal 48 kHz cadence. PCM DMA reads directly into the
+final queue storage, where the analog mixer also runs. Queue pressure drops host
+output while guest descriptors and their independent clocks continue. A save
+restores its queued audio only when its source matches the current selection.
+Analog-tagged queues require a core that supports the analog source.

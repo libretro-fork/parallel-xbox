@@ -13,6 +13,10 @@
 
 - DSP regression coverage now follows late GP output through the EP ring reader and checks source-time bounds and cross-engine restores without adding guest execution time.
 
+- Added two optional AC97 audio sources for 48 kHz stereo. Raw PCM plays the DMA samples directly. Analog applies the guest master and PCM mixer levels. APU remains the default.
+
+- AC97 DMA follows the active sound-engine clock, honors descriptor alignment and loops through the last valid index. Odd descriptor lengths preserve stereo pairing. Content reload clears playback and mixer state. Probing unused registers returns the appropriate byte values.
+
 - GP DSP accesses to unpopulated X memory now return zero and discard writes, including DMA descriptor and payload crossings, instead of producing full-scale data or terminating the core.
 
 - A crash to the desktop in Jet Set Radio Future (an assertion, `existing == NULL` in `do_tb_phys_invalidate`, on a write to a page with code) is taken away at both ends, without the game at hand to see which path it took. Blocks made invalid are kept to be found again by their bytes, and the table of the kept ones stopped the core when it was given a second block of the same code. One way to that is in the source: the block that runs what is left of a time slice took all its flags from the block that could not be entered whole, CF_INVALID with them if that one had been made invalid meanwhile; no lookup finds a block made with that flag, so the next time another is made of the same code, and when both are invalid the table has its like. That flag is no longer passed on. And a second invalid block of the same code is now only not kept (it is translated again if it is needed), with one line in the log that says which two blocks they were. `libretro/tests/test-invalid-block-twice.py` runs both pieces of the source and fails on the core before this.

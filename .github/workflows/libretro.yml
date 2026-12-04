@@ -255,6 +255,14 @@ jobs:
         run: python3 libretro/tests/test-aci-irq.py . cc
       - name: ACI independent PCM and S/PDIF descriptor progress
         run: python3 libretro/tests/test-aci-playback.py . cc
+      - name: Explicit ACI PCM source, ownership, cadence and fault controls
+        env:
+          ACI_PCM_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-aci-pcm.py . cc
+      - name: ACI sound-engine clock ownership and control transitions
+        env:
+          ACI_CLOCK_OWNER_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-aci-clock-owner.py . cc
       - name: ACI playback under address and undefined behavior sanitizers
         env:
           ACI_PLAYBACK_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -433,6 +441,16 @@ jobs:
           DSP_NODE_INTERRUPTS_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           DSP_NODE_INTERRUPTS_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-dsp-node-interrupts.py . aarch64-linux-gnu-gcc
+      - name: Explicit ACI PCM source on emulated ARM64
+        env:
+          ACI_PCM_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          ACI_PCM_RUNNER: qemu-aarch64
+        run: python3 libretro/tests/test-aci-pcm.py . aarch64-linux-gnu-gcc
+      - name: ACI sound-engine clock ownership on emulated ARM64
+        env:
+          ACI_CLOCK_OWNER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          ACI_CLOCK_OWNER_RUNNER: qemu-aarch64
+        run: python3 libretro/tests/test-aci-clock-owner.py . aarch64-linux-gnu-gcc
       - name: GP frame timer on emulated ARM64
         env:
           DSP_GP_TIMER_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error

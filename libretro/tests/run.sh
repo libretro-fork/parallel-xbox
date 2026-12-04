@@ -2135,6 +2135,24 @@ sr=$(( $(sed -n 's/^peek_0x300010=//p' "$work/aci-load.txt") ))
 [ $((sr & 8)) -ne 0 ] && [ $((sr & 1)) -eq 0 ] || {
     echo "FAIL: AC97 PCM out status $sr after the load: halted"; exit 1; }
 
+# Reuse the ACI system after its original firmware has finished its tests.
+nasm -f bin -DACI_PAYLOAD -I"$here/rom/" -o "$work/sysa/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+aci_mixer_test() {
+    source_name=$1
+    set -- --peek 0x300008 --peek 0x30000c --peek 0x300018
+    address=$((0x310000))
+    while [ "$address" -lt $((0x310048)) ]; do
+        set -- "$@" --peek "$address"
+        address=$((address + 4))
+    done
+    timeout 300 $h "$(path "$core")" "$(path "$work/sysa")" --frames 96 \
+        --opt "xemu_audio_source=$source_name" --wav "$(path "$work/$source_name.wav")" \
+        "$@" >"$work/$source_name.log"
+    python3 "$here/rom/check-aci-mixer.py" "$source_name" "$work/$source_name.wav" "$work/$source_name.log"
+}
+aci_mixer_test ac97_pcm
+aci_mixer_test ac97_analog
+
 # The hard disk (rom/hdd.c), both kinds of image: the raw xbox_hdd.img the
 # core makes from the HDD it carries when there is none (8 GB, sparse),
 # and an xbox_hdd.qcow2 (as standalone xemu and earlier builds have it),

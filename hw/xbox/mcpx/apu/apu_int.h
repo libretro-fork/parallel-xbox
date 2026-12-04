@@ -90,7 +90,10 @@ typedef struct MCPXAPUState {
     QEMUTimer *tick_timer;
     int64_t next_tick_ns;
     int tick_rem;
+    bool tick_running; /* Re-entrant device writes cannot dispatch a frame twice. */
+    int64_t tick_deadline_ns;
 
+    PCIDevice *aci; /* Board link, cleared on either device exit. */
     MemoryRegion *ram;
     uint8_t *ram_ptr;
     MemoryRegion mmio;
@@ -121,6 +124,8 @@ typedef struct MCPXAPUState {
      * Run-Ahead's load every frame leaves the sound whole. */
     struct {
         bool loaded;                /* the subsection was in the state */
+        bool aci;                   /* pre-codec PCM */
+        bool analog;                /* post-codec PCM */
         bool tail_loaded;           /* decoder-only optional queue tail */
         uint32_t frames;
         uint32_t ahead;

@@ -23,6 +23,15 @@ static void mcpx_apu_reset_locked(MCPXAPUState *d)
     (void)d;
     resets++;
 }
+static int64_t restored_deadline;
+static unsigned rearmed;
+void timer_mod_ns(QEMUTimer *timer, int64_t deadline)
+{
+    (void)timer;
+    restored_deadline = deadline;
+}
+void mcpx_apu_dsp_sync_regs(MCPXAPUState *d) { (void)d; }
+static void apu_tick_rearm(MCPXAPUState *d) { (void)d; rearmed++; }
 #include "ep-output-schema.inc"
 /* Metadata/diagnostics only: no QEMUFile, VMState field or subsection mocks. */
 void json_writer_start_object(JSONWriter *w, const char *n)
@@ -140,6 +149,41 @@ static void check_queue(unsigned frames, bool tail)
     CHECK(target.next_tick_ns == 1234567 && target.tick_rem == 2 &&
           target.ep_frame_div == 123);
 }
+static void source_tag_tests(const VMStateDescription *legacy)
+{
+    for (unsigned saved_aci=0;saved_aci<3;saved_aci++)
+        for(unsigned selected_aci=0;selected_aci<3;selected_aci++)
+            for(unsigned tail=0;tail<2;tail++) {
+                unsigned frames=tail?4096:1024;
+                mcpx_apu_monitor_select_aci(saved_aci);
+                queue(frames);
+                size_t n=save_output(&vmstate_mcpx_apu_output);
+                CHECK(read_output(&vmstate_mcpx_apu_output,n,4));
+                CHECK(target.saved_output.aci == (saved_aci == MCPX_AUDIO_AC97_PCM));
+                CHECK(target.saved_output.analog == (saved_aci == MCPX_AUDIO_AC97_ANALOG));
+                mcpx_apu_monitor_select_aci(selected_aci);
+                CHECK(!mcpx_apu_post_load(&target,1));
+                const int16_t *p;size_t available=libretro_audio_read_begin(&p);
+                if(saved_aci==selected_aci) {
+                    CHECK(available==frames && !memcmp(p,samples,frames*4));
+                } else {
+                    CHECK(available==64);
+                    for(unsigned i=0;i<128;i++)CHECK(!p[i]);
+                }
+                CHECK(restored_deadline==target.next_tick_ns && !rearmed);
+            }
+    mcpx_apu_monitor_select_aci(false);queue(1024);
+    size_t n=save_output(legacy);
+    target.saved_output.aci=true;
+    target.saved_output.analog=true;
+    CHECK(read_output(&vmstate_mcpx_apu_output,n,4));
+    CHECK(!target.saved_output.aci && !target.saved_output.analog);
+    mcpx_apu_monitor_select_aci(true);
+    CHECK(!mcpx_apu_post_load(&target,1));
+    const int16_t *p;CHECK(libretro_audio_read_begin(&p)==64);
+    mcpx_apu_monitor_select_aci(false);
+    puts("PASS actual source-tag streams:18 APU/raw/analog same/cross-source restores, legacy default, preference and timer phase");
+}
 int main(void)
 {
     Error *err = NULL;
@@ -221,6 +265,7 @@ int main(void)
     target.saved_output.tail_loaded = true;
     CHECK(!read_output(&vmstate_mcpx_apu_output, n, 4));
     CHECK(!target.saved_output.tail_loaded && fences && resets);
+    source_tag_tests(&legacy);
     mcpx_apu_monitor_finalize(&source);
     puts("PASS actual output VMState/QEMUFile:12 legacy v1-v4 loads, exact "
          "ordinary bytes/old reader,3 burst tails/old-reader "
