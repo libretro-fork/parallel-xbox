@@ -1134,6 +1134,16 @@ struct FlatView {
     unsigned nr_allocated;
     struct AddressSpaceDispatch *dispatch;
     MemoryRegion *root;
+    /* The view's first range when it is plain RAM from address 0 (the
+     * Xbox's main memory): lr_ram_size bytes of lr_ram_mr, from
+     * lr_ram_offset in it. flatview_translate() answers for them without
+     * walking the dispatch tree. Zero bytes when it is not. */
+    MemoryRegion *lr_ram_mr;
+    hwaddr lr_ram_offset;
+    hwaddr lr_ram_size;
+    /* where those bytes are in this process, and their ram_addr_t */
+    uint8_t *lr_ram_host;
+    uint64_t lr_ram_addr;
 };
 
 static inline FlatView *address_space_to_flatview(AddressSpace *as)

@@ -536,6 +536,13 @@ MemoryRegion *flatview_translate(FlatView *fv, hwaddr addr, hwaddr *xlat,
     MemoryRegionSection section;
     AddressSpace *as = NULL;
 
+    if (addr < fv->lr_ram_size) {
+        /* main memory: what the dispatch tree's section for the view's
+         * first range would say */
+        *xlat = addr + fv->lr_ram_offset;
+        *plen = MIN(*plen, fv->lr_ram_size - addr);
+        return fv->lr_ram_mr;
+    }
     /* This can be MMIO, so setup MMIO bit. */
     section = flatview_do_translate(fv, addr, xlat, plen, NULL,
                                     is_write, true, &as, attrs);

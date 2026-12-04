@@ -3357,6 +3357,11 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, TCGType type,
         tcg_out_fstp_xmm(s, a0, dp);
         break;
     case INDEX_op_cvt32f_f64:
+        /* (the conversions write the low half only: without the PXOR the
+         * result would wait for whatever was in the register before) */
+        if (a0 != a1) {
+            tcg_out_modrm(s, OPC_PXOR, a0, a0);
+        }
         tcg_out_modrm(s, OPC_CVTSS2SD, a0, a1);
         break;
     OP_32_64(cvt32f):
@@ -3367,6 +3372,9 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, TCGType type,
         tcg_out_modrm(s, dp ? OPC_CVTSI2SD : OPC_CVTSI2SS, a0, a1);
         break;
     case INDEX_op_cvt64f_f32:
+        if (a0 != a1) {
+            tcg_out_modrm(s, OPC_PXOR, a0, a0);
+        }
         tcg_out_modrm(s, OPC_CVTSD2SS, a0, a1);
         break;
     OP_32_64(cvt64f):

@@ -703,6 +703,26 @@ static FlatView *generate_memory_topology(MemoryRegion *mr)
                              false, false, false);
     }
     flatview_simplify(view);
+    if (view->nr) {
+        const FlatRange *fr = &view->ranges[0];
+
+        if (int128_eq(fr->addr.start, int128_zero()) &&
+            int128_gethi(fr->addr.size) == 0 &&
+            memory_region_is_ram(fr->mr) && !fr->readonly &&
+            !fr->mr->rom_device &&
+            !memory_region_is_ram_device(fr->mr) &&
+            !memory_region_is_iommu(fr->mr)) {
+            view->lr_ram_mr = fr->mr;
+            view->lr_ram_offset = fr->offset_in_region;
+            view->lr_ram_host = (uint8_t *)memory_region_get_ram_ptr(fr->mr) +
+                                fr->offset_in_region;
+            view->lr_ram_addr = memory_region_get_ram_addr(fr->mr) +
+                                fr->offset_in_region;
+            /* (a last part of a page is the dispatch tree's subpage) */
+            view->lr_ram_size = int128_getlo(fr->addr.size) &
+                                ~((hwaddr)qemu_target_page_size() - 1);
+        }
+    }
 
     view->dispatch = address_space_dispatch_new(view);
     for (i = 0; i < view->nr; i++) {

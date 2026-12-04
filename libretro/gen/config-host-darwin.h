@@ -299,7 +299,8 @@
 
 #define CONFIG_QEMU_MODDIR "/usr/local/lib/qemu"
 
-#define CONFIG_QOM_CAST_DEBUG
+/* (no CONFIG_QOM_CAST_DEBUG: an object cast is the pointer, not a walk
+ * of the type's parents to check it at every use) */
 
 #undef CONFIG_QPL
 

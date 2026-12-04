@@ -31,6 +31,57 @@
 #include "exec/target_page.h"
 #include "libretro/dsp-ownership.h"
 
+/* The page a guest address is on when the entries that map it are in main
+ * memory, read where they are: what x86_cpu_get_phys_page_attrs_debug()
+ * answers under two-level paging, the DSP's page ownership told of each
+ * entry read as address_space_ldl() tells it. False when that is not the
+ * case, and the debug walk answers. */
+static bool virt_to_phys_ram(CPUState *cs, uint32_t address, hwaddr *gpa)
+{
+    CPUX86State *env = cpu_env(cs);
+    FlatView *fv;
+    hwaddr at;
+    uint64_t wide;
+    uint32_t entry;
+
+    if (!(env->cr[0] & CR0_PG_MASK) || (env->cr[4] & CR4_PAE_MASK) ||
+        (env->hflags & HF_SMM_MASK) || env->a20_mask != -1) {
+        return false;
+    }
+    fv = address_space_to_flatview(cpu_get_address_space(cs, 0));
+    if (!fv->lr_ram_host) {
+        return false;
+    }
+    at = ((uint32_t)env->cr[3] & ~0xfffu) + ((address >> 20) & 0xffc);
+    if (at + 4 > fv->lr_ram_size) {
+        return false;
+    }
+    lr_dsp_ownership_read(fv->lr_ram_addr + at, 4);
+    entry = ldl_le_p(fv->lr_ram_host + at);
+    if (!(entry & PG_PRESENT_MASK)) {
+        *gpa = -1;
+        return true;
+    }
+    if ((entry & PG_PSE_MASK) && (env->cr[4] & CR4_PSE_MASK)) {
+        wide = entry | ((entry & 0x1fe000LL) << (32 - 13));
+        *gpa = (wide & PG_ADDRESS_MASK & ~(uint64_t)(4096 * 1024 - 1)) |
+               (address & TARGET_PAGE_MASK & (4096 * 1024 - 1));
+        return true;
+    }
+    at = (entry & ~0xfffu) + ((address >> 10) & 0xffc);
+    if (at + 4 > fv->lr_ram_size) {
+        return false;
+    }
+    lr_dsp_ownership_read(fv->lr_ram_addr + at, 4);
+    entry = ldl_le_p(fv->lr_ram_host + at);
+    if (!(entry & PG_PRESENT_MASK)) {
+        *gpa = -1;
+        return true;
+    }
+    *gpa = entry & ~0xfffu;
+    return true;
+}
+
 static int virt_to_phys(vaddr vaddr, hwaddr *phys_addr)
 {
     MemTxAttrs attrs;
@@ -44,7 +95,10 @@ static int virt_to_phys(vaddr vaddr, hwaddr *phys_addr)
 
     cpu_synchronize_state(cs);
 
-    gpa = cpu_get_phys_page_attrs_debug(cs, vaddr & TARGET_PAGE_MASK, &attrs);
+    if (!virt_to_phys_ram(cs, vaddr, &gpa)) {
+        gpa = cpu_get_phys_page_attrs_debug(cs, vaddr & TARGET_PAGE_MASK,
+                                            &attrs);
+    }
     if (gpa == -1) {
         return 1; // Unmapped
     } else {
