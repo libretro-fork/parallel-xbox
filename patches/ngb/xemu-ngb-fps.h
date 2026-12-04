@@ -11,9 +11,12 @@
  * the tasks is that part of a sixtieth of a second, and everything the
  * game scales by its speed keeps its pace.
  *
- * What it counts in whole runs does not: those counters are made to count
- * on 60 runs a second only (xemu-ngb-fps-code.asm), one place at a time.
- * docs/ngb-unlocked-fps.md has the list of what is done and what is not.
+ * What it counts in whole runs does not, nor what it takes for granted
+ * about a run: the pads are read and a character's action is run on 60
+ * runs a second only, the counters of xemu-ngb-fps-code.asm count on
+ * those, a pose between two frames of a motion is worked out against
+ * where the character is now, and a fall adds to a step what that step
+ * is worth. docs/ngb-unlocked-fps.md has what is done and what is not.
  *
  * No state is kept here: what is applied is read back from the guest, so
  * a state saved at one rate and loaded with another setting is brought to
@@ -35,7 +38,8 @@ typedef int (*NgbRead)(void *opaque, unsigned long address, void *data,
 typedef int (*NgbWrite)(void *opaque, unsigned long address,
                         const void *data, unsigned size);
 
-enum { NGB_FPS_UNKNOWN = -1, NGB_FPS_ORIGINAL = 0, NGB_FPS_PATCHED = 1 };
+enum { NGB_FPS_UNKNOWN = -1, NGB_FPS_ORIGINAL = 0, NGB_FPS_PATCHED = 1,
+       NGB_FPS_EARLIER = 2 };
 
 static int ngb_fps_rate_valid(unsigned fps)
 {
@@ -53,8 +57,50 @@ static void ngb_fps_speed(unsigned fps, unsigned char out[4])
     memcpy(out, fps == 120 ? half : fps == 90 ? two_thirds : one, 4);
 }
 
-/* Which of the two the game's code is, or neither: this build of the game
- * and nothing else is touched. */
+/* What a fall adds to a step, a step being 60/fps of the game's: the
+ * game's three constants (0.006, 0.03, 0.012) times that squared, as the
+ * bytes of the floats, for 90 and for 120. */
+static const unsigned char ngb_fps_fall[2][12] = {
+    { 0x3e, 0xc3, 0x2e, 0x3b, 0x0d, 0x74, 0x5a, 0x3c, 0x3e, 0xc3, 0xae, 0x3b },
+    { 0xa6, 0x9b, 0xc4, 0x3a, 0x8f, 0xc2, 0xf5, 0x3b, 0xa6, 0x9b, 0x44, 0x3b }
+};
+
+/* Are all of these places the game's own bytes (patched 0) or the
+ * patch's (1)? -1 when one cannot be read. */
+static int ngb_fps_sites_are(NgbRead read, void *opaque,
+                             const NgbFpsSite *sites, unsigned count,
+                             int patched)
+{
+    unsigned char bytes[12];
+    unsigned i;
+
+    for (i = 0; i < count; i++) {
+        if (!read(opaque, sites[i].address, bytes, sites[i].size)) {
+            return -1;
+        }
+        if (memcmp(bytes, patched ? sites[i].patched : sites[i].original,
+                   sites[i].size)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int ngb_fps_site_is_earlier(unsigned long address)
+{
+    unsigned i;
+
+    for (i = 0; i < NGB_FPS_EARLIER_SITES; i++) {
+        if (ngb_fps_earlier_sites[i].address == address) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* What the game's code is: its own, the patch's, the first version of
+ * the patch's, or none of them - this build of the game and nothing else
+ * is touched. */
 static int ngb_fps_state(NgbRead read, void *opaque)
 {
     static const unsigned char init[15] = {
@@ -62,30 +108,33 @@ static int ngb_fps_state(NgbRead read, void *opaque)
         0xc6, 0x05, 0xda, 0x9a, 0xdb, 0x00, 0x3c            /* mov byte [runs],60 */
     };
     unsigned char bytes[15];
-    unsigned i, original = 0, patched = 0;
+    unsigned i;
 
     if (!read(opaque, NGB_INIT, bytes, sizeof(init)) ||
         memcmp(bytes, init, sizeof(init))) {
         return NGB_FPS_UNKNOWN;
     }
+    if (ngb_fps_sites_are(read, opaque, ngb_fps_sites, NGB_FPS_SITES, 0) == 1) {
+        return ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites,
+                                 NGB_FPS_EARLIER_SITES, 0) == 1
+               ? NGB_FPS_ORIGINAL : NGB_FPS_UNKNOWN;
+    }
+    if (ngb_fps_sites_are(read, opaque, ngb_fps_sites, NGB_FPS_SITES, 1) == 1) {
+        /* the one place of the first version that is not one of these */
+        return ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
+               ? NGB_FPS_PATCHED : NGB_FPS_UNKNOWN;
+    }
+    if (ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites,
+                          NGB_FPS_EARLIER_SITES, 1) != 1) {
+        return NGB_FPS_UNKNOWN;
+    }
     for (i = 0; i < NGB_FPS_SITES; i++) {
-        const NgbFpsSite *s = &ngb_fps_sites[i];
-
-        if (!read(opaque, s->address, bytes, s->size)) {
-            return NGB_FPS_UNKNOWN;
-        }
-        if (!memcmp(bytes, s->original, s->size)) {
-            original++;
-        } else if (!memcmp(bytes, s->patched, s->size)) {
-            patched++;
-        } else {
+        if (!ngb_fps_site_is_earlier(ngb_fps_sites[i].address) &&
+            ngb_fps_sites_are(read, opaque, &ngb_fps_sites[i], 1, 0) != 1) {
             return NGB_FPS_UNKNOWN;
         }
     }
-    if (original == NGB_FPS_SITES) {
-        return NGB_FPS_ORIGINAL;
-    }
-    return patched == NGB_FPS_SITES ? NGB_FPS_PATCHED : NGB_FPS_UNKNOWN;
+    return NGB_FPS_EARLIER;
 }
 
 /* Is pc inside a place that apply or restore rewrites (where the code
@@ -103,6 +152,13 @@ static int ngb_fps_pc_inside(unsigned long pc)
             return 1;
         }
     }
+    for (i = 0; i < NGB_FPS_EARLIER_SITES; i++) {
+        if (pc >= ngb_fps_earlier_sites[i].address &&
+            pc < ngb_fps_earlier_sites[i].address +
+                 ngb_fps_earlier_sites[i].size) {
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -114,7 +170,7 @@ static int ngb_fps_current(NgbRead read, void *opaque)
     int state = ngb_fps_state(read, opaque);
     unsigned fps;
 
-    if (state == NGB_FPS_UNKNOWN ||
+    if (state == NGB_FPS_UNKNOWN || state == NGB_FPS_EARLIER ||
         !read(opaque, NGB_SPEED, speed, 4) || !read(opaque, NGB_RUNS, &runs, 1)) {
         return -1;
     }
@@ -128,13 +184,15 @@ static int ngb_fps_current(NgbRead read, void *opaque)
     fps = rate[0];
     ngb_fps_speed(fps, want);
     if (!ngb_fps_rate_valid(fps) || rate[1] || rate[2] || rate[3] ||
-        runs != fps || memcmp(speed, want, 4)) {
+        runs != fps || memcmp(speed, want, 4) ||
+        !read(opaque, NGB_FPS_SPEED, speed, 4) || memcmp(speed, want, 4)) {
         return -1;
     }
     return (int)fps;
 }
 
-/* Bring the guest to fps (0: the game's own). The caller has seen that
+/* Bring the guest to fps (0: the game's own); what the first version of
+ * the patch wrote is taken out first. The caller has seen that
  * ngb_fps_state() is not NGB_FPS_UNKNOWN and that the processor is not
  * inside (ngb_fps_pc_inside). The code is in place before anything calls
  * it and called by nothing before it is taken away. */
@@ -147,6 +205,22 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
     if (state == NGB_FPS_UNKNOWN || (fps && !ngb_fps_rate_valid(fps))) {
         return 0;
     }
+    if (state == NGB_FPS_EARLIER) {
+        unsigned char zero[NGB_FPS_EARLIER_CODE_SIZE];
+
+        for (i = 0; i < NGB_FPS_EARLIER_SITES; i++) {
+            if (!write(opaque, ngb_fps_earlier_sites[i].address,
+                       ngb_fps_earlier_sites[i].original,
+                       ngb_fps_earlier_sites[i].size)) {
+                return 0;
+            }
+        }
+        memset(zero, 0, sizeof(zero));
+        if (!write(opaque, NGB_FPS_CODE, zero, sizeof(zero))) {
+            return 0;
+        }
+        state = NGB_FPS_ORIGINAL;
+    }
     if (fps) {
         if (state == NGB_FPS_ORIGINAL) {
             if (!write(opaque, NGB_FPS_CODE, ngb_fps_code, NGB_FPS_CODE_SIZE)) {
@@ -156,6 +230,11 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
         word[0] = (unsigned char)fps;
         word[1] = word[2] = word[3] = 0;
         if (!write(opaque, NGB_FPS_RATE, word, 4)) {
+            return 0;
+        }
+        ngb_fps_speed(fps, word);
+        if (!write(opaque, NGB_FPS_SPEED, word, 4) ||
+            !write(opaque, NGB_FPS_FALL, ngb_fps_fall[fps == 120], 12)) {
             return 0;
         }
         if (state == NGB_FPS_ORIGINAL) {

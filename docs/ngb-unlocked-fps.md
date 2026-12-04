@@ -28,20 +28,42 @@ Both are set in one place (0x167330), to those constants.
 2. The speed is set to 60/rate and the byte to the rate. A run of the
    tasks is then 60/rate of a sixtieth, and everything the game scales
    keeps its pace.
-3. What the game counts in whole runs would go rate/60 times too fast.
-   Those counters are held to 60 counts a second: code in the unused end
-   of the XBE header's page (0x10c00, `patches/ngb/xemu-ngb-fps-code.asm`)
-   keeps a flag that is set on the runs that complete a sixtieth (every
-   second run at 120, two of three at 90), and each counting place is
-   rewritten to call a routine that counts when the flag is set.
-
-Held so far:
+3. What the game counts in whole runs, or takes for granted about a
+   run, would go wrong. Code in the unused end of the XBE header's page
+   (0x10c00, `patches/ngb/xemu-ngb-fps-code.asm`) keeps a flag that is
+   set on the runs that complete a sixtieth (every second run at 120,
+   two of three at 90), and places of the game are rewritten to go by
+   it, to do without a shortcut, or to read a constant that fits the
+   run.
 
 | place | what |
 |---|---|
-| 0x30ca19 | the scheduler, before each run of the tasks: the flag |
+| 0x30e1e1, 0x30ca04 | where the pads are read, before each run of the tasks: the flag is worked out here, and the pads are read (0x30d990) on the runs it is set. The two calls after it still run, so a button is newly pressed on one run only, and that is a run the characters act on |
+| 0x32192 | a character's action (0x29d30, called for each of the 64 by the task at 0x320e0): the ticks of its state (four words at +0x1e0 of its object, which the events of a motion are compared with), its events, what it decides. Run when the flag is set. A jump left the ground after 7 runs instead of 7 sixtieths |
 | 0x188ad7, 0x191667, 0x191866 | a character's ticks in its motion (word at +0x14 of its state; some 80 comparisons read it) |
 | 0x18e8e3, 0x191717, 0x191916 | the ticks left of a hit's stop (word at +0x2644) |
+| 0x18ee95, 0x18f192, 0x18f1b5, 0x18f3e5, 0x18f4d2, 0x18f4f5, 0x18f635, 0x18f822, 0x18f845 | a pose is worked out again each time (nine `je` over the work, NOPs). See below |
+| 0x192a69, 0x192aad, 0x192ab7, 0x192b82, 0x192bbf, 0x192bc8 | what a fall adds to a step (0.006, 0.03 or 0.012 by the character's state): read from the patch's data, where it is times the speed squared. A fall keeps the last step and adds to it, so with steps of 60/rate the addition is that squared |
+
+### A pose between two frames
+
+A motion's frame is a float; the pose at 4.5 is the pose at 4 and the
+pose at 5 mixed (0x18f4c0 and its two likes, 0x18f180 and 0x18f810). A
+pose worked out for a whole frame is kept in one of three buffers (the
+frame it is for at +0x400) and used again while the frame is asked for.
+
+A motion that carries the character with it (the climb at the start of a
+wall run, the run, a vault) moves the character by what its root has
+moved: each run the task at 0x191d40 adds the root's offset in the pose
+to what it has already taken (three floats at +0x940 of the character,
+0x198044) and the pose is worked out with that subtracted (0x18f9b0). A
+kept pose has what was taken when it was worked out subtracted, not what
+is taken now. At whole frames that never shows, a new pose being worked
+out every run. Between frames a kept pose and a new one were mixed and
+the character took the difference as movement: up a wall it went 0.9,
+0.6, 0.3, -0.05, -0.4 a run where the game goes 0.9, 0.3, 0.2, 0.15 a
+sixtieth. With a pose worked out again whenever it is used, each is
+against where the character is now.
 
 The patch keeps nothing outside the guest: every frame, between two
 slices of the processor, the rate the game is at is read back from it
@@ -49,20 +71,50 @@ and brought to the setting (the code is not changed while the processor
 is inside a place that is rewritten). The game setting its speed again
 (a new scene) and a state loaded from another rate are the same case.
 
+An earlier version of the patch wrote less (152 bytes of code, seven
+places, the flag worked out at 0x30ca19). A state saved with it has that
+in it; it is known by those bytes and taken back to the game's own
+before anything else, whatever the option is set to.
+
+## Measured
+
+From two of the reported states, with the pad scripted and the motions
+read from the character (the word at +0xcb0 of its object is the motion,
+the word above it its ticks):
+
+| | 60 | 120 | 90 |
+|---|---|---|---|
+| jump at a wall: start and climb (0x117) | 16 | 16 | 16 |
+| run up the wall (0x132), jump pressed again | 14 | 14 | 14 |
+| jump to the facing wall (0x128), to its landing | 36 | 34 | 34 |
+| Y (0x1af), X pressed 15 sixtieths later | 15 | 15 | 15 |
+| X (0x1d3), Y pressed 15 later | 26 | 25 | 26 |
+| Y in the air (0x3d1) | 61 | 61 | 60 |
+| fall after it, depth after 28 sixtieths | 12.95 | 13.08 | 13.12 |
+
+Before, the climb lasted 8 sixtieths at 120, and the fall was 22.3 deep
+after 30 sixtieths where 60 is 13.2 after 28.
+
 ## Not done
 
+- The white glow when many orbs are picked up at once (the glow pass adds
+  a 128x128 blur of what glows onto the picture; at 120 it is white after
+  some 45 sixtieths, at 90 it is brighter than at 60). The passes have
+  the same state at every rate; what is drawn into them has not been
+  found.
+- The jump from wall to wall lands two sixtieths early at 90 and 120, a
+  tenth of a unit higher.
+- The pads are read on 60 runs a second, so a press is acted on up to one
+  frame of the higher rate later than it could be; against 60 the latency
+  is still lower by about a sixtieth.
 - The other counters kept in whole runs. There are some 500 places that
-  add or take one from a counter in memory (71 `inc word`, 214 `inc
-  dword`, more through a register): enemy AI timers (the word at +0x21c
-  of an enemy is counted in some 20 places), effects, the rest. Each has
-  to be looked at: a counter of runs is held like the ones above, an
-  index or a reference count is left alone.
+  add or take one from a counter in memory: enemy AI timers (the word at
+  +0x21c of an enemy is counted in some 20 places), effects, the rest.
+  Each has to be looked at.
 - The camera, cloth and particles, where they are not scaled by the
   speed. Seen so far: after a second of running to the left the camera
-  has turned slightly less at 120 than at 60.
-- Input is read every run, so its latency is shorter at the higher rates
-  (a run started by the stick begins some two sixtieths earlier at 120);
-  windows that the game counts in the ticks of a motion are held.
+  has turned slightly less at 120 than at 60. The warnings at boot scroll
+  twice as fast at 120.
 
 ## Method
 
@@ -71,3 +123,6 @@ is inside a place that is rewritten). The game setting its speed again
 - A change is measured at equal game time: OFF after 5+n frames against
   120 after 5+2n and 90 after 5+3n/2, from the same state and with the
   same pad held.
+- A counter of runs inside a character shows when the character's memory
+  is recorded after every frame at 60 and at 120 with the same pad: it is
+  the word that grows twice as fast.

@@ -262,7 +262,7 @@ unsigned xemu_ngb_fps_adopt(unsigned desired)
         return desired;
     }
     /* Not now: the rate the game's code is at meanwhile. */
-    if (ngb_fps_state(ngb_guest_read, NULL) == NGB_FPS_PATCHED &&
+    if (ngb_fps_state(ngb_guest_read, NULL) >= NGB_FPS_PATCHED &&
         ngb_guest_read(NULL, NGB_FPS_RATE, rate, 4) &&
         ngb_fps_rate_valid(rate[0])) {
         return rate[0];
