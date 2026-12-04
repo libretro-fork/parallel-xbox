@@ -28,6 +28,7 @@ TCGv_vec tcg_temp_new_vec_matching(TCGv_vec match);
 
 TCGv_i32 tcg_global_mem_new_i32(TCGv_ptr reg, intptr_t off);
 TCGv_i64 tcg_global_mem_new_i64(TCGv_ptr reg, intptr_t off);
+TCGv_f64 tcg_global_mem_new_f64(TCGv_ptr reg, intptr_t off);
 
 /* Generic ops.  */
 
@@ -572,6 +573,7 @@ static inline void tcg_gen_trunc_ptr_i32(TCGv_i32 r, TCGv_ptr a)
 void tcg_gen_flcr(TCGv_i32 arg);
 void tcg_gen_st80f_f32(TCGv_f32 arg, TCGv_ptr dst);
 void tcg_gen_st80f_f64(TCGv_f64 arg, TCGv_ptr dst);
+void tcg_gen_discard_f64(TCGv_f64 arg);
 void tcg_gen_ld80f_f32(TCGv_f32 ret, TCGv_ptr src);
 void tcg_gen_ld80f_f64(TCGv_f64 ret, TCGv_ptr src);
 void tcg_gen_abs_f32(TCGv_f32 ret, TCGv_f32 src);

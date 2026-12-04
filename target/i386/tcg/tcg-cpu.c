@@ -33,6 +33,25 @@ TCGTBCPUState x86_get_tb_cpu_state(CPUState *cs)
 }
 
 
+/* The x87 registers the block that is being left had in doubles, into the
+ * registers: what the block's end would have stored (FLD m64, FSTP m80). */
+void x86_fpc_recover(CPUX86State *env)
+{
+#if defined(__x86_64__)
+    uint32_t state = env->xemu_fpc_state;
+    int j;
+
+    for (j = 0; state; j++, state >>= 4) {
+        if (state & 8) {
+            long double value = env->xemu_fpc[state & 7];
+
+            memcpy(&env->fpregs[(env->xemu_fpc_base + j) & 7].d, &value, 10);
+        }
+    }
+#endif
+    env->xemu_fpc_state = 0;
+}
+
 static void x86_restore_state_to_opc(CPUState *cs,
                                      const TranslationBlock *tb,
                                      const uint64_t *data)
@@ -62,6 +81,9 @@ static void x86_restore_state_to_opc(CPUState *cs,
 
     if (cc_op != CC_OP_DYNAMIC) {
         env->cc_op = cc_op;
+    }
+    if (env->xemu_fpc_state) {
+        x86_fpc_recover(env);
     }
 }
 

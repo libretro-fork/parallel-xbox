@@ -504,6 +504,18 @@ static void cpu_exec_longjmp_cleanup(CPUState *cpu)
         tb_unlock_pages(tcg_ctx->gen_tb);
         tcg_ctx->gen_tb = NULL;
     }
+#if defined(TARGET_I386)
+    {
+        /* A block left from a memory access without its state restored
+         * (a device that ends the run): its x87 registers in doubles
+         * were stored for the access all the same. */
+        CPUArchState *env = cpu_env(cpu);
+
+        if (env->xemu_fpc_state) {
+            x86_fpc_recover(env);
+        }
+    }
+#endif
     /* Guest faults resume on the same frame owner. Longjmp bypasses C
      * cleanup guards; the ownership inherited at CPU entry remains held. */
     g_assert(bql_locked());

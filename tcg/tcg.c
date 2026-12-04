@@ -1975,6 +1975,12 @@ TCGv_i64 tcg_global_mem_new_i64(TCGv_ptr reg, intptr_t off)
     return temp_tcgv_i64(ts);
 }
 
+TCGv_f64 tcg_global_mem_new_f64(TCGv_ptr reg, intptr_t off)
+{
+    TCGTemp *ts = tcg_global_mem_new_internal(reg, off, TCG_TYPE_F64);
+    return temp_tcgv_f64(ts);
+}
+
 TCGTemp *tcg_temp_new_context(TCGContext *s, TCGType type, TCGTempKind kind)
 {
     TCGTemp *ts;

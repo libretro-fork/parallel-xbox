@@ -36,6 +36,11 @@ static unsigned temps,rounds,loads,flushes;
 static union {double d;float f;uint64_t q;uint32_t l;} arena[2048];
 static void *temp(void) {assert(temps<2048);return &arena[temps++];}
 static TCGv_f64 tcg_temp_new_f64(void) {return temp();}
+/* the block's x87 registers in doubles are the CPU state's own (translate.c) */
+static unsigned notes,discards;
+static void *gen_fpc_take(DisasContext *s) {(void)s;return temp();}
+static void gen_fpc_note(DisasContext *s) {(void)s;notes++;}
+static void tcg_gen_discard_f64(TCGv_f64 v) {(void)v;discards++;}
 static TCGv_f32 tcg_temp_new_f32(void) {return temp();}
 static TCGv_i64 tcg_temp_new_i64(void) {return temp();}
 static TCGv_i32 tcg_constant_i32(uint32_t v) {TCGv_i32 p=temp();*p=v;return p;}

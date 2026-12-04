@@ -21,6 +21,11 @@ void tcg_gen_st80f_f32(TCGv_f32 arg, TCGv_ptr dst)
     tcg_gen_op2(INDEX_op_st80f_f32, TCG_TYPE_F32, tcgv_f32_arg(arg), tcgv_ptr_arg(dst));
 }
 
+void tcg_gen_discard_f64(TCGv_f64 arg)
+{
+    tcg_gen_op1(INDEX_op_discard, TCG_TYPE_F64, tcgv_f64_arg(arg));
+}
+
 void tcg_gen_st80f_f64(TCGv_f64 arg, TCGv_ptr dst)
 {
     tcg_gen_op2(INDEX_op_st80f_f64, TCG_TYPE_F64, tcgv_f64_arg(arg), tcgv_ptr_arg(dst));

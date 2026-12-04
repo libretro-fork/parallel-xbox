@@ -852,23 +852,11 @@ done
 # The direct core's floating point is the processor's (test-xd-translate.py
 # holds it to that, instruction by instruction). The recompiler's is that
 # with Hard FPU off; with it on (the default) it computes the x87 in
-# doubles and keeps the registers in the block's own temporaries. The ROMs
-# are compared with the default, but for one:
-#
-#  - direct-fp.asm: with Hard FPU on the recompiler has the values of the
-#    x87 registers a block has changed as they were before the block,
-#    whenever the block is left in the middle - a page fault of any of its
-#    instructions, the first device access at a place in the code - and
-#    case 6 has that (FLD, then FADD of a page that is not present, gives
-#    the operand, 0x40490fdb, instead of the sum). Compared with Hard FPU
-#    off. The direct core with Hard FPU on has to give what it gives with
-#    it off, to the byte; and the recompiler with Hard FPU on has to fail
-#    there and nowhere else, so that neither a fix nor a second difference
-#    goes unseen: whoever fixes it takes this out and compares the ROM
-#    with the default.
-#
-# Then the ROMs with floating point once more with Hard FPU off, the exact
-# reference: the same RAM and sound under both cores.
+# doubles. Every ROM is compared with the default, and the ROMs with
+# floating point once more with Hard FPU off, the exact reference: the
+# same RAM and sound under both cores, all four ways. (direct-fp.asm's
+# cases 6 and 15 to 18 are what Hard FPU got wrong until its registers in
+# doubles were kept where an exit from the middle of a block finds them.)
 xd_compare() { # rom, boost, Hard FPU option or nothing, frames
   xd_rom=$1; xd_boost=$2; xd_fpu=$3
   for cpu in recompiler direct; do
@@ -894,10 +882,7 @@ x86_64|amd64)
              sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysapd syssb \
              sysec sysei sysaddzero syssubzero sysselfsub sysahf sysdl; do
     for boost in enabled disabled; do
-      case $rom in
-      sysxdfp) xd_compare "$rom" "$boost" disabled ;;
-      *) xd_compare "$rom" "$boost" "" ;;
-      esac
+      xd_compare "$rom" "$boost" ""
       case $core in
       *.so)
         if ! grep -q "Direct x86: [1-9][0-9]* blocks" \
@@ -935,34 +920,6 @@ x86_64|amd64)
         fi
         ;;
       esac
-      for boost in enabled disabled; do
-        for cpu in direct recompiler; do
-          t "direct-fp.asm, CPU Core $cpu, Hard FPU on, CPU Boost $boost" \
-            $h "$(path "$core")" "$(path "$work/sysxdfp")" \
-            $vp --opt "xemu_cpu_boost=$boost" --opt "xemu_cpu_core=$cpu" \
-            --opt "xemu_hard_fpu=enabled" --frames 60 --strict \
-            --peek 0x300000 --peek 0x300004 --peek 0x300008 \
-            --peek 0x30000c --peek 0x300028 --peek 0x6000 \
-            >"$work/xdfp-hard-$boost-$cpu.txt" 2>&1
-        done
-        grep -E '^(audio_hash|ram_size|peek_0x3)' \
-          "$work/xdfp-hard-$boost-direct.txt" >"$work/xdfp-hard.txt"
-        grep -E '^(audio_hash|ram_size|peek_)' \
-          "$work/xd-sysxdfp-$boost-direct.txt" >"$work/xdfp-soft.txt"
-        if ! cmp -s "$work/xdfp-soft.txt" "$work/xdfp-hard.txt"; then
-          diff "$work/xdfp-soft.txt" "$work/xdfp-hard.txt" || true
-          echo "FAIL: direct-fp.asm under Direct x86 with Hard FPU on is not what it is with it off (CPU Boost $boost): case $(grep -o 'peek_0x300004=.*' "$work/xdfp-hard.txt")"
-          exit 1
-        fi
-        for want in "peek_0x300004=0x00000006" "peek_0x300028=0x00000001" \
-                    "peek_0x6000=0x40490fdb"; do
-          grep -q "^$want$" "$work/xdfp-hard-$boost-recompiler.txt" || {
-            grep '^peek_' "$work/xdfp-hard-$boost-recompiler.txt"
-            echo "FAIL: the recompiler's Hard FPU no longer fails direct-fp.asm at case 6 alone, with the operand for the sum (CPU Boost $boost). Fixed: compare sysxdfp with the default above and take this out. Otherwise it has a new difference."
-            exit 1
-          }
-        done
-      done
     fi
     # ... and a guest that flushes its TLB over and over (case 15: 2000
     # times, 64 pages in use) has its pages mapped once, not every time:
@@ -978,8 +935,8 @@ x86_64|amd64)
       ;;
     esac
   done
-  for rom in sysshuf sysft0 sysmmx sysmmxscalar sysfsw sysfpload sysapd \
-             syssb sysec sysei sysahf; do
+  for rom in sysxdfp sysfcmov80 sysshuf sysft0 sysmmx sysmmxscalar sysfsw \
+             sysfpload sysapd syssb sysec sysei sysahf; do
     for boost in enabled disabled; do
       xd_compare "$rom" "$boost" disabled
     done

@@ -67,9 +67,10 @@ static PREC_TYPE get_stn(DisasContext *s, int opreg)
     PREC_TYPE *t = (PREC_TYPE *)&s->fpregs[(s->fpstt_delta + opreg) & 7];
 
     if (*t == NULL) {
-        *t = tcg_temp_new_fp();
+        *t = (PREC_TYPE)gen_fpc_take(s);
         TCGv_ptr p = gen_stn_ptr(opreg);
         tcg_gen_ld80f_fp(*t, p);
+        gen_fpc_note(s);
     }
 
     return *t;
@@ -87,9 +88,11 @@ static void glue(flush_fp_regs, PREC_SUFFIX)(DisasContext *s)
         if (*t) {
             TCGv_ptr ptr = gen_stn_ptr(i);
             tcg_gen_st80f_fp(*t, ptr);
+            glue(tcg_gen_discard, PREC_SUFFIX)(*t);
             *t = NULL;
         }
    }
+    gen_fpc_note(s);
 
     if (s->ft0) {
         TCGv_ptr ptr = gen_ft0_ptr();
@@ -102,7 +105,9 @@ static void glue(gen_fpop, PREC_SUFFIX)(DisasContext *s)
 {
     PREC_TYPE *t = (PREC_TYPE *)&s->fpregs[s->fpstt_delta & 7];
     if (*t) {
+        glue(tcg_gen_discard, PREC_SUFFIX)(*t);
         *t = NULL;
+        gen_fpc_note(s);
     }
 }
 

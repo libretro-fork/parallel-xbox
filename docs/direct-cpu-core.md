@@ -208,37 +208,30 @@ The direct core's floating point is the processor's. The recompiler's is
 that only with the Hard FPU option off; with it on (the default) it
 computes the x87 in doubles and keeps the stack in each block's own
 temporaries. `run.sh` therefore compares the ROMs with floating point
-under both cores with Hard FPU off as well - the same RAM and sound in
-every one - and with the default has one exception, written out there:
+under both cores with the default and with Hard FPU off as well: the same
+RAM and sound in every one, all four ways.
 
-- `rom/direct-fp.asm`: the recompiler with Hard FPU on fails case 6 (FLD,
-  then FADD of a page that is not present: after the page fault the sum
-  is the operand alone, 40490fdb for 40690fdb). The values of the x87
-  registers a block has changed are in the block's temporaries, and are
-  the old ones in the CPU state whenever the block is left in the
-  middle: a page fault of any instruction of it, FP or not, and the
-  first access to a device at a place in the code (the block is made
-  again to end there). The second of these reaches the direct core with
-  Hard FPU on too, through the blocks it leaves to the recompiler. The
-  ROM is compared with Hard FPU off; under the direct core with Hard FPU
-  on it has to give the same bytes as with it off; and the recompiler
-  with Hard FPU on is held to failing at case 6 alone, so that a fix or
-  a new difference shows. The fix (the block's registers kept where a
-  restore finds them) is to come; flushing before each memory access
-  costs the hard FPU half its speed.
-
-Two differences found with these ROMs were the recompiler's, with Hard
-FPU on or off, and are gone: FCMOV moved an 80-bit register as a double
-under Hard FPU (`rom/fcmov-80.asm` now passes with it on); and a register
-written as an MMX register kept its old exponent field where a processor
-sets it to all ones, and EMMS left the top of the stack where it was
-where a processor makes it zero (`rom/mmx-tags.asm` now asserts what a
-processor does - measured on the host, as the SDM's table has it - and
-is compared to the byte of RAM again).
+Three differences found with these ROMs were the recompiler's and are
+gone. FCMOV moved an 80-bit register as a double under Hard FPU
+(`rom/fcmov-80.asm`). A register written as an MMX register kept its old
+exponent field where a processor sets it to all ones, and EMMS left the
+top of the stack where it was where a processor makes it zero
+(`rom/mmx-tags.asm`, which asserts what a processor does - measured on
+the host, as the SDM's table has it). And under Hard FPU the x87
+registers a block had changed were the old ones whenever the block was
+left in its middle - a page fault of any instruction of it, the first
+access to a device at a place in the code, a write over its own code -
+because they were temporaries of the block; the direct core with Hard FPU
+on met the same in the blocks it leaves to the recompiler. They are now
+doubles in the CPU state that TCG stores before each access to guest
+memory (it spilled them to its frame there before), with a word saying
+which register each is, and whatever restores the CPU state for a block
+left that way puts them into the registers (`rom/direct-fp.asm`, cases 6
+and 15 to 18).
 
 Known and not compared: the recompiler's Hard FPU does not set the
-inexact flag (case 13's FNSTENV image would differ in it once case 6
-passes), and CVTPI2PS with a memory source enters MMX mode under both
+inexact flag (case 13 clears the flags before its FNSTENV image for
+that), and CVTPI2PS with a memory source enters MMX mode under both
 cores where a processor leaves the x87 state alone.
 
 Not the processor's in a direct block, by choice: the transcendental

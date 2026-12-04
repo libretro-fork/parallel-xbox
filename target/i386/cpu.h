@@ -2125,6 +2125,16 @@ typedef struct CPUArchState {
     uint64_t msr_rapl_power_unit;
     uint64_t msr_pkg_energy_status;
 
+    /* Hard FPU: the x87 registers a block of the recompiler has in
+     * doubles, where an exit from the middle of the block finds them
+     * (x86_fpc_recover()). xemu_fpc_state has a nibble for each register
+     * counted from the one that was the top when the first was taken
+     * (xemu_fpc_base): 8 for "in a double", plus which of xemu_fpc[]. Zero
+     * between blocks; not migrated. */
+    double xemu_fpc[8];
+    uint32_t xemu_fpc_state;
+    uint32_t xemu_fpc_base;
+
     /* Fields up to this point are cleared by a CPU reset */
     struct {} end_reset_fields;
 
@@ -2473,6 +2483,7 @@ void x86_cpu_gdb_init(CPUState *cs);
 
 int x86_cpu_pending_interrupt(CPUState *cs, int interrupt_request);
 
+void x86_fpc_recover(CPUX86State *env);
 hwaddr x86_cpu_get_phys_page_attrs_debug(CPUState *cpu, vaddr addr,
                                          MemTxAttrs *attrs);
 int cpu_get_pic_interrupt(CPUX86State *s);

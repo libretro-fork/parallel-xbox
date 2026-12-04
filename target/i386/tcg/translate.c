@@ -172,6 +172,7 @@ static TCGv cpu_seg_base[6];
 static TCGv_i64 cpu_bndl[4];
 static TCGv_i64 cpu_bndu[4];
 static TCGv_i32 fpstt;
+static TCGv_f64 cpu_fpc[8];
 
 typedef struct TCGv_fp_d *TCGv_fp;
 
@@ -249,6 +250,7 @@ typedef struct DisasContext {
     int fpstt_delta;
     TCGv_fp fpregs[8];
     TCGv_fp ft0;
+    uint32_t fpc_noted; /* xemu_fpc_state as the code so far has stored it */
     /* Deferred FIP/FDP stores, with CPU boost (see gen_flush_fip) */
     bool fip_pend;
     int fdp_pend_seg; /* -1 = none */
@@ -1803,6 +1805,60 @@ static void gen_mov64i_f64(TCGv_f64 ret, TCGv_i64 arg)
     tcg_gen_mov64i_f64(ret, arg);
 }
 
+/* The x87 registers a block has in doubles are TCG globals in the CPU
+ * state, not temporaries of the block: whatever can leave the block in its
+ * middle (a guest memory access: a page fault, a device, code written
+ * over) has TCG store the live ones first, and xemu_fpc_state says which
+ * register each is, so that x86_fpc_recover() puts them where the block's
+ * end would have. As temporaries they were lost there, and the registers
+ * had their values of before the block. */
+static TCGv_fp gen_fpc_take(DisasContext *s)
+{
+    int g, j;
+
+    for (g = 0; g < 8; g++) {
+        for (j = 0; j < 8; j++) {
+            if (s->fpregs[j] == (TCGv_fp)cpu_fpc[g]) {
+                break;
+            }
+        }
+        if (j == 8) {
+            return (TCGv_fp)cpu_fpc[g];
+        }
+    }
+    g_assert_not_reached();
+}
+
+/* xemu_fpc_state, after the block's set of registers in doubles changed */
+static void gen_fpc_note(DisasContext *s)
+{
+    uint32_t state = 0;
+    int g, j;
+
+    for (j = 0; j < 8; j++) {
+        if (s->fpregs[j]) {
+            for (g = 0; s->fpregs[j] != (TCGv_fp)cpu_fpc[g]; g++) {
+            }
+            state |= (uint32_t)(8 | g) << (4 * j);
+        }
+    }
+    if (state == s->fpc_noted) {
+        return;
+    }
+    if (!s->fpc_noted) {
+        /* the register that fpregs[0] is: the top when the last were
+         * stored, which is fpstt_delta back from the top now */
+        TCGv_i32 base = tcg_temp_new_i32();
+
+        tcg_gen_subi_i32(base, fpstt, s->fpstt_delta);
+        tcg_gen_andi_i32(base, base, 7);
+        tcg_gen_st_i32(base, tcg_env, offsetof(CPUX86State, xemu_fpc_base));
+    }
+    tcg_gen_st_i32(tcg_constant_i32(state), tcg_env,
+                   offsetof(CPUX86State, xemu_fpc_state));
+    s->fpc_noted = state;
+}
+
 #define PREC 64
 #include "ops_fpu.h"
 #undef PREC
@@ -1992,6 +2048,7 @@ static void gen_fxchg_ST0_STN(DisasContext *s, int st_index)
     s->fpregs[(s->fpstt_delta + 0) & 7] =
         s->fpregs[(s->fpstt_delta + st_index) & 7];
     s->fpregs[(s->fpstt_delta + st_index) & 7] = i;
+    gen_fpc_note(s);
 }
 
 static void gen_enter_mmx(DisasContext *s)
@@ -4445,6 +4502,10 @@ void tcg_x86_init(void)
 
     fpstt = tcg_global_mem_new_i32(tcg_env,
                                    offsetof(CPUX86State, fpstt));
+    for (i = 0; i < 8; i++) {
+        cpu_fpc[i] = tcg_global_mem_new_f64(tcg_env,
+                                            offsetof(CPUX86State, xemu_fpc[i]));
+    }
 
 #if defined(__x86_64__)
     g_use_hard_fpu = g_config.perf.hard_fpu;
@@ -4510,6 +4571,7 @@ static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
         dc->fpregs[i] = NULL;
     }
     dc->fpstt_delta = 0;
+    dc->fpc_noted = 0;
     dc->mmx_entered = false;
     dc->fip_pend = false;
     dc->fdp_pend_seg = -1;

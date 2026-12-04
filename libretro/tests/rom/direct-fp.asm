@@ -49,6 +49,12 @@ org 0xfff00000
 %%next:
 %endmacro
 
+%macro stale 0                  ; 2.75 where the next FLD's register is
+    fld dword [c_2_75]
+    split
+    fstp st0
+    split
+%endmacro
 %macro fix 3                    ; what the #PF handler does
     mov dword [FIX],%1
     mov dword [FIX+4],%2
@@ -367,6 +373,10 @@ start:
     inc ebp
 
     ; 13
+    ; (the recompiler's Hard FPU does not keep the inexact flag: the status
+    ; word in the image below starts without the earlier cases' flags and
+    ; this case's product is exact)
+    fnclex
     mov dword [S+4],0x40000000
     fld dword [c_half]
 .fip_insn:
@@ -393,6 +403,61 @@ start:
     and eax,0x3800
     check eax,0
 
+    inc ebp
+
+    ; 15: a block left in its middle has the x87 registers it changed.
+    ; The first read of a device at a place in the code ends the block
+    ; there (it is made again to end at the read); the second time it
+    ; does not.
+    mov esi,S+0x100
+    call device_dirty
+    mov esi,S+0x104
+    call device_dirty
+    check dword [S+0x100],0x3f000000
+    check dword [S+0x104],0x3f000000
+    inc ebp
+
+    ; 16: ... and when an instruction that is not floating point faults
+    mov dword [PTE(A1)],0
+    invlpg [A1]
+    split
+    fix PTE(A1),P1+3,A1
+    stale
+    fld dword [c_half]
+    mov eax,[A1]
+    fstp dword [S+0x108]
+    check dword [S+0x108],0x3f000000
+    inc ebp
+
+    ; 17: ... and when the store of a value the block computed faults
+    mov dword [PTE(A1)],0
+    invlpg [A1]
+    split
+    fix PTE(A1),P1+3,A1
+    stale
+    fld dword [c_half]
+    fadd dword [c_2_75]
+    fstp dword [A1+0x20]
+    check dword [P1+0x20],0x40500000
+    inc ebp
+
+    ; 18: ... and when the block writes over its own code
+    mov esi,own_code
+    mov edi,0x9000
+    mov ecx,own_code_end-own_code
+    rep movsb
+    split
+    stale
+    mov esi,S+0x10c
+    mov eax,0x9000
+    call eax
+    stale
+    mov esi,S+0x110
+    mov eax,0x9000
+    call eax
+    check dword [S+0x10c],0x3f000000
+    check dword [S+0x110],0x3f000000
+
     mov dword [R],0x4b4f5046    ; FPOK
 .halt:
     cli
@@ -402,6 +467,22 @@ start:
 half:
     fmul dword [c_half]
     ret
+
+device_dirty:
+    stale
+    fld dword [c_half]
+    mov eax,[0xfd000000]
+    fstp dword [esi]
+    ret
+
+own_code:
+    fld dword [c_half]
+    mov byte [0x9000+(.patch-own_code)],0x90
+.patch:
+    nop
+    fstp dword [esi]
+    ret
+own_code_end:
 
 page_fault:                     ; error code, EIP, CS, EFLAGS
     inc dword [R+40]
