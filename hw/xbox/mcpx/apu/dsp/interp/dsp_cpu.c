@@ -858,12 +858,10 @@ static inline QEMU_ALWAYS_INLINE uint32_t read_memory(dsp_core_t* dsp, int space
         } else {
             if (address < (dsp->is_gp ? DSP_GP_XRAM_SIZE : DSP_EP_XRAM_SIZE)) {
                 return dsp->xram[address];
-            } else if (!dsp->is_gp) {
-                return 0;
-            } else {
-                fprintf(stderr, "Out of bounds read at %x!\n", address);
-                return 0x00FFFFFF; // FIXME: What does the DSP actually do in this case?
             }
+            /* Unpopulated data memory is not a peripheral bus access. The
+             * donor's per-core map reads zero here, including GP holes. */
+            return 0;
         }
     } else if (space == DSP_SPACE_Y) {
         if (address >= DSP_PERIPH_BASE) return dsp->read_y_peripheral ? dsp->read_y_peripheral(dsp, address) : 0xffffff;
@@ -954,9 +952,9 @@ static void write_memory_raw(dsp_core_t* dsp, int space, uint32_t address, uint3
         } else if (dsp->is_gp && address >= 0xc00 && address < 0xc00+DSP_MIXBUFFER_SIZE) {
             (dsp->mixbuffer_view ? dsp->mixbuffer_view : dsp->mixbuffer)[address-0xc00] = value;
         } else {
-            if (!dsp->is_gp && address >= DSP_EP_XRAM_SIZE) return;
-            assert(address < DSP_XRAM_SIZE);
-            dsp->xram[address] = value;
+            if (address < (dsp->is_gp ? DSP_GP_XRAM_SIZE : DSP_EP_XRAM_SIZE)) {
+                dsp->xram[address] = value;
+            }
         }
     } else if (space == DSP_SPACE_Y) {
         if (address >= DSP_PERIPH_BASE) {

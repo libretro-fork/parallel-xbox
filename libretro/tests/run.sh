@@ -99,6 +99,7 @@ python3 "$here/test-rcu-callbacks.py" "$here/../.." "$cc"
 python3 "$here/test-qemu-file-memory.py" "$here/../.." "$cc"
 python3 "$here/test-dsp-execution-migration.py" "$here/../.." "$cc"
 python3 "$here/test-dsp-frame-timer.py" "$here/../.." "$cc"
+python3 "$here/test-dsp-x-holes.py" "$here/../.." "$cc"
 python3 "$here/test-chihiro-dimm-stream.py" "$here/../.." "$cc"
 python3 "$here/test-init-publication.py" "$here/../.." "$cc"
 case $core in

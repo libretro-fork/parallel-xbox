@@ -381,6 +381,10 @@ jobs:
         env:
           DSP_ALU_CLOCKS_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
         run: python3 libretro/tests/test-dsp-alu-clocks.py . cc
+      - name: DSP unpopulated X memory, real DMA and cross-engine streams
+        env:
+          DSP_X_HOLES_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+        run: python3 libretro/tests/test-dsp-x-holes.py . cc
       - name: DSP node completion interrupts under sanitizers
         env:
           DSP_NODE_INTERRUPTS_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -415,6 +419,11 @@ jobs:
           DSP_ALU_CLOCKS_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           DSP_ALU_CLOCKS_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-dsp-alu-clocks.py . aarch64-linux-gnu-gcc
+      - name: DSP unpopulated X memory on emulated ARM64
+        env:
+          DSP_X_HOLES_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
+          DSP_X_HOLES_RUNNER: qemu-aarch64
+        run: python3 libretro/tests/test-dsp-x-holes.py . aarch64-linux-gnu-gcc
       - name: DSP node completion interrupts on AArch64
         env:
           DSP_NODE_INTERRUPTS_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
