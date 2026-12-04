@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Patch Manager > Skip Redundant Render State: the forms of four function
+ * Video > Skip Redundant Render State: the forms of four function
  * heads of the XDK's Direct3D 8 library (not the link-time-optimised
  * build), and their rewriting in place.
  *

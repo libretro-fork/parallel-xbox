@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Patch Manager > Skip Redundant Render State (hw/xbox/xbe-runtime.c,
+; Video > Skip Redundant Render State (hw/xbox/xbe-runtime.c,
 ; patches/d3d8/xemu-d3d8-state.h).
 ;
 ; The ROM makes what the core looks for: an XBE header at 0x10000 with a

@@ -61,7 +61,7 @@ extern uint32_t xemu_xbe_runtime_entry;
 /* a later XBE's, launched by the disc's (xemu_xbe_runtime_frame) */
 extern uint32_t xemu_xbe_runtime_entry2;
 extern bool xemu_xbe_runtime_enabled;
-/* Patch Manager > Skip Redundant Render State */
+/* Video > Skip Redundant Render State */
 extern bool xemu_d3d8_state_filter;
 void xemu_xbe_runtime_frame(CPUState *cpu);
 void xemu_xbe_runtime_disc(BlockBackend *blk);

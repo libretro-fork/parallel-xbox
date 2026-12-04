@@ -126,7 +126,7 @@ static bool guest_ram(CPUState *cpu, uint32_t address, uint8_t *data,
     return true;
 }
 
-/* Patch Manager > Skip Redundant Render State: the loaded XBE's Direct3D
+/* Video > Skip Redundant Render State: the loaded XBE's Direct3D
  * section (the library's own, by its name; the link-time-optimised build
  * has other code and none of the forms) gets the rewritten heads of
  * patches/d3d8/xemu-d3d8-state.h. At the XBE's entry point, before any of
@@ -171,13 +171,13 @@ static void d3d8_state_apply(CPUState *cpu, const uint8_t *h)
     }
     if (heads[XEMU_D3D8_COPY_A] + heads[XEMU_D3D8_COPY_B] +
         heads[XEMU_D3D8_XFORM_A] + heads[XEMU_D3D8_XFORM_B]) {
-        info_report("Patch Manager: Skip Redundant Render State: %u "
+        info_report("Skip Redundant Render State: %u "
                     "SetMaterial-like and %u SetTransform heads of the "
                     "game's Direct3D library rewritten",
                     heads[XEMU_D3D8_COPY_A] + heads[XEMU_D3D8_COPY_B],
                     heads[XEMU_D3D8_XFORM_A] + heads[XEMU_D3D8_XFORM_B]);
     } else {
-        info_report("Patch Manager: Skip Redundant Render State: this "
+        info_report("Skip Redundant Render State: this "
                     "game's Direct3D library has none of the known "
                     "function heads; nothing changed");
     }

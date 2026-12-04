@@ -847,7 +847,7 @@ for boost in enabled disabled; do
   done
 done
 
-# Patch Manager > Skip Redundant Render State (rom/d3d8-state.asm): the
+# Video > Skip Redundant Render State (rom/d3d8-state.asm): the
 # ROM's XBE image has the Direct3D library's four function heads; with the
 # option on they are rewritten at the image's entry point, and a call with
 # the value the device already has sets no dirty bit (R+0x30: one bit a
@@ -860,14 +860,14 @@ for cpu in $d3d8_cores; do
   for state in disabled enabled; do
     t "d3d8-state.asm, CPU Core $cpu, Skip Redundant Render State $state" \
       $h "$(path "$core")" "$(path "$work/sysd3d8")" \
-      $vp --opt "xemu_cpu_core=$cpu" --opt "xemu_patch_d3d8_state=$state" \
+      $vp --opt "xemu_cpu_core=$cpu" --opt "xemu_skip_redundant_state=$state" \
       --frames 60 --strict --peek 0x300000 --peek 0x300004 --peek 0x300030 \
       >"$work/d3d8-$cpu-$state.txt" 2>&1
     want=0x000003ff
     [ "$state" = enabled ] && want=0x00000000
     for line in "peek_0x300000=0x4b4f3844" "peek_0x300030=$want"; do
       grep -q "^$line$" "$work/d3d8-$cpu-$state.txt" || {
-        grep -E '^peek_|Patch Manager' "$work/d3d8-$cpu-$state.txt"
+        grep -E '^peek_|Skip Redundant' "$work/d3d8-$cpu-$state.txt"
         echo "FAIL: d3d8-state.asm (CPU Core $cpu, option $state): wanted $line"
         exit 1
       }

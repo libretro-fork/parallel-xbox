@@ -1371,7 +1371,7 @@ static void update_variables(void)
         opt_skip_boot_anim = !strcmp(var.value, "enabled");
     }
 
-    var.key = "xemu_patch_d3d8_state";
+    var.key = "xemu_skip_redundant_state";
     var.value = NULL;
     xemu_d3d8_state_filter = environ_cb &&
         environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
