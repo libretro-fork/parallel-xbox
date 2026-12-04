@@ -1522,9 +1522,12 @@ lengths on non-terminated buffers, empty input, consumed/written counts and the
 normal NUL-terminated path. The same vectors run against system GLib on Linux;
 the Windows-only shim wrappers are exercised natively on Windows.
 `mmx-tags.asm` checks all eight TOP positions at 24/64-bit precision,
-compares full FXSAVE snapshots across EMMS except for the emptied tag byte,
-and checks EFLAGS, repeated exits, new x87 pushes, pending arithmetic and
-MMX entry. It runs with both hard-FPU and CPU Boost settings.
+compares FXSAVE snapshots across EMMS as a processor leaves them (the tags
+empty, TOP zero and the stack-ordered registers turned accordingly, control
+words and XMM untouched), the exponent field of registers written as MMX
+(all ones; reads leave it), and EFLAGS, repeated exits, new x87 pushes,
+pending arithmetic and MMX entry. It runs with both hard-FPU and CPU Boost
+settings, and under both CPU cores to the byte of RAM.
 
 The POSIX file-sync fixture redirects only the production backend sync syscall. Two EINTR results must be followed by a real successful sync for both explicit flush and writable close; EIO must propagate after one attempt. Real file readback is checked, and read-only close must issue no sync. The runner skips this POSIX-only fixture on native MinGW/MSYS.
 

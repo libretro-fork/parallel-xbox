@@ -1949,15 +1949,16 @@ static void gen_fmov_STN_ST0(DisasContext *s, int st_index)
     fp_wrapper(gen_fmov_STN_ST0)(s, st_index);
 }
 
-/* The software path stores exact 80-bit images in env. Select those bits
- * without an internal branch or helper; never eagerly convert the source.
- * The hard path can have live FP-register cache entries and keeps its
- * existing move/flush behavior. The condition, as at the old branch, means
- * keep ST0 when true and move ST(i) when false. */
+/* The 80-bit images in env are exact. Select those bits without an
+ * internal branch or helper; never convert the source. The hard path
+ * stores its live FP-register cache entries first (its own move went
+ * through a branch, which stored them as well, and then moved the register
+ * as a double: 64 bits of mantissa came out as 53). The condition, as at
+ * the old branch, means keep ST0 when true and move ST(i) when false. */
 static bool gen_fcmov_soft(DisasContext *s, int b, int st_index)
 {
     if (g_use_hard_fpu) {
-        return false;
+        gen_flush_fp(s);
     }
     TCGv condition = tcg_temp_new();
     TCGv_i64 c64 = tcg_temp_new_i64();

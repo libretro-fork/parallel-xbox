@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; EMMS empties tags without modifying TOP, payloads, control or EFLAGS.
+; EMMS empties tags and zeroes TOP without modifying payloads, control or EFLAGS.
 bits 32
 org 0xfff00000
 %include "rep-common.inc"
@@ -24,12 +24,36 @@ org 0xfff00000
     check eax,0x8d5
     fxsave [0x5000]
     check byte [0x5004],0
-    ; Compare every saved byte except the tag byte, including TOP, FIP,
-    ; x87/MMX payloads and XMM registers. Buffers started identically.
-    mov byte [0x4004],0
-    mov esi,0x4000
-    mov edi,0x5000
-    mov ecx,128
+    ; A processor's EMMS makes TOP zero: the registers stay where they are
+    ; and the image, which is in stack order, turns by the old TOP.
+    movzx eax,word [0x5002]
+    and eax,0x3800
+    check eax,0
+    mov ax,[0x4002]
+    xor ax,[0x5002]
+    and ax,0xc7ff
+    check ax,0
+%assign pretop (6+%2)&7
+%assign i 0
+%rep 8
+    mov eax,[0x5020+16*i]
+    check eax,[0x4020+16*((i-pretop)&7)]
+    mov eax,[0x5024+16*i]
+    check eax,[0x4024+16*((i-pretop)&7)]
+    mov ax,[0x5028+16*i]
+    check ax,[0x4028+16*((i-pretop)&7)]
+%assign i i+1
+%endrep
+    ; Control word, FIP/FDP, MXCSR and the XMM registers are untouched.
+    check word [0x5000],%1
+    mov esi,0x4008
+    mov edi,0x5008
+    mov ecx,6
+    repe cmpsd
+    jne fail
+    mov esi,0x40a0
+    mov edi,0x50a0
+    mov ecx,88
     repe cmpsd
     jne fail
     ; Repeated EMMS remains empty and permits a new x87 push.
@@ -67,8 +91,11 @@ start:
     emms
     fxsave [0x5000]
     check byte [0x5004],0
-    check word [0x5028],0x4000
-    check dword [0x5024],0xc0000000
+    movzx eax,word [0x5002]
+    and eax,0x3800
+    check eax,0
+    check word [0x5088],0x4000 ; physical register 6, now ST(6)
+    check dword [0x5084],0xc0000000
     ; Enter MMX after an empty stack, checking all payloads and full tags.
     inc ebp
     movq mm0,[payload]
@@ -82,6 +109,13 @@ start:
     fxsave [0x4000]
     check byte [0x4004],0xff
     check word [0x4002],0
+    ; A register written as MMX has all ones above its 64 bits.
+%assign i 0
+%rep 8
+    check word [0x4028+16*i],0xffff
+    check dword [0x4020+16*i],0x89abcdef
+%assign i i+1
+%endrep
     emms
     fxsave [0x5000]
     check byte [0x5004],0
@@ -142,7 +176,27 @@ start:
     fxsave [0x5000]
     check word [0x5088],0x4000 ; physical register 6 still holds 3.0
     check dword [0x5084],0xc0000000
-    check ebp,52
+    check word [0x5028],0xffff
+    ; Reading an MMX register leaves its exponent; writing sets it.
+    inc ebp
+    fninit
+    fld1
+    fld1
+    movq [0x6200],mm7
+    movd eax,mm6
+    fxsave [0x5000]
+    check byte [0x5004],0xff
+    check word [0x5098],0x3fff
+    check word [0x5088],0x3fff
+    paddb mm6,mm7
+    fxsave [0x5000]
+    check word [0x5098],0x3fff
+    check word [0x5088],0xffff
+    fninit
+    fld tword [0x5080]
+    fstp tword [0x6300]
+    check word [0x6308],0xffff
+    check ebp,53
     mov dword [R],0x4b4f4d4d ; MMOK
 .halt:
     cli

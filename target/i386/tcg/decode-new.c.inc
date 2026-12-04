@@ -2859,8 +2859,12 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         gen_load(s, &decode, 2, s->T1);
         decode.e.gen(s, &decode);
     } else {
+        int mmx_dst = -1;
         if (decode.op[0].unit == X86_OP_MMX) {
             compute_mmx_offset(&decode.op[0]);
+            if (!decode.op[0].has_ea) {
+                mmx_dst = decode.op[0].n;
+            }
         } else if (decode.op[0].unit == X86_OP_SSE) {
             compute_xmm_offset(&decode.op[0]);
         }
@@ -2868,6 +2872,12 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         gen_load(s, &decode, 2, s->T1);
         decode.e.gen(s, &decode);
         gen_writeback(s, &decode, 0, s->T0);
+        if (mmx_dst >= 0) {
+            /* (a processor sets bits 64-79 of a register written as MMX;
+             * after the write, so that a load that faults changes nothing) */
+            tcg_gen_st16_i32(tcg_constant_i32(0xffff), tcg_env,
+                             offsetof(CPUX86State, fpregs[mmx_dst]) + 8);
+        }
     }
 
     /*

@@ -33,6 +33,8 @@ static void tcg_gen_andi_i32(TCGv_i32 d,TCGv_i32 s,uint32_t v) {*d=*s&v;}
 static void tcg_gen_muli_i32(TCGv_i32 d,TCGv_i32 s,uint32_t v) {*d=*s*v;}
 static void tcg_gen_ext_i32_ptr(TCGv_ptr d,TCGv_i32 s) {*d=(int32_t)*s;}
 static void tcg_gen_add_ptr(TCGv_ptr d,TCGv_ptr a,TCGv_ptr b) {*d=*a+*b;}
+static unsigned flushes;
+static void gen_flush_fp(DisasContext *s) {(void)s;flushes++;}
 static void gen_setcc(DisasContext *s,int b,TCGv d) {*d=s->keep;predicates++;}
 static void tcg_gen_extu_tl_i64(TCGv_i64 d,TCGv s) {*d=*s;}
 static void tcg_gen_trunc_tl_i32(TCGv_i32 d,TCGv s) {*d=*s;}
@@ -70,10 +72,13 @@ int main(void) {
         for(unsigned r=0;r<8;r++)assert(machine.fpregs[r].d.low==expected.fpregs[r].d.low&&machine.fpregs[r].d.high==expected.fpregs[r].d.high);
         assert(!memcmp(machine.tags,before.tags,sizeof(machine.tags))&&!memcmp(machine.status,before.status,sizeof(machine.status)));
         assert(machine.fpstt==before.fpstt&&loads==4&&stores==2&&predicates==1);
+        assert(!flushes);
+        /* Hard FPU: the same exact move, after its cache is stored once. */
         machine=before;g_use_hard_fpu=true;used=loads=stores=predicates=0;
-        assert(!gen_fcmov_soft(&s,trial%16,index));
-        assert(!memcmp(&machine,&before,sizeof(machine))&&!used&&!loads&&!stores&&!predicates);
+        assert(gen_fcmov_soft(&s,trial%16,index)&&flushes==1);flushes=0;
+        for(unsigned r=0;r<8;r++)assert(machine.fpregs[r].d.low==expected.fpregs[r].d.low&&machine.fpregs[r].d.high==expected.fpregs[r].d.high);
+        assert(machine.fpstt==before.fpstt&&loads==4&&stores==2&&predicates==1);
         cases++;
     }
-    printf("PASS: %u exact 80-bit FCMOV/helper cases; all TOP/aliases, raw special encodings, preserved state and untouched hard-FPU fallback\n",cases);
+    printf("PASS: %u exact 80-bit FCMOV/helper cases; all TOP/aliases, raw special encodings, preserved state; hard FPU stores its cache and takes the same path\n",cases);
 }

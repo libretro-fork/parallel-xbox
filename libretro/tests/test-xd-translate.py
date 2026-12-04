@@ -297,10 +297,13 @@ def fp_cases(add):
                'db 0x0F, 0x13, 0xC1',
                'db 0x0F, 0x2B, 0xC1', 'db 0x0F, 0xE7, 0xC1',
                'psrldq xmm0, 1', 'db 0x0F, 0x73, 0xD9, 0x01',
-               'femms', 'pavgusb mm0, mm1', 'popcnt eax, ecx', 'emms',
+               'femms', 'pavgusb mm0, mm1', 'popcnt eax, ecx'):
+        add('f', op, 0)
+    # EMMS: the tags empty, the top of the stack zero
+    for op in ('emms', 'fld1;fldz;emms', 'fld1;emms;fld1',
                'movq mm0, [ebx];emms;fldz;fld1;faddp st1, st0',
                'pxor mm0, mm0;emms;fild dword [ebx];fnstsw ax'):
-        add('f', op, 0)
+        add('f', op)
     # what compilers make of it
     add('f', 'fld dword [ebx];fmul dword [ebx+4];fld dword [ebx+8];'
              'fmul dword [ebx+12];faddp st1, st0;fstp dword [esi]')

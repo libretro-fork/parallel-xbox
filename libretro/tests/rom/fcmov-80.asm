@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Exact software-FPU FCMOV: all eight conditions, all arithmetic EFLAGS,
-; every TOP/source register and raw 80-bit special encodings. Run hard FPU off.
+; Exact FCMOV: all eight conditions, all arithmetic EFLAGS, every TOP/source
+; register and raw 80-bit special encodings. Hard FPU on or off.
 bits 32
 org 0xfff00000
 %include "rep-common.inc"

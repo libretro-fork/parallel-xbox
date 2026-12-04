@@ -1983,8 +1983,10 @@ static void gen_EMMS(DisasContext *s, X86DecodedInsn *decode)
         return;
     }
     /* Keep the helper boundary's pending x87 conversion and FIP updates.
-     * EMMS only empties the tags; TOP and register payloads are unchanged. */
+     * EMMS empties the tags and makes TOP zero, as a processor does; the
+     * register payloads are unchanged. */
     gen_flush_fp(s);
+    tcg_gen_movi_i32(fpstt, 0);
     tcg_gen_st_i64(tcg_constant_i64(0x0101010101010101ULL), tcg_env,
                    offsetof(CPUX86State, fptags));
 }
