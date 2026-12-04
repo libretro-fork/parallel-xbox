@@ -10,6 +10,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/error-report.h"
 #include "qemu/main-loop.h"
 #include "qemu/thread.h"
 #include "qemu/rcu.h"
@@ -2599,6 +2600,18 @@ static void hdd_trim(void)
 /* Libretro API implementation                                               */
 /* ========================================================================= */
 
+/* QEMU's error_report(), warn_report() and info_report(), in the
+ * frontend's log (they were lines of stderr, which a frontend's log file
+ * does not have). */
+static void lr_report(int type, const char *text)
+{
+    if (log_cb) {
+        log_cb(type == 0 ? RETRO_LOG_ERROR :
+               type == 1 ? RETRO_LOG_WARN : RETRO_LOG_INFO,
+               "[xemu] %s\n", text);
+    }
+}
+
 RETRO_API void retro_set_environment(retro_environment_t cb)
 {
     environ_cb = cb;
@@ -2613,6 +2626,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     struct retro_log_callback log;
     if (environ_cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log)) {
         log_cb = log.log;
+        xemu_report_sink = lr_report;
     }
     LRLOG_INFO("[xemu] retro_set_environment called\n");
 

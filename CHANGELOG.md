@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The core's own reports - QEMU's `error_report()`, `warn_report()` and `info_report()`: which CPU core runs, what Skip Redundant Render State rewrote, the line about a second invalid block of the same code - are lines of the frontend's log now, at its error, warning and information levels. They were written to stderr, which a frontend's log file does not have (and nobody sees on Windows).
+
 - A jump to an address with neither RAM nor ROM behind it no longer ends the core with a segmentation fault (both CPU cores). The translator is given the host address of the code it is to translate, and for such an address there is none: the variable was left as it was, and the two checks that look at a block's first bytes for a known wait loop read through whatever it held. No host address is one now, as the callers already took it to be. The guest runs what is read there, as before: `rom/direct-core.asm` case 18 jumps to 0x0C000001 and gets the page fault of the `ADD [EAX],AL` that zeroes are; the core before this does not survive the case.
 
 - DSP regression coverage now follows late GP output through the EP ring reader and checks source-time bounds and cross-engine restores without adding guest execution time.

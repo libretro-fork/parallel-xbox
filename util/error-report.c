@@ -147,8 +147,21 @@ static void print_loc(void)
  * Prepend the current location and append a newline.
  */
 G_GNUC_PRINTF(2, 0)
-static void vreport(report_type type, const char *fmt, va_list ap)
+/* The frontend's log, when the core has given one: a report is a line
+ * of it (0 an error, 1 a warning, 2 information), not of stderr. */
+void (*xemu_report_sink)(int type, const char *text);
+
+static void G_GNUC_PRINTF(2, 0)
+vreport(report_type type, const char *fmt, va_list ap)
 {
+    if (xemu_report_sink) {
+        char text[1024];
+
+        vsnprintf(text, sizeof(text), fmt, ap);
+        xemu_report_sink(type == REPORT_TYPE_ERROR ? 0 :
+                         type == REPORT_TYPE_WARNING ? 1 : 2, text);
+        return;
+    }
     /* Only prepend guest name if -msg guest-name and -name guest=... are set */
     if (error_with_guestname && error_guest_name && !monitor_cur()) {
         error_printf("%s ", error_guest_name);
