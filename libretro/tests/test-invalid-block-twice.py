@@ -25,7 +25,6 @@ HARNESS = r'''
 #define CF_COUNT_MASK 0x000001ff
 #define CF_INVALID    0x00040000
 #define CF_USE_ICOUNT 0x00020000
-#define unlikely(x) (x)
 #define g_assert(x) do { if (!(x)) abort(); } while (0)
 typedef struct TranslationBlock {
     uint32_t pc, flags, cflags; uint16_t size, xd_entry;
@@ -45,6 +44,7 @@ static void next_block(CPUState *cpu, TranslationBlock *tb, int insns_left)
 {
 @NEXT@
 }
+@SAID@
 static void keep(TranslationBlock *tb, bool reusable, uint32_t h)
 {
     void *existing = NULL;
@@ -82,9 +82,13 @@ def main():
     m = re.search(r'    if \(reusable\) \{\n.*?\n    \}\n(?=\n    /\* remove the TB from the page list \*/)', src, re.S)
     if not m:
         sys.exit('test-invalid-block-twice: the keeping of do_tb_phys_invalidate() was not found')
+    keep = m.group(0)
+    m = re.search(r'^static void tb_kept_twice\(.*?^}\n', src, re.S | re.M)
+    if not m:
+        sys.exit('test-invalid-block-twice: tb_kept_twice() was not found')
     with tempfile.TemporaryDirectory() as d:
         c = os.path.join(d, 't.c'); exe = os.path.join(d, 't')
-        open(c, 'w').write(HARNESS.replace('@NEXT@', nxt).replace('@KEEP@', m.group(0)))
+        open(c, 'w').write(HARNESS.replace('@NEXT@', nxt).replace('@KEEP@', keep).replace('@SAID@', m.group(0)))
         subprocess.check_call([cc, '-O1', '-Wall', '-Wno-unused', '-o', exe, c])
         subprocess.check_call([exe])
 

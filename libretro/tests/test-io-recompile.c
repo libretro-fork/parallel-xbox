@@ -41,6 +41,7 @@ static void qemu_spin_lock(unsigned*p){assert(jit_writable && !*p);*p=1;}
 static void qemu_spin_unlock(unsigned*p){assert(jit_writable && *p);*p=0;}
 static bool qht_remove(Table*t,TranslationBlock*b,uint32_t h){assert(jit_writable);if(t->slot!=b)return false;assert(t->hash==h);t->slot=NULL;return true;}
 static void qht_insert(Table*t,TranslationBlock*b,uint32_t h,void**old){assert(jit_writable);*old=t->slot;t->slot=b;t->hash=h;}
+static void tb_kept_twice(const TranslationBlock*b,const TranslationBlock*kept){(void)b;(void)kept;}
 static void tb_lock_pages(TranslationBlock*t){assert(jit_writable && !pages_locked);pages_locked=1;}
 static void tb_unlock_pages(TranslationBlock*t){assert(jit_writable && pages_locked);pages_locked=0;}
 static void tb_remove(TranslationBlock*t){assert(jit_writable && pages_locked);page_removed++;}

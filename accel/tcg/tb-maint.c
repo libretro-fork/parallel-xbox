@@ -798,6 +798,25 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb, bool *flush_owed)
     }
 }
 
+/* A block of the same code is kept already: this one is not kept to be
+ * found again, which is all that is lost. Said once, with what tells the
+ * two apart. */
+static void tb_kept_twice(const TranslationBlock *tb,
+                          const TranslationBlock *e)
+{
+    static bool said;
+
+    if (!said) {
+        said = true;
+        warn_report("tcg: a second invalid block of the same code (%s): "
+                    "pc %08x/%08x flags %x/%x cflags %x/%x size %u/%u "
+                    "direct %d/%d", e == tb ? "itself" : "another",
+                    (unsigned)tb->pc, (unsigned)e->pc, tb->flags, e->flags,
+                    tb_cflags(tb), tb_cflags(e), (unsigned)tb->size,
+                    (unsigned)e->size, (int)tb->xd_entry, (int)e->xd_entry);
+    }
+}
+
 /*
  * In user-mode, call with mmap_lock held.
  * In !user-mode, if @rm_from_page_list is set, call with the TB's pages'
@@ -833,24 +852,8 @@ static void do_tb_phys_invalidate(TranslationBlock *tb, bool rm_from_page_list,
 
     if (reusable) {
         qht_insert(&tb_ctx.inv_htable, tb, h, &existing);
-        if (unlikely(existing)) {
-            /* A block of the same code is kept already: this one is not
-             * kept to be found again, which is all that is lost. Said
-             * once, with what tells the two apart. */
-            static bool said;
-            const TranslationBlock *e = existing;
-
-            if (!said) {
-                said = true;
-                warn_report("tcg: a second invalid block of the same code "
-                            "(%s): pc %08x/%08x flags %x/%x cflags %x/%x "
-                            "size %u/%u direct %d/%d",
-                            e == tb ? "itself" : "another",
-                            (unsigned)tb->pc, (unsigned)e->pc,
-                            tb->flags, e->flags, orig_cflags, tb_cflags(e),
-                            (unsigned)tb->size, (unsigned)e->size,
-                            (int)tb->xd_entry, (int)e->xd_entry);
-            }
+        if (existing) {
+            tb_kept_twice(tb, existing);
         }
     }
 
