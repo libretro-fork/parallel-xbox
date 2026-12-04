@@ -139,19 +139,11 @@
 
 #undef CONFIG_GETTID
 
-#undef CONFIG_GIO
-
 #undef CONFIG_GLUSTERFS
 
 #undef CONFIG_GNUTLS
 
 #undef CONFIG_GNUTLS_BUG1717_WORKAROUND
-
-#undef CONFIG_GTK
-
-#undef CONFIG_GTK_CLIPBOARD
-
-#undef CONFIG_HAVE_RUST
 
 #define CONFIG_HEXAGON_IDEF_PARSER
 
@@ -255,18 +247,6 @@
 
 #define CONFIG_PREFIX "/qemu"
 
-#undef CONFIG_PTHREAD_AFFINITY_NP
-
-#undef CONFIG_PTHREAD_CONDATTR_SETCLOCK
-
-#undef CONFIG_PTHREAD_FCHDIR_NP
-
-#undef CONFIG_PTHREAD_SETNAME_NP_WO_TID
-
-#define CONFIG_PTHREAD_SETNAME_NP_W_TID
-
-#undef CONFIG_PTHREAD_SET_NAME_NP
-
 #undef CONFIG_QATZIP
 
 #define CONFIG_QEMU_CONFDIR "/qemu/etc/"
@@ -287,9 +267,6 @@
 
 #define CONFIG_QEMU_MODDIR "/qemu/lib/"
 
-/* (no CONFIG_QOM_CAST_DEBUG: an object cast is the pointer, not a walk
- * of the type's parents to check it at every use) */
-
 #undef CONFIG_QPL
 
 #undef CONFIG_RBD
@@ -298,8 +275,6 @@
 
 #define CONFIG_RELOCATABLE
 
-#undef CONFIG_RENDERDOC
-
 #undef CONFIG_REPLICATION
 
 #undef CONFIG_RTNETLINK
@@ -307,10 +282,6 @@
 #undef CONFIG_SAFESTACK
 
 #undef CONFIG_SCHED_GETCPU
-
-#undef CONFIG_SDL
-
-#undef CONFIG_SDL_IMAGE
 
 #undef CONFIG_SECCOMP
 

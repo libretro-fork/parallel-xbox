@@ -817,39 +817,6 @@ Object *object_dynamic_cast_assert(Object *obj, const char *typename,
 {
     trace_object_dynamic_cast_assert(obj ? obj->class->type->name : "(null)",
                                      typename, file, line, func);
-
-#ifdef CONFIG_QOM_CAST_DEBUG
-    int i;
-    Object *inst;
-
-    for (i = 0; obj && i < OBJECT_CLASS_CAST_CACHE; i++) {
-        if (retro_atomic_load_relaxed_ptr(&obj->class->object_cast_cache[i])
-            == typename) {
-            goto out;
-        }
-    }
-
-    inst = object_dynamic_cast(obj, typename);
-
-    if (!inst && obj) {
-        fprintf(stderr, "%s:%d:%s: Object %p is not an instance of type %s\n",
-                file, line, func, obj, typename);
-        abort();
-    }
-
-    assert(obj == inst);
-
-    if (obj && obj == inst) {
-        for (i = 1; i < OBJECT_CLASS_CAST_CACHE; i++) {
-            retro_atomic_store_relaxed_ptr(&obj->class->object_cast_cache[i - 1],
-                retro_atomic_load_relaxed_ptr(&obj->class->object_cast_cache[i]));
-        }
-        retro_atomic_store_relaxed_ptr(&obj->class->object_cast_cache[i - 1],
-                                       (void *)typename);
-    }
-
-out:
-#endif
     return obj;
 }
 
@@ -911,21 +878,8 @@ ObjectClass *object_class_dynamic_cast_assert(ObjectClass *class,
     trace_object_class_dynamic_cast_assert(class ? class->type->name : "(null)",
                                            typename, file, line, func);
 
-#ifdef CONFIG_QOM_CAST_DEBUG
-    int i;
-
-    for (i = 0; class && i < OBJECT_CLASS_CAST_CACHE; i++) {
-        if (retro_atomic_load_relaxed_ptr(&class->class_cast_cache[i])
-            == typename) {
-            ret = class;
-            goto out;
-        }
-    }
-#else
-    if (!class || !class->interfaces) {
+    if (!class || !class->interfaces)
         return class;
-    }
-#endif
 
     ret = object_class_dynamic_cast(class, typename);
     if (!ret && class) {
@@ -934,17 +888,6 @@ ObjectClass *object_class_dynamic_cast_assert(ObjectClass *class,
         abort();
     }
 
-#ifdef CONFIG_QOM_CAST_DEBUG
-    if (class && ret == class) {
-        for (i = 1; i < OBJECT_CLASS_CAST_CACHE; i++) {
-            retro_atomic_store_relaxed_ptr(&class->class_cast_cache[i - 1],
-                retro_atomic_load_relaxed_ptr(&class->class_cast_cache[i]));
-        }
-        retro_atomic_store_relaxed_ptr(&class->class_cast_cache[i - 1],
-                                       (void *)typename);
-    }
-out:
-#endif
     return ret;
 }
 

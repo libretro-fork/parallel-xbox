@@ -20,12 +20,6 @@ const QEnumLookup DisplayType_lookup = {
     .array = (const char *const[]) {
         [DISPLAY_TYPE_DEFAULT] = "default",
         [DISPLAY_TYPE_NONE] = "none",
-#if defined(CONFIG_GTK)
-        [DISPLAY_TYPE_GTK] = "gtk",
-#endif /* defined(CONFIG_GTK) */
-#if defined(CONFIG_SDL)
-        [DISPLAY_TYPE_SDL] = "sdl",
-#endif /* defined(CONFIG_SDL) */
 #if defined(CONFIG_OPENGL)
         [DISPLAY_TYPE_EGL_HEADLESS] = "egl-headless",
 #endif /* defined(CONFIG_OPENGL) */

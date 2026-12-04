@@ -458,12 +458,6 @@ typedef struct DisplaySDL DisplaySDL;
 typedef enum DisplayType {
     DISPLAY_TYPE_DEFAULT,
     DISPLAY_TYPE_NONE,
-#if defined(CONFIG_GTK)
-    DISPLAY_TYPE_GTK,
-#endif /* defined(CONFIG_GTK) */
-#if defined(CONFIG_SDL)
-    DISPLAY_TYPE_SDL,
-#endif /* defined(CONFIG_SDL) */
 #if defined(CONFIG_OPENGL)
     DISPLAY_TYPE_EGL_HEADLESS,
 #endif /* defined(CONFIG_OPENGL) */
@@ -989,9 +983,6 @@ struct DisplayOptions {
     bool has_gl;
     DisplayGLMode gl;
     union { /* union tag is @type */
-#if defined(CONFIG_GTK)
-        DisplayGTK gtk;
-#endif /* defined(CONFIG_GTK) */
 #if defined(CONFIG_COCOA)
         DisplayCocoa cocoa;
 #endif /* defined(CONFIG_COCOA) */
@@ -1004,9 +995,6 @@ struct DisplayOptions {
 #if defined(CONFIG_DBUS_DISPLAY)
         DisplayDBus dbus;
 #endif /* defined(CONFIG_DBUS_DISPLAY) */
-#if defined(CONFIG_SDL)
-        DisplaySDL sdl;
-#endif /* defined(CONFIG_SDL) */
     } u;
 };
 
