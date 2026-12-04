@@ -147,10 +147,6 @@ static void print_loc(void)
  * Prepend the current location and append a newline.
  */
 G_GNUC_PRINTF(2, 0)
-/* The frontend's log, when the core has given one: a report is a line
- * of it (0 an error, 1 a warning, 2 information), not of stderr. */
-void (*xemu_report_sink)(int type, const char *text);
-
 static void G_GNUC_PRINTF(2, 0)
 vreport(report_type type, const char *fmt, va_list ap)
 {

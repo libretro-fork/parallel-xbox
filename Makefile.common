@@ -19,7 +19,8 @@ QEMU_INCFLAGS := \
 	-iquote $(CORE_DIR)/tcg/$(TCG_ARCH)
 
 QEMU_DEFINES := -DHAVE_THREAD_STORAGE -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
-	-D_LARGEFILE_SOURCE -DLIBSLIRP_STATIC -DEPOXY_PUBLIC=extern
+	-D_LARGEFILE_SOURCE -DLIBSLIRP_STATIC -DEPOXY_PUBLIC=extern \
+	-DXEMU_STDERR_TO_LOG
 
 QEMU_WARNINGS := -Wall -Wempty-body -Wendif-labels -Wexpansion-to-defined \
 	-Wformat-security -Wformat-y2k -Wignored-qualifiers \

@@ -747,6 +747,52 @@ static inline int platform_does_not_support_system(const char *command)
 }
 #endif /* !HAVE_SYSTEM_FUNCTION */
 
+/*
+ * A libretro core does not write to stderr. The frontend's log, when the
+ * core has been given one: QEMU's reports are lines of it (0 an error,
+ * 1 a warning, 2 information; util/error-report.c), and so is what the
+ * code prints with fprintf(stderr, ...) when the build defines
+ * XEMU_STDERR_TO_LOG, as the core's does. One definition for the whole
+ * program, in whichever of its files are linked.
+ */
+#ifndef __cplusplus
+#ifdef _WIN32
+__declspec(selectany)
+#else
+__attribute__((weak))
+#endif
+void (*xemu_report_sink)(int type, const char *text);
+
+#ifdef XEMU_STDERR_TO_LOG
+static G_GNUC_UNUSED G_GNUC_PRINTF(2, 3) int
+xemu_fprintf(FILE *stream, const char *fmt, ...)
+{
+    va_list ap;
+    int ret;
+
+    va_start(ap, fmt);
+    if (stream == stderr && xemu_report_sink) {
+        char text[1024];
+        size_t n;
+
+        ret = vsnprintf(text, sizeof(text), fmt, ap);
+        n = strlen(text);
+        if (n && text[n - 1] == '\n') {
+            text[n - 1] = '\0';
+        }
+        if (text[0]) {
+            xemu_report_sink(2, text);
+        }
+    } else {
+        ret = vfprintf(stream, fmt, ap);
+    }
+    va_end(ap);
+    return ret;
+}
+#define fprintf(...) xemu_fprintf(__VA_ARGS__)
+#endif
+#endif
+
 #ifdef __cplusplus
 }
 #endif
