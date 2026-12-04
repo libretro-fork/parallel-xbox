@@ -24,6 +24,10 @@
 #include "hw/core/cpu.h"
 #include "trace/trace-root.h"
 #include <rthreads/retro_eventcount.h>
+#include "target/i386/direct/xd.h"
+#if XD_AVAILABLE
+void xd_ret_cache_purge(void);
+#endif
 
 static retro_eventcount_t qemu_work_done;
 
@@ -267,6 +271,20 @@ void process_queued_cpu_work(CPUState *cpu)
     }
 }
 
+/* A breakpoint is found where a block is looked up. The direct CPU
+ * core's computed jumps go to blocks it remembers without looking them
+ * up: it forgets them here (and remembers none while there is a
+ * breakpoint), or a return to a new breakpoint's address ran past it for
+ * as long as the block was remembered. */
+static void breakpoint_inserted(void)
+{
+#if XD_AVAILABLE
+    if (xd_active) {
+        xd_ret_cache_purge();
+    }
+#endif
+}
+
 /* Add a breakpoint.  */
 int cpu_breakpoint_insert(CPUState *cpu, vaddr pc, int flags,
                           CPUBreakpoint **breakpoint)
@@ -293,6 +311,7 @@ int cpu_breakpoint_insert(CPUState *cpu, vaddr pc, int flags,
         *breakpoint = bp;
     }
 
+    breakpoint_inserted();
     trace_breakpoint_insert(cpu->cpu_index, pc, flags);
     return 0;
 }
@@ -305,6 +324,7 @@ void cpu_breakpoint_insert_host(CPUState *cpu, vaddr pc, CPUBreakpoint *bp)
     bp->pc = pc;
     bp->flags = BP_HOST_YIELD;
     QTAILQ_INSERT_TAIL(&cpu->breakpoints, bp, entry);
+    breakpoint_inserted();
     trace_breakpoint_insert(cpu->cpu_index, pc, bp->flags);
 }
 

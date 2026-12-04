@@ -87,6 +87,7 @@ CC="$cc" python3 "$here/test-doa3-fps.py"
 python3 "$here/test-doa3-camera.py" "$here/../.." "$cc"
 python3 "$here/test-xd-translate.py" "$here/../.." "$cc"
 python3 "$here/test-xd-host.py" "$here/../.." "$cc"
+python3 "$here/test-breakpoint-direct.py" "$here/../.." "$cc"
 python3 "$here/test-doa3-cloth.py" "$here/../.." "$cc"
 python3 "$here/test-guest-walk.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence.py" "$here/../.." "$cc"
@@ -666,6 +667,9 @@ nasm -f bin -I"$here/rom/" -o "$work/sysdvdpio/xemu/Complex_4627v1.03.bin" "$her
 mkdir -p "$work/sysxd/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxd/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysxd/xemu/Complex_4627v1.03.bin" "$here/rom/direct-core.asm"
+mkdir -p "$work/sysxdbp/xemu"
+cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxdbp/xemu/"
+nasm -f bin -I"$here/rom/" -o "$work/sysxdbp/xemu/Complex_4627v1.03.bin" "$here/rom/direct-breakpoint.asm"
 mkdir -p "$work/sysxdfp/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxdfp/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysxdfp/xemu/Complex_4627v1.03.bin" "$here/rom/direct-fp.asm"
@@ -878,7 +882,7 @@ xd_compare() { # rom, boost, Hard FPU option or nothing, frames
 }
 case $(uname -m) in
 x86_64|amd64)
-  for rom in sysxd sysxdfp sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
+  for rom in sysxd sysxdfp sysxdbp sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
              sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysapd syssb \
              sysec sysei sysaddzero syssubzero sysselfsub sysahf sysdl; do
     for boost in enabled disabled; do
@@ -898,6 +902,14 @@ x86_64|amd64)
        ! grep -q "peek_0x300000=0x4b4f4458" "$work/xd-direct.txt"; then
       cat "$work/xd-direct.txt"
       echo "FAIL: direct-core.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
+      exit 1
+    fi
+    # ... a breakpoint set on an address returned to or jumped to through a
+    # register, after many such returns and jumps, is met at the next
+    if [ "$rom" = sysxdbp ] &&
+       ! grep -q "peek_0x300000=0x4b4f5042" "$work/xd-direct.txt"; then
+      cat "$work/xd-direct.txt"
+      echo "FAIL: direct-breakpoint.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
       exit 1
     fi
     if [ "$rom" = sysxdfp ]; then
