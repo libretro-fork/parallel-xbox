@@ -9,11 +9,16 @@
 #include "system/cpus.h"
 #include "exec/target_page.h"
 #include "exec/tb-flush.h"
+#include "exec/translation-block.h"
 #include "qemu/bswap.h"
 #include "qemu/error-report.h"
 
+#include "patches/d3d8/xemu-d3d8-state.h"
+
 uint32_t xemu_xbe_runtime_entry;
+uint32_t xemu_xbe_runtime_entry2;
 bool xemu_xbe_runtime_enabled = true;
+bool xemu_d3d8_state_filter;
 
 static const uint8_t *disc_bytes(BlockBackend *blk, uint64_t offset,
                                   size_t size, uint8_t *scratch)
@@ -121,12 +126,152 @@ static bool guest_ram(CPUState *cpu, uint32_t address, uint8_t *data,
     return true;
 }
 
+/* Patch Manager > Skip Redundant Render State: the loaded XBE's Direct3D
+ * section (the library's own, by its name; the link-time-optimised build
+ * has other code and none of the forms) gets the rewritten heads of
+ * patches/d3d8/xemu-d3d8-state.h. At the XBE's entry point, before any of
+ * its threads can be inside one. The section is read into storage of the
+ * core's own: nothing is allocated. */
+static uint8_t d3d8_section[512 * 1024];
+
+static void d3d8_state_apply(CPUState *cpu, const uint8_t *h)
+{
+    uint32_t count = ldl_le_p(h + 0x11c), table = ldl_le_p(h + 0x120);
+    unsigned heads[XEMU_D3D8_XFORM_B + 1] = { 0 };
+    uint32_t i;
+
+    if (count > 64) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        uint8_t sh[56], name[4], out[XEMU_D3D8_SITE_MAX];
+        uint32_t va, len;
+        size_t at, size;
+        int kind;
+
+        if (!guest_ram(cpu, table + i * 56, sh, sizeof(sh), false)) {
+            return;
+        }
+        va = ldl_le_p(sh + 4);
+        len = MIN(ldl_le_p(sh + 8), ldl_le_p(sh + 16));
+        if (!guest_ram(cpu, ldl_le_p(sh + 20), name, sizeof(name), false) ||
+            memcmp(name, "D3D", 4) || !len || len > sizeof(d3d8_section) ||
+            !guest_ram(cpu, va, d3d8_section, len, false)) {
+            continue;
+        }
+        for (at = 0; at < len; at++) {
+            size = xemu_d3d8_state_site(d3d8_section, len, at, 1, out, &kind);
+            if (size) {
+                if (guest_ram(cpu, va + at, out, size, true)) {
+                    heads[kind]++;
+                }
+                at += size - 1;
+            }
+        }
+    }
+    if (heads[XEMU_D3D8_COPY_A] + heads[XEMU_D3D8_COPY_B] +
+        heads[XEMU_D3D8_XFORM_A] + heads[XEMU_D3D8_XFORM_B]) {
+        info_report("Patch Manager: Skip Redundant Render State: %u "
+                    "SetMaterial-like and %u SetTransform heads of the "
+                    "game's Direct3D library rewritten",
+                    heads[XEMU_D3D8_COPY_A] + heads[XEMU_D3D8_COPY_B],
+                    heads[XEMU_D3D8_XFORM_A] + heads[XEMU_D3D8_XFORM_B]);
+    } else {
+        info_report("Patch Manager: Skip Redundant Render State: this "
+                    "game's Direct3D library has none of the known "
+                    "function heads; nothing changed");
+    }
+}
+
+/* Once a frame, with the CPU stopped: an XBE the disc's own has launched
+ * (a launcher's game) gets its entry point watched too. The blocks made
+ * before it was known are forgotten once. */
+/* A loaded XBE's entry point from its header, or 0: the address the
+ * kernel jumps to once the image is loaded (it is stored exclusive-ored
+ * with the retail or the debug key, and plain once the kernel has used
+ * it). Any title's; xbe_runtime_plan() is the compatibility patch's. */
+static uint32_t d3d8_xbe_entry(const uint8_t *h)
+{
+    static const uint32_t keys[] = { 0xa8fc57ab, 0x94859d4b, 0 };
+    uint32_t headers = ldl_le_p(h + 0x108), image = ldl_le_p(h + 0x10c);
+    unsigned i;
+
+    if (ldl_le_p(h) != 0x48454258 || ldl_le_p(h + 0x104) != 0x10000 ||
+        headers < 0x178 || headers > 32768 || image < headers ||
+        image > 64 * 1024 * 1024) {
+        return 0;
+    }
+    for (i = 0; i < ARRAY_SIZE(keys); i++) {
+        uint32_t entry = ldl_le_p(h + 0x128) ^ keys[i];
+
+        if (entry >= 0x10000 + headers && entry < 0x10000 + image) {
+            return entry;
+        }
+    }
+    return 0;
+}
+
+/* Once a frame, with the CPU stopped, while the option is on: the entry
+ * point of the XBE that is loaded (the disc's, or one that one has
+ * launched) is the address whose block calls xemu_xbe_runtime_apply().
+ * The header is there well before the kernel has read the image's
+ * sections from the disc and jumps to it. */
+void xemu_xbe_runtime_frame(CPUState *cpu)
+{
+    static uint32_t seen;
+    uint8_t h[0x178], word[4];
+    uint32_t entry;
+
+    if (!xemu_d3d8_state_filter ||
+        !guest_ram(cpu, 0x10128, word, sizeof(word), false) ||
+        ldl_le_p(word) == seen) {
+        return;
+    }
+    seen = ldl_le_p(word);
+    if (!guest_ram(cpu, 0x10000, h, sizeof(h), false)) {
+        return;
+    }
+    entry = d3d8_xbe_entry(h);
+    if (!entry || entry == xemu_xbe_runtime_entry2) {
+        return;
+    }
+    xemu_xbe_runtime_entry2 = entry;
+    {
+        /* (blocks made at the address before it was the entry: none once
+         * the image's own bytes are written there, which forgets them;
+         * any there now are of the same bytes, without the call) */
+        hwaddr phys = cpu_get_phys_page_debug(cpu, entry & TARGET_PAGE_MASK);
+
+        if (phys != (hwaddr)-1) {
+            MemoryRegionSection section =
+                memory_region_find(get_system_memory(), phys, TARGET_PAGE_SIZE);
+
+            if (section.mr) {
+                if (memory_region_is_ram(section.mr)) {
+                    ram_addr_t ram = memory_region_get_ram_addr(section.mr) +
+                                     section.offset_within_region;
+
+                    tb_invalidate_phys_range(cpu, ram,
+                                             ram + TARGET_PAGE_SIZE - 1);
+                }
+                memory_region_unref(section.mr);
+            }
+        }
+    }
+}
+
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
 {
     uint8_t h[0x178], cert[0x1dc], flags[4];
     XbeRuntimePlan plan;
-    if (!xemu_xbe_runtime_enabled || pc != xemu_xbe_runtime_entry ||
+    if ((pc != xemu_xbe_runtime_entry && pc != xemu_xbe_runtime_entry2) ||
         !guest_ram(cpu, 0x10000, h, sizeof(h), false)) {
+        return;
+    }
+    if (xemu_d3d8_state_filter && pc == d3d8_xbe_entry(h)) {
+        d3d8_state_apply(cpu, h);
+    }
+    if (!xemu_xbe_runtime_enabled || pc != xemu_xbe_runtime_entry) {
         return;
     }
     uint32_t c = ldl_le_p(h + 0x118), headers = ldl_le_p(h + 0x108);

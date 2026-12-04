@@ -119,6 +119,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "disabled"
     },
     {
+        "xemu_patch_d3d8_state",
+        "Performance - Skip Redundant Render State (Restart)",
+        "Skip Redundant Render State (Restart)",
+        "Rewrites two functions of the game's Direct3D 8 library in memory when the game starts, so that setting a material or a transform to the value it already has does nothing. The library otherwise works out the lighting again and sends the state to the GPU again each time. Games that set the same state before every draw (Dead or Alive 3, Dead or Alive Xtreme Beach Volleyball, Dead or Alive 1 and 2 Ultimate) then send 10-20% fewer commands to the emulated GPU. For games built with the standard library of XDK 3911 to 5849; any other game is left as it is. Applied the next time the game starts; a save state keeps the code it was made with.",
+        NULL,
+        "patch_manager",
+        {
+            { "disabled", "OFF" },
+            { "enabled", "ON" },
+            { NULL, NULL },
+        },
+        "disabled"
+    },
+    {
         "xemu_memory",
         "System Memory (MB)",
         NULL,

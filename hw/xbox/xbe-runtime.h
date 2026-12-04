@@ -58,7 +58,12 @@ static inline bool xbe_runtime_plan(const uint8_t *h, size_t hsize,
 typedef struct CPUState CPUState;
 typedef struct BlockBackend BlockBackend;
 extern uint32_t xemu_xbe_runtime_entry;
+/* a later XBE's, launched by the disc's (xemu_xbe_runtime_frame) */
+extern uint32_t xemu_xbe_runtime_entry2;
 extern bool xemu_xbe_runtime_enabled;
+/* Patch Manager > Skip Redundant Render State */
+extern bool xemu_d3d8_state_filter;
+void xemu_xbe_runtime_frame(CPUState *cpu);
 void xemu_xbe_runtime_disc(BlockBackend *blk);
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc);
 

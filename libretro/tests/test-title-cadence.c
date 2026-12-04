@@ -60,6 +60,9 @@ static QemuConsole *nv2a_get_vga_console(void)
 {
     return &console;
 }
+/* (the Patch Manager's watch of a loaded XBE's entry point: xbe-runtime.c) */
+static unsigned runtime_frames;
+static void xemu_xbe_runtime_frame(CPUState *cpu) { (void)cpu; runtime_frames++; }
 static void qemu_libretro_handle_requests(void)
 {
 }

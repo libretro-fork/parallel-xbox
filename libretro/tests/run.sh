@@ -266,6 +266,9 @@ python3 "$here/test-frame-completion.py" "$here/../.." "$cc"
 ${cc} -O2 -std=c11 -Wall -Wextra -Werror -I"$here/../.." \
     -o "$work/bin/xberuntimecheck" "$here/test-xbe-runtime.c"
 "$work/bin/xberuntimecheck"
+${cc} -O2 -std=c89 -pedantic -Wall -Wextra -Werror -I"$here/../.." \
+    -o "$work/bin/d3d8statecheck" "$here/test-d3d8-state.c"
+"$work/bin/d3d8statecheck"
 ${cc} -O2 -std=c11 -Wall -Wextra -Werror -I"$here/../.." -I"$here/../../libretro-common/include" \
     -fsanitize=undefined -fsanitize-undefined-trap-on-error \
     -o "$work/bin/vfsreadcheck" "$here/test-vfs-read.c"
@@ -667,6 +670,9 @@ nasm -f bin -I"$here/rom/" -o "$work/sysdvdpio/xemu/Complex_4627v1.03.bin" "$her
 mkdir -p "$work/sysxd/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxd/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysxd/xemu/Complex_4627v1.03.bin" "$here/rom/direct-core.asm"
+mkdir -p "$work/sysd3d8/xemu"
+cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysd3d8/xemu/"
+nasm -f bin -I"$here/rom/" -o "$work/sysd3d8/xemu/Complex_4627v1.03.bin" "$here/rom/d3d8-state.asm"
 mkdir -p "$work/sysxdbp/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxdbp/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysxdbp/xemu/Complex_4627v1.03.bin" "$here/rom/direct-breakpoint.asm"
@@ -838,6 +844,39 @@ for boost in enabled disabled; do
       cat "$work/two-page-$boost.txt"
       echo "FAIL: two-page invalidation ($boost)"; exit 1;
     }
+  done
+done
+
+# Patch Manager > Skip Redundant Render State (rom/d3d8-state.asm): the
+# ROM's XBE image has the Direct3D library's four function heads; with the
+# option on they are rewritten at the image's entry point, and a call with
+# the value the device already has sets no dirty bit (R+0x30: one bit a
+# call that did - all ten with the option off, none with it on), while
+# everything a call with a new value does is the same either way. Under
+# each CPU core a host has.
+d3d8_cores=recompiler
+case $(uname -m) in x86_64|amd64) d3d8_cores="recompiler direct" ;; esac
+for cpu in $d3d8_cores; do
+  for state in disabled enabled; do
+    t "d3d8-state.asm, CPU Core $cpu, Skip Redundant Render State $state" \
+      $h "$(path "$core")" "$(path "$work/sysd3d8")" \
+      $vp --opt "xemu_cpu_core=$cpu" --opt "xemu_patch_d3d8_state=$state" \
+      --frames 60 --strict --peek 0x300000 --peek 0x300004 --peek 0x300030 \
+      >"$work/d3d8-$cpu-$state.txt" 2>&1
+    want=0x000003ff
+    [ "$state" = enabled ] && want=0x00000000
+    for line in "peek_0x300000=0x4b4f3844" "peek_0x300030=$want"; do
+      grep -q "^$line$" "$work/d3d8-$cpu-$state.txt" || {
+        grep -E '^peek_|Patch Manager' "$work/d3d8-$cpu-$state.txt"
+        echo "FAIL: d3d8-state.asm (CPU Core $cpu, option $state): wanted $line"
+        exit 1
+      }
+    done
+    if [ "$state" = enabled ] &&
+       ! grep -q "2 SetMaterial-like and 2 SetTransform heads" "$work/d3d8-$cpu-$state.txt"; then
+      echo "FAIL: d3d8-state.asm: the four heads were not rewritten (CPU Core $cpu)"
+      exit 1
+    fi
   done
 done
 

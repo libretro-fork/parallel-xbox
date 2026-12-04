@@ -57,6 +57,7 @@
 #include "target/i386/direct/xd-translate.h"
 #include "target/i386/direct/xd-host.h"
 #include "xd-glue.h"
+#include "hw/xbox/xbe-runtime.h"
 
 int xd_active;
 static int xd_requested;
@@ -1098,6 +1099,12 @@ bool xd_block_prepare(CPUState *cpu, const TranslationBlock *tb, vaddr pc,
 
     if ((flags & need) != need || (flags & deny) || (cflags & cdeny) ||
         cs_base != 0 || phys_pc == -1 || !host_pc) {
+        return false;
+    }
+    /* the block at an XBE's entry point is TCG's: it calls the helper
+     * that changes the loaded image (xbe-runtime.c) */
+    if ((xemu_xbe_runtime_entry && pc == xemu_xbe_runtime_entry) ||
+        (xemu_xbe_runtime_entry2 && pc == xemu_xbe_runtime_entry2)) {
         return false;
     }
     /* the mirror has one set of access rights: the first seen here */

@@ -1371,6 +1371,12 @@ static void update_variables(void)
         opt_skip_boot_anim = !strcmp(var.value, "enabled");
     }
 
+    var.key = "xemu_patch_d3d8_state";
+    var.value = NULL;
+    xemu_d3d8_state_filter = environ_cb &&
+        environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
+        !strcmp(var.value, "enabled");
+
     var.key = "xemu_runtime_disc_checks";
     var.value = NULL;
     xemu_xbe_runtime_enabled = !(environ_cb &&
@@ -2106,6 +2112,7 @@ static void lr_run_frame(void)
      * idle intervals to the next guest deadline. Host device wait duration
      * does not advance guest time. */
     qemu_libretro_handle_requests();
+    xemu_xbe_runtime_frame(cpu);
     lr_doa3_prepare_checkpoint(cpu);
     unsigned guest_fps = libretro_doa3_effective_fps();
     unsigned run_fps = libretro_doa3_accepted_fps();
