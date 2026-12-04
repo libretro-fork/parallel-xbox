@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The page walk xemu-xbe.c does in main memory (virt_to_phys_ram) against
+"""The page walk target/i386/helper.c does in main memory (x86_walk_ram) against
 the one x86_cpu_get_phys_page_attrs_debug() does, on random page tables.
 
   test-guest-walk.py CHECKOUT [CC]
@@ -81,7 +81,7 @@ int main(void)
         cs.env.cr[0] = CR0_PG_MASK; cs.env.a20_mask = -1; cs.env.hflags = 0;
         want = reference(&cs.env, addr, view.lr_ram_size);
         told = 0;
-        if (!virt_to_phys_ram(&cs, addr, &got)) {
+        if (!x86_walk_ram(&cs, addr, &got)) {
             if (want != (hwaddr)-2) { printf("refused %x\n", addr); return 1; }
             outside++; continue;
         }
@@ -91,11 +91,11 @@ int main(void)
         large += told == 1 && got != (hwaddr)-1;
     }
     /* the cases it leaves to the debug walk */
-    cs.env.cr[0] = 0; if (virt_to_phys_ram(&cs, 0x1000, &got)) return 2;
-    cs.env.cr[0] = CR0_PG_MASK; cs.env.cr[4] |= CR4_PAE_MASK; if (virt_to_phys_ram(&cs, 0x1000, &got)) return 3;
-    cs.env.cr[4] = 0; cs.env.hflags = HF_SMM_MASK; if (virt_to_phys_ram(&cs, 0x1000, &got)) return 4;
-    cs.env.hflags = 0; cs.env.a20_mask = ~(1 << 20); if (virt_to_phys_ram(&cs, 0x1000, &got)) return 5;
-    cs.env.a20_mask = -1; view.lr_ram_host = 0; if (virt_to_phys_ram(&cs, 0x1000, &got)) return 6;
+    cs.env.cr[0] = 0; if (x86_walk_ram(&cs, 0x1000, &got)) return 2;
+    cs.env.cr[0] = CR0_PG_MASK; cs.env.cr[4] |= CR4_PAE_MASK; if (x86_walk_ram(&cs, 0x1000, &got)) return 3;
+    cs.env.cr[4] = 0; cs.env.hflags = HF_SMM_MASK; if (x86_walk_ram(&cs, 0x1000, &got)) return 4;
+    cs.env.hflags = 0; cs.env.a20_mask = ~(1 << 20); if (x86_walk_ram(&cs, 0x1000, &got)) return 5;
+    cs.env.a20_mask = -1; view.lr_ram_host = 0; if (x86_walk_ram(&cs, 0x1000, &got)) return 6;
     if (!answered || !large || !absent || !outside) { printf("cases not reached %u %u %u %u\n", answered, large, absent, outside); return 7; }
     printf("test-guest-walk: %u walks agree (%u large pages, %u absent, %u left to the debug walk)\n", answered, large, absent, outside);
     return 0;
@@ -106,9 +106,9 @@ int main(void)
 def main():
     root = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.getcwd()
     cc = sys.argv[2] if len(sys.argv) > 2 else os.environ.get('CC', 'cc')
-    text = open(os.path.join(root, 'xemu-xbe.c')).read()
-    a = text.index('static bool virt_to_phys_ram(')
-    b = text.index('static int virt_to_phys(', a)
+    text = open(os.path.join(root, 'target', 'i386', 'helper.c')).read()
+    a = text.index('static bool x86_walk_ram(')
+    b = text.index('hwaddr x86_cpu_get_phys_page_attrs_debug(', a)
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, 'walk.c')
         exe = os.path.join(tmp, 'walk')

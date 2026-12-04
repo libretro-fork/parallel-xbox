@@ -8,6 +8,7 @@
 #include <string.h>
 #include <limits.h>
 #include <pthread.h>
+#include <sched.h>
 #include <retro_atomic.h>
 #include "qemu/barrier.h"
 #undef assert
@@ -248,11 +249,22 @@ static void compare_case(hwaddr start, hwaddr length, unsigned mask,
 }
 static retro_atomic_int_t phase, writer_done, reader_done, payload, observed;
 static unsigned trials;
+/* Three threads wait on each other here. With fewer cores than that free,
+ * a waiter that only spins holds its core for a whole time slice while the
+ * thread it waits for cannot run: 20,000 trials then take minutes. After a
+ * short spin (the case with the cores free) the waiter gives its core up. */
+static void litmus_wait(void)
+{
+    static __thread unsigned spins;
+    if (++spins & 63) return;
+    sched_yield();
+}
 static void *writer(void *unused)
 {
     (void)unused;
     for (unsigned i = 1; i <= trials; i++) {
         while (retro_atomic_load_acquire_int(&phase) != (int)i) {
+            litmus_wait();
         }
         retro_atomic_store_relaxed_int(&payload, 1);
         physical_memory_set_stream_dirty(0, 1, 3);
@@ -265,6 +277,7 @@ static void *reader(void *unused)
     (void)unused;
     for (unsigned i = 1; i <= trials; i++) {
         while (retro_atomic_load_acquire_int(&phase) != (int)i) {
+            litmus_wait();
         }
         bitmap_test_and_clear_atomic(data[0][0][0], 0, 1);
         retro_atomic_store_relaxed_int(&observed,
@@ -290,6 +303,7 @@ static void litmus(unsigned count)
         retro_atomic_store_release_int(&phase, (int)i);
         while (retro_atomic_load_acquire_int(&writer_done) != (int)i ||
                retro_atomic_load_acquire_int(&reader_done) != (int)i) {
+            litmus_wait();
         }
         stale += retro_atomic_load_relaxed_int(&observed) == 0 &&
                  !(bitmap_word_read(data[0][0][0]) & 1);
