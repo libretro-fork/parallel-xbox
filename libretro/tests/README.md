@@ -5986,3 +5986,6 @@ required to pass nominal cadence counts and fail the restoration probe.
 The ice-reticle test also executes exact generated i386 quotient/status helpers,
 retained phases, parity flags and original/suspended-helper instruction paths.
 Its source boundary assertion forbids changing any downstream native instruction.
+
+
+`python3 libretro/tests/test-dsp-late-gp-source.py . cc` follows uniquely tagged GP input through real circular scratch DMA and the actual EP guest/FIFO reader. All four engine pairs cover normal and deliberately oversized bounded work, including fresh switched-engine streams. Source allowance, input publication and EP kick negative controls reject manufactured catch-up. See `docs/dsp-late-gp-source.md` for measured output and the explicit silicon/worker qualification boundary. Set `DSP_LATE_GP_CFLAGS` and `DSP_LATE_GP_RUNNER` for sanitized or emulated hosts.
