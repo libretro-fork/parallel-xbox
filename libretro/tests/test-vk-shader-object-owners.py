@@ -9,11 +9,18 @@ from pathlib import Path
 import os
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
 
 r=Path(sys.argv[1]).resolve();cc=sys.argv[2] if len(sys.argv)>2 else 'cc'
+# Old revisions retain their complete pre-introduction executable contracts.
+from shader_feature_scope import native_adoption_scope
+if native_adoption_scope(r)=='historical' and (r/'libretro/tests'/Path(__file__).name).resolve()!=Path(__file__).resolve():
+    subprocess.run([sys.executable,str(r/'libretro/tests'/Path(__file__).name),str(r),cc],check=True)
+    raise SystemExit(0)
+
 glsl=(r/'hw/xbox/nv2a/pgraph/vk/glsl.c').read_text()
 shaders=(r/'hw/xbox/nv2a/pgraph/vk/shaders.c').read_text()
 draw=(r/'hw/xbox/nv2a/pgraph/vk/draw.c').read_text()
@@ -30,13 +37,14 @@ def function(text,name):
 names=[('init_uniform_layout',glsl),('alloc_shader_module_info',glsl),
        ('pgraph_vk_shader_layouts_unref',glsl),('pgraph_vk_shader_source_unref',glsl),
        ('pgraph_vk_ref_shader_module',glsl),('pgraph_vk_destroy_shader_module',glsl),
-       ('pgraph_vk_unref_shader_module',glsl),('pgraph_vk_create_shader_object_from_spirv',glsl),
+       ('pgraph_vk_unref_shader_module',glsl),('pgraph_vk_create_shader_object_handle',glsl),
+       ('pgraph_vk_prepare_shader_object_metadata',glsl),('pgraph_vk_install_shader_object_metadata',glsl),('pgraph_vk_discard_shader_object_metadata',glsl),('pgraph_vk_adopt_shader_object_from_spirv',glsl),('pgraph_vk_create_shader_object_from_spirv',glsl),
        ('pgraph_vk_shader_object_use',glsl),('pgraph_vk_shader_objects_retire',glsl),
        ('shader_module_cache_entry_pre_evict',shaders),('get_and_ref_shader_module_for_key',shaders),
        ('pgraph_vk_slot_retired',draw),('pgraph_vk_wait_all_slots',draw),('finish_is_async',draw)]
 parts={name:function(text,name) for name,text in names}
 types='\n'.join(re.search(r'typedef struct '+name+r' \{.*?\} '+name+r';',header,re.S)[0]
-                for name in ['ShaderModuleInfo','ShaderModuleCacheKey','ShaderModuleCacheEntry'])
+                for name in ['VkShaderObjectCreateContext','ShaderModuleInfo','ShaderModuleCacheKey','ShaderModuleCacheEntry'])
 types+='\n'+re.search(r'typedef enum FinishReason \{.*?\} FinishReason;',header,re.S)[0]
 template=Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',types)
 
@@ -63,13 +71,14 @@ def code(overrides=None):
     return template.replace('/* PRODUCTION */','\n\n'.join(actual[name] for name,text in names))
 
 controls=[
- ('native source pointer replaced','pgraph_vk_create_shader_object_from_spirv','.pCode = source->words,','.pCode = source->words + 1,'),
- ('VS next-stage geometry capability lost','pgraph_vk_create_shader_object_from_spirv','r->shader_objects.features.geometryShader ? VK_SHADER_STAGE_GEOMETRY_BIT : 0','false ? VK_SHADER_STAGE_GEOMETRY_BIT : 0'),
- ('push-range compatibility lost','pgraph_vk_create_shader_object_from_spirv','.pushConstantRangeCount = r->use_push_constants_for_uniform_attrs ? 1 : 0,','.pushConstantRangeCount = 0,'),
- ('partial native owner leaked','pgraph_vk_create_shader_object_from_spirv','if (object) vkDestroyShaderEXT(r->device, object, NULL);','(void)object;'),
- ('last CPU source lend never returned','pgraph_vk_create_shader_object_from_spirv','pgraph_vk_shader_source_unref(source);\n    r->shader_objects.live_objects++;','/* source return omitted */\n    r->shader_objects.live_objects++;'),
- ('immutable layouts not retained','pgraph_vk_create_shader_object_from_spirv','if (info->layouts) retro_atomic_fetch_add_int(&info->layouts->refs, 1);','/* layout reference omitted */'),
- ('queued target depends on mutable route','pgraph_vk_create_shader_object_from_spirv','assert(source);','assert(source && r->shader_objects.enabled);'),
+ ('install allocates on render','pgraph_vk_install_shader_object_metadata','assert(info && info->shader_object','(void)g_malloc0(1); assert(info && info->shader_object'),
+ ('native source pointer replaced','pgraph_vk_create_shader_object_handle','.pCode = source->words,','.pCode = source->words + 1,'),
+ ('VS next-stage geometry capability lost','pgraph_vk_create_shader_object_handle','context->geometry_shader ? VK_SHADER_STAGE_GEOMETRY_BIT : 0','false ? VK_SHADER_STAGE_GEOMETRY_BIT : 0'),
+ ('push-range compatibility lost','pgraph_vk_create_shader_object_handle','.pushConstantRangeCount = context->push_constants ? 1 : 0,','.pushConstantRangeCount = 0,'),
+ ('partial native owner leaked','pgraph_vk_create_shader_object_from_spirv','if (object) vkDestroyShaderEXT(context.device, object, NULL);','(void)object;'),
+ ('last CPU source lend never returned','pgraph_vk_prepare_shader_object_metadata','pgraph_vk_shader_source_unref(source);','/* source return omitted */'),
+ ('immutable layouts not retained','pgraph_vk_prepare_shader_object_metadata','if (info->layouts) retro_atomic_fetch_add_int(&info->layouts->refs, 1);','/* layout reference omitted */'),
+ ('queued target depends on mutable route','pgraph_vk_install_shader_object_metadata','assert(info && info->shader_object','assert(r->shader_objects.enabled && info && info->shader_object'),
  ('GPU owner not referenced','pgraph_vk_shader_object_use','pgraph_vk_ref_shader_module(module);','/* GPU reference omitted */'),
  ('same recording duplicates GPU pin','pgraph_vk_shader_object_use','if (!module->object_gpu_ref) {','if (true) {'),
  ('open recording serial off by one','pgraph_vk_shader_object_use','module->object_retire_after = r->submit_count + 1;','module->object_retire_after = r->submit_count;'),
@@ -97,10 +106,10 @@ with tempfile.TemporaryDirectory(prefix='vk-shader-object-owners-') as tmp:
     source=p/'test.c';exe=p/('test.exe' if os.name=='nt' else 'test')
     command=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-sign-compare',
              '-fsanitize=undefined','-fsanitize-undefined-trap-on-error','-I'+str(p),'-I'+str(r),'-I'+str(r/'include'),
-             '-I'+str(r/'libretro-common/include'),'-I'+str(r/'deps/vulkan-headers'),str(source),'-o',str(exe)]
+             '-I'+str(r/'libretro-common/include'),'-I'+str(r/'deps/vulkan-headers'),str(source),'-o',str(exe)]+shlex.split(os.environ.get('VK_OBJECT_OWNER_CFLAGS',''))
     def run(text,negative=False):
         source.write_text(text);subprocess.run(command,env=env,check=True)
-        result=subprocess.run([str(exe)],env=env,capture_output=True,text=True,timeout=60)
+        result=subprocess.run(shlex.split(os.environ.get('VK_OBJECT_OWNER_RUNNER',''))+[str(exe)],env=env,capture_output=True,text=True,timeout=60)
         if negative:
             assert result.returncode!=0 and re.search('assertion|Assertion',result.stderr),(result.returncode,result.stdout,result.stderr)
         else:

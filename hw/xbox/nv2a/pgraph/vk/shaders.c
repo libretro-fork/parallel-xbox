@@ -2,7 +2,7 @@
  * Geforce NV2A PGRAPH Vulkan Renderer
  *
  * Copyright (c) 2024-2025 Matt Borgerson
- * Copyright (c) 2026 RÃƒÂ©da ChÃƒÂ©rif-Touil
+ * Copyright (c) 2026 RÃƒÆ’Ã‚Â©da ChÃƒÆ’Ã‚Â©rif-Touil
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -61,6 +61,8 @@ static MString *vk_module_glsl(const ShaderModuleCacheKey *key);
 static ShaderSource *vk_module_spirv(const ShaderModuleCacheKey *key);
 static ShaderSource *vk_spec_take_ready(const ShaderModuleCacheKey *key,
                                          uint64_t h);
+static ShaderModuleInfo *vk_pre_take_prepared(const ShaderModuleCacheKey *key,
+                                               uint64_t hash);
 static ShaderSource *vk_pre_take_ready(const ShaderModuleCacheKey *key,
                                        uint64_t hash);
 
@@ -509,7 +511,7 @@ static void shader_cache_entry_init(Lru *lru, LruNode *node, const void *state)
     PGRAPHVkState *r = container_of(lru, PGRAPHVkState, shader_cache);
     binding->ready_vertex_route = r->ready_vertex.route;
     binding->ready_fragment_route = r->ready_fragment.route;
-    binding->shader_object_route = r->shader_objects.enabled;
+    binding->shader_object_route = r->shader_objects.enabled && !r->shader_objects.ordinary_lookup;
     memcpy(&binding->state, state, sizeof(ShaderState));
     shader_cache_entry_init_modules(lru, node);
 }
@@ -521,7 +523,7 @@ static void shader_cache_entry_init_view(Lru *lru, LruNode *node, const void *ke
     PGRAPHVkState *r = container_of(lru, PGRAPHVkState, shader_cache);
     binding->ready_vertex_route = r->ready_vertex.route;
     binding->ready_fragment_route = r->ready_fragment.route;
-    binding->shader_object_route = r->shader_objects.enabled;
+    binding->shader_object_route = r->shader_objects.enabled && !r->shader_objects.ordinary_lookup;
     memcpy(&binding->state, view->head, VK_SHADER_HEAD_BYTES);
     memcpy((uint8_t *)&binding->state + VK_SHADER_HEAD_BYTES,
            &view->tail, sizeof(view->tail));
@@ -533,7 +535,7 @@ static bool shader_cache_entry_compare_view(Lru *lru, LruNode *node, const void 
     const ShaderStateView *view = key;
     ShaderBinding *binding = container_of(node, ShaderBinding, node);
     PGRAPHVkState *r = container_of(lru, PGRAPHVkState, shader_cache);
-    return binding->shader_object_route != r->shader_objects.enabled ||
+    return binding->shader_object_route != (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) ||
            binding->ready_fragment_route != r->ready_fragment.route ||
            binding->ready_vertex_route != r->ready_vertex.route ||
            memcmp(&binding->state, view->head, VK_SHADER_HEAD_BYTES) ||
@@ -562,7 +564,7 @@ static bool shader_cache_entry_compare(Lru *lru, LruNode *node, const void *key)
 {
     ShaderBinding *snode = container_of(node, ShaderBinding, node);
     PGRAPHVkState *r = container_of(lru, PGRAPHVkState, shader_cache);
-    return snode->shader_object_route != r->shader_objects.enabled ||
+    return snode->shader_object_route != (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) ||
            snode->ready_fragment_route != r->ready_fragment.route ||
            snode->ready_vertex_route != r->ready_vertex.route ||
            memcmp(&snode->state, key, sizeof(ShaderState));
@@ -599,11 +601,16 @@ static void shader_module_cache_entry_init_pre(Lru *lru, LruNode *node,
     ShaderModuleCacheEntry *module =
         container_of(node, ShaderModuleCacheEntry, node);
     memcpy(&module->key, key, sizeof(module->key));
-    ShaderSource *spv = vk_pre_take_ready(&module->key, node->hash);
-    assert(spv);
-    module->module_info = module->key.native_kind == 1 ?
-        pgraph_vk_create_shader_object_from_spirv(r, module->key.kind, spv, false) :
-        pgraph_vk_create_shader_module_from_spirv(r, spv);
+    ShaderModuleInfo *prepared = vk_pre_take_prepared(&module->key, node->hash);
+    if (prepared) {
+        module->module_info = pgraph_vk_install_shader_object_metadata(r, prepared);
+    } else {
+        ShaderSource *spv = vk_pre_take_ready(&module->key, node->hash);
+        assert(spv);
+        module->module_info = module->key.native_kind == 1 ?
+            pgraph_vk_create_shader_object_from_spirv(r, module->key.kind, spv, false) :
+            pgraph_vk_create_shader_module_from_spirv(r, spv);
+    }
     if (module->module_info) pgraph_vk_ref_shader_module(module->module_info);
 }
 
@@ -796,15 +803,23 @@ static unsigned vk_spec_native_read;  /* worker-owned; same publication sequence
 
 /* Eight immutable key owners, not a second shader payload queue. Only
  * pointers enter the small SPSC ring. QUEUED owns keys through the compiler's
- * last read; READY publishes referenced words to the render-thread owner.
- * ADOPTED retains module references while the pipeline queue is full. */
+ * last read; READY publishes words or private final native metadata to the
+ * render owner. ADOPTED retains modules while the pipeline queue is full. */
 #define VK_PRE_REQUESTS 8
 #define VK_PRE_FREE 0
 #define VK_PRE_QUEUED 1
 #define VK_PRE_READY 2
 #define VK_PRE_ADOPTED 3
 #define VK_PRE_CANCELLED 4
+#define VK_PRE_PRERASTER 0
+#define VK_PRE_FRAGMENT_NATIVE 1
 typedef struct VkPreRequest {
+    unsigned kind;
+    unsigned fragment_index;
+    VkShaderObjectCreateContext context;
+    VkShaderEXT object;
+    ShaderModuleInfo *prepared;
+    VkResult status;
     ShaderModuleCacheKey keys[2];
     uint64_t hashes[2];
     ShaderSource *words[2];
@@ -823,6 +838,10 @@ static VkPreRequest *vk_pre_ready_lend; /* scoped to synchronous cache adoption 
  * results so cache finalization cannot enqueue new device work. */
 static PGRAPHState *vk_pre_owner;
 static void vk_pre_service(PGRAPHState *pg);
+static void vk_fragment_complete(PGRAPHVkState *r, const ShaderModuleCacheKey *key, bool ready);
+static unsigned vk_fragment_count;
+static bool vk_fragment_dirty;
+static uint64_t vk_fragment_last_draw;
 
 static ShaderSource *vk_pre_take_ready(const ShaderModuleCacheKey *key,
                                        uint64_t hash)
@@ -837,6 +856,20 @@ static ShaderSource *vk_pre_take_ready(const ShaderModuleCacheKey *key,
                 return words;
             }
         }
+    }
+    return NULL;
+}
+
+static ShaderModuleInfo *vk_pre_take_prepared(const ShaderModuleCacheKey *key,
+                                                uint64_t hash)
+{
+    VkPreRequest *request = vk_pre_ready_lend;
+    if (request && request->kind == VK_PRE_FRAGMENT_NATIVE && request->prepared &&
+        request->hashes[0] == hash &&
+        !memcmp(&request->keys[0], key, sizeof(*key))) {
+        ShaderModuleInfo *prepared = request->prepared;
+        request->prepared = NULL;
+        return prepared;
     }
     return NULL;
 }
@@ -1288,7 +1321,21 @@ static bool vk_pre_process_input(void)
             request->words[i] = vk_spec_compile_module(&request->keys[i],
                                                        request->hashes[i]);
         }
-        /* No request read survives publication: the owner may adopt it now. */
+        if (request->kind == VK_PRE_FRAGMENT_NATIVE &&
+            !retro_atomic_load_acquire_int(&vk_spec_cancel)) {
+            request->status = pgraph_vk_create_shader_object_handle(&request->context,
+                VK_SHADER_STAGE_FRAGMENT_BIT, request->words[0], &request->object);
+            if (request->status == VK_SUCCESS && request->object &&
+                !retro_atomic_load_acquire_int(&vk_spec_cancel)) {
+                request->prepared = pgraph_vk_prepare_shader_object_metadata(
+                    VK_SHADER_STAGE_FRAGMENT_BIT, request->words[0], request->object);
+                request->object = VK_NULL_HANDLE;
+                request->words[0] = NULL;
+            }
+        }
+        /* Native creation is inside the same in-flight lifetime as compilation.
+         * No request read survives publication; a lost/cancelled result remains
+         * owned by this slot until the render-thread drain destroys it. */
         retro_atomic_store_release_int(&request->phase, VK_PRE_READY);
     }
     retro_atomic_store_release_int(&vk_pre_read, (int)(read + 1));
@@ -1500,6 +1547,14 @@ static void vk_pre_clear(PGRAPHVkState *r)
     assert(!vk_pre_ready_lend);
     for (unsigned j = 0; j < VK_PRE_REQUESTS; j++) {
         VkPreRequest *request = &vk_pre_requests[j];
+        if (request->prepared) {
+            pgraph_vk_discard_shader_object_metadata(request->context.device, request->prepared);
+            request->prepared = NULL;
+        }
+        if (request->object) {
+            vkDestroyShaderEXT(request->context.device, request->object, NULL);
+            request->object = VK_NULL_HANDLE;
+        }
         for (unsigned i = 0; i < request->count; i++) {
             if (request->words[i]) {
                 pgraph_vk_shader_source_unref(request->words[i]);
@@ -1517,6 +1572,114 @@ static void vk_pre_clear(PGRAPHVkState *r)
     vk_pre_owner = NULL;
 }
 
+/* Optional native completion must not pass a negative exact cache entry to
+ * the ordinary initializer: that path intentionally declines global mode. */
+static int vk_pre_fragment_lookup(PGRAPHVkState *r, VkPreRequest *request)
+{
+    const ShaderModuleCacheKey *key = &request->keys[0];
+    uint64_t hash = request->hashes[0];
+    LruNode *node;
+    QTAILQ_FOREACH(node, &r->shader_module_cache.bins[lru_hash_to_bin(&r->shader_module_cache, hash)], next_bin) {
+        ShaderModuleCacheEntry *entry = container_of(node, ShaderModuleCacheEntry, node);
+        if (node->hash != hash || memcmp(&entry->key, key, sizeof(*key))) continue;
+        if (!entry->module_info || !entry->module_info->shader_object) return -1;
+        pgraph_vk_ref_shader_module(entry->module_info);
+        request->modules[0] = entry->module_info;
+        return 1;
+    }
+    return 0;
+}
+
+/* Render-owner transfer only: no compiler/driver creation, heap allocation,
+ * unrelated completion drains or global eviction. lookup_only leaves failed
+ * and duplicate cleanup to the non-draw owner boundary. */
+static bool vk_pre_finish_fragment(PGRAPHVkState *r, VkPreRequest *request,
+                                  bool lookup_only)
+{
+    if (retro_atomic_load_acquire_int(&request->phase) != VK_PRE_READY ||
+        request->kind != VK_PRE_FRAGMENT_NATIVE) return false;
+    bool valid = r->shader_objects.enabled &&
+        request->context.device == r->device &&
+        request->context.generation == r->shader_objects.generation &&
+        request->context.layout == r->descriptor_set_layout &&
+        request->count == 1 && request->keys[0].kind == VK_SHADER_STAGE_FRAGMENT_BIT &&
+        request->keys[0].native_kind == 1 && request->status == VK_SUCCESS &&
+        request->prepared;
+    int resident = valid ? vk_pre_fragment_lookup(r, request) : 0;
+    if (resident < 0) valid = false;
+    if (lookup_only && (!valid || resident)) {
+        if (resident > 0) {
+            pgraph_vk_unref_shader_module(r, request->modules[0]);
+            request->modules[0] = NULL;
+        }
+        return resident > 0;
+    }
+    if (valid && !resident) {
+        /* Optional admission cannot consume the last exact fallback
+         * slots or poison shader-object mode on cache pressure. */
+        if (r->shader_module_cache.num_free <= 3) {
+            return false; /* optional work never walks the global LRU */
+        }
+        void (*saved_init)(Lru *, LruNode *, const void *) =
+            r->shader_module_cache.init_node;
+        r->shader_module_cache.init_node = shader_module_cache_entry_init_pre;
+        vk_pre_ready_lend = request;
+        request->modules[0] = get_and_ref_shader_module_for_key(r, &request->keys[0]);
+        vk_pre_ready_lend = NULL;
+        r->shader_module_cache.init_node = saved_init;
+        valid = request->modules[0] != NULL;
+    }
+    if (request->prepared) {
+        pgraph_vk_discard_shader_object_metadata(request->context.device, request->prepared);
+        request->prepared = NULL;
+    }
+    if (request->object) {
+        vkDestroyShaderEXT(request->context.device, request->object, NULL);
+        request->object = VK_NULL_HANDLE;
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(request->words); i++) {
+        if (request->words[i]) {
+            pgraph_vk_shader_source_unref(request->words[i]);
+            request->words[i] = NULL;
+        }
+        if (request->modules[i]) {
+            pgraph_vk_unref_shader_module(r, request->modules[i]);
+            request->modules[i] = NULL;
+        }
+    }
+    if (request->count == 1 && request->keys[0].kind == VK_SHADER_STAGE_FRAGMENT_BIT &&
+        request->keys[0].native_kind == 1) vk_fragment_complete(r, &request->keys[0], valid);
+    request->count = 0;
+    retro_atomic_store_release_int(&request->phase, VK_PRE_FREE);
+    vk_pre_live--;
+    if (!vk_pre_live) vk_pre_owner = NULL;
+    return valid;
+}
+
+void pgraph_vk_service_native_fragments(PGRAPHState *pg)
+{
+    if (!vk_pre_live) return;
+    assert(!vk_pre_owner || vk_pre_owner == pg);
+    for (unsigned j = 0; j < VK_PRE_REQUESTS; j++)
+        vk_pre_finish_fragment(pg->vk_renderer_state, &vk_pre_requests[j], false);
+}
+
+static bool vk_pre_fragment_for_key(PGRAPHVkState *r,
+                                     const ShaderModuleCacheKey *key)
+{
+    if (!vk_pre_live) return false;
+    uint64_t hash = xxh3_64(key, sizeof(*key), 0);
+    for (unsigned j = 0; j < VK_PRE_REQUESTS; j++) {
+        VkPreRequest *request = &vk_pre_requests[j];
+        if (retro_atomic_load_acquire_int(&request->phase) == VK_PRE_READY &&
+            request->kind == VK_PRE_FRAGMENT_NATIVE && request->count == 1 &&
+            request->hashes[0] == hash && !memcmp(&request->keys[0], key, sizeof(*key))) {
+            return vk_pre_finish_fragment(r, request, true);
+        }
+    }
+    return false;
+}
+
 static void vk_pre_service(PGRAPHState *pg)
 {
     if (!vk_pre_live) {
@@ -1526,6 +1689,10 @@ static void vk_pre_service(PGRAPHState *pg)
     for (unsigned j = 0; j < VK_PRE_REQUESTS; j++) {
         VkPreRequest *request = &vk_pre_requests[j];
         int phase = retro_atomic_load_acquire_int(&request->phase);
+        if (phase == VK_PRE_READY && request->kind == VK_PRE_FRAGMENT_NATIVE) {
+            vk_pre_finish_fragment(r, request, false);
+            continue;
+        }
         if (phase == VK_PRE_READY) {
             assert(!vk_pre_ready_lend);
             void (*saved_init)(Lru *, LruNode *, const void *) =
@@ -1567,6 +1734,9 @@ static void vk_pre_service(PGRAPHState *pg)
 static void vk_spec_quiesce(PGRAPHVkState *r)
 {
     vk_pre_owner = NULL;
+    vk_fragment_count = 0;
+    vk_fragment_dirty = false;
+    vk_fragment_last_draw = 0;
     if (!vk_spec_started) {
         return;
     }
@@ -1663,6 +1833,7 @@ bool pgraph_vk_queue_pre_modules(PGRAPHState *pg, const ShaderState *state,
         if (retro_atomic_load_relaxed_int(&request->phase) != VK_PRE_FREE) {
             continue;
         }
+        request->kind = VK_PRE_PRERASTER;
         request->count = vk_pre_state_module_keys(state,
                                     r->use_push_constants_for_uniform_attrs, request->keys);
         for (unsigned i = 0; i < request->count; i++) {
@@ -1768,6 +1939,192 @@ static void vk_spec_queue(uint64_t h, const ShaderState *st)
 static void vk_spec_queue_view(uint64_t h, const ShaderStateView *view)
 {
     vk_spec_queue_impl(h, NULL, view);
+}
+
+/* Only resolved ordinary native fragments used by an emitted guest draw enter
+ * this section. Section3, sibling expansion and speculative worker keys are
+ * deliberately not evidence of native fragment demand. No pointers persist. */
+#define VK_FRAGMENT_DEMAND_VERSION 1u
+#define VK_FRAGMENT_DEMAND_DRAW 1u
+#define VK_FRAGMENT_DEMAND_CAP 64u
+#define VK_FRAGMENT_WANT 0
+#define VK_FRAGMENT_QUEUED 1
+#define VK_FRAGMENT_READY 2
+#define VK_FRAGMENT_FAILED 3
+typedef struct VkFragmentDemand {
+    uint32_t version, provenance;
+    uint32_t spirv_1_6, preserve_float32;
+    PshState state;
+    GenPshGlslOptions options;
+} VkFragmentDemand;
+static VkFragmentDemand vk_fragment_demand[VK_FRAGMENT_DEMAND_CAP];
+static unsigned vk_fragment_phase[VK_FRAGMENT_DEMAND_CAP];
+static uint8_t vk_fragment_request_slot[VK_FRAGMENT_DEMAND_CAP];
+static uint64_t vk_fragment_device_generation;
+
+static void vk_fragment_key(const VkFragmentDemand *d, ShaderModuleCacheKey *key)
+{
+    memset(key, 0, sizeof(*key));
+    key->kind = VK_SHADER_STAGE_FRAGMENT_BIT;
+    key->native_kind = 1;
+    key->psh.state = d->state;
+    key->psh.glsl_opts = d->options;
+}
+static void vk_fragment_record(const PshState *state, VkFragmentDemand *d)
+{
+    memset(d, 0, sizeof(*d));
+    d->version = VK_FRAGMENT_DEMAND_VERSION;
+    d->provenance = VK_FRAGMENT_DEMAND_DRAW;
+    d->spirv_1_6 = pgraph_vk_spirv_1_6;
+    d->preserve_float32 = pgraph_vk_preserve_float32;
+    d->state = *state;
+    d->options.vulkan = true;
+    d->options.ubo_binding = PSH_UBO_BINDING;
+    d->options.tex_binding = PSH_TEX_BINDING;
+}
+static int vk_fragment_find(const VkFragmentDemand *d)
+{
+    for (unsigned i = 0; i < vk_fragment_count; i++)
+        if (!memcmp(d, &vk_fragment_demand[i], sizeof(*d))) return i;
+    return -1;
+}
+static bool vk_fragment_resident(PGRAPHVkState *r, const ShaderModuleCacheKey *key)
+{
+    uint64_t hash = xxh3_64(key, sizeof(*key), 0);
+    LruNode *node;
+    QTAILQ_FOREACH(node, &r->shader_module_cache.bins[lru_hash_to_bin(&r->shader_module_cache, hash)], next_bin) {
+        ShaderModuleCacheEntry *entry = container_of(node, ShaderModuleCacheEntry, node);
+        if (node->hash == hash && entry->module_info && entry->module_info->shader_object &&
+            !memcmp(&entry->key, key, sizeof(*key))) return true;
+    }
+    return false;
+}
+static void vk_fragment_complete(PGRAPHVkState *r, const ShaderModuleCacheKey *key, bool ready)
+{
+    VkFragmentDemand d;
+    vk_fragment_record(&key->psh.state, &d);
+    int i = vk_fragment_find(&d);
+    if (i >= 0) {
+        vk_fragment_phase[i] = ready ? VK_FRAGMENT_READY : VK_FRAGMENT_FAILED;
+        vk_fragment_request_slot[i] = 0;
+    }
+    (void)r;
+}
+static void vk_fragment_seed(void)
+{
+    unsigned n = 0;
+    VkFragmentDemand *items = pgraph_seed_read(PGRAPH_SEED_VK_NATIVE_FRAGMENT_DRAW,
+                                               sizeof(*items), &n);
+    for (unsigned i = 0; items && i < n && vk_fragment_count < VK_FRAGMENT_DEMAND_CAP; i++) {
+        VkFragmentDemand current;
+        vk_fragment_record(&items[i].state, &current);
+        /* Exact options and explicit provenance are mandatory. Legacy and
+         * prepared/sibling state sections cannot implicitly opt into this. */
+        if (memcmp(&current, &items[i], sizeof(current)) || vk_fragment_find(&current) >= 0) continue;
+        vk_fragment_demand[vk_fragment_count] = current;
+        vk_fragment_request_slot[vk_fragment_count] = 0;
+        vk_fragment_phase[vk_fragment_count++] = VK_FRAGMENT_WANT;
+    }
+    g_free(items);
+}
+void pgraph_vk_fragment_native_draw(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    ShaderBinding *binding = r->shader_binding;
+    if (!g_config.perf.shader_seeding || !r->shader_objects.draw || !binding ||
+        !binding->shader_object_route || binding->ready_fragment_route ||
+        !binding->psh.module_info || !binding->psh.module_info->shader_object ||
+        binding->psh.module_info->ready_fragment_index) return;
+    uint64_t identity = binding->psh.module_info->identity;
+    if (identity == vk_fragment_last_draw) return;
+    vk_fragment_last_draw = identity;
+    if (vk_fragment_count == VK_FRAGMENT_DEMAND_CAP) return;
+    VkFragmentDemand d;
+    vk_fragment_record(&binding->state.psh, &d);
+    if (vk_fragment_find(&d) >= 0) return;
+    vk_fragment_demand[vk_fragment_count] = d;
+    vk_fragment_request_slot[vk_fragment_count] = 0;
+    vk_fragment_phase[vk_fragment_count++] = VK_FRAGMENT_READY;
+    vk_fragment_dirty = true;
+}
+/* The session table contains only validated current-target records. Refill
+ * from the current title before replacing: observations can precede seed
+ * service or title identification. Stale targets cannot consume its cap. */
+static void vk_fragment_write(void)
+{
+    if (!g_config.perf.shader_seeding || !vk_fragment_dirty ||
+        !vk_fragment_count || !pgraph_seed_game_tag()) return;
+    vk_fragment_seed();
+    if (pgraph_seed_write(PGRAPH_SEED_VK_NATIVE_FRAGMENT_DRAW,
+                         sizeof(VkFragmentDemand), vk_fragment_demand,
+                         vk_fragment_count)) {
+        vk_fragment_dirty = false;
+    }
+}
+
+static bool vk_fragment_ordinary_needed(PGRAPHVkState *r, const PshState *state)
+{
+    if (!g_config.perf.shader_seeding || !vk_fragment_count) {
+        r->shader_objects.waiting_fragment = 0;
+        return false;
+    }
+    VkFragmentDemand d;
+    vk_fragment_record(state, &d);
+    int i = vk_fragment_find(&d);
+    if (i < 0) { r->shader_objects.waiting_fragment = 0; return false; }
+    r->shader_objects.waiting_fragment = i + 1;
+    ShaderModuleCacheKey key;
+    vk_fragment_key(&d, &key);
+    if (vk_fragment_resident(r, &key) || vk_pre_fragment_for_key(r, &key)) {
+        r->shader_objects.waiting_fragment = 0;
+        return false;
+    }
+    if (vk_fragment_phase[i] == VK_FRAGMENT_READY) vk_fragment_phase[i] = VK_FRAGMENT_WANT;
+    return true; /* optional preparation is never a draw-side wait */
+}
+static void vk_fragment_service(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    if (!r->shader_objects.enabled || !g_config.perf.shader_seeding) return;
+    vk_pre_service(pg);
+    for (unsigned i = 0; i < vk_fragment_count; i++) {
+        if (vk_fragment_phase[i] != VK_FRAGMENT_WANT) continue;
+        if (vk_pre_live == VK_PRE_REQUESTS ||
+            vk_pre_write_local - (unsigned)retro_atomic_load_acquire_int(&vk_pre_read) >= VK_PRE_REQUESTS ||
+            !vk_spec_start()) return;
+        VkPreRequest *request = NULL;
+        for (unsigned j = 0; j < VK_PRE_REQUESTS; j++)
+            if (retro_atomic_load_acquire_int(&vk_pre_requests[j].phase) == VK_PRE_FREE) {
+                request = &vk_pre_requests[j]; break;
+            }
+        if (!request) return;
+        vk_fragment_key(&vk_fragment_demand[i], &request->keys[0]);
+        if (vk_fragment_resident(r, &request->keys[0])) {
+            vk_fragment_phase[i] = VK_FRAGMENT_READY;
+            continue;
+        }
+        request->kind = VK_PRE_FRAGMENT_NATIVE;
+        request->fragment_index = i + 1;
+        vk_fragment_request_slot[i] = (uint8_t)(request - vk_pre_requests) + 1;
+        request->count = 1;
+        request->hashes[0] = xxh3_64(&request->keys[0], sizeof(request->keys[0]), 0);
+        request->object = VK_NULL_HANDLE;
+        request->status = VK_NOT_READY;
+        request->context = (VkShaderObjectCreateContext) {
+            .device = r->device, .layout = r->descriptor_set_layout,
+            .generation = r->shader_objects.generation,
+            .push_constants = r->use_push_constants_for_uniform_attrs,
+            .geometry_shader = r->shader_objects.features.geometryShader,
+        };
+        retro_atomic_store_relaxed_int(&request->phase, VK_PRE_QUEUED);
+        vk_pre_ring[vk_pre_write_local % VK_PRE_REQUESTS] = request;
+        vk_pre_owner = pg;
+        vk_pre_live++;
+        vk_fragment_phase[i] = VK_FRAGMENT_QUEUED;
+        retro_atomic_fetch_add_int(&vk_spec_inflight, 1);
+        retro_atomic_store_release_int(&vk_pre_write, (int)++vk_pre_write_local);
+        retro_eventcount_notify(&vk_spec_ec);
+    }
 }
 
 static GArray *vk_pump_states; /* renderer-lifetime covers then seed states */
@@ -1924,6 +2281,7 @@ static void vk_seed_write(PGRAPHState *pg)
                 total, added);
     }
     g_array_free(c.states, TRUE);
+    vk_fragment_write();
 }
 
 /* After a vmstate load/flush the source arrays changed behind every cache. */
@@ -2087,7 +2445,7 @@ ShaderBinding *pgraph_vk_ready_shader_binding(PGRAPHVkState *r,
             continue;
         }
         ShaderBinding *binding = container_of(node, ShaderBinding, node);
-        if (binding->shader_object_route == r->shader_objects.enabled &&
+        if (binding->shader_object_route == (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) &&
             binding->ready_fragment_route == r->ready_fragment.route &&
             binding->ready_vertex_route == r->ready_vertex.route &&
             !memcmp(&binding->state, state, sizeof(*state)) &&
@@ -2109,7 +2467,7 @@ static bool ready_binding_compare(Lru *lru, LruNode *node, const void *key)
     PGRAPHVkState *r = container_of(lru, PGRAPHVkState, shader_cache);
     const ReadyBindingInput *input = key;
     ShaderBinding *binding = container_of(node, ShaderBinding, node);
-    return binding->shader_object_route != r->shader_objects.enabled ||
+    return binding->shader_object_route != (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) ||
            binding->ready_fragment_route != r->ready_fragment.route ||
            binding->ready_vertex_route != r->ready_vertex.route || memcmp(&binding->state, input->state, sizeof(binding->state));
 }
@@ -2121,7 +2479,7 @@ static void ready_binding_init(Lru *lru, LruNode *node, const void *key)
     ShaderBinding *binding = container_of(node, ShaderBinding, node);
     binding->ready_vertex_route = r->ready_vertex.route;
     binding->ready_fragment_route = r->ready_fragment.route;
-    binding->shader_object_route = r->shader_objects.enabled;
+    binding->shader_object_route = r->shader_objects.enabled && !r->shader_objects.ordinary_lookup;
     /* Final cache identity owns its state; the synchronous input is a lend.
      * References were acquired together before publishing this owner. */
     memcpy(&binding->state, input->state, sizeof(binding->state));
@@ -2146,7 +2504,7 @@ ShaderBinding *pgraph_vk_materialize_ready_shader_binding(PGRAPHVkState *r,
     unsigned bin = lru_hash_to_bin(&r->shader_cache, hash);
     QTAILQ_FOREACH(node, &r->shader_cache.bins[bin], next_bin) {
         ShaderBinding *binding = container_of(node, ShaderBinding, node);
-        if (node->hash == hash && binding->shader_object_route == r->shader_objects.enabled &&
+        if (node->hash == hash && binding->shader_object_route == (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) &&
             binding->ready_fragment_route == r->ready_fragment.route &&
             binding->ready_vertex_route == r->ready_vertex.route &&
             !memcmp(&binding->state, state, sizeof(*state))) {
@@ -2155,7 +2513,7 @@ ShaderBinding *pgraph_vk_materialize_ready_shader_binding(PGRAPHVkState *r,
     }
     ShaderBinding *full = r->shader_binding;
     if (!r->shader_cache.num_free || !full ||
-        full->shader_object_route != r->shader_objects.enabled ||
+        full->shader_object_route != (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) ||
         full->ready_fragment_route != r->ready_fragment.route ||
         full->ready_vertex_route != r->ready_vertex.route || !full->vsh.module_info ||
         memcmp(&full->state, state, offsetof(ShaderState, psh)) ||
@@ -2169,7 +2527,7 @@ ShaderBinding *pgraph_vk_materialize_ready_shader_binding(PGRAPHVkState *r,
      * The unused union tail is canonical zero metadata, not shader words. */
     ShaderModuleCacheKey key = {0};
     key.kind = VK_SHADER_STAGE_FRAGMENT_BIT;
-    key.native_kind = r->shader_objects.enabled ? 1 : 0;
+    key.native_kind = (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) ? 1 : 0;
     key.psh.state = state->psh;
     key.psh.glsl_opts.vulkan = true;
     key.psh.glsl_opts.ubo_binding = PSH_UBO_BINDING;
@@ -2214,7 +2572,7 @@ ShaderBinding *pgraph_vk_materialize_ready_shader_binding(PGRAPHVkState *r,
 void pgraph_vk_use_ready_shader_binding(PGRAPHState *pg, ShaderBinding *binding)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
-    assert(binding->shader_object_route == r->shader_objects.enabled &&
+    assert(binding->shader_object_route == (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) &&
            binding->ready_fragment_route == r->ready_fragment.route &&
            binding->ready_vertex_route == r->ready_vertex.route);
     ShaderBinding *ready = get_shader_binding_for_state(r, &binding->state,
@@ -2328,6 +2686,27 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
     NV2A_VK_DGROUP_BEGIN("%s", __func__);
 
     PGRAPHVkState *r = pg->vk_renderer_state;
+    r->shader_objects.ordinary_lookup = false;
+    r->shader_bindings_changed = false;
+    unsigned waiting = r->shader_objects.waiting_fragment;
+    if (!g_config.perf.shader_seeding) r->shader_objects.waiting_fragment = waiting = 0;
+    if (waiting && waiting <= vk_fragment_count &&
+        vk_fragment_phase[waiting - 1] != VK_FRAGMENT_READY && r->shader_binding &&
+        !r->shader_binding->shader_object_route &&
+        !pgraph_glsl_check_shader_state_dirty(pg, &r->shader_binding->state)) {
+        /* An unchanged ordinary fallback checks only its recorded slot's
+         * publication: no state clone, hash or residency scan while waiting. */
+        unsigned slot = vk_fragment_request_slot[waiting - 1];
+        bool installed = slot && slot <= VK_PRE_REQUESTS &&
+            vk_pre_requests[slot - 1].fragment_index == waiting &&
+            vk_pre_finish_fragment(r, &vk_pre_requests[slot - 1], true);
+        if (!installed) {
+            r->shader_objects.ordinary_lookup = true;
+            goto ordinary_binding;
+        }
+        /* The phase edge forces the normal fresh state capture below. A
+         * dynamic ordinary binding may cover a different live program. */
+    }
 
     bool route = vk_ready_vertex_route(pg);
     if (route != r->ready_vertex.route) {
@@ -2354,7 +2733,9 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
              * Revalidate the fresh raw owner before publishing its namespace. */
             if (!captured) {
                 state = pgraph_glsl_get_shader_state(pg);
-                fragment_route = vk_ready_fragment_route(pg, &state.psh);
+                fragment = &state.psh;
+                captured = true;
+                fragment_route = vk_ready_fragment_route(pg, fragment);
             }
             r->ready_fragment.route = fragment_route;
             r->sibling_retry = false;
@@ -2362,6 +2743,18 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
             /* Capture before any cache initializer can evict the old binding.
              * Live admissibility has its own edge even after dirty bits clear. */
             dirty = true;
+        }
+        /* A clean bound native owner is O(1) evidence of exact residency. */
+        if (dirty && !fragment_route && vk_fragment_ordinary_needed(r, fragment)) {
+            /* Known actual demand, but no final same-device native owner yet.
+             * Keep the established exact ordinary route; optional jobs never
+             * make a draw wait, spin, or create a duplicate VkShaderEXT. */
+            r->shader_objects.ordinary_lookup = true;
+            r->ready_vertex.route = r->ready_fragment.route = false;
+            r->sibling_retry = r->ahead_valid = false;
+            r->uniforms_changed |= r->has_gs_ubo_binding ? 7 : 3;
+            pg->program_data_dirty = true;
+            goto ordinary_binding;
         }
         if (dirty) {
             uint64_t hash = xxh3_64((const uint8_t *)&state, sizeof(state), 0);
@@ -2377,7 +2770,8 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
         }
         pgraph_vk_shader_objects_disable(pg);
     }
-    if (r->sibling_retry && vk_try_pending_binding(pg)) {
+ordinary_binding:
+    if (!r->shader_objects.ordinary_lookup && r->sibling_retry && vk_try_pending_binding(pg)) {
         goto shader_selected;
     }
     if (!r->shader_binding || r->shader_binding->shader_object_route ||
@@ -2394,7 +2788,7 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
             uint64_t h =
                 xxh3_64((const uint8_t *)&new_state, sizeof(new_state), 0);
             uint64_t bound_h = h; /* of the state drawn with, below */
-            if (unlikely(!vk_seen_contains(h))) {
+            if (!r->shader_objects.ordinary_lookup && unlikely(!vk_seen_contains(h))) {
                 int phase = vk_spec_phase(h);
                 if (phase == VK_SPEC_PIPE_LANDED) {
                     /* Its pipeline is in the cache, its modules made
@@ -2469,6 +2863,8 @@ void pgraph_vk_init_shaders(PGRAPHState *pg)
             lru_add_free(&r->shader_module_cache, &vertices[i].node);
         r->shader_objects.enabled = false;
     }
+    assert(vk_fragment_device_generation != UINT64_MAX);
+    r->shader_objects.generation = ++vk_fragment_device_generation;
     vk_spec_requested_native_kind = r->shader_objects.enabled ? 1 : 0;
     retro_eventcount_init(&r->seed_writeback_complete);
     retro_atomic_store_relaxed_int(&r->seed_writeback_pending, 0);
@@ -2483,8 +2879,10 @@ void pgraph_vk_seed_service(PGRAPHState *pg)
     if (!vk_seed_done && g_config.perf.shader_seeding && pgraph_seed_game_tag()) {
         vk_seed_done = true;
         vk_seed_siblings();
+        if (pg->vk_renderer_state->shader_objects.enabled) vk_fragment_seed();
     }
     if (g_config.perf.shader_seeding) {
+        vk_fragment_service(pg);
         vk_seed_step();
     }
 }

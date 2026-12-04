@@ -25,7 +25,7 @@ typedef struct PGRAPHVkState {
     bool use_push_constants_for_uniform_attrs;
     struct { bool route; } ready_vertex;
     struct { bool route; } ready_fragment;
-    struct { bool enabled; } shader_objects;
+    struct { bool enabled, ordinary_lookup; } shader_objects;
 } PGRAPHVkState;
 static bool geometry,collisions;
 static unsigned uniforms,ordinary,evictions;
@@ -44,6 +44,8 @@ static void unref(ShaderModuleInfo *m){if(m){assert(m->refs);m->refs--;}}
 static void update_shader_uniform_locs(ShaderBinding *b){assert(b->vsh.module_info&&b->psh.module_info);uniforms++;}
 static void ordinary_init(Lru *l,LruNode *node,const void *key){
     ShaderBinding *b=container_of(node,ShaderBinding,node);memcpy(&b->state,key,sizeof(b->state));
+    PGRAPHVkState *r=container_of(l,PGRAPHVkState,shader_cache);
+    b->shader_object_route=r->shader_objects.enabled&&!r->shader_objects.ordinary_lookup;
     b->vsh.module_info=initial[0];b->geom.module_info=initial[1];b->psh.module_info=initial[2];ordinary++;
 }
 static bool ordinary_compare(Lru *l,LruNode *node,const void *key){return memcmp(&container_of(node,ShaderBinding,node)->state,key,sizeof(ShaderState));}
@@ -57,10 +59,11 @@ static void module_evict(Lru *l,LruNode *node){unref(container_of(node,ShaderMod
 int main(void){
     PGRAPHVkState *r=calloc(1,sizeof(*r));assert(r);
     unsigned cases=0;
-    for(unsigned gen=1;gen<=8;gen++)for(unsigned bits=0;bits<512;bits++){
+    for(unsigned gen=1;gen<=8;gen++)for(unsigned bits=0;bits<2048;bits++){
         ShaderBinding entries[3]={0};ShaderModuleCacheEntry modules[1]={0};
         ShaderModuleInfo owners[4]={{1},{1},{1},{1}};
         ShaderState full={0},state,expected;
+        r->shader_objects.enabled=!!(bits&512);r->shader_objects.ordinary_lookup=!!(bits&1024);
         geometry=!!(bits&32);collisions=!!(gen&1);uniforms=ordinary=evictions=0;
         full.vsh.programmable.program_data[0][0]=gen;full.psh.final_inputs_0=gen;full.psh.shader_stage_program=PS_TEXTUREMODES_PROJECT2D;
         state=full;state.psh.combiner_dynamic=true;state.psh.alpha_dynamic=true;state.psh.final_inputs_0=0;
@@ -77,6 +80,7 @@ int main(void){
         uint64_t fh=xxh3_64((const uint8_t *)&full,sizeof(full), 0);
         r->shader_binding=container_of(lru_lookup(&r->shader_cache,fh,&full),ShaderBinding,node);
         ShaderModuleCacheKey keys[3];int n=vk_state_module_keys(&state,r->use_push_constants_for_uniform_attrs,keys);
+        for(int i=0;i<n;i++)keys[i].native_kind=r->shader_objects.enabled&&!r->shader_objects.ordinary_lookup;
         ShaderModuleCacheKey *key=&keys[n-1];uint64_t mh=xxh3_64((const uint8_t *)key,sizeof(*key), 0);
         if(bits&4)key->psh.glsl_opts.tex_binding++;
         module_owner=bits&2?NULL:&owners[3];lru_add_free(&r->shader_module_cache,&modules[0].node);
@@ -109,6 +113,6 @@ int main(void){
         }
         cases++;
     }
-    printf("Ready shader binding: %u native-LRU collision, fragment option, prefix/clamp, pressure, partial-entry, borrowed-input and owner-eviction cases PASS; final state snapshot=%zu, fragment lookup metadata=%zu, scoped input=%zu bytes\n",cases,sizeof(ShaderState),sizeof(ShaderModuleCacheKey),sizeof(ReadyBindingInput));
+    printf("Ready shader binding: %u native-LRU effective-native/ordinary namespace, collision, fragment option, prefix/clamp, pressure, partial-entry, borrowed-input and owner-eviction cases PASS; final state snapshot=%zu, fragment lookup metadata=%zu, scoped input=%zu bytes\n",cases,sizeof(ShaderState),sizeof(ShaderModuleCacheKey),sizeof(ReadyBindingInput));
     free(r);
 }

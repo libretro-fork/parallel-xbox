@@ -3,6 +3,10 @@
 from pathlib import Path
 import os,re,subprocess,sys,tempfile
 r=Path(sys.argv[1]).resolve();cc=sys.argv[2] if len(sys.argv)>2 else 'cc'
+from shader_feature_scope import native_adoption_scope
+if native_adoption_scope(r)=='historical' and (r/'libretro/tests'/Path(__file__).name).resolve()!=Path(__file__).resolve():
+    subprocess.run([sys.executable,str(r/'libretro/tests'/Path(__file__).name),str(r),cc],check=True)
+    raise SystemExit(0)
 s=(r/'hw/xbox/nv2a/pgraph/vk/shaders.c').read_text()
 h=(r/'hw/xbox/nv2a/pgraph/vk/renderer.h').read_text()
 def fn(name):
@@ -32,6 +36,8 @@ with tempfile.TemporaryDirectory(prefix='ready-shader-binding-') as d:
             print(result.stdout.decode(),end='')
     run(code)
     controls=[
+        ('ordinary fallback query uses native namespace',code.replace('binding->shader_object_route == (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup)', 'binding->shader_object_route == r->shader_objects.enabled',1)),
+        ('ordinary fallback fragment uses native key',code.replace('key.native_kind = (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) ? 1 : 0;', 'key.native_kind = r->shader_objects.enabled ? 1 : 0;',1)),
         ('fragment hash collision',code.replace('!memcmp(&entry->key, &key, sizeof(key))','true',1)),
         ('vertex prefix mismatch',code.replace('memcmp(&full->state, state, offsetof(ShaderState, psh))','false',1)),
         ('geometry clamp mismatch',code.replace('pgraph_glsl_ui_clamp_stage(&full->state.psh) !=','0 * pgraph_glsl_ui_clamp_stage(&full->state.psh) !=',1).replace('pgraph_glsl_ui_clamp_stage(&state->psh) ||','0 * pgraph_glsl_ui_clamp_stage(&state->psh) ||',1)),

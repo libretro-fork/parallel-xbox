@@ -34,7 +34,7 @@ typedef struct PGRAPHVkState {
  bool use_push_constants_for_uniform_attrs,in_command_buffer;
  uint64_t next_shader_module_identity;
  uint32_t submit_count,settled_submit;
- struct {bool enabled,failed;VkPhysicalDeviceFeatures features;ShaderModuleInfo *gpu_owners;unsigned live_objects;} shader_objects;
+ struct {bool enabled,failed;uint64_t generation;VkPhysicalDeviceFeatures features;ShaderModuleInfo *gpu_owners;unsigned live_objects;} shader_objects;
  Lru shader_module_cache;
  bool slot_fence_pending[3];uint32_t slot_submit[3];VkFence slot_fence[3];VkCommandBuffer slot_main[3],slot_sync[3];
 } PGRAPHVkState;
@@ -177,4 +177,24 @@ static void admission(void){
  ShaderModuleCacheEntry entry={0};Lru l={0};assert(shader_module_cache_entry_pre_evict(&l,&entry.node));ShaderModuleInfo ordinary={.refcnt=5};entry.module_info=&ordinary;assert(shader_module_cache_entry_pre_evict(&l,&entry.node));ShaderModuleInfo object={.refcnt=1,.shader_object=(VkShaderEXT)(uintptr_t)1};entry.module_info=&object;assert(shader_module_cache_entry_pre_evict(&l,&entry.node));object.refcnt=2;assert(!shader_module_cache_entry_pre_evict(&l,&entry.node));object.refcnt=1;object.object_gpu_ref=true;assert(!shader_module_cache_entry_pre_evict(&l,&entry.node));
  printf("Shader-object admission: %u free/victim budgets, three-slot ordinary fallback reserve, zero-free exact hits, hash collisions, incomplete owner and binding/GPU eviction pins PASS\n",cases);
 }
-int main(void){creation();lifetime();fences_and_reset();shutdown_policy();admission();assert(!heap_live&&!native_live);puts("Source-bound shader-object ownership/admission PASS");return 0;}
+static void private_metadata(void)
+{
+ PGRAPHVkState r=fresh();unsigned initial_native=native_live,initial_heap=heap_live;
+ ShaderSource *source=source_new(true);VkShaderEXT object=VK_NULL_HANDLE;
+ ShaderLayouts *retained_layout=source->layouts;
+ api_renderer=&r;api_source=source;api_stage=VK_SHADER_STAGE_FRAGMENT_BIT;error_mode=0;
+ VkShaderObjectCreateContext context={.device=r.device,.layout=r.descriptor_set_layout,.push_constants=r.use_push_constants_for_uniform_attrs,.geometry_shader=r.shader_objects.features.geometryShader};
+ assert(pgraph_vk_create_shader_object_handle(&context,VK_SHADER_STAGE_FRAGMENT_BIT,source,&object)==VK_SUCCESS);
+ uint64_t identity=r.next_shader_module_identity;unsigned live=r.shader_objects.live_objects;
+ ShaderModuleInfo *prepared=pgraph_vk_prepare_shader_object_metadata(VK_SHADER_STAGE_FRAGMENT_BIT,source,object);
+ assert(alive(retained_layout)&&retro_atomic_load_relaxed_int(&retained_layout->refs)==1);
+ assert(prepared&&!prepared->identity&&!prepared->refcnt&&!prepared->object_gpu_ref&&r.next_shader_module_identity==identity&&r.shader_objects.live_objects==live);
+ pgraph_vk_discard_shader_object_metadata(r.device,prepared);assert(native_live==initial_native&&heap_live==initial_heap&&r.next_shader_module_identity==identity&&r.shader_objects.live_objects==live);clean();
+ source=source_new(true);api_renderer=&r;api_source=source;api_stage=VK_SHADER_STAGE_FRAGMENT_BIT;
+ assert(pgraph_vk_create_shader_object_handle(&context,VK_SHADER_STAGE_FRAGMENT_BIT,source,&object)==VK_SUCCESS);
+ prepared=pgraph_vk_prepare_shader_object_metadata(VK_SHADER_STAGE_FRAGMENT_BIT,source,object);unsigned allocations=heap_n;
+ ShaderModuleInfo *installed=pgraph_vk_install_shader_object_metadata(&r,prepared);
+ assert(installed==prepared&&heap_n==allocations&&installed->identity==identity+1&&!installed->refcnt&&r.shader_objects.live_objects==live+1);
+ pgraph_vk_ref_shader_module(installed);pgraph_vk_unref_shader_module(&r,installed);clean();
+}
+int main(void){private_metadata();creation();lifetime();fences_and_reset();shutdown_policy();admission();assert(!heap_live&&!native_live);puts("Source-bound shader-object ownership/admission PASS");return 0;}

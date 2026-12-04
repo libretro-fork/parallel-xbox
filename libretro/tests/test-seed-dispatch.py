@@ -53,7 +53,11 @@ prefix=function(renderer,'pgraph_vk_process_pending')
 prefix=prefix[:prefix.index('    bool scanout =')]
 assert 'pgraph_vk_service_seed_words(&d->pgraph);' in prefix,'word service must precede pending work'
 prefix=prefix.replace('pgraph_vk_process_pending','pending_prefix',1)+'    (void)r;\n}'
-functions='\n'.join(parts)+'\n'+prefix
+# Native metadata completion is independently exercised by its actual-owner
+# suite. Keep that adjacent caller in the prefix, with its boundary mocked.
+native_boundary = ('static void pgraph_vk_service_native_fragments(PGRAPHState *pg) {(void)pg;}\n'
+                   if 'pgraph_vk_service_native_fragments(' in prefix else '')
+functions='\n'.join(parts)+'\n'+native_boundary+prefix
 worker=function(source,'vk_spec_compile_state')
 start=worker.index('        if (reserved) {\n            retro_spsc_write_end')
 publication=worker[start:worker.rindex('\n    }\n}')]

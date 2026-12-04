@@ -162,6 +162,7 @@ static void pgraph_vk_sync(NV2AState *d)
 
 static void pgraph_vk_process_pending(NV2AState *d)
 {
+    pgraph_vk_service_native_fragments(&d->pgraph);
     PGRAPHVkState *r = d->pgraph.vk_renderer_state;
 
     pgraph_vk_service_seed_words(&d->pgraph);

@@ -86,5 +86,6 @@ ordinary pipeline miss). OpenGL likewise retains uncovered compile/link and
 generator-completion waits. Utility and unsupported family paths remain part
 of the same open audit. Native preparation needs exact live-state admission,
 ready owner publication, generation/lifetime checks and independent physical
-qualification; this candidate does not import the private learned-native
-fragment implementation or broaden the prepared shader family.
+qualification. The separate learned-native follow-up is documented in
+`vulkan-learned-fragment-worker.md`; word publication itself does not broaden
+the prepared shader family or provide native-ready ownership.

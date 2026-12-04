@@ -190,6 +190,16 @@ typedef struct SurfaceBinding {
     bool initialized;
 } SurfaceBinding;
 
+/* Immutable same-device creation inputs. A worker job owns this snapshot
+ * through the driver's synchronous create call; lifecycle quiescence pins
+ * the device/layout, and metadata publication remains render-thread-only. */
+typedef struct VkShaderObjectCreateContext {
+    VkDevice device;
+    VkDescriptorSetLayout layout;
+    uint64_t generation;
+    bool push_constants, geometry_shader;
+} VkShaderObjectCreateContext;
+
 typedef struct ShaderModuleInfo {
     int refcnt;
     /* Unique in this renderer, including after a driver handle is reused. */
@@ -924,6 +934,9 @@ typedef struct PGRAPHVkState {
 
     struct {
         bool enabled, failed, draw, rendering, bound;
+        bool ordinary_lookup;
+        uint16_t waiting_fragment; /* demanded-record index+1, render owned */
+        uint64_t generation;
         VkPhysicalDeviceFeatures features; /* actual frontend-enabled features */
         ShaderModuleInfo *gpu_owners;
         unsigned live_objects;
@@ -1267,6 +1280,18 @@ void pgraph_vk_trim_texture_cache(PGRAPHState *pg);
 ShaderModuleInfo *pgraph_vk_create_shader_object_from_spirv(PGRAPHVkState *r,
                                        VkShaderStageFlagBits stage, ShaderSource *source,
                                        bool optional);
+VkResult pgraph_vk_create_shader_object_handle(const VkShaderObjectCreateContext *context,
+    VkShaderStageFlagBits stage, const ShaderSource *source, VkShaderEXT *object);
+ShaderModuleInfo *pgraph_vk_prepare_shader_object_metadata(
+    VkShaderStageFlagBits stage, ShaderSource *source, VkShaderEXT object);
+ShaderModuleInfo *pgraph_vk_install_shader_object_metadata(PGRAPHVkState *r,
+                                                         ShaderModuleInfo *info);
+void pgraph_vk_discard_shader_object_metadata(VkDevice device,
+                                             ShaderModuleInfo *info);
+void pgraph_vk_service_native_fragments(PGRAPHState *pg);
+ShaderModuleInfo *pgraph_vk_adopt_shader_object_from_spirv(PGRAPHVkState *r,
+    VkShaderStageFlagBits stage, ShaderSource *source, VkShaderEXT object);
+void pgraph_vk_fragment_native_draw(PGRAPHState *pg);
 void pgraph_vk_shader_object_use(PGRAPHVkState *r, ShaderModuleInfo *module);
 void pgraph_vk_shader_objects_retire(PGRAPHVkState *r);
 void pgraph_vk_shader_objects_disable(PGRAPHState *pg);

@@ -15,7 +15,7 @@ typedef struct LruNode{uint64_t hash;struct LruNode *next;}LruNode;
 typedef struct Lru{LruNode *bins[1];}Lru;
 typedef struct ShaderModuleInfo{unsigned identity;}ShaderModuleInfo;
 typedef struct ShaderBinding{LruNode node;bool ready_vertex_route,ready_fragment_route,shader_object_route;ShaderState state;struct{ShaderModuleInfo *module_info;}vsh,geom,psh;}ShaderBinding;
-typedef struct PGRAPHVkState{Lru shader_cache;struct{bool ready,route;}ready_vertex;struct{bool route;}ready_fragment;struct{bool enabled;}shader_objects;ShaderBinding *shader_binding;bool sibling_retry;unsigned uniforms_changed;struct{bool valid;}vi_last;}PGRAPHVkState;
+typedef struct PGRAPHVkState{Lru shader_cache;struct{bool ready,route;}ready_vertex;struct{bool route;}ready_fragment;struct{bool enabled,ordinary_lookup;}shader_objects;ShaderBinding *shader_binding;bool sibling_retry,shader_bindings_changed;unsigned uniforms_changed;struct{bool valid;}vi_last;}PGRAPHVkState;
 struct PGRAPHState{PGRAPHVkState *vk_renderer_state;bool program_data_dirty;unsigned uniform_attrs;struct{float inline_value[4];}vertex_attributes[16];};
 /* TYPES */
 static ShaderBinding owners[4];static ShaderModuleInfo ordinary={0},prepared={1},native_module={2};static unsigned allocated,uniforms;
@@ -26,6 +26,7 @@ static void update_shader_uniform_locs(ShaderBinding *b){assert(b);uniforms++;}
 static unsigned lru_hash_to_bin(Lru *l,uint64_t h){(void)l;(void)h;return 0;}
 static LruNode *lru_lookup(Lru *l,uint64_t h,const void *key){for(LruNode *n=l->bins[0];n;n=n->next)if(n->hash==h&&!shader_cache_entry_compare(l,n,key))return n;assert(allocated<4);LruNode *n=&owners[allocated++].node;n->hash=h;shader_cache_entry_init(l,n,key);n->next=l->bins[0];l->bins[0]=n;return n;}
 bool pgraph_glsl_need_geom(const GeomState *s){(void)s;return false;}
+static void update_shader_uniforms(PGRAPHState *pg){assert(pg);uniforms++;}
 /* PRODUCTION */
 int main(void){
  PGRAPHVkState r={0};r.ready_vertex.ready=true;r.shader_objects.enabled=true;PGRAPHState pg={.vk_renderer_state=&r,.uniform_attrs=1};ShaderState original={0};original.vsh.programmable.program_length=1;uint64_t hash=123;
@@ -40,5 +41,6 @@ int main(void){
   * while native ShaderEXT/VkShaderModule ownership changes independently. */
  r.shader_objects.enabled=false;ShaderBinding *fallback=get_shader_binding_for_state(&r,&original,hash);assert(fallback!=exotic&&!fallback->shader_object_route&&fallback->vsh.module_info==&native_module&&allocated==3);assert(exotic->shader_object_route&&exotic->vsh.module_info==&ordinary);assert(pgraph_vk_ready_shader_binding(&r,&original,hash)==fallback);assert(shader_cache_entry_compare_view(&r.shader_cache,&viewed.node,&view));assert(ready_binding_compare(&r.shader_cache,&exotic->node,&input));assert(!ready_binding_compare(&r.shader_cache,&fallback->node,&input));ShaderBinding native_view={0};shader_cache_entry_init_view(&r.shader_cache,&native_view.node,&view);assert(!native_view.shader_object_route&&!shader_cache_entry_compare_view(&r.shader_cache,&native_view.node,&view));
  r.shader_objects.enabled=true;assert(get_shader_binding_for_state(&r,&original,hash)==exotic&&allocated==3);assert(pgraph_vk_ready_shader_binding(&r,&original,hash)==exotic);assert(shader_cache_entry_compare_view(&r.shader_cache,&native_view.node,&view));
+ r.shader_objects.ordinary_lookup=true;assert(get_shader_binding_for_state(&r,&original,hash)==fallback&&allocated==3);assert(pgraph_vk_ready_shader_binding(&r,&original,hash)==fallback);assert(shader_cache_entry_compare_view(&r.shader_cache,&viewed.node,&view));assert(!shader_cache_entry_compare_view(&r.shader_cache,&native_view.node,&view));assert(!ready_binding_compare(&r.shader_cache,&fallback->node,&input));pgraph_vk_use_ready_shader_binding(&pg,fallback);assert(r.shader_binding==fallback&&r.shader_bindings_changed&&uniforms==2);r.shader_objects.ordinary_lookup=false;assert(pgraph_vk_ready_shader_binding(&r,&original,hash)==exotic);
  puts("Vulkan prepared route:actual finite->NaN->finite dirty selection, stable same guest/hash namespace, immutable A/B/A owners, independent ShaderEXT/module namespace, view and ready materialization/query mode guards PASS");return 0;
 }

@@ -21,6 +21,8 @@
 
 - VP signed 24-bit PCM now reads the high 24 bits of its 32-bit container, matching GP DMA format-2 loopback. Negative samples and arbitrary low padding bytes retain the intended signal instead of turning padding and shifted sample bits into audio.
 
+- Vulkan can prepare previously observed ordinary native fragment owners on its existing worker and adopt exact ready owners without draw-side allocation or driver calls. Unknown or unfinished work keeps the exact ordinary fallback; native GPU correctness and timing still require qualification.
+
 - Vulkan shader-object draws can reuse shader words completed after the last seed input or between guest flips. Bounded FIFO service keeps existing fallback rendering and avoids native GPU creation, waits, allocation and ready-owner eviction at that service point. This removes a source of repeated SPIR-V emission; native shader/pipeline creation and cold-play stutter remain open.
 
 - GP DSP accesses to unpopulated X memory now return zero and discard writes, including DMA descriptor and payload crossings, instead of producing full-scale data or terminating the core.

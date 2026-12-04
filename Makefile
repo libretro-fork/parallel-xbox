@@ -565,3 +565,17 @@ qcowinputtest: $(QCOWINPUTTEST)
 .PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest fileiotest FORCE
 
 -include $(ALL_OBJECTS:.o=.d)
+
+# CPU-only learned native fragment ownership and executable fault controls.
+PYTHON ?= python3
+vknativefragment:
+	$(PYTHON) $(CORE_DIR)/libretro/tests/test-vk-native-fragment-worker.py $(CORE_DIR) $(CC)
+.PHONY: vknativefragment
+
+vknativefragmentseed:
+	$(PYTHON) $(CORE_DIR)/libretro/tests/test-vk-native-fragment-seed.py $(CORE_DIR) $(CC)
+.PHONY: vknativefragmentseed
+
+vknativeadopt:
+	$(PYTHON) $(CORE_DIR)/libretro/tests/test-vk-native-ready-adopt.py $(CORE_DIR) $(CC)
+.PHONY: vknativeadopt
