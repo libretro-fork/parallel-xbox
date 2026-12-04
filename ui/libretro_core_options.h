@@ -196,7 +196,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xemu_cpu_core",
         "CPU Core (Restart)",
         NULL,
-        "How the game's x86 code is run. \"Recompiler\" translates it through the emulator's portable translator, on every host. \"Direct x86\" (experimental) runs integer code as the game's own instructions on x86-64 hosts, with the game's memory mapped by the host's MMU, and leaves everything else (floating point, for one) to the recompiler; faster on integer code, no faster on the rest. Needs Linux, or Windows 10 1803 or newer; otherwise the recompiler is used. Restart RetroArch after changing it.",
+        "How the game's x86 code is run. \"Recompiler\" translates it through the emulator's portable translator, on every host. \"Direct x86\" (experimental) runs the game's code as its own instructions on x86-64 hosts, floating point included, with the game's memory mapped by the host's MMU, and leaves the rest to the recompiler. Its floating point is the processor's own, which the recompiler's is with Hard FPU off. Needs Linux, or Windows 10 1803 or newer; otherwise the recompiler is used. Restart RetroArch after changing it.",
         NULL,
         "system",
         {

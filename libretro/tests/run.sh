@@ -666,6 +666,9 @@ nasm -f bin -I"$here/rom/" -o "$work/sysdvdpio/xemu/Complex_4627v1.03.bin" "$her
 mkdir -p "$work/sysxd/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxd/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysxd/xemu/Complex_4627v1.03.bin" "$here/rom/direct-core.asm"
+mkdir -p "$work/sysxdfp/xemu"
+cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxdfp/xemu/"
+nasm -f bin -I"$here/rom/" -o "$work/sysxdfp/xemu/Complex_4627v1.03.bin" "$here/rom/direct-fp.asm"
 mkdir -p "$work/sysfcmov80/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysfcmov80/xemu/"
 nasm -f bin -I"$here/rom/" -o "$work/sysfcmov80/xemu/Complex_4627v1.03.bin" "$here/rom/fcmov-80.asm"
@@ -836,33 +839,77 @@ done
 
 # The direct CPU core (CPU Core: Direct x86, x86-64 hosts). What it must get
 # right about guest memory with paging on (rom/direct-core.asm: aliases,
-# remapping, TLB flushes, #PF, rewritten code, wrapping addresses), then the
-# CPU test
+# remapping, TLB flushes, #PF, rewritten code, wrapping addresses), about
+# x87, MMX, SSE, the string instructions and DIV, which it runs as the
+# host's own (rom/direct-fp.asm: the floating-point state across blocks,
+# calls, faults and device accesses; #PF, #DE, #GP and #NM at their
+# instructions), then the CPU test
 # ROMs: under it, each gives what it gives under the recompiler, to the
 # byte of RAM and the sample of sound, with CPU Boost on and off. And blocks
 # did run directly: a Linux core says how many (XEMU_XD_STATS); a core whose
 # host cannot (it says so and uses the recompiler) still has to match.
+#
+# The direct core's floating point is the processor's (test-xd-translate.py
+# holds it to that, instruction by instruction). The recompiler's is that
+# with Hard FPU off; with it on (the default) it computes the x87 in
+# doubles and keeps the stack in the block's own temporaries, which three
+# of the ROMs see - so these are compared as follows, and every other ROM
+# with the default as before:
+#
+#  - fcmov-80.asm ("Run hard FPU off", its own test further down does):
+#    with Hard FPU on the recompiler's FCMOV rounds an 80-bit register to
+#    53 bits (8123456789abcdef becomes 81234567 89abd000) and the ROM fails
+#    under it at its third case; the direct core's FCMOV moves all 64.
+#    Compared with Hard FPU off.
+#  - direct-fp.asm: with Hard FPU on the recompiler loses the x87 stack's
+#    changes of a block when an instruction of the block takes a page fault
+#    (case 6: FLD, then FADD of a page that is not present, gives the
+#    operand instead of the sum). Compared with Hard FPU off; and the
+#    direct core has to pass it with Hard FPU on too.
+#  - mmx-tags.asm passes under both cores, with the same sound and results,
+#    but its RAM is not the same: a processor (and so the direct core) sets
+#    the exponent field of an x87 register written as an MMX register to
+#    all ones, the recompiler leaves it, and the ROM's FXSAVE images have
+#    the difference (bytes 8 and 9 of each register). Its RAM hash is left
+#    out of the comparison, with Hard FPU on and off.
+#
+# Then the ROMs with floating point once more with Hard FPU off, the exact
+# reference: the same RAM and sound under both cores (mmx-tags.asm as
+# above).
+xd_compare() { # rom, boost, Hard FPU option or nothing, frames
+  xd_rom=$1; xd_boost=$2; xd_fpu=$3
+  for cpu in recompiler direct; do
+    XEMU_XD_STATS=1 t "$xd_rom, CPU Core $cpu, CPU Boost $xd_boost${xd_fpu:+, Hard FPU $xd_fpu}" \
+      $h "$(path "$core")" "$(path "$work/$xd_rom")" \
+      $vp --opt "xemu_cpu_boost=$xd_boost" --opt "xemu_cpu_core=$cpu" \
+      ${xd_fpu:+--opt "xemu_hard_fpu=$xd_fpu"} \
+      --frames 60 --strict --peek 0x300000 --peek 0x300004 \
+      --peek 0x300008 --peek 0x30000c --peek 0x300028 \
+      >"$work/xd-$xd_rom-$xd_boost-$cpu.txt" 2>&1
+    grep -E '^(audio_hash|ram_size|peek_)' \
+      "$work/xd-$xd_rom-$xd_boost-$cpu.txt" >"$work/xd-$cpu.txt"
+    case $xd_rom in
+    sysmmx)
+      sed -i.bak 's/ ram_hash=.*//' "$work/xd-$cpu.txt"
+      ;;
+    esac
+  done
+  if ! cmp -s "$work/xd-recompiler.txt" "$work/xd-direct.txt"; then
+    diff "$work/xd-recompiler.txt" "$work/xd-direct.txt" || true
+    echo "FAIL: CPU Core Direct x86 differs from the recompiler ($xd_rom, CPU Boost $xd_boost${xd_fpu:+, Hard FPU $xd_fpu})"
+    exit 1
+  fi
+}
 case $(uname -m) in
 x86_64|amd64)
-  for rom in sysxd sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
+  for rom in sysxd sysxdfp sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
              sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysapd syssb \
              sysec sysei sysaddzero syssubzero sysselfsub sysahf sysdl; do
     for boost in enabled disabled; do
-      for cpu in recompiler direct; do
-        XEMU_XD_STATS=1 t "$rom, CPU Core $cpu, CPU Boost $boost" \
-          $h "$(path "$core")" "$(path "$work/$rom")" \
-          $vp --opt "xemu_cpu_boost=$boost" --opt "xemu_cpu_core=$cpu" \
-          --frames 60 --strict --peek 0x300000 --peek 0x300004 \
-          --peek 0x300008 --peek 0x30000c --peek 0x300028 \
-          >"$work/xd-$rom-$boost-$cpu.txt" 2>&1
-        grep -E '^(audio_hash|ram_size|peek_)' \
-          "$work/xd-$rom-$boost-$cpu.txt" >"$work/xd-$cpu.txt"
-      done
-      if ! cmp -s "$work/xd-recompiler.txt" "$work/xd-direct.txt"; then
-        diff "$work/xd-recompiler.txt" "$work/xd-direct.txt" || true
-        echo "FAIL: CPU Core Direct x86 differs from the recompiler ($rom, CPU Boost $boost)"
-        exit 1
-      fi
+      case $rom in
+      sysfcmov80|sysxdfp) xd_compare "$rom" "$boost" disabled ;;
+      *) xd_compare "$rom" "$boost" "" ;;
+      esac
       case $core in
       *.so)
         if ! grep -q "Direct x86: [1-9][0-9]* blocks" \
@@ -880,6 +927,39 @@ x86_64|amd64)
       echo "FAIL: direct-core.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
       exit 1
     fi
+    if [ "$rom" = sysxdfp ]; then
+      if ! grep -q "peek_0x300000=0x4b4f5046" "$work/xd-direct.txt"; then
+        cat "$work/xd-direct.txt"
+        echo "FAIL: direct-fp.asm: case $(grep -o 'peek_0x300004=.*' "$work/xd-direct.txt")"
+        exit 1
+      fi
+      # ... by its floating-point instructions as the host's own, their
+      # state loaded and stored; the transcendental ones by the
+      # recompiler's helpers from inside the blocks; the two #DEs and
+      # the #GP from the host's own faults.
+      case $core in
+      *.so)
+        if ! grep -q "Direct x86: [1-9][0-9]* blocks with x87, MMX or SSE; the floating-point state loaded [1-9][0-9]* times and refused [1-9][0-9]* times, [1-9][0-9]* helpers called in blocks; [0-9]* instructions left to the recompiler when reached, 3 for a fault that is not the mirror's" \
+             "$work/xd-sysxdfp-disabled-direct.txt"; then
+          grep "Direct x86" "$work/xd-sysxdfp-disabled-direct.txt"
+          echo "FAIL: direct-fp.asm did not run its floating point, its helpers or its faults directly"
+          exit 1
+        fi
+        ;;
+      esac
+      for boost in enabled disabled; do
+        t "direct-fp.asm, CPU Core direct, Hard FPU on, CPU Boost $boost" \
+          $h "$(path "$core")" "$(path "$work/sysxdfp")" \
+          $vp --opt "xemu_cpu_boost=$boost" --opt "xemu_cpu_core=direct" \
+          --opt "xemu_hard_fpu=enabled" --frames 60 --strict \
+          --peek 0x300000 --peek 0x300004 >"$work/xdfp-hard-$boost.txt" 2>&1
+        if ! grep -q "peek_0x300000=0x4b4f5046" "$work/xdfp-hard-$boost.txt"; then
+          cat "$work/xdfp-hard-$boost.txt"
+          echo "FAIL: direct-fp.asm with Hard FPU on: case $(grep -o 'peek_0x300004=.*' "$work/xdfp-hard-$boost.txt")"
+          exit 1
+        fi
+      done
+    fi
     # ... and a guest that flushes its TLB over and over (case 15: 2000
     # times, 64 pages in use) has its pages mapped once, not every time:
     # the first Direct x86 core mapped 128000 here, a fault each.
@@ -893,6 +973,12 @@ x86_64|amd64)
       fi
       ;;
     esac
+  done
+  for rom in sysshuf sysft0 sysmmx sysmmxscalar sysfsw sysfpload sysapd \
+             syssb sysec sysei sysahf; do
+    for boost in enabled disabled; do
+      xd_compare "$rom" "$boost" disabled
+    done
   done
   ;;
 esac

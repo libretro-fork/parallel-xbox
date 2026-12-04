@@ -375,6 +375,12 @@ typedef struct CPUNegativeOffsetState {
     CPUTLB tlb;
     IcountDecr icount_decr;
     bool can_do_io;
+    /* The direct CPU core (accel/tcg/xd-glue.c): the guest's x87, MMX and
+     * SSE state is the host's (its blocks are running), not the CPU
+     * state's. Never set outside its blocks' code and fault handler. */
+    uint8_t xd_fp_live;
+    /* ... and it was when its blocks were last left */
+    uint8_t xd_fp_left;
     /* The libretro core's idle detection (ui/libretro.c, lr_quiet_exit):
      * instructions left before a store-free run nominates an idle-loop
      * candidate. Time skips still require a verified idle loop or device

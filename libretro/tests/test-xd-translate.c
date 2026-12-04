@@ -5,7 +5,10 @@
  * from the same registers, flags and memory: once as it stands, by the
  * host in 32-bit compatibility mode, and once as the block
  * xd_translate() makes of it. Registers, flags, the address execution
- * continues at and all of memory must come out the same.
+ * continues at and all of memory must come out the same - and, when the
+ * case has x87, MMX or SSE instructions, the floating-point state: both
+ * runs start from the same FXSAVE image (stack depth, tags, NaNs,
+ * denormals, each precision and rounding mode) and end in one.
  *
  * x86-64 Linux only (a 32-bit code segment in a 64-bit process).
  * The cases come from test-xd-translate.py.
@@ -34,6 +37,9 @@
 #define FAR_PTR    (LOW_BASE + 0x2800u)
 #define THUNK      (LOW_BASE + 0x2900u)
 #define STATE      (LOW_BASE + 0x3000u)
+#define FX_IN      (LOW_BASE + 0x3200u)   /* the runner's FXRSTOR image */
+#define FX_OUT     (LOW_BASE + 0x3400u)   /* ... and its FXSAVE's */
+#define FX_MXCSR   (LOW_BASE + 0x3600u)   /* C's MXCSR */
 #define TMP_STACK  (LOW_BASE + 0x5000u)
 #define DATA       (LOW_BASE + 0x10000u)  /* what the cases read and write */
 #define DATA_SIZE  0x4000u
@@ -61,7 +67,15 @@ typedef struct Env {
     uint16_t budget_low;
     int16_t budget_high;
     int32_t quiet;
+    uint32_t fpip, fpdp;
+    uint16_t fpcs, fpds;
+    uint32_t sel[6];
+    uint32_t eflags;
+    uint8_t fp_live, fp_left;
 } Env;
+
+/* (xd_test_enter and xd_test_ret know where the budget is) */
+typedef char env_budget_at_52[offsetof(Env, budget_low) == 52 ? 1 : -1];
 
 #define FLAGS 0x8D5u
 
@@ -70,6 +84,13 @@ static uint8_t *jit;
 static uint8_t *snap_low, *snap_high;
 static uint64_t ret_cache[1 + 4 * 16];
 static unsigned long left_calls;
+
+/* The floating-point state: what a case starts from, and what the block
+ * and the processor each left */
+static XDFpArea fp_area __attribute__((aligned(64)));
+static uint8_t fx_init[512], fx_block[512];
+static unsigned fp_fills, fp_spills;
+static int fp_refuse;
 
 /* rbp = env, r15 = budget; runs code until it jumps to xd_test_ret */
 uint64_t xd_test_enter(Env *env, void *code);
@@ -96,7 +117,107 @@ __asm__(
     "  mov %r15w, 52(%rbp)\n"
     "  add $72, %rsp\n"
     "  pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n pop %rbx\n"
-    "  ret\n");
+    "  ret\n"
+    /* a block's instruction that is not the block's to run: called, and
+     * does not go back */
+    ".globl xd_test_bail\n"
+    "xd_test_bail:\n"
+    "  add $8, %rsp\n"
+    "  mov $0x7777, %eax\n"
+    "  jmp xd_test_ret\n");
+extern char xd_test_bail[];
+
+static int test_fp_fill(Env *env)
+{
+    (void)env;
+    if (fp_refuse) {
+        return 0;
+    }
+    memcpy(fp_area.image, fx_init, 512);
+    fp_fills++;
+    return 1;
+}
+
+static void test_fp_spill(Env *env)
+{
+    (void)env;
+    memcpy(fx_block, fp_area.image, 512);
+    fp_spills++;
+}
+
+/* What a block calls for an instruction its caller computes (FSIN, in the
+ * case below): this one changes the sign of ST(0) in the image */
+static unsigned fp_calls;
+static void test_fp_helper(Env *env)
+{
+    (void)env;
+}
+
+static void test_fp_call(Env *env, void (*helper)(Env *))
+{
+    (void)env;
+    if (helper == test_fp_helper) {
+        fp_area.image[XD_FX_ST + 9] ^= 0x80;
+        fp_calls++;
+    }
+}
+
+/* The block of a few bytes at CODE_PC (with x87, MMX and SSE allowed) */
+static int small_block(const XDConfig *cfg, XDBlock *b, const uint8_t *bytes,
+                       unsigned len, uint8_t *out)
+{
+    uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
+
+    memcpy(code, bytes, len);
+    memset(b, 0, sizeof(*b));
+    b->code = code;
+    b->pc = CODE_PC;
+    b->code_len = len;
+    b->max_insns = XD_MAX_INSNS;
+    b->use_budget = 1;
+    b->irq_check = 1;
+    b->same_page_only = 1;
+    b->fp = XD_FP_X87 | XD_FP_SSE;
+    b->tb.lo = 0x1000;
+    b->out = out;
+    b->out_addr.lo = (uint32_t)(uintptr_t)out;
+    b->out_addr.hi = (uint32_t)((uint64_t)(uintptr_t)out >> 32);
+    return xd_translate(cfg, b);
+}
+
+static void small_env(Env *env)
+{
+    memset(env, 0, sizeof(*env));
+    env->df = 1;
+    env->eip = CODE_PC;
+    env->budget_low = 1000;
+    env->regs[3] = DATA + 0x800;
+    env->regs[4] = STACK_TOP - 0x100;
+    env->regs[5] = DATA + 0x1000;
+    env->regs[6] = DATA + 0x1800;
+    env->regs[7] = DATA + 0x2000;
+    env->sel[0] = 0x18;
+    env->sel[1] = 0x08;
+    env->sel[2] = 0x28;
+    env->sel[3] = 0x10;
+    env->sel[4] = 0x30;
+    fp_fills = fp_spills = fp_calls = 0;
+    fp_refuse = 0;
+    /* an empty x87 stack, 64 bits, to nearest */
+    memset(fx_init, 0, 512);
+    fx_init[0] = 0x7F;
+    fx_init[1] = 0x03;
+    fx_init[24] = 0x80;
+    fx_init[25] = 0x1F;
+}
+
+#define MUST(cond, what) \
+    do { \
+        if (!(cond)) { \
+            fprintf(stderr, "FAIL: %s (line %d)\n", what, __LINE__); \
+            return 1; \
+        } \
+    } while (0)
 
 static void *test_lookup(Env *env)
 {
@@ -143,6 +264,8 @@ static void build_stub(void)
 
     /* push ss; pop ds; push ss; pop es: a 64-bit process's are null */
     *p++ = 0x16; *p++ = 0x1F; *p++ = 0x16; *p++ = 0x07;
+    /* fxrstor [FX_IN] */
+    *p++ = 0x0F; *p++ = 0xAE; *p++ = 0x0D; put32(&p, FX_IN);
     /* mov [host_esp], esp */
     *p++ = 0x89; *p++ = 0x25; put32(&p, (uint32_t)(uintptr_t)&s->host_esp);
     /* mov esp, TMP_STACK; push dword [eflags]; popfd */
@@ -168,6 +291,10 @@ static void build_stub(void)
     for (r = 0; r < 8; r++) {
         *p++ = 0x89; *p++ = ld[r]; put32(&p, (uint32_t)(uintptr_t)&s->regs[r]);
     }
+    /* fxsave [FX_OUT]; fninit; ldmxcsr [FX_MXCSR]: C's state again */
+    *p++ = 0x0F; *p++ = 0xAE; *p++ = 0x05; put32(&p, FX_OUT);
+    *p++ = 0xDB; *p++ = 0xE3;
+    *p++ = 0x0F; *p++ = 0xAE; *p++ = 0x15; put32(&p, FX_MXCSR);
     *p++ = 0xBC; put32(&p, TMP_STACK);
     *p++ = 0x9C;
     *p++ = 0x8F; *p++ = 0x05; put32(&p, (uint32_t)(uintptr_t)&s->eflags);
@@ -197,7 +324,10 @@ static void run32(void)
         "mov %%r12, %%rsp\n"
         : : [stk] "r"((uint64_t)TMP_STACK - 0x800), [fp] "r"((uint64_t)THUNK)
         : "r12", "rax", "rcx", "rdx", "rbx", "rsi", "rdi", "rbp", "memory",
-          "cc");
+          "cc", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6",
+          "xmm7", "mm0", "mm1", "mm2", "mm3", "mm4", "mm5", "mm6", "mm7",
+          "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)",
+          "st(7)");
 }
 
 static uint32_t rnd_state = 0x12345678u;
@@ -224,6 +354,179 @@ static uint32_t rnd_val(void)
     return rnd();
 }
 
+/* An 80-bit value for a register of the x87 stack */
+static void rnd_x87(uint8_t *p)
+{
+    static const double some[] = { 0.0, 1.0, -1.0, 2.0, 0.5, 3.14159265358979,
+                                   -7.25, 1e10, 1e-10, 123456789.0, 65536.0,
+                                   -2147483648.0, 4294967296.0, 1e300, 1e-300,
+                                   0.1, 255.0, 1e19, -1e19, 32767.5 };
+    uint64_t mant = ((uint64_t)rnd() << 32) | rnd();
+    uint16_t se = (uint16_t)rnd();
+    uint32_t k = rnd() % 16;
+
+    if (k < 8) {
+        long double v = some[rnd() % (sizeof(some) / sizeof(some[0]))];
+
+        if (k & 1) {
+            v *= 1.0L + (long double)(rnd() & 0xFFFF) / 65536.0L;
+        }
+        if (k & 2) {
+            v = -v;
+        }
+        memcpy(p, &v, 10);
+        return;
+    }
+    switch (k) {
+    case 8:  /* a normal number of any size */
+        mant |= (uint64_t)1 << 63;
+        if ((se & 0x7FFF) == 0x7FFF || !(se & 0x7FFF)) {
+            se ^= 0x1234;
+        }
+        break;
+    case 9:  /* near one */
+        mant |= (uint64_t)1 << 63;
+        se = (uint16_t)((se & 0x8000) | (0x3FF0 + (se & 0x1F)));
+        break;
+    case 10: /* an infinity */
+        mant = (uint64_t)1 << 63;
+        se |= 0x7FFF;
+        break;
+    case 11: /* a quiet NaN */
+        mant |= (uint64_t)3 << 62;
+        se |= 0x7FFF;
+        break;
+    case 12: /* a signalling one */
+        mant = (mant & ~((uint64_t)1 << 62)) | ((uint64_t)1 << 63) | 1;
+        se |= 0x7FFF;
+        break;
+    case 13: /* a denormal */
+        mant &= ~((uint64_t)1 << 63);
+        se &= 0x8000;
+        break;
+    case 14: /* a zero */
+        mant = 0;
+        se &= 0x8000;
+        break;
+    default: /* anything, the encodings no number has among them */
+        break;
+    }
+    memcpy(p, &mant, 8);
+    memcpy(p + 8, &se, 2);
+}
+
+static uint32_t rnd_f32(void)
+{
+    static const float some[] = { 0.0f, 1.0f, -1.0f, 0.5f, 2.0f, 3.5f, 100.0f,
+                                  -0.25f, 1e10f, 1e-10f, 65535.0f, 1e38f,
+                                  1e-38f, 16777216.0f, -2147483648.0f,
+                                  0.1f };
+    uint32_t k = rnd() % 16, v;
+    float f;
+
+    switch (k) {
+    case 0:
+        return 0x7F800000u | (rnd() & 0x80000000u);          /* infinity */
+    case 1:
+        return 0x7FC00000u | (rnd() & 0x803FFFFFu);          /* quiet NaN */
+    case 2:
+        return 0x7F800001u | (rnd() & 0x803FFFFFu & ~0x400000u);
+    case 3:
+        return rnd() & 0x807FFFFFu;                          /* denormal */
+    case 4:
+        return rnd();
+    default:
+        f = some[rnd() % (sizeof(some) / sizeof(some[0]))];
+        if (k & 1) {
+            f *= 1.0f + (float)(rnd() & 0xFFF) / 4096.0f;
+        }
+        if (k & 2) {
+            f = -f;
+        }
+        memcpy(&v, &f, 4);
+        return v;
+    }
+}
+
+static uint64_t rnd_f64(void)
+{
+    uint32_t k = rnd() % 12;
+    uint64_t v = ((uint64_t)rnd() << 32) | rnd();
+    double d;
+
+    switch (k) {
+    case 0:
+        return 0x7FF0000000000000ull | (v & 0x8000000000000000ull);
+    case 1:
+        return 0x7FF8000000000000ull | v;
+    case 2:
+        return (v & 0x800FFFFFFFFFFFFFull) | 0x7FF0000000000001ull;
+    case 3:
+        return v & 0x800FFFFFFFFFFFFFull;
+    case 4:
+        return v;
+    default:
+        d = (double)(int32_t)rnd() / (double)(1u << (rnd() & 31));
+        if (k & 1) {
+            d *= 1e30;
+        }
+        memcpy(&v, &d, 8);
+        return v;
+    }
+}
+
+/* The floating-point state a case starts from, as FXRSTOR takes it: every
+ * exception masked (a block is not run otherwise), the rest anything */
+static void rnd_fx(uint8_t *img, int daz)
+{
+    static const uint8_t depths[] = { 0, 1, 2, 2, 3, 4, 5, 7, 8, 8 };
+    static const uint16_t pcs[] = { 0x000, 0x200, 0x300 };
+    unsigned top = rnd() & 7, depth = depths[rnd() % sizeof(depths)], i;
+    uint16_t fcw, fsw, ftw = 0;
+    uint32_t mxcsr;
+
+    memset(img, 0, 512);
+    fcw = (uint16_t)(0x007F | pcs[rnd() % 3] | ((rnd() & 3) << 10));
+    fsw = (uint16_t)((top << 11) | (rnd() & 0x4700) | (rnd() & rnd() & 0x7F));
+    for (i = 0; i < depth; i++) {
+        ftw |= (uint16_t)(1u << ((top + i) & 7));
+    }
+    mxcsr = 0x1F80 | ((rnd() & 3) << 13) | (rnd() & rnd() & 0x3F);
+    if ((rnd() & 3) == 0) {
+        mxcsr |= 0x8000;
+    }
+    if (daz && (rnd() & 3) == 0) {
+        mxcsr |= 0x40;
+    }
+    memcpy(img + XD_FX_FCW, &fcw, 2);
+    memcpy(img + XD_FX_FSW, &fsw, 2);
+    img[XD_FX_FTW] = (uint8_t)ftw;
+    memcpy(img + XD_FX_MXCSR, &mxcsr, 4);
+    for (i = 0; i < 8; i++) {
+        rnd_x87(img + XD_FX_ST + 16 * i);
+    }
+    for (i = 0; i < 32; i++) {
+        uint32_t v = rnd_f32();
+
+        memcpy(img + XD_FX_XMM + 4 * i, &v, 4);
+    }
+}
+
+/* What two FXSAVE images of the same state need not agree on: the last
+ * instruction's and operand's addresses and opcode, and what a 32-bit
+ * FXSAVE does not write */
+static void fx_mask(uint8_t *img)
+{
+    unsigned i;
+
+    memset(img + 6, 0, 18);
+    memset(img + 28, 0, 4);
+    for (i = 0; i < 8; i++) {
+        memset(img + XD_FX_ST + 16 * i + 10, 0, 6);
+    }
+    memset(img + XD_FX_XMM + 128, 0, 512 - (XD_FX_XMM + 128));
+}
+
 static void fail(const XDCase *c, int iter, const char *what, uint32_t want,
                  uint32_t got)
 {
@@ -241,7 +544,8 @@ static void fail(const XDCase *c, int iter, const char *what, uint32_t want,
 int main(int argc, char **argv)
 {
     XDConfig cfg;
-    unsigned n, total = 0, skipped = 0;
+    unsigned n, total = 0, skipped = 0, fp_total = 0, bailed = 0;
+    int host_daz;
     int iters = argc > 1 ? atoi(argv[1]) : 48;
     uint64_t a;
 
@@ -267,6 +571,7 @@ int main(int argc, char **argv)
     cfg.off_cc_src = offsetof(Env, cc_src);
     cfg.off_cc_op = offsetof(Env, cc_op);
     cfg.off_df = offsetof(Env, df);
+    cfg.off_eflags = offsetof(Env, eflags);
     cfg.off_fs_base = offsetof(Env, fs_base);
     cfg.off_budget_low = offsetof(Env, budget_low);
     cfg.off_budget_high = offsetof(Env, budget_high);
@@ -286,6 +591,36 @@ int main(int argc, char **argv)
 
     a = (uint64_t)(uintptr_t)test_left;
     cfg.left.lo = (uint32_t)a; cfg.left.hi = (uint32_t)(a >> 32);
+
+    cfg.off_fp_live = offsetof(Env, fp_live);
+    cfg.off_fp_left = offsetof(Env, fp_left);
+    cfg.off_fpip = offsetof(Env, fpip);
+    cfg.off_fpdp = offsetof(Env, fpdp);
+    cfg.off_fpcs = offsetof(Env, fpcs);
+    cfg.off_fpds = offsetof(Env, fpds);
+    cfg.off_seg_sel = offsetof(Env, sel);
+    cfg.seg_stride = 4;
+    cfg.avx = __builtin_cpu_supports("avx");
+    a = (uint64_t)(uintptr_t)&fp_area;
+    cfg.fp_area.lo = (uint32_t)a; cfg.fp_area.hi = (uint32_t)(a >> 32);
+    a = (uint64_t)(uintptr_t)test_fp_fill;
+    cfg.fp_fill.lo = (uint32_t)a; cfg.fp_fill.hi = (uint32_t)(a >> 32);
+    a = (uint64_t)(uintptr_t)test_fp_spill;
+    cfg.fp_spill.lo = (uint32_t)a; cfg.fp_spill.hi = (uint32_t)(a >> 32);
+    a = (uint64_t)(uintptr_t)xd_test_bail;
+    cfg.bail.lo = (uint32_t)a; cfg.bail.hi = (uint32_t)(a >> 32);
+    a = (uint64_t)(uintptr_t)test_fp_call;
+    cfg.fp_call.lo = (uint32_t)a; cfg.fp_call.hi = (uint32_t)(a >> 32);
+    {
+        /* whether the host has MXCSR's denormals-are-zeros bit */
+        static uint8_t probe[512] __attribute__((aligned(16)));
+        uint32_t mask, mx = 0x1F80;
+
+        __asm__ volatile("fxsave %0" : "=m" (probe));
+        memcpy(&mask, probe + 28, 4);
+        host_daz = (mask & 0x40) != 0;
+        memcpy((void *)(uintptr_t)FX_MXCSR, &mx, 4);
+    }
 
     /* computed jumps: a table that knows the taken pad alone, as a block
      * that stores the state back and leaves */
@@ -324,8 +659,10 @@ int main(int argc, char **argv)
         *p++ = 0xE9;
         rel = (int32_t)((uint8_t *)xd_test_ret0 - (p + 4));
         put32(&p, (uint32_t)rel);
-        ret_cache[1 + 2 * (PAD_TAKEN & 15)] = PAD_TAKEN | ((uint64_t)7 << 32);
-        ret_cache[2 + 2 * (PAD_TAKEN & 15)] = (uint64_t)(uintptr_t)(jit + 0x9000);
+        ret_cache[1 + 2 * XD_RET_INDEX(PAD_TAKEN, 0, 4)] =
+            PAD_TAKEN | ((uint64_t)7 << 32);
+        ret_cache[2 + 2 * XD_RET_INDEX(PAD_TAKEN, 0, 4)] =
+            (uint64_t)(uintptr_t)(jit + 0x9000);
     }
 
     for (n = 0; n < sizeof(xd_cases) / sizeof(xd_cases[0]); n++) {
@@ -344,7 +681,10 @@ int main(int argc, char **argv)
             uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
             uint32_t expect_eip;
             unsigned r, i, ran;
-            int got, tail;
+            int got, tail, fpdata = c->profile == 'f' || c->profile == 'a';
+            uint64_t ret;
+            uint16_t cw0, cw1;
+            uint32_t mx0, mx1;
 
             /* the case, then a jump to the end for what falls through */
             memset(code, 0xCC, 0x400);
@@ -359,6 +699,44 @@ int main(int argc, char **argv)
                 uint32_t v = rnd_val();
                 memcpy((uint8_t *)(uintptr_t)DATA + i, &v, 4);
             }
+            if (fpdata) {
+                /* what the cases load: singles, doubles, 80-bit values,
+                 * small integers, or anything at all */
+                uint8_t *dp = (uint8_t *)(uintptr_t)DATA;
+
+                switch (it % 5) {
+                case 0:
+                    for (i = 0; i < DATA_SIZE; i += 4) {
+                        uint32_t v = rnd_f32();
+                        memcpy(dp + i, &v, 4);
+                    }
+                    break;
+                case 1:
+                    for (i = 0; i < DATA_SIZE; i += 8) {
+                        uint64_t v = rnd_f64();
+                        memcpy(dp + i, &v, 8);
+                    }
+                    break;
+                case 2:
+                    for (i = 0; i < DATA_SIZE; i += 16) {
+                        rnd_x87(dp + i);
+                    }
+                    break;
+                case 3:
+                    for (i = 0; i < DATA_SIZE; i += 4) {
+                        int32_t v = (int32_t)(rnd() % 2001) - 1000;
+                        if (rnd() & 1) {
+                            v &= 0xFFFF;
+                        }
+                        memcpy(dp + i, &v, 4);
+                    }
+                    break;
+                default:
+                    break;
+                }
+            }
+            rnd_fx(fx_init, host_daz);
+            memcpy((void *)(uintptr_t)FX_IN, fx_init, 512);
             for (i = 0; i < HIGH_SIZE; i += 4) {
                 uint32_t v = rnd_val();
                 memcpy(high + i, &v, 4);
@@ -366,7 +744,16 @@ int main(int argc, char **argv)
             for (r = 0; r < 8; r++) {
                 init.regs[r] = rnd_val();
             }
-            if (c->profile == 'm') {
+            if (c->profile == 'a') {
+                /* the same, on 16-byte boundaries: MOVAPS and its like */
+                init.regs[3] = DATA + 0x800 + (rnd() & 0x1F0);
+                init.regs[5] = DATA + 0x1000 + (rnd() & 0x1F0);
+                init.regs[6] = DATA + 0x1800 + (rnd() & 0x1F0);
+                init.regs[7] = DATA + 0x2000 + (rnd() & 0x1F0);
+                init.regs[0] = rnd() & 0x70;
+                init.regs[1] = rnd() & 0x30;
+                init.regs[2] = rnd() & 0x30;
+            } else if (c->profile == 'm' || c->profile == 'f') {
                 /* pointers in EBX, EBP, ESI, EDI; small counts in the rest */
                 init.regs[3] = DATA + 0x800 + (rnd() & 0x1FC);
                 init.regs[5] = DATA + 0x1000 + (rnd() & 0x1FC);
@@ -384,7 +771,8 @@ int main(int argc, char **argv)
                 init.regs[3] = DATA + 0x800;
                 memcpy((void *)(uintptr_t)(DATA + 0x800), &init.regs[0], 4);
             }
-            init.regs[4] = STACK_TOP - (rnd() & 0xFC);
+            init.regs[4] = STACK_TOP - (rnd() & (c->profile == 'a' ? 0xF0
+                                                                   : 0xFC));
             if (c->profile == 't') {
                 uint32_t v = PAD_TAKEN;
                 memcpy((void *)(uintptr_t)init.regs[4], &v, 4);
@@ -408,6 +796,7 @@ int main(int argc, char **argv)
             b.pc_guard = (it >> 1) & 1;
             b.ret_cache = (it >> 2) & 1;
             b.tb.lo = 0x1000;
+            b.fp = XD_FP_X87 | XD_FP_SSE;
             b.out = jit;
             b.out_addr.lo = (uint32_t)(uintptr_t)jit;
             b.out_addr.hi = (uint32_t)((uint64_t)(uintptr_t)jit >> 32);
@@ -415,6 +804,10 @@ int main(int argc, char **argv)
             if (c->insns == 0 && got == 0) {
                 skipped++;
                 break; /* a case the translator must refuse */
+            }
+            if (got && b.out_len > XD_CODE_BOUND(XD_MAX_INSNS)) {
+                fail(c, it, "the size of the block's code",
+                     XD_CODE_BOUND(XD_MAX_INSNS), b.out_len);
             }
             /* the case, and the jump after it unless the case's last
              * instruction ends the block itself */
@@ -429,6 +822,13 @@ int main(int argc, char **argv)
             env.budget_low = 1000;
             env.eip = CODE_PC;
             env.df = 1;
+            env.sel[0] = 0x18;
+            env.sel[1] = 0x08;
+            env.sel[2] = 0x28;
+            env.sel[3] = 0x10;
+            env.sel[4] = 0x30;
+            fp_fills = fp_spills = 0;
+            fp_refuse = b.has_fp && it % 16 == 5;
             if (it & 1) {
                 /* flags the block has to ask for (flags_sync) */
                 env.cc_op = 5;
@@ -440,8 +840,6 @@ int main(int argc, char **argv)
                 /* Asked to leave, by the budget or by a request: no
                  * instruction ran, and the state is as it was, flags
                  * included */
-                uint64_t ret;
-
                 if (it & 8) {
                     env.budget_low = (uint16_t)(ran - 1);
                 } else {
@@ -476,12 +874,73 @@ int main(int argc, char **argv)
                 total++;
                 continue;
             }
-            xd_test_enter(&env, jit);
+            __asm__ volatile("fnstcw %0\n\tstmxcsr %1" : "=m" (cw0), "=m" (mx0));
+            ret = xd_test_enter(&env, jit);
+            __asm__ volatile("fnstcw %0\n\tstmxcsr %1" : "=m" (cw1), "=m" (mx1));
+            if (cw0 != cw1 || mx0 != mx1) {
+                fail(c, it, "the host's own control words after the block",
+                     cw0 | (mx0 << 16), cw1 | (mx1 << 16));
+            }
+            if (env.fp_live || fp_spills != fp_fills) {
+                fail(c, it, "the floating-point state left in the host",
+                     fp_fills, fp_spills);
+            }
+            if (env.fp_left != fp_spills) {
+                fail(c, it, "whether the state was the host's when left",
+                     fp_spills, env.fp_left);
+            }
+            if (fp_fills != (b.has_fp && !fp_refuse ? 1u : 0u)) {
+                fail(c, it, "the times the floating-point state was loaded",
+                     b.has_fp, fp_fills);
+            }
+            if (fp_refuse) {
+                /* The floating-point state may not be the host's: the
+                 * block leaves before its first instruction, for whoever
+                 * runs it another way */
+                if (ret != 0x7777) {
+                    fail(c, it, "exit value when not allowed the "
+                         "floating-point state", 0x7777, (uint32_t)ret);
+                }
+                for (r = 0; r < 8; r++) {
+                    if (env.regs[r] != init.regs[r]) {
+                        fail(c, it, "a register when not allowed",
+                             init.regs[r], env.regs[r]);
+                    }
+                }
+                if (env.cc_op != 0 || env.cc_src != (init.eflags & FLAGS) ||
+                    env.eip != CODE_PC || env.budget_low != 1000) {
+                    fail(c, it, "flags, EIP or budget when not allowed",
+                         init.eflags & FLAGS, env.cc_src);
+                }
+                if (memcmp(snap_low, (void *)(uintptr_t)DATA, DATA_SIZE) ||
+                    memcmp(snap_high, high, HIGH_SIZE)) {
+                    fail(c, it, "memory when not allowed", 0, 1);
+                }
+                total++;
+                continue;
+            }
+            if (ret == 0x7777) {
+                /* FLDCW of a control word a block does not load (the
+                 * cases' are mostly such: whatever is in memory): left at
+                 * that instruction, as the cases after the loop check */
+                if (!c->leaves || env.eip < CODE_PC ||
+                    env.eip >= CODE_PC + c->len) {
+                    fail(c, it, "an instruction the block did not run",
+                         CODE_PC, env.eip);
+                }
+                bailed++;
+                continue;
+            }
             if (env.cc_op != 0) {
                 fail(c, it, "cc_op", 0, env.cc_op);
             }
-            if (env.budget_low != 1000 - ran) {
-                fail(c, it, "budget", 1000 - ran, env.budget_low);
+            /* (REP MOVS and REP STOS: an instruction an iteration too) */
+            if (env.budget_low != 1000 - ran - c->rep * init.regs[1]) {
+                fail(c, it, "budget", 1000 - ran - c->rep * init.regs[1],
+                     env.budget_low);
+            }
+            if (env.eflags) {
+                fail(c, it, "RF", 0, env.eflags);
             }
             /* its memory, then the processor's run from the same start */
             {
@@ -524,6 +983,25 @@ int main(int argc, char **argv)
                 }
                 if (memcmp(h1, high, HIGH_SIZE)) {
                     fail(c, it, "high memory", 0, 1);
+                }
+                if (b.has_fp) {
+                    uint8_t want[512];
+
+                    memcpy(want, (void *)(uintptr_t)FX_OUT, 512);
+                    fx_mask(want);
+                    fx_mask(fx_block);
+                    if (memcmp(want, fx_block, 512)) {
+                        for (i = 0; want[i] == fx_block[i]; i++) {
+                        }
+                        fprintf(stderr, "floating-point state, byte %u of "
+                                "the FXSAVE image (control word %02x%02x, "
+                                "status %02x%02x, tags %02x at the start)\n",
+                                i, fx_init[1], fx_init[0], fx_init[3],
+                                fx_init[2], fx_init[4]);
+                        fail(c, it, "floating-point state", want[i],
+                             fx_block[i]);
+                    }
+                    fp_total++;
                 }
                 /* the processor's run may have set DF: clear it for C */
                 __asm__ volatile("cld");
@@ -580,7 +1058,7 @@ int main(int argc, char **argv)
         static const uint8_t ret[] = { 0xC3 };
         uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
         uint32_t to = PAD_TAKEN + 0x23;
-        uint64_t *half = &ret_cache[1 + 2 * (16 + (to & 15))];
+        uint64_t *half = &ret_cache[1 + 2 * (16 + XD_RET_INDEX(to, 0, 4))];
         XDBlock b;
         Env env;
         int k;
@@ -729,7 +1207,200 @@ int main(int argc, char **argv)
             }
         }
     }
-    printf("xd-translate: %u runs of %u cases match the processor (%u refused as expected)\n",
-           total, (unsigned)(sizeof(xd_cases) / sizeof(xd_cases[0])), skipped);
+    /* The last x87 instruction's address and its operand's, as FNSTENV
+     * tells them: stored by the block for the last of its instructions
+     * that sets each */
+    {
+        static const uint8_t ds[] = { 0xD9, 0x43, 0x08,     /* fld dword [ebx+8] */
+                                      0xD8, 0xC1,           /* fadd st0, st1 */
+                                      0xD9, 0x3E,           /* fnstcw [esi] */
+                                      0xEB, 0x00 };
+        static const uint8_t ss[] = { 0xD9, 0xE8,           /* fld1 */
+                                      0xD8, 0x4D, 0xF8,     /* fmul dword [ebp-8] */
+                                      0x40,                 /* inc eax */
+                                      0xEB, 0x00 };
+        XDBlock b;
+        Env env;
+
+        MUST(small_block(&cfg, &b, ds, sizeof(ds), jit) == 4, "the FIP block");
+        small_env(&env);
+        xd_test_enter(&env, jit);
+        MUST(env.fpip == CODE_PC + 3 && env.fpcs == 0x08 &&
+             env.fpdp == DATA + 0x808 && env.fpds == 0x10 && fp_fills == 1 &&
+             fp_spills == 1, "FIP and FDP after an x87 load");
+        MUST(small_block(&cfg, &b, ss, sizeof(ss), jit) == 4, "the FDP block");
+        small_env(&env);
+        xd_test_enter(&env, jit);
+        MUST(env.fpip == CODE_PC + 2 && env.fpdp == DATA + 0x1000 - 8 &&
+             env.fpds == 0x28, "FDP of an operand in the stack segment");
+    }
+    /* FLDCW: a new rounding mode is loaded; a new precision is not, and
+     * the block is left at the instruction with what ran before it */
+    {
+        static const uint8_t code[] = { 0xD9, 0xE8,         /* fld1 */
+                                        0xD9, 0x2B,         /* fldcw [ebx] */
+                                        0xD9, 0xE8,         /* fld1 */
+                                        0xEB, 0x00 };
+        XDBlock b;
+        Env env;
+        uint64_t ret;
+        uint16_t cw;
+
+        MUST(small_block(&cfg, &b, code, sizeof(code), jit) == 4,
+             "the FLDCW block");
+        small_env(&env);
+        cw = 0x0F7F;
+        memcpy((void *)(uintptr_t)(DATA + 0x800), &cw, 2);
+        ret = xd_test_enter(&env, jit);
+        MUST(ret != 0x7777 && fx_block[0] == 0x7F && fx_block[1] == 0x0F &&
+             fx_block[XD_FX_FTW] == 0xC0 && env.budget_low == 996,
+             "FLDCW of a rounding mode");
+        small_env(&env);
+        cw = 0x007F;
+        memcpy((void *)(uintptr_t)(DATA + 0x800), &cw, 2);
+        ret = xd_test_enter(&env, jit);
+        MUST(ret == 0x7777 && env.eip == CODE_PC + 2 && fx_block[1] == 0x03 &&
+             fx_block[XD_FX_FTW] == 0x80 && env.budget_low == 999 &&
+             fp_spills == 1 && !env.fp_live, "FLDCW of a precision");
+        small_env(&env);
+        cw = 0x037E;
+        memcpy((void *)(uintptr_t)(DATA + 0x800), &cw, 2);
+        ret = xd_test_enter(&env, jit);
+        MUST(ret == 0x7777 && env.eip == CODE_PC + 2,
+             "FLDCW that unmasks an exception");
+    }
+    /* An instruction the caller computes (FSIN here), called from the
+     * block: the floating-point state through the image and back, the
+     * registers and the flags as they were */
+    {
+        static const uint8_t code[] = { 0xD9, 0xE8,         /* fld1 */
+                                        0x39, 0xC8,         /* cmp eax, ecx */
+                                        0xD9, 0xFE,         /* fsin */
+                                        0x83, 0xD2, 0x00,   /* adc edx, 0 */
+                                        0xDB, 0x3E,         /* fstp tword [esi] */
+                                        0xEB, 0x00 };
+        static const uint8_t minus_one[10] = { 0, 0, 0, 0, 0, 0, 0, 0x80,
+                                               0xFF, 0xBF };
+        XDConfig with = cfg;
+        XDBlock b;
+        Env env, was;
+        unsigned k, r;
+
+        a = (uint64_t)(uintptr_t)test_fp_helper;
+        with.fp_helper[6].lo = (uint32_t)a;
+        with.fp_helper[6].hi = (uint32_t)(a >> 32);
+        MUST(small_block(&cfg, &b, code, sizeof(code), jit) == 0,
+             "FSIN with nothing to call for it");
+        MUST(small_block(&with, &b, code, sizeof(code), jit) == 6,
+             "the FSIN block");
+        for (k = 0; k < 2; k++) {
+            small_env(&env);
+            env.regs[0] = k ? 5 : 7;
+            env.regs[1] = 6;
+            env.regs[2] = 0x1000;
+            was = env;
+            xd_test_enter(&env, jit);
+            for (r = 0; r < 8; r++) {
+                MUST(env.regs[r] == was.regs[r] + (r == 2 ? k : 0),
+                     "the registers around a called instruction");
+            }
+            MUST(fp_calls == 1 && fp_fills == 1 && fp_spills == 1 &&
+                 !memcmp((void *)(uintptr_t)(DATA + 0x1800), minus_one, 10) &&
+                 fx_block[XD_FX_FTW] == 0, "a called instruction's result");
+        }
+    }
+    /* REP MOVSD: the iterations the budget pays for, the rest left with
+     * RF set for whoever goes on; backwards, not run at all */
+    {
+        static const uint8_t code[] = { 0xF3, 0xA5, 0xEB, 0x00 };
+        uint32_t *from = (uint32_t *)(uintptr_t)(DATA + 0x1800);
+        uint32_t *to = (uint32_t *)(uintptr_t)(DATA + 0x2000);
+        XDBlock b;
+        Env env;
+        uint64_t ret;
+        unsigned k;
+
+        MUST(small_block(&cfg, &b, code, sizeof(code), jit) == 2,
+             "the REP MOVSD block");
+        for (k = 0; k < 10; k++) {
+            from[k] = 0x1000 + k;
+            to[k] = 0;
+        }
+        small_env(&env);
+        env.regs[1] = 10;
+        env.budget_low = 2 + 4;
+        ret = xd_test_enter(&env, jit);
+        MUST(ret == 0 && env.regs[1] == 6 && env.regs[6] == DATA + 0x1810 &&
+             env.regs[7] == DATA + 0x2010 && env.eip == CODE_PC &&
+             env.eflags == 0x10000 && env.budget_low == 2 &&
+             to[3] == 0x1003 && to[4] == 0, "REP MOVSD cut by the budget");
+        small_env(&env);
+        env.regs[1] = 10;
+        ret = xd_test_enter(&env, jit);
+        MUST(env.regs[1] == 0 && env.regs[6] == DATA + 0x1828 &&
+             env.eflags == 0 && env.budget_low == 1000 - 2 - 10 &&
+             to[9] == 0x1009 && env.eip == CODE_PC + 4, "REP MOVSD");
+        small_env(&env);
+        env.regs[1] = 10;
+        env.df = (uint32_t)-1;
+        ret = xd_test_enter(&env, jit);
+        MUST(ret == 0x7777 && env.regs[1] == 10 && env.eip == CODE_PC &&
+             env.regs[6] == DATA + 0x1800 && env.budget_low == 1000,
+             "REP MOVSD backwards");
+    }
+    /* A fault inside REP MOVS or REP STOS: the guest's registers out of
+     * the host's */
+    {
+        static const uint8_t movs[] = { 0xF3, 0x66, 0xA5 };
+        static const uint8_t stos[] = { 0xF3, 0xAA };
+        static const uint8_t other[] = { 0xF3, 0x0F, 0x10, 0xC1 };
+        XDAddr base;
+        xd_reg64 g[16];
+        unsigned k;
+
+        base.lo = 0x40000000u;
+        base.hi = 0x7F;
+        for (k = 0; k < 16; k++) {
+            g[k] = 0x100 + k;
+        }
+        g[1] = 3;
+        g[6] = ((xd_reg64)0x7F << 32) + 0x40000000u + 0x12345678u;
+        g[7] = ((xd_reg64)0x7F << 32) + 0x40000000u + 0xFFFFFFF0u;
+        g[10] = 5;
+        g[15] = 100;
+        MUST(xd_fault_fix(movs, g, base) == 1 && g[6] == 0x12345678u &&
+             g[7] == 0xFFFFFFF0u && g[1] == 8 && g[15] == 103 && g[0] == 0x100,
+             "the registers of a fault in REP MOVSW");
+        g[7] += ((xd_reg64)0x7F << 32) + 0x40000000u;
+        MUST(xd_fault_fix(stos, g, base) == 1 && g[6] == 0x12345678u &&
+             g[7] == 0xFFFFFFF0u, "the registers of a fault in REP STOSB");
+        MUST(xd_fault_fix(other, g, base) == 0 && g[1] == 13,
+             "a fault in another instruction");
+    }
+    /* A block that comes to an instruction the translator does not take
+     * is not taken - unless it is floating-point code so far, which ends
+     * before the instruction */
+    {
+        static const uint8_t two[] = { 0xD9, 0xE8, 0xD9, 0xEE,
+                                       0x0F, 0xA2 };       /* ... cpuid */
+        static const uint8_t three[] = { 0xD9, 0xE8, 0xD9, 0xEE, 0xDE, 0xC1,
+                                         0x0F, 0xA2 };
+        XDBlock b;
+        Env env;
+
+        MUST(small_block(&cfg, &b, two, sizeof(two), jit) == 0,
+             "two x87 instructions before CPUID");
+        MUST(small_block(&cfg, &b, three, sizeof(three), jit) == 3 &&
+             b.guest_len == 6, "three x87 instructions before CPUID");
+        small_env(&env);
+        xd_test_enter(&env, jit);
+        MUST(env.eip == CODE_PC + 6 && env.budget_low == 997 &&
+             fx_block[XD_FX_FTW] == 0x80 && fp_spills == 1,
+             "the block that ends before CPUID");
+    }
+    printf("xd-translate: %u runs of %u cases match the processor (%u refused as expected); "
+           "%u of them with the floating-point state, %u left at an FLDCW or a REP going backwards\n",
+           total, (unsigned)(sizeof(xd_cases) / sizeof(xd_cases[0])), skipped,
+           fp_total, bailed);
     return 0;
 }
