@@ -68,12 +68,12 @@ typedef struct Env {
 static uint8_t *low, *high;
 static uint8_t *jit;
 static uint8_t *snap_low, *snap_high;
-static uint64_t ret_cache[1 + 2 * 16];
+static uint64_t ret_cache[1 + 4 * 16];
 static unsigned long left_calls;
 
 /* rbp = env, r15 = budget; runs code until it jumps to xd_test_ret */
 uint64_t xd_test_enter(Env *env, void *code);
-extern char xd_test_ret[], xd_test_ret0[];
+extern char xd_test_ret[], xd_test_ret0[], xd_test_ret1[];
 __asm__(
     ".text\n"
     ".globl xd_test_enter\n"
@@ -84,6 +84,10 @@ __asm__(
     "  xor %r14d, %r14d\n"
     "  movzwl 52(%rdi), %r15d\n"
     "  jmp *%rsi\n"
+    ".globl xd_test_ret1\n"
+    "xd_test_ret1:\n"
+    "  mov $1, %eax\n"
+    "  jmp xd_test_ret\n"
     ".globl xd_test_ret0\n"
     "xd_test_ret0:\n"
     "  xor %eax, %eax\n"
@@ -567,6 +571,161 @@ int main(int argc, char **argv)
                 fprintf(stderr, "FAIL: the leave count after %d runs: said "
                         "%lu times, EAX %u\n", k, left_calls, env.regs[0]);
                 return 1;
+            }
+        }
+    }
+    /* A computed jump to a block that is not the translator's: found in
+     * the table's second half XD_LEAVES - 1 times, then the lookup's */
+    {
+        static const uint8_t ret[] = { 0xC3 };
+        uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
+        uint32_t to = PAD_TAKEN + 0x23;
+        uint64_t *half = &ret_cache[1 + 2 * (16 + (to & 15))];
+        XDBlock b;
+        Env env;
+        int k;
+
+        memcpy(code, ret, sizeof(ret));
+        memset(&b, 0, sizeof(b));
+        b.code = code;
+        b.pc = CODE_PC;
+        b.code_len = sizeof(ret);
+        b.max_insns = XD_MAX_INSNS;
+        b.use_budget = 1;
+        b.irq_check = 1;
+        b.same_page_only = 1;
+        b.ret_cache = 1;
+        b.tb.lo = 0x1000;
+        b.out = jit;
+        b.out_addr.lo = (uint32_t)(uintptr_t)jit;
+        b.out_addr.hi = (uint32_t)((uint64_t)(uintptr_t)jit >> 32);
+        if (xd_translate(&cfg, &b) != 1) {
+            fprintf(stderr, "FAIL: the block of the return\n");
+            return 1;
+        }
+        half[0] = to | ((uint64_t)7 << 32);
+        half[1] = (uint64_t)(uintptr_t)xd_test_ret1;
+        for (k = 1; k <= XD_LEAVES + 4; k++) {
+            uint64_t by;
+
+            memset(&env, 0, sizeof(env));
+            env.df = 1;
+            env.regs[4] = STACK_TOP - 0x100;
+            env.budget_low = 1000;
+            *(uint32_t *)(uintptr_t)(STACK_TOP - 0x100) = to;
+            by = xd_test_enter(&env, jit);
+            if (by != (k < XD_LEAVES ? 1u : 0u) || env.eip != to ||
+                env.regs[4] != STACK_TOP - 0xFC || env.budget_low != 999) {
+                fprintf(stderr, "FAIL: return %d to the other translator's "
+                        "block: by %lu, EIP %x, ESP %x, budget %u\n", k,
+                        (unsigned long)by, env.eip, env.regs[4],
+                        env.budget_low);
+                return 1;
+            }
+        }
+        half[0] = 0;
+    }
+    /* A delay loop (xd_countdown): however the budget cuts it up, the
+     * count, EAX, the flags and the instructions paid for are the
+     * processor's after as many iterations */
+    {
+        static const uint32_t counts[] = { 1, 2, 3, 16, 400, 0x80000001u,
+                                           0x7FFFFFFFu, 0x10000 };
+        static const uint16_t budgets[] = { 3, 4, 7, 8, 9, 100, 1601, 65535 };
+        uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
+        unsigned ci, bi, d, cf;
+
+        for (d = 0; d <= 8; d += 8) {
+            const uint8_t loop[] = { 0x8B, 0x44, 0x24, (uint8_t)d, 0x48,
+                                     0x89, 0x44, 0x24, (uint8_t)d, 0x75,
+                                     0xF5 };
+            XDBlock b;
+
+            memcpy(code, loop, sizeof(loop));
+            memset(&b, 0, sizeof(b));
+            b.code = code;
+            b.pc = CODE_PC;
+            b.code_len = sizeof(loop);
+            b.max_insns = XD_MAX_INSNS;
+            b.use_budget = 1;
+            b.irq_check = 1;
+            b.same_page_only = 1;
+            b.tb.lo = 0x1000;
+            b.out = jit;
+            b.out_addr.lo = (uint32_t)(uintptr_t)jit;
+            b.out_addr.hi = (uint32_t)((uint64_t)(uintptr_t)jit >> 32);
+            if (xd_translate(&cfg, &b) != 4) {
+                fprintf(stderr, "FAIL: the delay loop's block\n");
+                return 1;
+            }
+            for (ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ci++)
+            for (bi = 0; bi < sizeof(budgets) / sizeof(budgets[0]); bi++)
+            for (cf = 0; cf < 2; cf++) {
+                uint32_t *slot = (uint32_t *)(uintptr_t)(STACK_TOP - 0x100 + d);
+                uint32_t left = counts[ci];
+                uint64_t paid = 0, want;
+                unsigned runs = 0;
+                Env env;
+
+                /* (the long counts: only as far as a few budgets go) */
+                want = left > 0x100000 ? 0 : (uint64_t)left * 4;
+                memset(&env, 0, sizeof(env));
+                env.df = 1;
+                env.regs[4] = STACK_TOP - 0x100;
+                env.regs[0] = 0x12345678;
+                env.cc_src = cf | 0x880; /* SF and OF: the loop's own later */
+                env.eip = CODE_PC;
+                *slot = left;
+                while (env.eip == CODE_PC && runs++ < 40) {
+                    uint16_t before = budgets[bi];
+                    uint32_t was = *slot, done, f;
+
+                    env.budget_low = before;
+                    xd_test_enter(&env, jit);
+                    done = (uint16_t)(before - env.budget_low);
+                    paid += done;
+                    if (done % 4 || *slot != was - done / 4 ||
+                        (done && env.regs[0] != *slot) ||
+                        (!done && before >= 4)) {
+                        fprintf(stderr, "FAIL: the delay loop (count %u, "
+                                "budget %u): %u instructions took the "
+                                "count from %u to %u, EAX %u\n", counts[ci],
+                                budgets[bi], done, was, *slot, env.regs[0]);
+                        return 1;
+                    }
+                    /* the flags of the last DEC, by the processor */
+                    if (done) {
+                        uint32_t v = *slot + 1;
+                        unsigned long fl;
+
+                        __asm__ volatile("bt $0, %[c]\n\tdecl %[v]\n\t"
+                                         "pushfq\n\tpop %[fl]"
+                                         : [v] "+r" (v), [fl] "=&r" (fl)
+                                         : [c] "r" (cf) : "cc");
+                        f = (uint32_t)fl & FLAGS;
+                        if (env.cc_src != f) {
+                            fprintf(stderr, "FAIL: the delay loop's flags "
+                                    "at count %u: %x, the processor's %x\n",
+                                    *slot, env.cc_src, f);
+                            return 1;
+                        }
+                    }
+                    if ((env.eip == CODE_PC) != (*slot != 0)) {
+                        fprintf(stderr, "FAIL: the delay loop left at "
+                                "count %u for %x\n", *slot, env.eip);
+                        return 1;
+                    }
+                }
+                if (counts[ci] == 400 && budgets[bi] >= 1600 && runs != 1) {
+                    fprintf(stderr, "FAIL: the delay loop of 400 took %u "
+                            "runs with a budget of %u\n", runs, budgets[bi]);
+                    return 1;
+                }
+                if (want && budgets[bi] >= 4 && runs <= 40 && paid != want) {
+                    fprintf(stderr, "FAIL: the delay loop of %u took %lu "
+                            "instructions\n", counts[ci], (unsigned long)paid);
+                    return 1;
+                }
             }
         }
     }

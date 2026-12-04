@@ -32,6 +32,7 @@
 #include "qemu/rcu.h"
 #include "exec/target_page.h"
 #include "exec/translation-block.h"
+#include "accel/tcg/probe.h"
 
 /* A short store-free run is not proof of idleness: NGB does active work
  * across STI/CLI boundaries. Recognise the kernel's actual idle loops and
@@ -763,5 +764,35 @@ G_NORETURN void helper_mwait(CPUX86State *env, int next_eip_addend)
         helper_pause(env);
     } else {
         helper_hlt(env);
+    }
+}
+
+/* The delay loop's count at [ESP + disp] (translate.c
+ * xemu_countdown_candidate; the block's instructions are paid for and
+ * none has run): down by the iterations it and the budget still have,
+ * less the one the block runs, when it is plain RAM the block's own
+ * store would write without more ado. */
+void helper_xemu_countdown(CPUX86State *env, uint32_t disp)
+{
+    CPUState *cpu = env_cpu(env);
+    uint32_t addr = (uint32_t)env->regs[R_ESP] + disp;
+    uint32_t count, skip;
+    uint16_t low;
+    CPUTLBEntryFull *full;
+    void *host;
+
+    if ((addr & ~TARGET_PAGE_MASK) > TARGET_PAGE_SIZE - 4 ||
+        probe_access_full_mmu(env, addr, 4, MMU_DATA_STORE,
+                              cpu_mmu_index(cpu, false), &host, &full) ||
+        !host) {
+        return;
+    }
+    low = retro_atomic_load_relaxed_u16(&cpu->neg.icount_decr.u16.low);
+    count = ldl_le_p(host);
+    skip = MIN(count - 1, (uint32_t)low / 4);
+    if (skip) {
+        stl_le_p(host, count - skip);
+        retro_atomic_store_relaxed_u16(&cpu->neg.icount_decr.u16.low,
+                                       low - 4 * skip);
     }
 }

@@ -4519,6 +4519,32 @@ static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
     dc->flcr_set = false;
 }
 
+/* A delay loop: a count on the stack taken down to zero, four
+ * instructions an iteration and nothing else,
+ *
+ *     mov eax, [esp + d]; dec eax; mov [esp + d], eax; jne (the mov)
+ *
+ * which every game's Direct3D waits for the GPU in. Its block starts by
+ * taking the count down by the iterations the count and the budget both
+ * still have (helper_xemu_countdown), then runs one: the registers, the
+ * flags, memory and the guest's time are the ones the loop reaches an
+ * iteration at a time. target/i386/direct/xd-translate.c has the same. */
+static bool xemu_countdown_candidate(const DisasContextBase *db)
+{
+    const uint8_t *c = db->host_addr[0];
+    uint32_t flags = tb_cflags(db->tb);
+
+    return xemu_cpu_boost &&
+        (flags & (CF_USE_ICOUNT | CF_NOIRQ)) == CF_USE_ICOUNT &&
+        db->max_insns >= 4 && c &&
+        (db->tb->flags & (HF_CS32_MASK | HF_SS32_MASK | HF_ADDSEG_MASK |
+                          HF_TF_MASK)) == (HF_CS32_MASK | HF_SS32_MASK) &&
+        (db->pc_first & ~TARGET_PAGE_MASK) <= TARGET_PAGE_SIZE - 11 &&
+        c[0] == 0x8B && c[1] == 0x44 && c[2] == 0x24 && c[4] == 0x48 &&
+        c[5] == 0x89 && c[6] == 0x44 && c[7] == 0x24 && c[8] == c[3] &&
+        c[9] == 0x75 && c[10] == 0xF5;
+}
+
 /* A nomination only: the runtime helper still proves the live wait. */
 static bool xemu_ram_wait_candidate(const DisasContextBase *db)
 {
@@ -4534,6 +4560,11 @@ static bool xemu_ram_wait_candidate(const DisasContextBase *db)
 
 static void i386_tr_tb_start(DisasContextBase *db, CPUState *cpu)
 {
+    if (xemu_countdown_candidate(db)) {
+        gen_helper_xemu_countdown(
+            tcg_env,
+            tcg_constant_i32((int8_t)((const uint8_t *)db->host_addr[0])[3]));
+    }
     if (xemu_ram_wait_candidate(db)) {
         DisasContext *dc = container_of(db, DisasContext, base);
         TCGv_i32 wait = tcg_temp_new_i32();

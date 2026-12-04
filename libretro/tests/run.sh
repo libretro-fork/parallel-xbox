@@ -673,6 +673,9 @@ nasm -f bin -I"$here/rom/" -o "$work/sysei/xemu/Complex_4627v1.03.bin" "$here/ro
 mkdir -p "$work/sysaddzero/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysaddzero/xemu/"
 nasm -f bin -I "$here/rom/" -o "$work/sysaddzero/xemu/Complex_4627v1.03.bin" "$here/rom/add-zero.asm"
+mkdir -p "$work/sysdl/xemu"
+cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysdl/xemu/"
+nasm -f bin -I "$here/rom/" -o "$work/sysdl/xemu/Complex_4627v1.03.bin" "$here/rom/delay-loop.asm"
 mkdir -p "$work/syssubzero/xemu"
 cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syssubzero/xemu/"
 nasm -f bin -I "$here/rom/" -o "$work/syssubzero/xemu/Complex_4627v1.03.bin" "$here/rom/sub-zero.asm"
@@ -820,7 +823,7 @@ case $(uname -m) in
 x86_64|amd64)
   for rom in sysxd sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
              sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysapd syssb \
-             sysec sysei sysaddzero syssubzero sysselfsub sysahf; do
+             sysec sysei sysaddzero syssubzero sysselfsub sysahf sysdl; do
     for boost in enabled disabled; do
       for cpu in recompiler direct; do
         XEMU_XD_STATS=1 t "$rom, CPU Core $cpu, CPU Boost $boost" \
@@ -969,6 +972,25 @@ for hard in enabled disabled; do
     done
   done
 done
+
+# Direct3D's delay loop (rom/delay-loop.asm), which CPU Boost runs many
+# iterations of at once: the registers and flags it leaves, and with CPU
+# Boost on the same RAM as with it off - the ROM stores the time each loop
+# took, so an iteration skipped without its instructions being counted
+# shows.
+for boost in enabled disabled; do
+  t "the delay loop, CPU Boost $boost" $h "$(path "$core")" "$(path "$work/sysdl")" \
+    $vp --opt "xemu_cpu_boost=$boost" --frames 60 --strict \
+    --peek 0x300000 --peek 0x300004 --peek 0x30005c >"$work/delay-loop-$boost.txt"
+  grep -q "^peek_0x300000=0x4b4f4c44$" "$work/delay-loop-$boost.txt" || {
+    cat "$work/delay-loop-$boost.txt"; echo "FAIL: delay-loop.asm, CPU Boost $boost"; exit 1; }
+  grep -E '^(ram_size|peek_)' "$work/delay-loop-$boost.txt" >"$work/delay-loop-$boost.cmp"
+done
+if ! cmp -s "$work/delay-loop-enabled.cmp" "$work/delay-loop-disabled.cmp"; then
+  diff "$work/delay-loop-enabled.cmp" "$work/delay-loop-disabled.cmp" || true
+  echo "FAIL: the delay loop takes another time, or leaves other RAM, with CPU Boost on"
+  exit 1
+fi
 
 # Zero-immediate ADD: widths/input flags, ADC carry and exception controls.
 for boost in enabled disabled; do
