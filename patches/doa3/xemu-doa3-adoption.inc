@@ -9,7 +9,7 @@
 #ifndef DOA3_ADOPTION_LOOKUP_WORK
 #define DOA3_ADOPTION_LOOKUP_WORK(last) ((void)0)
 #endif
-enum { DOA3_ADOPTION_READ_PAGES = 512 };
+enum { DOA3_ADOPTION_READ_PAGES = 512, DOA3_ADOPTION_READ_SLOTS = 1024 };
 typedef struct Doa3AdoptionReadContext {
     unsigned count, last;
     bool failed;
@@ -17,7 +17,37 @@ typedef struct Doa3AdoptionReadContext {
         uint32_t guest;
         uint8_t *host;
     } pages[DOA3_ADOPTION_READ_PAGES];
+    /* Where each record is, by its guest page and by its host page: a
+     * record's index plus one, zero for none (open addressing, at most half
+     * full). They find a record; the records above are still what is
+     * compared. A probe sees some 350 pages 5,000 times: walking the
+     * records for each was 50 comparisons a read. */
+    uint16_t by_guest[DOA3_ADOPTION_READ_SLOTS];
+    uint16_t by_host[DOA3_ADOPTION_READ_SLOTS];
 } Doa3AdoptionReadContext;
+static unsigned doa3_adoption_slot(uint64_t page)
+{
+    return (unsigned)((page * UINT64_C(0x9E3779B97F4A7C15)) >> 54) &
+           (DOA3_ADOPTION_READ_SLOTS - 1);
+}
+/* An earlier record whose host page overlaps this one: it starts in this
+ * 4K frame of the host's addresses or in one next to it. */
+static bool doa3_adoption_host_seen(const Doa3AdoptionReadContext *r,
+                                    const uint8_t *host)
+{
+    uint64_t frame = (uintptr_t)host / TARGET_PAGE_SIZE;
+    int side;
+    for (side = -1; side <= 1; side++) {
+        unsigned at = doa3_adoption_slot(frame + (uint64_t)side);
+        for (; r->by_host[at]; at = (at + 1) & (DOA3_ADOPTION_READ_SLOTS - 1)) {
+            const uint8_t *other = r->pages[r->by_host[at] - 1].host;
+            if ((uintptr_t)host < (uintptr_t)other + TARGET_PAGE_SIZE &&
+                (uintptr_t)other < (uintptr_t)host + TARGET_PAGE_SIZE)
+                return true;
+        }
+    }
+    return false;
+}
 static bool doa3_adoption_read_refuse(Doa3AdoptionReadContext *r)
 {
     r->failed = true;
@@ -43,11 +73,14 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
             if (r->pages[r->last].guest == guest)
                 i = r->last;
         }
+        unsigned at = doa3_adoption_slot(guest / TARGET_PAGE_SIZE);
         if (i == r->count)
-            for (i = 0; i < r->count; i++) {
+            for (; r->by_guest[at]; at = (at + 1) & (DOA3_ADOPTION_READ_SLOTS - 1)) {
                 DOA3_ADOPTION_LOOKUP_WORK(false);
-                if (r->pages[i].guest == guest)
+                if (r->pages[r->by_guest[at] - 1].guest == guest) {
+                    i = r->by_guest[at] - 1;
                     break;
+                }
             }
         if (i == r->count) {
             if (r->count == DOA3_ADOPTION_READ_PAGES)
@@ -62,14 +95,16 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
                 memory_region_is_ram_device(mr) || length < TARGET_PAGE_SIZE)
                 return doa3_adoption_read_refuse(r);
             uint8_t *host = (uint8_t *)memory_region_get_ram_ptr(mr) + offset;
-            for (unsigned j = 0; j < r->count; j++)
-                if ((uintptr_t)host <
-                        (uintptr_t)r->pages[j].host + TARGET_PAGE_SIZE &&
-                    (uintptr_t)r->pages[j].host <
-                        (uintptr_t)host + TARGET_PAGE_SIZE)
-                    return doa3_adoption_read_refuse(r);
+            if (doa3_adoption_host_seen(r, host))
+                return doa3_adoption_read_refuse(r);
             r->pages[r->count].guest = guest;
             r->pages[r->count++].host = host;
+            /* (at is the empty slot the search for this page ended on) */
+            r->by_guest[at] = r->count;
+            at = doa3_adoption_slot((uintptr_t)host / TARGET_PAGE_SIZE);
+            while (r->by_host[at])
+                at = (at + 1) & (DOA3_ADOPTION_READ_SLOTS - 1);
+            r->by_host[at] = r->count;
         }
         r->last = i;
         done += n;

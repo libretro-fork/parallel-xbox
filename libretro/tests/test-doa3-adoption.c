@@ -244,6 +244,22 @@ static void read_lookup_controls(void)
  assert(r.count==64&&translates==64&&fixture_read_calls==calls+1024);
  assert(lookup_linear_checks+lookup_last_checks<baseline);
  printf("PASS read last-index: %u linear + %u hint checks versus %u original linear comparisons, all1024 fresh reads and64 admissions retained\n",lookup_linear_checks,lookup_last_checks,baseline);
+ /* The slot tables: every record found again in any order, none admitted
+  * twice, the bound kept, and far fewer comparisons than walking them. */
+ counters();memset(&r,0,sizeof(r));lookup_last_checks=lookup_linear_checks=0;
+ for(unsigned page=0;page<DOA3_ADOPTION_READ_PAGES;page++)
+  assert(doa3_adoption_guest_read(&r,0x100000+page*4096,b,1)&&r.last==page);
+ assert(r.count==DOA3_ADOPTION_READ_PAGES&&translates==DOA3_ADOPTION_READ_PAGES);
+ for(unsigned n=0;n<4*DOA3_ADOPTION_READ_PAGES;n++){
+  unsigned page=(n*197u+13u)%DOA3_ADOPTION_READ_PAGES;
+  assert(doa3_adoption_guest_read(&r,0x100000+page*4096+(n&0xfff),b,1)&&r.last==page);
+ }
+ assert(r.count==DOA3_ADOPTION_READ_PAGES&&translates==DOA3_ADOPTION_READ_PAGES);
+ assert(lookup_linear_checks<16*5*DOA3_ADOPTION_READ_PAGES);
+ printf("PASS read slots: %u comparisons for %u reads of %u pages\n",lookup_linear_checks,5*DOA3_ADOPTION_READ_PAGES,DOA3_ADOPTION_READ_PAGES);
+ calls=fixture_read_calls;
+ assert(!doa3_adoption_guest_read(&r,0x100000+DOA3_ADOPTION_READ_PAGES*4096,b,1)&&r.failed&&fixture_read_calls==calls);
+ counters();memset(&r,0,sizeof(r));
  assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
 }
 static void basic(void)

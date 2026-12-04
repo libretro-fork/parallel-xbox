@@ -792,8 +792,26 @@ static bool doa3_cloth_guest_read(void *opaque, uint32_t address, void *data,
         }
         n = MIN(n, length);
         lr_dsp_ownership_callback(NULL, region, offset, n, false);
-        memcpy((uint8_t *)data + done,
-               (uint8_t *)memory_region_get_ram_ptr(region) + offset, n);
+        const uint8_t *from =
+            (const uint8_t *)memory_region_get_ram_ptr(region) + offset;
+        uint8_t *to = (uint8_t *)data + done;
+        /* Nearly every read is 4 to 16 bytes, 5,000 a frame: two moves
+         * that overlap, where the inline memcpy() was a REP MOVS. */
+        if (n >= 8 && n <= 16) {
+            uint64_t low, high;
+            memcpy(&low, from, 8);
+            memcpy(&high, from + n - 8, 8);
+            memcpy(to, &low, 8);
+            memcpy(to + n - 8, &high, 8);
+        } else if (n >= 4 && n < 8) {
+            uint32_t low, high;
+            memcpy(&low, from, 4);
+            memcpy(&high, from + n - 4, 4);
+            memcpy(to, &low, 4);
+            memcpy(to + n - 4, &high, 4);
+        } else {
+            memcpy(to, from, n);
+        }
         done += n;
     }
     return true;

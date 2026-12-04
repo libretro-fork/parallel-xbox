@@ -2043,6 +2043,11 @@ void *memory_region_get_ram_ptr(MemoryRegion *mr)
 {
     uint64_t offset = 0;
 
+    if (!mr->alias && mr->ram_block && mr->ram_block->host) {
+        /* (the block's memory is the region's for as long as the region
+         * is: the walk below under the RCU lock ends on this pointer) */
+        return mr->ram_block->host;
+    }
     RCU_READ_LOCK_GUARD();
     while (mr->alias) {
         offset += mr->alias_offset;
