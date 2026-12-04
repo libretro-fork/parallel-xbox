@@ -61,6 +61,28 @@ esac
 case $core in
 *.so) python3 "$here/test-libretro-jit.py" "$here/../.." "$cc" ;;
 esac
+# The direct CPU core's mirror of guest memory as Windows maps it (section
+# views and placeholders; test-xd-host.py below is mmap's): natively, or
+# under Wine where the core is.
+case $core in
+*.dll)
+    case $(uname -s) in
+    MINGW*|MSYS*)
+        ${cc} -O1 -Wall -Werror -I"$here/../../target/i386/direct" \
+            -o "$work/bin/xd-host-win.exe" "$here/test-xd-host-win.c" \
+            "$here/../../target/i386/direct/xd-host.c" -static
+        "$work/bin/xd-host-win.exe"
+        ;;
+    *)
+        ${HARNESS_CC:-x86_64-w64-mingw32-gcc} -O1 -Wall -Werror \
+            -I"$here/../../target/i386/direct" \
+            -o "$work/bin/xd-host-win.exe" "$here/test-xd-host-win.c" \
+            "$here/../../target/i386/direct/xd-host.c" -static
+        wine "$work/bin/xd-host-win.exe"
+        ;;
+    esac
+    ;;
+esac
 CC="$cc" python3 "$here/test-doa3-fps.py"
 python3 "$here/test-doa3-camera.py" "$here/../.." "$cc"
 python3 "$here/test-xd-translate.py" "$here/../.." "$cc"
