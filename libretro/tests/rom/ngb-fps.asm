@@ -17,7 +17,11 @@ bits 32
 org 0xfff00000
 %include "rep-common.inc"
 
-%define CODE    0x10c00
+%define BASE    0x10b00         ; where the code begins: 0x100 before
+%define CODE    (BASE+0x100)    ; what the offsets are from
+%define SHOT    (BASE+0)
+%define G_SHOT  0x1598d0        ; the game's: an arrow's way of a sixtieth, by its motion
+%define ARROW   0x460000        ; an arrow (the game keeps which at 0xdb5e30)
 %define ACC     (CODE+0)
 %define WHOLE   (CODE+4)
 %define RATE    (CODE+8)
@@ -39,6 +43,15 @@ org 0xfff00000
 %define N_REACT 0x420014
 %define HITS    (CODE+0x27c)
 %define OBJECTS (CODE+0x3c8)
+%define FADE    (BASE+0xe0)
+%define COUNT   (CODE+0x180)
+%define SIXTY   (CODE+0x194)
+%define OVER    0x424050        ; the game's: the frames drawn of his death
+%define FADED   0xc06000        ; and how far the screen's fade is, a float
+%define N_SIXTY 0x420024
+%define ENDED   (CODE+0x3d6)
+%define G_ENDED 0x2b770         ; the game's: a character put in the motion it waits in
+%define N_ENDED 0x420028
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -86,7 +99,7 @@ start:
     or eax,0x600                ; OSFXSR, OSXMMEXCPT
     mov cr4,eax
     mov esi,code
-    mov edi,CODE
+    mov edi,BASE
     mov ecx,code_end-code
     rep movsb
     mov dword [G_PADS],0x000005ff       ; inc dword [N_PADS] / ret
@@ -97,8 +110,14 @@ start:
     mov dword [G_CAM+4],0x00c30042
     mov dword [G_REACT],0x001405ff      ; inc dword [N_REACT] / ret
     mov dword [G_REACT+4],0x00c30042
+    mov edi,G_SHOT                      ; the game's: the arrow goes on by
+    mov esi,shot_stub                   ; 3, 6 and -3 (below)
+    mov ecx,shot_stub_end-shot_stub
+    rep movsb
     mov dword [G_STEP],0x001c05ff       ; inc dword [N_STEP] / ret
     mov dword [G_STEP+4],0x00c30042
+    mov dword [G_ENDED],0x002805ff      ; inc dword [N_ENDED] / ret
+    mov dword [G_ENDED+4],0x00c30042
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -169,6 +188,35 @@ rate:
     movss [F],xmm0
     sub eax,0x01000000          ; 1.5, 2: a quarter of that
     check [F],eax
+    ; an arrow: from where it was (three floats the caller has at
+    ; esp+0x10, as the game does) the speed's part of what its motion
+    ; moves it by a sixtieth
+    mov dword [0xdb5e30],ARROW
+    mov dword [ARROW+0x8c0],0x41200000  ; at 10, 20, 30
+    mov dword [ARROW+0x8c4],0x41a00000
+    mov dword [ARROW+0x8c8],0x41f00000
+    sub esp,0x1c
+    mov dword [esp+0x10],0x41200000
+    mov dword [esp+0x14],0x41a00000
+    mov dword [esp+0x18],0x41f00000
+    mov eax,SHOT
+    call eax
+    add esp,0x1c
+    mov eax,0x41380000          ; 11.5, 23, 28.5
+    mov ecx,0x41b80000
+    mov esi,0x41e40000
+    cmp ebx,120
+    je .shot
+    mov eax,0x41400000          ; 12, 24, 28
+    mov ecx,0x41c00000
+    mov esi,0x41e00000
+.shot:
+    cmp [ARROW+0x8c0],eax
+    jne fail
+    cmp [ARROW+0x8c4],ecx
+    jne fail
+    cmp [ARROW+0x8c8],esi
+    jne fail
     ; one that flies: the way it goes in a run (at esp+0x10, as the game
     ; has it) is the speed's part of 3, 3 and 6
     sub esp,0x1c
@@ -267,18 +315,6 @@ rate:
     jne fail
     mov byte [WHOLE],1
     pop ebx
-    ; while the play stands still (a menu, a map, a message) the pads are
-    ; read every run
-    mov byte [PLAY],0x21
-    mov dword [N_PADS],0
-    mov ecx,PADS
-    call ecx
-    mov ecx,PADS
-    call ecx
-    mov ecx,PADS
-    call ecx
-    cmp dword [N_PADS],3
-    jne fail
     mov byte [PLAY],1
     mov dword [ACC],0
     mov dword [WHOLE],1
@@ -286,7 +322,9 @@ rate:
     ; pads read, and due the blanks later that a sixtieth is worth (three
     ; runs: 6 at 120, 2 + 1 + 2 at 90)
     mov byte [SCENE],1
-    mov dword [VBLANKS],100
+    xor edi,edi                 ; and the same with no play at all (a game
+.as_cut:                        ; over, the title) and with the play
+    mov dword [VBLANKS],100     ; standing still (a menu, a map, a message)
     mov dword [N_PADS],0
     mov byte [WHOLE],0
     mov ecx,3
@@ -324,6 +362,7 @@ rate:
     jne fail
     ; and after it the rate's speed, runs a second and fall again
     mov byte [SCENE],0
+    mov byte [PLAY],1
     mov dword [RSPEED],0x3f000000
     mov dword [RFALL],0x11111111
     mov dword [RFALL+4],0x22222222
@@ -343,6 +382,18 @@ rate:
     cmp dword [CODE+24],0x33333333
     jne fail
     mov dword [ACC],0
+    inc edi
+    cmp edi,1
+    jne .still
+    mov byte [PLAY],0           ; no play
+    jmp .as_cut
+.still:
+    cmp edi,2
+    jne .played
+    mov byte [PLAY],0x21        ; the play standing still
+    jmp .as_cut
+.played:
+    xor edi,edi
     mov dword [WHOLE],1
     pop edx
     mov word [A+0x14],0
@@ -357,6 +408,10 @@ rate:
     mov dword [N_REACT],0
     mov dword [N_HITS],0
     mov dword [N_STEP],0
+    mov dword [N_SIXTY],0
+    mov dword [N_ENDED],0
+    mov dword [OVER],0
+    mov dword [FADED],0
     mov edi,0
 .run:
     mov eax,0x12345678
@@ -380,6 +435,21 @@ rate:
     cmp ax,5
     jne fail
 .asked:
+    mov ecx,SIXTY               ; his death: what is done at its sixtieth
+    call ecx                    ; frame is done once, the frames counted
+    jnz .early                  ; on whole runs, and the screen's fade
+    inc dword [N_SIXTY]         ; goes on by the speed's part of a step
+.early:
+    mov eax,[OVER]
+    xor esi,esi
+    mov ecx,COUNT
+    call ecx
+    mov dword [F],0x3e800000    ; 0.25 and 0.25: the step of a frame
+    movss xmm0,[F]
+    movss xmm1,[F]
+    mov ecx,FADE
+    call ecx
+    movss [FADED],xmm0
     mov esi,SLOT
     mov dword [esi],1
     mov dword [esi+0xc],0x2df590    ; the game's events: on whole runs
@@ -393,6 +463,8 @@ rate:
     call ecx                        ; up how the room is drawn); its step
     jnz fail                        ; alone is held
     mov ecx,OBJECTS
+    call ecx
+    mov ecx,ENDED               ; a motion over: on whole runs
     call ecx
     mov dword [esi+0xc],0x320e0     ; any other task: every run
     mov ecx,TASK
@@ -408,21 +480,6 @@ rate:
     mov ecx,TASK
     call ecx
     jz fail
-    ; while the play stands still the events' task, which draws the menu,
-    ; is run every run; a cutscene's on whole runs as ever
-    mov byte [PLAY],0x21
-    mov dword [esi],1
-    mov dword [esi+0xc],0x2df590
-    mov ecx,TASK
-    call ecx
-    jnz fail
-    mov dword [esi+0xc],0x1dbee0
-    mov ecx,TASK
-    call ecx
-    setz al
-    cmp al,[WHOLE]
-    jne fail
-    mov byte [PLAY],1
     ; where a character was: noted every run, but on whole runs only for
     ; one on a laid-out path (state 0xff), whose run between goes on past
     ; the three stores (the return is moved to 0x2969e, left on the stack)
@@ -504,10 +561,20 @@ rate:
     check dword [N_REACT],360   ; every run
     check [N_HITS],edx
     check [N_STEP],edx
+    check [OVER],edx
+    check dword [N_SIXTY],1
+    check [N_ENDED],edx
+    check dword [FADED],0x42b40000  ; 360 half steps at the speed here, a half
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
     ret
 
+shot_stub:                              ; to 13, 26, 27
+    mov dword [ARROW+0x8c0],0x41500000
+    mov dword [ARROW+0x8c4],0x41d00000
+    mov dword [ARROW+0x8c8],0x41d80000
+    ret
+shot_stub_end:
 code:
     incbin "ngb-fps-code.bin"
 code_end:

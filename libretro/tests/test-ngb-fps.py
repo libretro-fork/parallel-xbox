@@ -29,12 +29,14 @@ static int rd(void *o, unsigned long a, void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(d, mem + a, n); return 1; }
 static int wr(void *o, unsigned long a, const void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(mem + a, d, n); writes++; return 1; }
-static const unsigned long entries[19] = {
+static const unsigned long entries[24] = {
     NGB_FPS_PADS, NGB_FPS_ACTION, NGB_FPS_MOTION_EAX, NGB_FPS_MOTION_ESI,
     NGB_FPS_STOP_EAX, NGB_FPS_STOP_ESI, NGB_FPS_TASK, NGB_FPS_PLACE,
     NGB_FPS_CAMERA, NGB_FPS_ESSENCE, NGB_FPS_PROMPT, NGB_FPS_TEXT,
     NGB_FPS_REACT, NGB_FPS_TURN, NGB_FPS_TILT, NGB_FPS_LOOK,
-    NGB_FPS_FLY, NGB_FPS_HITS, NGB_FPS_OBJECTS };
+    NGB_FPS_FLY, NGB_FPS_HITS, NGB_FPS_OBJECTS,
+    NGB_FPS_SHOT, NGB_FPS_FADE,
+    NGB_FPS_COUNT, NGB_FPS_SIXTY, NGB_FPS_ENDED };
 /* the game's own bytes, the first version's or these, in all its places */
 static void fill(int which)
 {
@@ -79,9 +81,11 @@ int main(int argc, char **argv)
     assert(ngb_fps_state(rd, NULL) == NGB_FPS_PATCHED);
     assert(ngb_fps_current(rd, NULL) == 120);
     assert(!memcmp(mem + NGB_SPEED, half, 4) && mem[NGB_RUNS] == 120);
-    assert(!memcmp(mem + NGB_FPS_CODE + 32, ngb_fps_code + 32, NGB_FPS_INCUT - NGB_FPS_CODE - 32));
-    assert(!memcmp(mem + NGB_FPS_PADS3, ngb_fps_code + (NGB_FPS_PADS3 - NGB_FPS_CODE),
-                   NGB_FPS_CODE + NGB_FPS_CODE_SIZE - NGB_FPS_PADS3));
+    assert(!memcmp(mem + NGB_FPS_BASE, ngb_fps_code, NGB_FPS_CODE - NGB_FPS_BASE));
+    assert(!memcmp(mem + NGB_FPS_CODE + 32, ngb_fps_code + (NGB_FPS_CODE + 32 - NGB_FPS_BASE),
+                   NGB_FPS_INCUT - NGB_FPS_CODE - 32));
+    assert(!memcmp(mem + NGB_FPS_PADS3, ngb_fps_code + (NGB_FPS_PADS3 - NGB_FPS_BASE),
+                   NGB_FPS_BASE + NGB_FPS_CODE_SIZE - NGB_FPS_PADS3));
     /* the rate's speed and fall words, to come back to after a cutscene */
     assert(!mem[NGB_FPS_INCUT] && !memcmp(mem + NGB_FPS_RSPEED, mem + NGB_FPS_SPEED, 4) &&
            !memcmp(mem + NGB_FPS_RFALL, mem + NGB_FPS_FALL, 12));
@@ -93,8 +97,8 @@ int main(int argc, char **argv)
         unsigned long to = p[1] | p[2] << 8 | p[3] << 16 | (unsigned long)p[4] << 24;
         if (p[0] == 0xe8) {                 /* a call to a routine, then NOPs */
             to = (to + s->address + 5) & 0xfffffffful;
-            for (j = 0; j < 19 && entries[j] != to; j++) {}
-            assert(j < 19);
+            for (j = 0; j < 24 && entries[j] != to; j++) {}
+            assert(j < 24);
             j = 5;
             if (to == NGB_FPS_TASK) {       /* and the game's jump past the task */
                 assert(p[5] == 0x75 && s->address + 7 + p[6] == 0x30ca8cul);
@@ -164,8 +168,8 @@ int main(int argc, char **argv)
     assert(ngb_fps_current(rd, NULL) == 120);
     assert(ngb_fps_set(rd, wr, NULL, 0) && !memcmp(before, mem, SIZE));
     /* the second, third and fourth version: the first so many of the places */
-    for (k = 0; k < 7; k++) {   /* (and the one that had them all, with other code) */
-        unsigned had = k == 6 ? NGB_FPS_SITES : k == 5 ? NGB_FPS_SITES_SEVENTH : k == 4 ? NGB_FPS_SITES_SIXTH : k == 3 ? NGB_FPS_SITES_FIFTH : k == 2 ? NGB_FPS_SITES_FOURTH : k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
+    for (k = 0; k < 8; k++) {   /* (and the one that had them all, with other code) */
+        unsigned had = k == 7 ? NGB_FPS_SITES : k == 6 ? NGB_FPS_SITES_NINTH : k == 5 ? NGB_FPS_SITES_SEVENTH : k == 4 ? NGB_FPS_SITES_SIXTH : k == 3 ? NGB_FPS_SITES_FIFTH : k == 2 ? NGB_FPS_SITES_FOURTH : k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
         fill(0);
         for (i = 0; i < had; i++)
             memcpy(mem + ngb_fps_sites[i].address, ngb_fps_sites[i].patched, ngb_fps_sites[i].size);

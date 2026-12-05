@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Ninja Gaiden Black (USA): the code xemu-ngb-fps.h puts in the unused end
-; of the XBE header's page (0x10c00), as xemu-ngb-fps-code.h has it.
+; Ninja Gaiden Black (USA): the code xemu-ngb-fps.h puts in the unused rest
+; of the XBE header's page (from 0x10b00), as xemu-ngb-fps-code.h has it.
 ;
 ;   nasm -f bin -o code.bin xemu-ngb-fps-code.asm
 ;
@@ -12,244 +12,31 @@
 ; decided on them, the tasks of its events and cutscenes run on them, and the counters
 ; patched to call here count on them alone. Every routine starts where xemu-ngb-fps-code.h says it does.
 bits 32
-org 0x10c00
-RUNS    equ 0xdb9ada            ; the game's runs a second, a byte
-acc:    dd 0                    ; sixtieths of a run owed, times fps
-whole:  dd 1
-fps:    dd 60
-speed:  dd 0x3f800000           ; 60/fps, a float
-fall:   dd 0, 0, 0              ; what a fall adds to a step (the game's
-        dd 0                    ; 0.006, 0.03, 0.012), times speed squared
-
-        times 0x20-($-$$) db 0xcc
-pads:                           ; 0x30e1e1, 0x30ca04: before each run of the
-        jmp pads3               ; tasks, where the pads are read
-
-        times 0x60-($-$$) db 0xcc
-action:                         ; 0x32192: a character's action - the ticks
-        cmp byte [whole],0      ; of its state and the events they set off
-        jne 0x29d30
-        ret
-
-        times 0x70-($-$$) db 0xcc
-motion_eax:                     ; 0x188ad7: a character's ticks in its motion
-        cmp byte [whole],0
-        je .frozen
-        inc word [eax+0x14]
-.frozen:
-        cmp word [eax+0x2644],0
-        ret
-
-        times 0x88-($-$$) db 0xcc
-motion_esi:                     ; 0x191667, 0x191866
-        cmp byte [whole],0
-        je .frozen
-        inc word [esi+0x14]
-.frozen:
-        cmp word [esi+0x2644],0
-        ret
-
-        times 0xa0-($-$$) db 0xcc
-stop_eax:                       ; 0x18e8e3: the ticks left of a hit's stop
-        cmp byte [whole],0
-        je .held
-        dec ecx
-        mov [eax+0x2644],cx
-.held:  ret
-
-        times 0xb4-($-$$) db 0xcc
-stop_esi:                       ; 0x191717, 0x191916
-        cmp byte [whole],0
-        je .held
-        dec eax
-        mov [esi+0x2644],ax
-.held:  ret
-
-        times 0xc8-($-$$) db 0xcc
-task:                           ; 0x30ca49: is this task run now? (ZF: yes)
-        mov eax,[esi]
-        test al,1               ; as the game asks: in use, not suspended
-        jz .no
-        test al,0x20
-        jnz .no
-        cmp byte [whole],0
-        jne .yes
-        mov eax,[esi+0xc]       ; what the task is, by where it starts
-        jmp held
-.yes:   cmp eax,eax
-        ret
-.no:    test esp,esp
-        ret
-
-        times 0xf8-($-$$) db 0xcc
-place:                          ; 0x29680: where a character was a run ago,
-        cmp byte [whole],0      ; as the game notes it before each run
-        jne .note
-        cmp byte [esi+4],0xff   ; one on a path laid out for it (a rider
-        je .keep                ; coming in): where it was a sixtieth ago
-.note:  mov eax,[edx+0x8c0]
-        mov [esi+0xc40],eax
-        ret
-.keep:  mov eax,[esi+0xc48]     ; the two after it too
-        mov dword [esp],0x2969e
-        ret
-
-        times 0x124-($-$$) db 0xcc
-camera:                         ; 0x46765: the camera on a path laid out for
-        cmp byte [whole],0      ; it (a level's opening), a step a sixtieth
-        jne 0x435a0
-        ret
-
-        times 0x134-($-$$) db 0xcc
-essence:                        ; 0x1fdfe2: how long the essence counter's
-        push edx                ; flash has lasted, which the game takes as
-        push ecx                ; 120 less what is left of its two seconds:
-        movzx ecx,byte [RUNS]   ; the two seconds are 2 * runs a second
-        lea eax,[ecx+ecx]
-        movzx edx,word [esi+0xce]
-        sub eax,edx             ; runs since it began
-        imul eax,eax,60
-        cdq
-        idiv ecx                ; sixtieths, as the game goes on to compare
-        pop ecx
-        pop edx
-        ret
-
-        times 0x154-($-$$) db 0xcc
-prompt:                         ; 0x23171f: a prompt (what a button does
-        cmp byte [whole],0      ; here) is taken down on a run nothing asked
-        je .skip                ; for it; what asks runs a sixtieth apart
-        cmp [0xbce04c],ebx      ; asked for since the last look?
-        ret
-.skip:  mov dword [esp],0x2319d6 ; between two: neither looked at nor
-        ret                     ; forgotten
-
-        times 0x16c-($-$$) db 0xcc
-text:                           ; 0x1ebe1a: how far a piece of the screen's
-        mov eax,[esi+0x24]      ; text is into its fade or move, in runs
-        cmp byte [whole],0
-        je .held
-        lea ecx,[eax+1]
-        mov [esi+0x24],ecx
-.held:  ret
-
-        times 0x180-($-$$) db 0xcc
-PLAY    equ 0xd21c80            ; the task of what the characters decide:
-                                ; its flags, 0x20 while the play stands
-                                ; still for a menu, a map or a message
-pads2:                          ; the rest of pads
-        cmp byte [whole],0
-        jne 0x30d990            ; the pads, as the game reads them
-        test byte [PLAY],0x20   ; a menu is run by the events' task every
-        jnz 0x30d990            ; run (below): it reads them every run too
-        ret                     ; not this run: what was read stays, no
-                                ; button is newly pressed twice
-
-        times 0x19c-($-$$) db 0xcc
-events:                         ; the rest of task for the events' task,
-        test byte [PLAY],0x20   ; between two sixtieths: it draws a menu,
-        jnz .yes                ; a map or a message as it runs, and a run
-        test esp,esp            ; without it is a black frame
-        ret
-.yes:   cmp eax,eax
-        ret
-
-        times 0x1ac-($-$$) db 0xcc
-react:                          ; 0x32152: what is done for each character
-        jmp 0x298f0             ; before its action, every run (it sets up
-                                ; the pose that is drawn); see hits
-
-        times 0x1bc-($-$$) db 0xcc
-held:                           ; the rest of task: the tasks run on whole
-        cmp eax,0x2df590        ; runs. The game's events: who comes in when
-        je events
-        cmp eax,0x1dbee0        ; a cutscene: its steps, cuts and voices
-        je .no
-        cmp eax,eax
-        ret
-.no:    test esp,esp
-        ret
-
-        times 0x200-($-$$) db 0xcc
-turn:                           ; 0x47b2e: what the right stick turns the
-        mulss xmm4,[0x4152ac]   ; camera round the player by in a run: the
-        mulss xmm4,[speed]      ; game's own, times the speed
-        ret
-
-        times 0x214-($-$$) db 0xcc
-tilt:                           ; 0x47b36: the same, up and down
-        mulss xmm5,[0x41492c]
-        mulss xmm5,[speed]
-        ret
-
-        times 0x228-($-$$) db 0xcc
-look:                           ; 0x4fa3c: the same through his eyes, the
-        addss xmm0,[0x414a5c]   ; factor of both ways
+org 0x10b00
+; The page's zeros before the code, taken when the code after it had filled
+; the rest: routines only.
+shot:                           ; 0x152a9e: the way an arrow (or what else
+        call 0x1598d0           ; is shot or thrown) flies in a run, which
+        mov eax,[0xdb5e30]      ; the game takes as a sixtieth's from its
+        push ecx                ; motion: from where it was (the caller's
+        mov ecx,2               ; three floats) the speed's part of it
+.axis:  movss xmm0,[eax+ecx*4+0x8c0]
+        subss xmm0,[esp+ecx*4+0x18]
         mulss xmm0,[speed]
+        addss xmm0,[esp+ecx*4+0x18]
+        movss [eax+ecx*4+0x8c0],xmm0
+        dec ecx
+        jns .axis
+        pop ecx
         ret
 
-        times 0x23c-($-$$) db 0xcc
-fly:                            ; 0x1949df: the way one that flies (a bat)
-        movss xmm0,[speed]      ; goes forward in a run, which the game
-        movss xmm1,[esp+0x10]   ; takes from its speed as it stands: the
-        mulss xmm1,xmm0         ; part of it a run is worth
-        movss [esp+0x10],xmm1
-        movss xmm1,[esp+0x14]
-        mulss xmm1,xmm0
-        movss [esp+0x14],xmm1
-        movss xmm1,[esp+0x18]
-        mulss xmm1,xmm0
-        movss [esp+0x18],xmm1
-        jmp 0x195f75
-
-        times 0x27c-($-$$) db 0xcc
-hits:                           ; 0x2af77: is the character hit? Looked
-        cmp byte [whole],0      ; for on the runs the one who hit decides
-        jne 0x15fb0             ; on, so that what a hit or a grab puts it
-        or eax,-1               ; in begins in step with the other's motion;
-        ret                     ; between: not hit (0xffff)
-
-        times 0x290-($-$$) db 0xcc
-SCENE   equ 0xd21c40            ; the flags of the cutscene's task: 1, one plays
-SPEED   equ 0xdb988c            ; the game's speed
-VBLANKS equ 0xd21738            ; the game's count of vertical blanks
-incut:  dd 0                    ; the last run was a cutscene's
-rspeed: dd 0x3f800000           ; the rate's speed and what a fall adds at
-rfall:  dd 0, 0, 0              ; it, to come back to (xemu-ngb-fps.h)
-due:    dd 0                    ; the blank a cutscene's next run is due at
-
-pads3:
-        pushfd
-        push eax
-        test byte [SCENE],1
-        jnz cut
-        cmp byte [incut],0
-        je .rate
-        mov byte [incut],0      ; the first run after a cutscene: the
-        mov eax,[rspeed]        ; rate's speed again
-        mov [speed],eax
-        mov [SPEED],eax
-        mov al,[fps]
-        mov [RUNS],al
-        mov eax,[rfall]
-        mov [fall],eax
-        mov eax,[rfall+4]
-        mov [fall+4],eax
-        mov eax,[rfall+8]
-        mov [fall+8],eax
-.rate:  mov eax,[acc]
-        add eax,60
-        cmp eax,[fps]
-        setae byte [whole]
-        jb .keep
-        sub eax,[fps]
-.keep:  mov [acc],eax
-        pop eax
-        popfd
-        jmp pads2
 
 ; A cutscene is played as the game plays it: every run a sixtieth at the
 ; game's own speed, and the frames between waited out (the picture stays).
+; So is what the events' task draws as it runs when there is no play (a
+; game over, the title) or the play stands still (a menu, the map, a
+; message): held to 60 runs a second with the frames between shown, every
+; other frame was black; run every frame, it went at the rate.
 ; Its code has things happen on the frame its count is at, in parts that
 ; run every frame: with the count held between two sixtieths they happened
 ; twice, and one of them (a scene that takes 400 of a pool of 511 at its
@@ -291,11 +78,266 @@ cut:    push ecx
         popfd
         jmp 0x30d990
 
-        times 0x3c8-($-$$) db 0xcc
+fade:                           ; 0x312d05: how far a fade of the screen is
+        addss xmm0,xmm1         ; (0xc06000), which the game steps by the
+        mulss xmm0,[speed]      ; frame: the speed's part of the step
+        addss xmm0,[0xc06000]
+        ret
+
+        times 0x100-($-$$) db 0xcc
+code:
+RUNS    equ 0xdb9ada            ; the game's runs a second, a byte
+acc:    dd 0                    ; sixtieths of a run owed, times fps
+whole:  dd 1
+fps:    dd 60
+speed:  dd 0x3f800000           ; 60/fps, a float
+fall:   dd 0, 0, 0              ; what a fall adds to a step (the game's
+        dd 0                    ; 0.006, 0.03, 0.012), times speed squared
+
+        times 0x20-($-code) db 0xcc
+pads:                           ; 0x30e1e1, 0x30ca04: before each run of the
+        jmp pads3               ; tasks, where the pads are read
+
+        times 0x60-($-code) db 0xcc
+action:                         ; 0x32192: a character's action - the ticks
+        cmp byte [whole],0      ; of its state and the events they set off
+        jne 0x29d30
+        ret
+
+        times 0x70-($-code) db 0xcc
+motion_eax:                     ; 0x188ad7: a character's ticks in its motion
+        cmp byte [whole],0
+        je .frozen
+        inc word [eax+0x14]
+.frozen:
+        cmp word [eax+0x2644],0
+        ret
+
+        times 0x88-($-code) db 0xcc
+motion_esi:                     ; 0x191667, 0x191866
+        cmp byte [whole],0
+        je .frozen
+        inc word [esi+0x14]
+.frozen:
+        cmp word [esi+0x2644],0
+        ret
+
+        times 0xa0-($-code) db 0xcc
+stop_eax:                       ; 0x18e8e3: the ticks left of a hit's stop
+        cmp byte [whole],0
+        je .held
+        dec ecx
+        mov [eax+0x2644],cx
+.held:  ret
+
+        times 0xb4-($-code) db 0xcc
+stop_esi:                       ; 0x191717, 0x191916
+        cmp byte [whole],0
+        je .held
+        dec eax
+        mov [esi+0x2644],ax
+.held:  ret
+
+        times 0xc8-($-code) db 0xcc
+task:                           ; 0x30ca49: is this task run now? (ZF: yes)
+        mov eax,[esi]
+        test al,1               ; as the game asks: in use, not suspended
+        jz .no
+        test al,0x20
+        jnz .no
+        cmp byte [whole],0
+        jne .yes
+        mov eax,[esi+0xc]       ; what the task is, by where it starts
+        jmp held
+.yes:   cmp eax,eax
+        ret
+.no:    test esp,esp
+        ret
+
+        times 0xf8-($-code) db 0xcc
+place:                          ; 0x29680: where a character was a run ago,
+        cmp byte [whole],0      ; as the game notes it before each run
+        jne .note
+        cmp byte [esi+4],0xff   ; one on a path laid out for it (a rider
+        je .keep                ; coming in): where it was a sixtieth ago
+.note:  mov eax,[edx+0x8c0]
+        mov [esi+0xc40],eax
+        ret
+.keep:  mov eax,[esi+0xc48]     ; the two after it too
+        mov dword [esp],0x2969e
+        ret
+
+        times 0x124-($-code) db 0xcc
+camera:                         ; 0x46765: the camera on a path laid out for
+        cmp byte [whole],0      ; it (a level's opening), a step a sixtieth
+        jne 0x435a0
+        ret
+
+        times 0x134-($-code) db 0xcc
+essence:                        ; 0x1fdfe2: how long the essence counter's
+        push edx                ; flash has lasted, which the game takes as
+        push ecx                ; 120 less what is left of its two seconds:
+        movzx ecx,byte [RUNS]   ; the two seconds are 2 * runs a second
+        lea eax,[ecx+ecx]
+        movzx edx,word [esi+0xce]
+        sub eax,edx             ; runs since it began
+        imul eax,eax,60
+        cdq
+        idiv ecx                ; sixtieths, as the game goes on to compare
+        pop ecx
+        pop edx
+        ret
+
+        times 0x154-($-code) db 0xcc
+prompt:                         ; 0x23171f: a prompt (what a button does
+        cmp byte [whole],0      ; here) is taken down on a run nothing asked
+        je .skip                ; for it; what asks runs a sixtieth apart
+        cmp [0xbce04c],ebx      ; asked for since the last look?
+        ret
+.skip:  mov dword [esp],0x2319d6 ; between two: neither looked at nor
+        ret                     ; forgotten
+
+        times 0x16c-($-code) db 0xcc
+text:                           ; 0x1ebe1a: how far a piece of the screen's
+        mov eax,[esi+0x24]      ; text is into its fade or move, in runs
+        cmp byte [whole],0
+        je .held
+        lea ecx,[eax+1]
+        mov [esi+0x24],ecx
+.held:  ret
+
+        times 0x180-($-code) db 0xcc
+PLAY    equ 0xd21c80            ; the task of what the characters decide:
+                                ; its flags, 0x20 while the play stands
+                                ; still for a menu, a map or a message
+                                ; (the rest of pads was here)
+OVER    equ 0x424050            ; how far his death is: the game counts the
+                                ; frames it draws of it (the screen fades
+                                ; from 60, the game is over at 180)
+count:                          ; 0xfe070: one more, on whole runs
+        cmp byte [whole],0
+        je .no
+        lea edx,[eax+esi+1]
+        mov [OVER],edx
+.no:    ret
+sixty:                          ; 0xfdf88: is it at 60? (ZF: yes) What is
+        cmp dword [OVER],0x3c   ; done then is done once, though the count
+        jne .no                 ; stands there for more than a run
+        cmp byte [whole],1
+.no:    ret
+
+        times 0x1ac-($-code) db 0xcc
+react:                          ; 0x32152: what is done for each character
+        jmp 0x298f0             ; before its action, every run (it sets up
+                                ; the pose that is drawn); see hits
+
+        times 0x1bc-($-code) db 0xcc
+held:                           ; the rest of task: the tasks run on whole
+        cmp eax,0x2df590        ; runs. The game's events: who comes in when
+        je .no
+        cmp eax,0x1dbee0        ; a cutscene: its steps, cuts and voices
+        je .no
+        cmp eax,eax
+        ret
+.no:    test esp,esp
+        ret
+
+        times 0x200-($-code) db 0xcc
+turn:                           ; 0x47b2e: what the right stick turns the
+        mulss xmm4,[0x4152ac]   ; camera round the player by in a run: the
+        mulss xmm4,[speed]      ; game's own, times the speed
+        ret
+
+        times 0x214-($-code) db 0xcc
+tilt:                           ; 0x47b36: the same, up and down
+        mulss xmm5,[0x41492c]
+        mulss xmm5,[speed]
+        ret
+
+        times 0x228-($-code) db 0xcc
+look:                           ; 0x4fa3c: the same through his eyes, the
+        addss xmm0,[0x414a5c]   ; factor of both ways
+        mulss xmm0,[speed]
+        ret
+
+        times 0x23c-($-code) db 0xcc
+fly:                            ; 0x1949df: the way one that flies (a bat)
+        movss xmm0,[speed]      ; goes forward in a run, which the game
+        movss xmm1,[esp+0x10]   ; takes from its speed as it stands: the
+        mulss xmm1,xmm0         ; part of it a run is worth
+        movss [esp+0x10],xmm1
+        movss xmm1,[esp+0x14]
+        mulss xmm1,xmm0
+        movss [esp+0x14],xmm1
+        movss xmm1,[esp+0x18]
+        mulss xmm1,xmm0
+        movss [esp+0x18],xmm1
+        jmp 0x195f75
+
+        times 0x27c-($-code) db 0xcc
+hits:                           ; 0x2af77: is the character hit? Looked
+        cmp byte [whole],0      ; for on the runs the one who hit decides
+        jne 0x15fb0             ; on, so that what a hit or a grab puts it
+        or eax,-1               ; in begins in step with the other's motion;
+        ret                     ; between: not hit (0xffff)
+
+        times 0x290-($-code) db 0xcc
+SCENE   equ 0xd21c40            ; the flags of the cutscene's task: 1, one plays
+SPEED   equ 0xdb988c            ; the game's speed
+VBLANKS equ 0xd21738            ; the game's count of vertical blanks
+incut:  dd 0                    ; the last run was a cutscene's
+rspeed: dd 0x3f800000           ; the rate's speed and what a fall adds at
+rfall:  dd 0, 0, 0              ; it, to come back to (xemu-ngb-fps.h)
+due:    dd 0                    ; the blank a cutscene's next run is due at
+
+pads3:
+        pushfd
+        push eax
+        test byte [SCENE],1     ; a cutscene,
+        jnz cut
+        test byte [PLAY],1      ; no play at all (a game over, the title),
+        jz cut
+        test byte [PLAY],0x20   ; or the play standing still for a menu, a
+        jnz cut                 ; map or a message: see cut
+        cmp byte [incut],0
+        je .rate
+        mov byte [incut],0      ; the first run after a cutscene: the
+        mov eax,[rspeed]        ; rate's speed again
+        mov [speed],eax
+        mov [SPEED],eax
+        mov al,[fps]
+        mov [RUNS],al
+        mov eax,[rfall]
+        mov [fall],eax
+        mov eax,[rfall+4]
+        mov [fall+4],eax
+        mov eax,[rfall+8]
+        mov [fall+8],eax
+.rate:  mov eax,[acc]
+        add eax,60
+        cmp eax,[fps]
+        setae byte [whole]
+        jb .keep
+        sub eax,[fps]
+.keep:  mov [acc],eax
+        pop eax
+        popfd
+        cmp byte [whole],0
+        jne 0x30d990            ; the pads, as the game reads them
+        ret                     ; not this run: what was read stays, no
+                                ; button is newly pressed twice
+
+
+        times 0x3c8-($-code) db 0xcc
 objects:                        ; 0x2cb1a1: the step of what a level has that
         cmp byte [whole],0      ; moves by itself (a swinging ball, a door),
         jne 0x29c9f0            ; one of the calls its task at 0x2cb080 makes
         ret                     ; for each; the rest (how the room is lit
                                 ; and drawn among it) runs every run
+ended:                          ; 0x2af5c: a character whose motion is over
+        cmp byte [whole],0      ; is put in the one it waits in, before
+        jne 0x2b770             ; the next is asked for (see hits): on
+        ret                     ; whole runs too, or it is drawn waiting
+                                ; for the frame between
         align 4, db 0xcc
 end:

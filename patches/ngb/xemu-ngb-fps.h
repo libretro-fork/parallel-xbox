@@ -18,7 +18,7 @@
  * the camera steps along a laid-out path on those runs,
  * the essence counter's flash is timed in sixtieths, whether a character
  * is hit is asked (a cutscene is played whole sixtieths, at the game's
- * own speed), one that flies goes forward by a run's
+ * own speed), an arrow flies a run's share of its way, one that flies goes forward by a run's
  * share of its speed, a prompt is looked
  * for and the screen's text is stepped on those runs, the counters of
  * xemu-ngb-fps-code.asm count on
@@ -118,7 +118,7 @@ static int ngb_fps_code_is(NgbRead read, void *opaque, unsigned long from,
                                                : (unsigned)(to - from);
 
         if (!read(opaque, from, bytes, n) ||
-            memcmp(bytes, ngb_fps_code + (from - NGB_FPS_CODE), n)) {
+            memcmp(bytes, ngb_fps_code + (from - NGB_FPS_BASE), n)) {
             return 0;
         }
         from += n;
@@ -154,15 +154,17 @@ static int ngb_fps_state(NgbRead read, void *opaque)
         }
         /* these places with other code behind them: a version that had
          * them all and other routines */
-        return ngb_fps_code_is(read, opaque, NGB_FPS_PADS, NGB_FPS_INCUT) &&
+        return ngb_fps_code_is(read, opaque, NGB_FPS_BASE, NGB_FPS_CODE) &&
+               ngb_fps_code_is(read, opaque, NGB_FPS_PADS, NGB_FPS_INCUT) &&
                ngb_fps_code_is(read, opaque, NGB_FPS_PADS3,
-                               NGB_FPS_CODE + NGB_FPS_CODE_SIZE)
+                               NGB_FPS_BASE + NGB_FPS_CODE_SIZE)
                ? NGB_FPS_PATCHED : NGB_FPS_EARLIER;
     }
     /* an earlier version: all it had (the first so many places), none of
      * what came after */
-    for (i = 0; i < 6; i++) {
-        unsigned had = i == 5 ? NGB_FPS_SITES_SEVENTH :
+    for (i = 0; i < 7; i++) {
+        unsigned had = i == 6 ? NGB_FPS_SITES_NINTH :
+                       i == 5 ? NGB_FPS_SITES_SEVENTH :
                        i == 4 ? NGB_FPS_SITES_SIXTH :
                        i == 3 ? NGB_FPS_SITES_FIFTH :
                        i == 2 ? NGB_FPS_SITES_FOURTH :
@@ -194,7 +196,7 @@ static int ngb_fps_pc_inside(unsigned long pc)
 {
     unsigned i;
 
-    if (pc >= NGB_FPS_CODE && pc < NGB_FPS_CODE + NGB_FPS_CODE_SIZE) {
+    if (pc >= NGB_FPS_BASE && pc < NGB_FPS_BASE + NGB_FPS_CODE_SIZE) {
         return 1;
     }
     for (i = 0; i < NGB_FPS_SITES; i++) {
@@ -289,14 +291,14 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
             }
         }
         memset(zero, 0, sizeof(zero));
-        if (!write(opaque, NGB_FPS_CODE, zero, sizeof(zero))) {
+        if (!write(opaque, NGB_FPS_BASE, zero, sizeof(zero))) {
             return 0;
         }
         state = NGB_FPS_ORIGINAL;
     }
     if (fps) {
         if (state == NGB_FPS_ORIGINAL) {
-            if (!write(opaque, NGB_FPS_CODE, ngb_fps_code, NGB_FPS_CODE_SIZE)) {
+            if (!write(opaque, NGB_FPS_BASE, ngb_fps_code, NGB_FPS_CODE_SIZE)) {
                 return 0;
             }
         }
@@ -330,7 +332,7 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
             }
         }
         memset(zero, 0, sizeof(zero));
-        if (!write(opaque, NGB_FPS_CODE, zero, sizeof(zero))) {
+        if (!write(opaque, NGB_FPS_BASE, zero, sizeof(zero))) {
             return 0;
         }
     }
