@@ -67,31 +67,28 @@ missing current VP input, and the old NOP clock in either engine. They prevent
 a superficially clean ring from being credited to fabricated source time or
 an incorrect producer/consumer cadence.
 
-## Separate unresolved instruction-boundary precision
+## Instruction deadlines at the input-bank boundary
 
-A private phase discriminator uses 21 groups of 4095 NOPs plus a 2560-NOP
-last group, positioning GP sample reads around the source boundary. Across
-32 ticks it produces 31 GP slices, four EP blocks and no stale ring slots;
-both engines still retire exactly 2844000 clocks. Nevertheless the C engine
-observes 31 mixed-tick slices and the JIT 27, with 66 differing bytes in the
-4096-byte EP FIFO capture. Changing only the EP engine does not change this
-result. An independent unchanged-program build with
-`-DDSPJIT_BLOCK_MAX_INSNS=1` eliminates all differing FIFO bytes across all
-four GP/EP engine pairs, at the same cycle total and 31 mixed slices. This
-isolates translated-block event granularity rather than a different workload
-or an EP conversion issue. It is an experimental control, not a production
-recommendation to disable ordinary block chaining. This is a separate open
-correctness discrepancy, not evidence that the donor's late-finish service
-should be imported.
+The 22-pass workload uses 21 groups of 4095 NOPs and a final group of
+2560. A GP sample read then falls close enough to an input-bank change
+to distinguish instruction retirement from block retirement. The original
+JIT and interpreter retired the same 2,844,000 clocks but differed on 66
+of 4096 FIFO bytes. The interpreter saw 31 mixed-tick slices and the JIT
+saw 27.
 
-The native engine can finish a translated block beyond its remaining offer,
-then repay the overshoot as debt on the next service. That preserves total
-clock accounting but cannot undo input-bank reads already performed before
-the next source tick. Instruction/event-boundary precision needs independent
-qualification and a focused fix. The committed normal/large-overrun fixture
-covers its specified workloads; its passing stream checks must not be read as
-universal C/JIT equivalence for all source-boundary alignments. The private
-reproducer and hashes are retained with the investigation evidence.
+For a straight-line block, translation records the number of cycles before
+its final instruction starts. Every entrance, including a direct chain from
+a cached block, tests the remaining budget against that prefix. If the
+final instruction cannot start within the current offer, dispatch retires
+one instruction using the existing native single-instruction cache and
+rechecks the resulting PC and budget. The last instruction that starts
+within an offer may still finish across the boundary, as in the interpreter.
+REP bodies retain their existing per-repeat accounting.
+
+The regression compares the four GP/EP engine combinations against the
+interpreter's complete FIFO output. It also checks the count of mixed-tick
+slices, EP blocks, and the stream after restoring at tick 13 with switched
+engines. Disabling the block-entry check is an injected failure.
 
 ## Qualification boundary
 

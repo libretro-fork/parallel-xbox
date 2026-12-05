@@ -124,6 +124,7 @@ typedef struct DspJitModeCache {
 struct DspJit {
     dsp_core_t *core;
     bool run_until_halt;
+    uint32_t deadline_step;
     uint16_t dirty_tables; /* normal 0-7, interrupt 8-11, REP 12-15 */
     uint8_t *cache;
     size_t cache_len;
@@ -4736,6 +4737,8 @@ static dspjit_block_fn dspjit_translate(DspJit *jit, int mode, uint32_t pc)
 retry:
     at = pc;
     translate_begin(jit, mode);
+    uint32_t last_start = 0;
+    size_t entry = 0;
 
     for (int n = 0; n < DSPJIT_BLOCK_MAX_INSNS; n++) {
         Insn in;
@@ -4757,6 +4760,7 @@ retry:
             break;
         }
         cyc_before = t->cyc;
+        last_start = cyc_before;
         t->insn_cycle_base = cyc_before;
         t->end = at + in.len;
 
@@ -4827,12 +4831,23 @@ retry:
         emit_chain_to(t, at & (DSP_PRAM_SIZE - 1), t->cyc);
     }
 
+    /* A DSP instruction may finish across a deadline, but its successor
+     * must wait for the next source tick. Chain directly into the body
+     * when even the last instruction starts within the remaining budget. */
+    if (last_start) {
+        entry = t->e.len;
+        h_cmp_mem32_imm(&t->e, REG_CORE, OFF(jit_cycles), last_start);
+        h_jcc_abs(&t->e, HC_G, t->e.buf);
+        h_mov_ri(&t->e, T0, (uintptr_t)&jit->deadline_step);
+        h_st32_imm(&t->e, T0, 0, 1);
+        emit_jump_to_epilogue(t);
+    }
     dspjit_block_fn fn = translate_end(jit);
     if (!fn && t->e.overflow && jit->cache_committed < jit->cache_len &&
         dspjit_commit_exec(jit, jit->cache_committed + DSPJIT_COMMIT_BYTES)) {
         goto retry;
     }
-    return fn;
+    return fn ? (dspjit_block_fn)(t->e.buf + entry) : NULL;
 }
 
 /* Interrupt pipelines require retirement after every instruction. These
@@ -5266,8 +5281,10 @@ void dspjit_run(DspJit *jit, int cycles)
 
         /* REP bodies defer interrupts until their final retirement. Setup
          * and ordinary pipeline stages retire a single native instruction. */
-        if ((!core->loop_rep && (core->interrupt_state == DSP_INTERRUPT_DISABLED ||
+        if ((!core->loop_rep && (jit->deadline_step ||
+                                core->interrupt_state == DSP_INTERRUPT_DISABLED ||
                                 core->interrupt_counter != 0)) || core->pc_on_rep) {
+            jit->deadline_step = false;
             fn = NULL;
 #if DSPJIT_HOST
             /* A restored REP setup marker needs the same single-instruction

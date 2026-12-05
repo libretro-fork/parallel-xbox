@@ -106,6 +106,7 @@ for name in ('dsp_run_gp', 'dsp_run_ep'):
 fixture = fixture.replace('/* GP EP CALLERS */', '\n'.join(callers))
 
 mutations = {
+ 'ignore-source-deadline': ('hw/xbox/mcpx/apu/dsp/jit/dspjit.c', 'if (last_start) {', 'if (false) {', 1),
  'invented-GP-source-credit': ('caller', 'dsp_service_frames(d->gp.dsp, d->gp.realtime ?\n                           DSP_GP_TIMER_FRAME_CYCLES : 1000);', 'dsp_service_frames(d->gp.dsp, d->gp.realtime ?\n                           2 * DSP_GP_TIMER_FRAME_CYCLES : 1000);', 1),
  'early-EP-kick': ('caller', 'frame_div % 8 == 0', 'frame_div % 4 == 0', 1),
  'missing-current-VP-input': ('caller', 'if (mixbins) {', 'if (false && mixbins) {', 1),

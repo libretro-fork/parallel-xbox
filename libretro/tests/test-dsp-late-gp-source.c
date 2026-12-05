@@ -49,7 +49,7 @@ typedef struct Run {
     unsigned tick, completed, ep_blocks, stale_tiles, mixed_slices;
     unsigned epochs[16];
     uint64_t retired;
-    bool overloaded;
+    bool overloaded, boundary_reads;
 } Run;
 static Run *active;
 static void shared_walk(void *opaque, uint32_t address, size_t length,
@@ -65,8 +65,10 @@ static void shared_walk(void *opaque, uint32_t address, size_t length,
         for (unsigned i = 0; i < 32; i++) {
             uint32_t sample = ldl_le_p(r->shared + address + i * 4);
             CHECK(sample && sample <= r->tick + 1);
-            if (!r->overloaded || i)
+            if (!r->overloaded || (i && !r->boundary_reads))
                 CHECK(sample == r->tick + 1);
+            else if (r->boundary_reads)
+                CHECK(sample >= r->tick);
         }
         r->epochs[r->completed % 16] = r->completed + 1;
         if (ldl_le_p(r->shared + address) !=
@@ -107,6 +109,7 @@ static Run *prepare(unsigned gp_jit, unsigned ep_jit, unsigned passes)
     r->apu.dsp_state.gp_rst = r->apu.dsp_state.ep_rst = 3;
     r->apu.monitor.point = MCPX_APU_DEBUG_MON_VP;
     r->overloaded = passes > 20;
+    r->boundary_reads = passes == 22;
     uint32_t code[512];
     unsigned n = 0;
 #define WORD(v) code[n++] = (v)
@@ -119,7 +122,10 @@ static Run *prepare(unsigned gp_jit, unsigned ep_jit, unsigned passes)
     WORD(0x447000);
     WORD(0x100);
     for (unsigned i = 0; i < passes; i++) {
-        WORD(0x06ffaf);
+        /* In the 22-pass case the last REP places a sample read on the
+         * source tick where the input bank changes. */
+        unsigned count = passes == 22 && i == 21 ? 2560 : 4095;
+        WORD(0x0600a0 | ((count & 255) << 8) | (count >> 8));
         WORD(0);
     }
     for (unsigned i = 1; i < 32; i++) {
@@ -239,7 +245,10 @@ static Run *restore(Run *source, unsigned gp_jit, unsigned ep_jit,
 }
 int main(void)
 {
-    for (unsigned passes = 16; passes <= 24; passes += 8) {
+    const unsigned workloads[] = {16, 22, 24};
+    uint8_t reference[4096];
+    for (unsigned w = 0; w < ARRAY_SIZE(workloads); w++) {
+        unsigned passes = workloads[w];
         for (unsigned gp = 0; gp < 2; gp++)
             for (unsigned ep = 0; ep < 2; ep++) {
                 Run *a = prepare(gp, ep, passes);
@@ -261,7 +270,13 @@ int main(void)
                        passes, gp, ep, a->tick, a->completed, a->ep_blocks,
                        a->mixed_slices, a->stale_tiles,
                        (unsigned long long)a->retired, a->gp->dsp->save_cycles);
-                if (a->overloaded)
+                if (!gp && !ep)
+                    memcpy(reference, a->ep->fifo[0], sizeof(reference));
+                CHECK(!memcmp(reference, a->ep->fifo[0], sizeof(reference)));
+                if (passes == 22)
+                    CHECK(a->completed == 31 && a->mixed_slices == 31 &&
+                          !a->stale_tiles);
+                else if (a->overloaded)
                     CHECK(a->completed < 32 && a->mixed_slices &&
                           a->stale_tiles);
                 dispose(a);
