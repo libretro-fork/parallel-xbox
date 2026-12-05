@@ -59,6 +59,8 @@ Both are set in one place (0x167330), to those constants.
 | 0x1fac82, 0x1fba84 | what pulses in the HUD: ten phases at 0x8db10c, each stepped where it is drawn (0x1fa990's two callers). On in whole runs: a frame's step is the patch's `whole` (0 or 1) and no longer 1. Their two routines (12 and 11 bytes) are in the padding after two functions, at 0x1fa2e2 and 0x1fa982, the header's page being full; they are places like the others, the game's bytes there 0xcc. |
 | 0x1483c0 | a character is pushed out of what its shapes are in (0x148590 gives how far, 0x149380 makes the push of it, added to where it is at 0x1483fb) once a run, by all of it. Where one push does not get it out - lying on stairs, each step pushing it on to the next - it goes on by a push a run: down the stairs of state 65 2.74 where it is 0.64 at 60. The push is the speed's part of how far (the routine, 13 bytes, is in the padding at 0x15fa1). Against a wall the rest follows in the next runs. With it the wall is still what he touches in the run after a turn, and he runs on from it as at 60 (0x72; it was 0x71, 0x86, 0x87 since the tenth). |
 | 0x199efd, 0x199f5d, 0x199f8a | one that flies to a place (the boss of states 63 and 69 across her hall: 0x199df0, for the states 0x19 and 0x1a of an object with a place set at 0x5a0) gains speed a run up to its fastest and slows as it comes there, the step kept at 0x5c0 of its object. 0x3bb60 gives the fastest and the gain: the speed's part of the one and its square's of the other, and of the fastest once more where it is what a run slows by. As they were she flew the same way in half the time at 120. |
+| 0xf0a79 | how long an effect has been going. The forty at 0x5b6930 (0x180 bytes each: what a ninpo, a hit or a pickup shows, and what it sets off when) are gone through once a run by 0xf0320 of the draw task, each by the routine of its kind, and the word at 0x15c of each counted up after it: what the routine does when, how far it has faded and when it is over all go by that word. Counted in whole runs. At 120 an effect was over in half its time: the one that carries the fireball of Art of the Inferno (0x62f80) was gone before the fireball left his hand, so no flame was drawn on it and nothing came of what it hit. The routines themselves still run every run, as they draw what they are of: a step one of them takes by itself a run (a fade it counts down) is taken twice a sixtieth at 120, and what one sets off on the run its count comes to a number it sets off on the run after too, the count being the same. |
+| 0xf82a7 | how long a timed thing has been going (the twenty at 0x5b67a0, gone through by 0xf8260 of the draw task: the stop of the play after a hit is one, kind 0x63, 12 long): counted in whole runs. |
 | (0x30e1e1, 0x30ca04: the pads' routine) | his death too is run as a cutscene is (the frames of it counted at 0x424050, not -1): GAME OVER is written over it by the events, held between sixtieths, and was there every other frame. The game shows a frame of his death every other blank; a run of it is due twice the blanks. With it the three places of his death above have whole runs only. |
 | 0x312d05 | how far a fade of the screen is (the float at 0xc06000, stepped by 0x312ca0 for each frame drawn and each left out): the speed's part of the step. |
 | 0xfe070, 0xfdf88 | his death: the game counts the frames drawn of it at 0x424050 (in what 0xfdeb0 has drawn each frame), fades the screen from the 60th and is over at the 180th. The count goes on on whole runs, and what is done at 60 is done on a whole run, once, the count standing there for more than a run. Counted every frame the game was over in half the time at 120. |
@@ -149,6 +151,13 @@ the word above it its ticks):
 | GAME OVER over his death (state 72): frames it is missing from | none | none | none |
 | a fireball of state 69: how high it starts | 0.91 | 0.93 | 0.93 |
 | an arrow's first step (state 49) | 1.7 | 1.7 | |
+| three effects the cast of state 69 sets off (kind 0x58): sixtieths they last | 31 to 33 | 31 to 33 | 30 to 32 |
+| the same before | | 16 to 17 | 20 to 22 |
+| the fireball's effect asks what it touches (0x63441), of the runs it flies | all | all | |
+| the same before | | none | |
+| the stop of the play when it lands (state 69): sixtieths | 12 | 10.5 to 11 | 11.3 to 12 |
+| the same before | | none | none |
+| casts of state 69 that hurt the boss, of those that let it fly (X and A from 60 to 95 sixtieths after the load, every 5) | 2 of 3 | 5 of 8 | 3 of 4 |
 | his death to the game over screen (state 64), sixtieths | 162 | 161.3 | 161 |
 | the game over screen: frames in a row that differ | none | none | none |
 | an arrow's hit takes from the player | 120 | 120 | 120 |
@@ -164,12 +173,21 @@ after 30 sixtieths where 60 is 13.2 after 28.
 
 ## Not done
 
-- A fireball that reaches the boss (state 69) hurts her and stops the play
-  for 12 frames at 60; at 120 it hurt her in one cast of three and never
-  stopped the play, at 90 in none of three. What it touches is found
-  every run (the first byte of the record at 0x1010 of its character)
-  and what is struck asked for in whole runs (0x15fb0); looking for it
-  in whole runs only (0x31010 at 0x2af70) hurt her in no cast.
+- The play stops for 12 sixtieths when a fireball lands (state 69) and
+  for 10.5 to 11 at 120: a run that is paced as a cutscene's is comes at
+  once after the last that was not, half a sixtieth early.
+- Whether the fireball of state 69 hurts the boss is not the same from
+  cast to cast at any rate (she is not where she was, and it flies
+  straight): 2 of 3 at 60, 5 of 8 at 120, 3 of 4 at 90 is all that was
+  counted.
+- An effect's routine runs every run (see 0xf0a79): what it steps by
+  itself goes twice as fast at 120, and what it sets off when its count
+  comes to a number it sets off twice. The effects of state 69 were as
+  many at 120 as at 60 at every sixtieth looked at.
+- Other counts of the draw task's effects (0xe7cd0) go a run: the
+  things set off after a wait (0x5b6124, counted at 0xf7a79: only waits
+  of 1 were met), and those at 0xe056f, 0xe0b15, 0xde69c, 0x13b35f and
+  0x13b58f, which were not looked into.
 - Why the riders' path needs the note of a sixtieth ago is not understood:
   it was found by holding parts of the game to 60 runs a second one at a
   time. The same note taken on whole runs for every character breaks the
@@ -177,10 +195,11 @@ after 30 sixtieths where 60 is 13.2 after 28.
   held for state 0xff alone. Other states may need the same.
 - The camera on a laid-out path steps 60 times a second at any rate.
 - The code begins 0x100 before 0x10c00 now, in the zeros the page has
-  after the header (0x10af6 on); 11 of those 256 bytes are free, 1 after
-  the pads' routine, 7 where two routines were (0x10da5) and 8 after the
-  rest. A routine of up to 12 bytes fits a place of its own in the
-  padding after a function (937 runs of 14 or 15 bytes of 0xcc in .text).
+  after the header (0x10af6 on); 16 of those 256 bytes are free
+  (0x10bd0), and after them 7 (0x10ea5), 11 (0x10eb1), 20 (0x10eec) and
+  the 8 after the rest. A routine of up to 12 bytes fits a place of its
+  own in the padding after a function (937 runs of 14 or 15 bytes of
+  0xcc in .text).
 - A cutscene is shown 60 pictures a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,
   what its script places) is stepped 60 times a second at any rate.

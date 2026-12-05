@@ -72,6 +72,9 @@ org 0xfff00000
 %define N_PULSE 0x42003c
 %define N_PULSE_X 0x420040
 %define N_OVER  0x420044
+%define N_FX    0x420048
+%define TIMED   (BASE+0xf5)     ; a timed thing's count (0xf82a7)
+%define TICK    (BASE+0x1e9)    ; an effect's (0xf0a79)
 %define GOING   (BASE+0xa3)
 %define GOING_1 (BASE+0x4a8)
 %define GOING_2 (BASE+0x4b7)
@@ -583,6 +586,44 @@ rate:
     cmp dword [F],0x40800000
     jne fail
     add esp,0x40
+    push dword [WHOLE]          ; how long an effect has been going, and a
+    push esi                    ; timed thing: a sixtieth more on a run that
+    push ebx                    ; completes one, none between two
+    push edx
+    mov esi,N_FX-0x15c
+    mov word [N_FX],5
+    mov dword [WHOLE],1
+    mov eax,0x77
+    mov ecx,TICK
+    call ecx
+    cmp eax,0x77
+    jne fail
+    cmp word [N_FX],6
+    jne fail
+    mov eax,5
+    xor ebx,ebx
+    mov ecx,3
+    mov edx,TIMED
+    call edx
+    jle fail                    ; (the game's own compare still made)
+    cmp ax,6
+    jne fail
+    mov dword [WHOLE],0
+    mov ecx,TICK
+    call ecx
+    cmp word [N_FX],6
+    jne fail
+    mov eax,5
+    mov ecx,3
+    mov edx,TIMED
+    call edx
+    jle fail
+    cmp ax,5
+    jne fail
+    pop edx
+    pop ebx
+    pop esi
+    pop dword [WHOLE]
     mov dword [F],0x40000000    ; a push of 2.0 out of what a character
     movss xmm1,[F]              ; is in: 1.0 a run at the speed here
     push edx

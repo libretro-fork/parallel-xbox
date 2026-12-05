@@ -85,6 +85,10 @@ fade:                           ; 0x312d05: how far a fade of the screen is
         addss xmm0,[0xc06000]
         ret
 
+timed:                          ; 0xf82a7: how long each of the twenty timed
+        add ax,[whole]          ; things at 0x5b67a0 (a hit's stop of the
+        cmp cx,bx               ; play is one) has been going, as an effect's
+        ret
         times 0x100-($-$$) db 0xcc
 code:
 RUNS    equ 0xdb9ada            ; the game's runs a second, a byte
@@ -173,6 +177,12 @@ task:                           ; 0x30ca49: is this task run now? (ZF: yes)
 .no:    test esp,esp
         ret
 
+tick:                           ; 0xf0a79: how long an effect has been going
+        push eax                ; (the word at 0x15c of each of the forty at
+        mov eax,[whole]         ; 0x5b6930, which the draw task counts up a
+        add [esi+0x15c],ax      ; run and all they do is timed by): counted
+        pop eax                 ; in sixtieths
+        ret
         times 0xf8-($-code) db 0xcc
 place:                          ; 0x29680: where a character was a run ago,
         cmp byte [whole],0      ; as the game notes it before each run
