@@ -40,18 +40,15 @@ static int xemu_d3d8_eq(const unsigned char *p, const char *hex)
     for (; *hex; hex += 2, p++) {
         unsigned v = 0;
         int i;
-
-        if (hex[0] == '?') {
+        if (hex[0] == '?')
             continue;
-        }
         for (i = 0; i < 2; i++) {
             char c = hex[i];
 
             v = v * 16 + (unsigned)(c <= '9' ? c - '0' : c - 'a' + 10);
         }
-        if (*p != v) {
+        if (*p != v)
             return 0;
-        }
     }
     return 1;
 }
@@ -61,10 +58,8 @@ static void xemu_d3d8_put(unsigned char *out, const char *hex)
     for (; *hex; hex += 2, out++) {
         unsigned v = 0;
         int i;
-
-        if (hex[0] == '?') {
+        if (hex[0] == '?')
             continue;
-        }
         for (i = 0; i < 2; i++) {
             char c = hex[i];
 
@@ -102,9 +97,8 @@ static size_t xemu_d3d8_state_site(const unsigned char *section, size_t len,
         size_t pads = filter ? 38 : 42;
         int ok = pad == 0x90 || pad == 0xcc;
 
-        for (i = pads; ok && i < 48; i++) {
+        for (i = pads; ok && i < 48; i++)
             ok = p[i] == pad;
-        }
         if (ok && filter &&
             xemu_d3d8_eq(p, "a1????????568b742408578db8????????"
                             "b9??000000f3a58b480883c9??5f8948085ec20400") &&
