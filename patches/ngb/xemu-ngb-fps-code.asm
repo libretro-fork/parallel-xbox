@@ -98,6 +98,20 @@ fall:   dd 0, 0, 0              ; what a fall adds to a step (the game's
 pads:                           ; 0x30e1e1, 0x30ca04: before each run of the
         jmp pads3               ; tasks, where the pads are read
 
+HALF    equ 0x4148c0            ; the game's 0.5
+fastest:                        ; 0x1965c0, 0x1965d0: a fall's step is kept
+        fld dword [HALF]        ; no longer than 0.5; a step being the
+        fmul dword [speed]      ; speed's part of a sixtieth's, that is the
+        ret                     ; speed's part of 0.5 (twice as fast a
+fastest_x:                      ; fall at 120, left as it was)
+        movss xmm0,[HALF]
+        mulss xmm0,[speed]
+        ret
+waits:                          ; 0x2930c: what a character has counted of
+        cmp byte [whole],0      ; frames since it was last aimed at (words
+        jne 0x2a950             ; at 0x1f8 to 0x1fe of its object, which
+        ret                     ; what it does next waits on): whole runs
+
         times 0x60-($-code) db 0xcc
 action:                         ; 0x32192: a character's action - the ticks
         cmp byte [whole],0      ; of its state and the events they set off

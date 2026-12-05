@@ -52,6 +52,12 @@ org 0xfff00000
 %define ENDED   (CODE+0x3d6)
 %define G_ENDED 0x2b770         ; the game's: a character put in the motion it waits in
 %define N_ENDED 0x420028
+%define FASTEST (CODE+0x25)
+%define FASTEST_X (CODE+0x32)
+%define G_HALF  0x4148c0        ; the game's 0.5
+%define WAITS   (CODE+0x43)
+%define G_WAITS 0x2a950         ; the game's: a character's counts of frames since it was aimed at
+%define N_WAITS 0x42002c
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -118,6 +124,9 @@ start:
     mov dword [G_STEP+4],0x00c30042
     mov dword [G_ENDED],0x002805ff      ; inc dword [N_ENDED] / ret
     mov dword [G_ENDED+4],0x00c30042
+    mov dword [G_HALF],0x3f000000
+    mov dword [G_WAITS],0x002c05ff      ; inc dword [N_WAITS] / ret
+    mov dword [G_WAITS+4],0x00c30042
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -410,6 +419,7 @@ rate:
     mov dword [N_STEP],0
     mov dword [N_SIXTY],0
     mov dword [N_ENDED],0
+    mov dword [N_WAITS],0
     mov dword [OVER],0
     mov dword [FADED],0
     mov edi,0
@@ -466,6 +476,18 @@ rate:
     call ecx
     mov ecx,ENDED               ; a motion over: on whole runs
     call ecx
+    mov ecx,WAITS               ; the frames it counts: whole runs
+    call ecx
+    mov ecx,FASTEST             ; the longest step of a fall: the
+    call ecx                    ; speed's part of 0.5 (the speed is a
+    fstp dword [F]              ; half here)
+    cmp dword [F],0x3e800000
+    jne fail
+    mov ecx,FASTEST_X
+    call ecx
+    movss [F],xmm0
+    cmp dword [F],0x3e800000
+    jne fail
     mov dword [esi+0xc],0x320e0     ; any other task: every run
     mov ecx,TASK
     call ecx
@@ -564,6 +586,7 @@ rate:
     check [OVER],edx
     check dword [N_SIXTY],1
     check [N_ENDED],edx
+    check [N_WAITS],edx
     check dword [FADED],0x42b40000  ; 360 half steps at the speed here, a half
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
