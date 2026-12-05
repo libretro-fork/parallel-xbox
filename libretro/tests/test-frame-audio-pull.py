@@ -18,6 +18,10 @@ code = r'''
 #include <stdio.h>
 #include <string.h>
 #include "ui/libretro-cadence.h"
+#include "libretro-common/include/libretro.h"
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+static retro_audio_sample_batch_multi_int16_t audio_multi_cb;
+static unsigned libretro_audio_channels(void) { return 2; }
 unsigned libretro_doa3_accepted_fps(void) {return 0;}
 static int32_t lr_audio_rem;
 #define LR_DSP_FENCE_FRAME 7

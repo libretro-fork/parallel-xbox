@@ -551,7 +551,9 @@ static void check_remaining_control(Machine *a, Machine *b, unsigned mode)
                 if (c->pc != (step & 1 ? 3 : 2) || c->registers[DSP_REG_LC] != ((counts[n] - completed) & 0xffff) ||
                     c->registers[DSP_REG_SP] != 4 || c->registers[DSP_REG_LA] != 3 ||
                     (c->registers[DSP_REG_SR] & ((1u << DSP_SR_FV) | (1u << DSP_SR_LF))) != ((1u << DSP_SR_FV) | (1u << DSP_SR_LF)) ||
-                    c->registers[DSP_REG_A1] != additions || c->cycle_count != (relative ? 10 : 8) + step * 2) {
+                    /* Both instructions in the loop body (ADD and NOP)
+                     * take one clock. Setup includes the address word. */
+                    c->registers[DSP_REG_A1] != additions || c->cycle_count != (relative ? 10 : 8) + step) {
                     fprintf(stderr, "forever engine=%u relative=%u count=%x step=%u pc=%x LC=%x SR=%x A1=%x cycles=%u\n", engine, relative, counts[n], step, c->pc, c->registers[DSP_REG_LC], c->registers[DSP_REG_SR], c->registers[DSP_REG_A1], c->cycle_count);
                     exit(1);
                 }
