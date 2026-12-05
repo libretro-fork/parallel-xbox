@@ -96,5 +96,24 @@ task:                           ; 0x30ca49: is this task run now? (ZF: yes)
         ret
 .no:    test esp,esp
         ret
+
+        times 0xf8-($-$$) db 0xcc
+place:                          ; 0x29680: where a character was a run ago,
+        cmp byte [whole],0      ; as the game notes it before each run
+        jne .note
+        cmp byte [esi+4],0xff   ; one on a path laid out for it (a rider
+        je .keep                ; coming in): where it was a sixtieth ago
+.note:  mov eax,[edx+0x8c0]
+        mov [esi+0xc40],eax
+        ret
+.keep:  mov eax,[esi+0xc48]     ; the two after it too
+        mov dword [esp],0x2969e
+        ret
+
+        times 0x124-($-$$) db 0xcc
+camera:                         ; 0x46765: the camera on a path laid out for
+        cmp byte [whole],0      ; it (a level's opening), a step a sixtieth
+        jne 0x435a0
+        ret
         align 4, db 0xcc
 end:

@@ -28,6 +28,12 @@ org 0xfff00000
 %define S_EAX   (CODE+0xa0)
 %define S_ESI   (CODE+0xb4)
 %define TASK    (CODE+0xc8)
+%define PLACE   (CODE+0xf8)
+%define CAMERA  (CODE+0x124)
+%define G_CAM   0x435a0         ; the game's: the camera's step on a path
+%define N_CAM   0x420010
+%define OBJ     0x440000        ; a character's object (esi), its state at +4
+%define CHR     0x450000        ; the character (edx), where it is at +0x8c0
 %define SLOT    0x430000        ; a task's slot: flags, wait, fiber, where it starts
 %define N_EV    0x420008        ; the runs the events' task was let run
 %define N_OTHER 0x42000c        ; and another task
@@ -48,14 +54,19 @@ start:
     mov dword [G_PADS+4],0x00c30042
     mov dword [G_ACT],0x000405ff        ; inc dword [N_ACT] / ret
     mov dword [G_ACT+4],0x00c30042
+    mov dword [G_CAM],0x001005ff        ; inc dword [N_CAM] / ret
+    mov dword [G_CAM+4],0x00c30042
+    mov byte [0x2969e],0x68             ; push rate.kept / ret, where the game
+    mov dword [0x2969f],rate.kept       ; goes on after the three stores
+    mov byte [0x296a3],0xc3
 
     mov ebx,120
     mov edx,180
-    call rate                   ; 1, then 2..9 inside
-    mov ebp,10
+    call rate                   ; 1, then 2..10 inside
+    mov ebp,11
     mov ebx,90
     mov edx,240
-    call rate                   ; 10..18
+    call rate                   ; 11..19
     mov dword [R],0x4b4f474e
 .halt:
     cli
@@ -75,6 +86,7 @@ rate:
     mov dword [N_ACT],0
     mov dword [N_EV],0
     mov dword [N_OTHER],0
+    mov dword [N_CAM],0
     mov edi,0
 .run:
     mov eax,0x12345678
@@ -82,6 +94,8 @@ rate:
     call ecx
     check eax,0x12345678        ; eax is the caller's
     mov ecx,ACTION
+    call ecx
+    mov ecx,CAMERA
     call ecx
     mov esi,SLOT
     mov dword [esi],1
@@ -105,6 +119,39 @@ rate:
     mov ecx,TASK
     call ecx
     jz fail
+    ; where a character was: noted every run, but on whole runs only for
+    ; one on a laid-out path (state 0xff), whose run between goes on past
+    ; the three stores (the return is moved to 0x2969e, left on the stack)
+    push edx                    ; the counts expected, kept
+    mov esi,OBJ
+    mov edx,CHR
+    mov dword [edx+0x8c0],edi
+    mov byte [esi+4],0x30
+    mov ecx,PLACE
+    call ecx
+    cmp [esi+0xc40],edi
+    jne fail
+    mov byte [esi+4],0xff
+    mov dword [esi+0xc48],0x77
+    mov dword [edx+0x8c0],0x1000
+    push .back                  ; as the call from the game would
+    mov ecx,PLACE
+    jmp ecx
+.back:
+    cmp byte [WHOLE],0
+    je fail                     ; a run between does not come back here
+    cmp dword [esi+0xc40],0x1000
+    jne fail
+    jmp .placed
+.kept:                          ; a run between, through 0x2969e
+    cmp byte [WHOLE],0
+    jne fail
+    cmp eax,0x77                ; what the game stores next is in eax
+    jne fail
+    cmp [esi+0xc40],edi         ; and the note is the last whole run's
+    jne fail
+.placed:
+    pop edx
     mov eax,A
     mov ecx,M_EAX
     call ecx
@@ -149,6 +196,8 @@ rate:
     inc ebp                     ; 8, 17
     check dword [N_OTHER],360
     inc ebp                     ; 9, 18
+    check [N_CAM],edx
+    inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
     ret
 

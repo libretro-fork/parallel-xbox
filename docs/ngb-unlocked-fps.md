@@ -40,6 +40,8 @@ Both are set in one place (0x167330), to those constants.
 |---|---|
 | 0x30e1e1, 0x30ca04 | where the pads are read, before each run of the tasks: the flag is worked out here, and the pads are read (0x30d990) on the runs it is set. The two calls after it still run, so a button is newly pressed on one run only, and that is a run the characters act on |
 | 0x30ca49 | the scheduler, at each task: the task of the game's events (0x2df590: who comes in when) and the task that steps a cutscene (0x1dbee0, there while one plays) are run when the flag is set, and not counted down otherwise. A cutscene's first cut came after 103 sixtieths at 120 where it comes after 205, with its voices at their own pace |
+| 0x29680 | the note of where a character was (+0xc40 of its object, taken from the character before each run): for one on a path laid out for it (state 0xff at +4 of its object) taken when the flag is set, kept between. Riders ended their path 2.3 above the ground, the step down at its end not being taken |
+| 0x46765 | the camera's step along a path laid out for it (0x435a0, one of the ways the camera's task at 0x466c0 works: a level's opening shot): taken when the flag is set. The shot was over after 60 sixtieths at 120 where it lasts 120, and the place was shown without the player until the events caught up. The other ways (the camera that follows the player) run every run |
 | 0x32192 | a character's action (0x29d30, called for each of the 64 by the task at 0x320e0): the ticks of its state (four words at +0x1e0 of its object, which the events of a motion are compared with), its events, what it decides. Run when the flag is set. A jump left the ground after 7 runs instead of 7 sixtieths |
 | 0x188ad7, 0x191667, 0x191866 | a character's ticks in its motion (word at +0x14 of its state; some 80 comparisons read it) |
 | 0x18e8e3, 0x191717, 0x191916 | the ticks left of a hit's stop (word at +0x2644) |
@@ -74,7 +76,8 @@ is inside a place that is rewritten). The game setting its speed again
 
 Earlier versions of the patch wrote less: the first 152 bytes of code and
 seven places with the flag worked out at 0x30ca19, the second all of the
-places above but the scheduler's. A state saved with one has that in it;
+places above but the scheduler's and the note of where a character was,
+the third all but that note. A state saved with one has that in it;
 it is known by those bytes and taken back to the game's own before
 anything else, whatever the option is set to. (The places are kept in the
 order they were added, so a version is the first so many of them.)
@@ -95,20 +98,21 @@ the word above it its ticks):
 | Y in the air (0x3d1) | 61 | 61 | 60 |
 | fall after it, depth after 28 sixtieths | 12.95 | 13.08 | 13.12 |
 | cutscene (state 37): its first cut | 205 | 206 | 205.3 |
-| riders at the wall (state 38): rider 2.3 above its path's start | 150 | 150 | 150 |
+| a level's opening shot (the second state 37): the cut to play | 120 | 120 | 120 |
+| riders (state 38): over the wall after | 150 | 150 | 150 |
+| riders: the horse's height at the end (the ground is -53.26) | -53.26 | -53.26 | -53.26 |
 
 Before, the climb lasted 8 sixtieths at 120, and the fall was 22.3 deep
 after 30 sixtieths where 60 is 13.2 after 28.
 
 ## Not done
 
-- Enemies on horseback end their ride-in 2.3 above the ground at 90 and
-  120. Their path is the same at every rate up to its end; at 60 the next
-  sixtieth takes them down onto the ground, at 90 and 120 it does not.
-  It turns on the copy of a character's position that the game takes at
-  the start of each run (0x29680, +0xc40 of its object) as the root
-  motion step at 0x1981f2 reads it: with the copy taken on 60 runs a
-  second they come down, and the player's climb up a wall breaks.
+- Why the riders' path needs the note of a sixtieth ago is not understood:
+  it was found by holding parts of the game to 60 runs a second one at a
+  time. The same note taken on whole runs for every character breaks the
+  player's climb up a wall (16 sixtieths become 21), which is why it is
+  held for state 0xff alone. Other states may need the same.
+- The camera on a laid-out path steps 60 times a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,
   what its script places) is stepped 60 times a second at any rate.
 - The white screen when many orbs are picked up at once. It is not the

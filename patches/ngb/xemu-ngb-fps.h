@@ -13,7 +13,9 @@
  *
  * What it counts in whole runs does not, nor what it takes for granted
  * about a run: the pads are read, a character's action is run and the
- * tasks of the game's events and cutscenes run on 60 runs a second only, the counters of xemu-ngb-fps-code.asm count on
+ * tasks of the game's events and cutscenes run on 60 runs a second only,
+ * a character on a laid-out path keeps its last sixtieth's place between,
+ * the camera steps along a laid-out path on those runs, the counters of xemu-ngb-fps-code.asm count on
  * those, a pose between two frames of a motion is worked out against
  * where the character is now, and a fall adds to a step what that step
  * is worth. docs/ngb-unlocked-fps.md has what is done and what is not.
@@ -124,14 +126,17 @@ static int ngb_fps_state(NgbRead read, void *opaque)
         return ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
                ? NGB_FPS_PATCHED : NGB_FPS_UNKNOWN;
     }
-    /* the second version: all it had, none of what came after */
-    if (ngb_fps_sites_are(read, opaque, ngb_fps_sites,
-                          NGB_FPS_SITES_SECOND, 1) == 1) {
-        return ngb_fps_sites_are(read, opaque,
-                                 ngb_fps_sites + NGB_FPS_SITES_SECOND,
-                                 NGB_FPS_SITES - NGB_FPS_SITES_SECOND, 0) == 1 &&
-               ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
-               ? NGB_FPS_EARLIER : NGB_FPS_UNKNOWN;
+    /* an earlier version: all it had (the first so many places), none of
+     * what came after */
+    for (i = 0; i < 2; i++) {
+        unsigned had = i ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
+
+        if (ngb_fps_sites_are(read, opaque, ngb_fps_sites, had, 1) == 1 &&
+            ngb_fps_sites_are(read, opaque, ngb_fps_sites + had,
+                              NGB_FPS_SITES - had, 0) == 1) {
+            return ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
+                   ? NGB_FPS_EARLIER : NGB_FPS_UNKNOWN;
+        }
     }
     if (ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites,
                           NGB_FPS_EARLIER_SITES, 1) != 1) {
@@ -228,7 +233,8 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
                 return 0;
             }
         }
-        for (i = 0; !first && i < NGB_FPS_SITES_SECOND; i++) {
+        for (i = 0; !first && i < NGB_FPS_SITES_THIRD; i++) {
+            /* the places it did not have are the game's own already */
             if (!write(opaque, ngb_fps_sites[i].address,
                        ngb_fps_sites[i].original, ngb_fps_sites[i].size)) {
                 return 0;
