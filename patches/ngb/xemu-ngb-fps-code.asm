@@ -353,5 +353,11 @@ ended:                          ; 0x2af5c: a character whose motion is over
         jne 0x2b770             ; the next is asked for (see hits): on
         ret                     ; whole runs too, or it is drawn waiting
                                 ; for the frame between
+inputs:                         ; 0x32117: what the play keeps of the pads -
+        cmp byte [whole],0      ; where the stick was the last 30 runs, how
+        je .no                  ; long a button is held, how long ago the
+        call 0x32770            ; presses before were, how long a press is
+        jmp 0x32a50             ; still taken: in the runs the pads are read
+.no:    ret                     ; in, or all of it is half as long at 120
         align 4, db 0xcc
 end:

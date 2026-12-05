@@ -58,6 +58,11 @@ org 0xfff00000
 %define WAITS   (CODE+0x43)
 %define G_WAITS 0x2a950         ; the game's: a character's counts of frames since it was aimed at
 %define N_WAITS 0x42002c
+%define INPUTS  (CODE+0x3e4)
+%define G_HIST  0x32770         ; the game's: the pads' history of a run
+%define G_HELD  0x32a50         ; and how long each button is held
+%define N_HIST  0x420030
+%define N_HELD  0x420034
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -127,6 +132,10 @@ start:
     mov dword [G_HALF],0x3f000000
     mov dword [G_WAITS],0x002c05ff      ; inc dword [N_WAITS] / ret
     mov dword [G_WAITS+4],0x00c30042
+    mov dword [G_HIST],0x003005ff       ; inc dword [N_HIST] / ret
+    mov dword [G_HIST+4],0x00c30042
+    mov dword [G_HELD],0x003405ff       ; inc dword [N_HELD] / ret
+    mov dword [G_HELD+4],0x00c30042
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -420,6 +429,8 @@ rate:
     mov dword [N_SIXTY],0
     mov dword [N_ENDED],0
     mov dword [N_WAITS],0
+    mov dword [N_HIST],0
+    mov dword [N_HELD],0
     mov dword [OVER],0
     mov dword [FADED],0
     mov edi,0
@@ -477,6 +488,8 @@ rate:
     mov ecx,ENDED               ; a motion over: on whole runs
     call ecx
     mov ecx,WAITS               ; the frames it counts: whole runs
+    call ecx
+    mov ecx,INPUTS              ; what is kept of the pads: whole runs
     call ecx
     mov ecx,FASTEST             ; the longest step of a fall: the
     call ecx                    ; speed's part of 0.5 (the speed is a
@@ -587,6 +600,8 @@ rate:
     check dword [N_SIXTY],1
     check [N_ENDED],edx
     check [N_WAITS],edx
+    check [N_HIST],edx
+    check [N_HELD],edx
     check dword [FADED],0x42b40000  ; 360 half steps at the speed here, a half
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths

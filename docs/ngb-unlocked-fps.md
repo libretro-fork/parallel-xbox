@@ -54,6 +54,7 @@ Both are set in one place (0x167330), to those constants.
 | 0x2af5c | a character whose motion is over is put in the motion it waits in (0x2b770), and then asked what it does next (0x15fb0, on whole runs: see 0x2af77): both on whole runs. Done every run, a motion that ended between two sixtieths left the character drawn waiting for a frame before its next motion began (the boss of state 63 between every two of hers). |
 | 0x2930c | what a character counts of frames since it was last aimed at, or no longer is (0x2a950, called for each by 0x29140: the words at 0x1f8 to 0x1fe of its object, which what it does next waits on, read at 0x1816f to 0x184ee): on whole runs. Counted every run, an enemy's waits of so many frames were over in half the time at 120. |
 | 0x1965c0, 0x1965d0 | a fall keeps its last step and adds to it, and the step is kept no longer than 0.5: the speed's part of 0.5, a step being the speed's part of a sixtieth's. Left as it was, a long fall went on gaining speed to twice as fast at 120. (From the code: no state here has a fall long enough to measure it.) |
+| 0x32117 | what the play keeps of the pads from run to run (0x32770 and 0x32a50, called by the play's task at 0x320e0 before the characters): where the stick was the last 30 runs (turns and flicks are looked for in the last 22 and 10), how long it has been where it is, how long a press is still taken (a count down from 12 at 0xdb9f82), how long each button is held (0xdba04a on) and how long ago each press before was. In the runs the pads are read in, the whole ones: stepped every run, all of them were half as long at 120. |
 | 0x312d05 | how far a fade of the screen is (the float at 0xc06000, stepped by 0x312ca0 for each frame drawn and each left out): the speed's part of the step. |
 | 0xfe070, 0xfdf88 | his death: the game counts the frames drawn of it at 0x424050 (in what 0xfdeb0 has drawn each frame), fades the screen from the 60th and is over at the 180th. The count goes on on whole runs, and what is done at 60 is done on a whole run, once, the count standing there for more than a run. Counted every frame the game was over in half the time at 120. |
 | 0x1949df | the way one that flies (a bat) goes forward in a run (a case of the collision step at 0x193f70: its speed, the word at +0x594 of its object, made a vector by 0x1996e0 and 0x1999b0): times the speed. Taken as it stands every run, a bat covered some 1.4 times the way at 120. |
@@ -132,6 +133,8 @@ the word above it its ticks):
 | frames she is drawn in the waiting motion between two | 0 | 0 | 0 |
 | an enemy's count of frames since it was aimed at (state 32), a sixtieth | 1 | 1 | 1 |
 | a jump (state 1): in the air, sixtieths; highest | 35; 2.316 | 35.3; 2.313 | 36; 2.315 |
+| a press is still taken for (state 1), sixtieths | 12 | 12 | 12 |
+| a button held 20 sixtieths is counted as held | 19 | 20 | 20 |
 | his death to the game over screen (state 64), sixtieths | 162 | 161.3 | 161 |
 | the game over screen: frames in a row that differ | none | none | none |
 | an arrow's hit takes from the player | 120 | 120 | 120 |
@@ -156,7 +159,7 @@ after 30 sixtieths where 60 is 13.2 after 28.
 - The code begins 0x100 before 0x10c00 now, in the zeros the page has
   after the header (0x10af6 on); 11 of those 256 bytes are free, 15 after
   the pads' routine (0x10c51), 7 where two routines were (0x10da5) and
-  28 after the rest.
+  8 after the rest.
 - An arrow's first step out of the bow is not made shorter (1.7).
 - A cutscene is shown 60 pictures a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,

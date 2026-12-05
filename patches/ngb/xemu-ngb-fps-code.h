@@ -13,7 +13,7 @@
 #define NGB_FPS_CODE       (NGB_FPS_BASE + 0x100u)
 #define NGB_FPS_SHOT       (NGB_FPS_BASE + 0u)
 #define NGB_FPS_FADE       (NGB_FPS_BASE + 0xe0u)
-#define NGB_FPS_CODE_SIZE  1252u
+#define NGB_FPS_CODE_SIZE  1272u
 #define NGB_FPS_ACC        (NGB_FPS_CODE + 0u)
 #define NGB_FPS_WHOLE      (NGB_FPS_CODE + 4u)
 #define NGB_FPS_RATE       (NGB_FPS_CODE + 8u)
@@ -48,6 +48,7 @@
 #define NGB_FPS_FASTEST    (NGB_FPS_CODE + 0x25u)
 #define NGB_FPS_FASTEST_X  (NGB_FPS_CODE + 0x32u)
 #define NGB_FPS_WAITS      (NGB_FPS_CODE + 0x43u)
+#define NGB_FPS_INPUTS     (NGB_FPS_CODE + 0x3e4u)
 #define NGB_FPS_ENDED      (NGB_FPS_CODE + 0x3d6u)
 #define NGB_FPS_COUNT      (NGB_FPS_CODE + 0x180u)
 #define NGB_FPS_SIXTY      (NGB_FPS_CODE + 0x194u)
@@ -158,7 +159,8 @@ static const unsigned char ngb_fps_code[NGB_FPS_CODE_SIZE] = {
     0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
     0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x00, 0x0f, 0x85, 0x1b, 0xba, 0x28,
     0x00, 0xc3, 0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x00, 0x0f, 0x85, 0x8d,
-    0xa7, 0x01, 0x00, 0xc3
+    0xa7, 0x01, 0x00, 0xc3, 0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x00, 0x74,
+    0x0a, 0xe8, 0x7e, 0x17, 0x02, 0x00, 0xe9, 0x59, 0x1a, 0x02, 0x00, 0xc3
 };
 
 typedef struct NgbFpsSite {
@@ -170,7 +172,7 @@ typedef struct NgbFpsSite {
 
 /* The places are in the order they were added: a state saved by a version
  * that had fewer has the first of them rewritten and the rest not. */
-#define NGB_FPS_SITES 45u
+#define NGB_FPS_SITES 46u
 #define NGB_FPS_SITES_SECOND 24u       /* the second version's */
 #define NGB_FPS_SITES_THIRD 25u        /* the third's */
 #define NGB_FPS_SITES_FOURTH 27u       /* the fourth's */
@@ -179,6 +181,7 @@ typedef struct NgbFpsSite {
 #define NGB_FPS_SITES_SEVENTH 36u      /* the seventh's and the eighth's */
 #define NGB_FPS_SITES_NINTH 37u        /* the ninth's */
 #define NGB_FPS_SITES_TENTH 42u        /* the tenth's */
+#define NGB_FPS_SITES_ELEVENTH 45u     /* the eleventh's */
 static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
     /* the frame loop: the pads */
     { 0x30e1e1u, 5, { 0xe8, 0xaa, 0xf7, 0xff, 0xff },
@@ -300,7 +303,10 @@ static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
       { 0xe8, 0x5d, 0xa6, 0xe7, 0xff, 0x90, 0x90, 0x90 } },
     /* the frames a character counts since it was last aimed at */
     { 0x2930cu, 5, { 0xe8, 0x3f, 0x16, 0x00, 0x00 },
-      { 0xe8, 0x32, 0x79, 0xfe, 0xff } }
+      { 0xe8, 0x32, 0x79, 0xfe, 0xff } },
+    /* what the play keeps of the pads from run to run */
+    { 0x32117u, 10, { 0xe8, 0x54, 0x06, 0x00, 0x00, 0xe8, 0x2f, 0x09, 0x00, 0x00 },
+      { 0xe8, 0xc8, 0xee, 0xfd, 0xff, 0x90, 0x90, 0x90, 0x90, 0x90 } }
 };
 
 /* What the first version of the patch wrote (152 bytes of code and these
