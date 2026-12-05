@@ -18,15 +18,16 @@ org 0x10b00
 shot:                           ; 0x152a9e: the way an arrow (or what else
         call 0x1598d0           ; is shot or thrown) flies in a run, which
         mov eax,[0xdb5e30]      ; the game takes as a sixtieth's from its
-        push ecx                ; motion: from where it was (the caller's
-        mov ecx,2               ; three floats) the speed's part of it
-.axis:  movss xmm0,[eax+ecx*4+0x8c0]
+        jmp shot_placed         ; motion: from where it was (the caller's
+        nop                     ; three floats) the speed's part of it
+shot_axis:
+        movss xmm0,[eax+ecx*4+0x8c0]
         subss xmm0,[esp+ecx*4+0x18]
         mulss xmm0,[speed]
         addss xmm0,[esp+ecx*4+0x18]
         movss [eax+ecx*4+0x8c0],xmm0
         dec ecx
-        jns .axis
+        jns shot_axis
         pop ecx
         ret
 
@@ -260,6 +261,14 @@ held:                           ; the rest of task: the tasks run on whole
 .no:    test esp,esp
         ret
 
+shot_placed:                    ; (shot: but not the run its script goes on
+        push ecx                ; to its next part in - the word at 0x277c
+        mov cx,[eax+0x277c]     ; of the character no longer the one at
+        cmp cx,[eax+0x277e]     ; 0x277e - which is the run it is put where
+        mov ecx,2               ; it starts from: a fireball put half the
+        je shot_axis            ; way up from the hand flew in under what
+        pop ecx                 ; it was aimed at)
+        ret
         times 0x200-($-code) db 0xcc
 turn:                           ; 0x47b2e: what the right stick turns the
         mulss xmm4,[0x4152ac]   ; camera round the player by in a run: the

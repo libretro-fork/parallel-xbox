@@ -50,7 +50,7 @@ Both are set in one place (0x167330), to those constants.
 | 0x47b2e, 0x47b36 | what the right stick turns the camera round the player by in a run, and tilts it (the follow camera, 0x479b0: the stick's curve times the constants at 0x4152ac and 0x41492c): times the speed. It turned 2.17 degrees a sixtieth at 60, 3.25 at 90 and 4.3 at 120; walking goes by the camera, so the player turned sooner too. |
 | 0x4fa3c | the same through his eyes (0x4f800): the factor of turn and tilt, times the speed |
 | 0x2cb1a1 | the step of what a level has that moves by itself (0x29c9f0, one of the calls the task at 0x2cb080 makes for each: a swinging spiked ball, as in the second state 52): taken when the flag is set; it was taken once a frame, so the balls swung twice as fast at 120. The whole task was held to those runs first: the call after it (0x29f500) sets up how the room is lit, and left out on the last run before a message stopped the play, the walls and floor were drawn with a light on and came out black for as long as the message was up (state 54). |
-| 0x152a9e | the way an arrow (or what else is shot or thrown) flies in a run (0x1598d0, called for it in flight by 0x152a30 of the task at 0x1516b0, moves it by what its motion gives a sixtieth): from where it was, the speed's part of that. An arrow flew 1.5 a frame, 3 a sixtieth at 120. Its step is made shorter and not left out between two sixtieths: what it hits and what comes of the hit go from one run to the next both ways, and taken apart from each other the arrow went through the player, or hit and flew on. |
+| 0x152a9e | the way an arrow (or what else is shot or thrown) flies in a run (0x1598d0, called for it in flight by 0x152a30 of the task at 0x1516b0, moves it by what its motion gives a sixtieth): from where it was, the speed's part of that. An arrow flew 1.5 a frame, 3 a sixtieth at 120. Its step is made shorter and not left out between two sixtieths: what it hits and what comes of the hit go from one run to the next both ways, and taken apart from each other the arrow went through the player, or hit and flew on. Not in the run its script goes on to its next part (the word at 0x277c of the character no longer the one at 0x277e): that run it is put where it starts from. A fireball (state 69) was put half the way up from his hand, 0.5 where it is 0.9, and flew in under the boss it was thrown at. |
 | 0x2af5c | a character whose motion is over is put in the motion it waits in (0x2b770), and then asked what it does next (0x15fb0, on whole runs: see 0x2af77): both on whole runs. Done every run, a motion that ended between two sixtieths left the character drawn waiting for a frame before its next motion began (the boss of state 63 between every two of hers). |
 | 0x2930c | what a character counts of frames since it was last aimed at, or no longer is (0x2a950, called for each by 0x29140: the words at 0x1f8 to 0x1fe of its object, which what it does next waits on, read at 0x1816f to 0x184ee): on whole runs. Counted every run, an enemy's waits of so many frames were over in half the time at 120. |
 | 0x1965c0, 0x1965d0 | a fall keeps its last step and adds to it, and the step is kept no longer than 0.5: the speed's part of 0.5, a step being the speed's part of a sixtieth's. Left as it was, a long fall went on gaining speed to twice as fast at 120. (From the code: no state here has a fall long enough to measure it.) |
@@ -147,6 +147,8 @@ the word above it its ticks):
 | the run after a turn (state 1) begins with | 0x72 | 0x72 | 0x72 |
 | the boss of state 69 slowing into her place: sixtieths until she is there | 7 | 8 | 8 |
 | GAME OVER over his death (state 72): frames it is missing from | none | none | none |
+| a fireball of state 69: how high it starts | 0.91 | 0.93 | 0.93 |
+| an arrow's first step (state 49) | 1.7 | 1.7 | |
 | his death to the game over screen (state 64), sixtieths | 162 | 161.3 | 161 |
 | the game over screen: frames in a row that differ | none | none | none |
 | an arrow's hit takes from the player | 120 | 120 | 120 |
@@ -162,6 +164,12 @@ after 30 sixtieths where 60 is 13.2 after 28.
 
 ## Not done
 
+- A fireball that reaches the boss (state 69) hurts her and stops the play
+  for 12 frames at 60; at 120 it hurt her in one cast of three and never
+  stopped the play, at 90 in none of three. What it touches is found
+  every run (the first byte of the record at 0x1010 of its character)
+  and what is struck asked for in whole runs (0x15fb0); looking for it
+  in whole runs only (0x31010 at 0x2af70) hurt her in no cast.
 - Why the riders' path needs the note of a sixtieth ago is not understood:
   it was found by holding parts of the game to 60 runs a second one at a
   time. The same note taken on whole runs for every character breaks the
@@ -173,7 +181,6 @@ after 30 sixtieths where 60 is 13.2 after 28.
   the pads' routine, 7 where two routines were (0x10da5) and 8 after the
   rest. A routine of up to 12 bytes fits a place of its own in the
   padding after a function (937 runs of 14 or 15 bytes of 0xcc in .text).
-- An arrow's first step out of the bow is not made shorter (1.7).
 - A cutscene is shown 60 pictures a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,
   what its script places) is stepped 60 times a second at any rate.

@@ -239,6 +239,7 @@ rate:
     mov dword [ARROW+0x8c0],0x41200000  ; at 10, 20, 30
     mov dword [ARROW+0x8c4],0x41a00000
     mov dword [ARROW+0x8c8],0x41f00000
+    mov dword [ARROW+0x277c],0x00020002 ; (its script in the same part as before)
     sub esp,0x1c
     mov dword [esp+0x10],0x41200000
     mov dword [esp+0x14],0x41a00000
@@ -260,6 +261,25 @@ rate:
     cmp [ARROW+0x8c4],ecx
     jne fail
     cmp [ARROW+0x8c8],esi
+    jne fail
+    ; but all of it in the run its script goes on to its next part: that
+    ; is where it is put to start from (a fireball, up from the hand)
+    mov dword [ARROW+0x8c0],0x41200000
+    mov dword [ARROW+0x8c4],0x41a00000
+    mov dword [ARROW+0x8c8],0x41f00000
+    mov dword [ARROW+0x277c],0x000c0002
+    sub esp,0x1c
+    mov dword [esp+0x10],0x41200000
+    mov dword [esp+0x14],0x41a00000
+    mov dword [esp+0x18],0x41f00000
+    mov eax,SHOT
+    call eax
+    add esp,0x1c
+    cmp dword [ARROW+0x8c0],0x41500000
+    jne fail
+    cmp dword [ARROW+0x8c4],0x41d00000
+    jne fail
+    cmp dword [ARROW+0x8c8],0x41d80000
     jne fail
     ; one that flies: the way it goes in a run (at esp+0x10, as the game
     ; has it) is the speed's part of 3, 3 and 6
