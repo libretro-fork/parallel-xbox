@@ -50,7 +50,7 @@ Both are set in one place (0x167330), to those constants.
 | 0x2af77 | is the character hit (0x15fb0, asked in what is done for each character before its action, 0x298f0 by way of 0x2aeb0): asked when the flag is set, as the action of the one who hit is run; between, it is not hit. Asked every run, a grab that landed between two sixtieths put the one grabbed into its motion half a sixtieth before the grabber went into its own; the two motions then ended a tick apart, the bite's loop began again just before the grabber let go, and the player stayed on the ground losing health with nobody on him. (0x32152, the call of 0x298f0 itself, was held to those runs first and is kept as a place that calls straight on: the rest of 0x298f0 sets up the pose that is drawn, and without it every other frame at 120 showed the player in another pose.) |
 | 0x47b2e, 0x47b36 | what the right stick turns the camera round the player by in a run, and tilts it (the follow camera, 0x479b0: the stick's curve times the constants at 0x4152ac and 0x41492c): times the speed. It turned 2.17 degrees a sixtieth at 60, 3.25 at 90 and 4.3 at 120; walking goes by the camera, so the player turned sooner too. |
 | 0x4fa3c | the same through his eyes (0x4f800): the factor of turn and tilt, times the speed |
-| (0x30ca49, as above) | the task at 0x2cb080, which steps what a level has that moves by itself (a swinging spiked ball, as in state 52), is held to whole runs with the two before: it stepped once a frame, so the balls swung twice as fast at 120 |
+| 0x2cb1a1 | the step of what a level has that moves by itself (0x29c9f0, one of the calls the task at 0x2cb080 makes for each: a swinging spiked ball, as in the second state 52): taken when the flag is set; it was taken once a frame, so the balls swung twice as fast at 120. The whole task was held to those runs first: the call after it (0x29f500) sets up how the room is lit, and left out on the last run before a message stopped the play, the walls and floor were drawn with a light on and came out black for as long as the message was up (state 54). |
 | 0x1949df | the way one that flies (a bat) goes forward in a run (a case of the collision step at 0x193f70: its speed, the word at +0x594 of its object, made a vector by 0x1996e0 and 0x1999b0): times the speed. Taken as it stands every run, a bat covered some 1.4 times the way at 120. |
 | 0x32192 | a character's action (0x29d30, called for each of the 64 by the task at 0x320e0): the ticks of its state (four words at +0x1e0 of its object, which the events of a motion are compared with), its events, what it decides. Run when the flag is set. A jump left the ground after 7 runs instead of 7 sixtieths |
 | 0x188ad7, 0x191667, 0x191866 | a character's ticks in its motion (word at +0x14 of its state; some 80 comparisons read it) |
@@ -121,6 +121,7 @@ the word above it its ticks):
 | a sword hit takes from a rider, with the above | 80 | 80 | 80 |
 | the camera with the right stick over (state 47), degrees a sixtieth | 2.17 | 2.17 | 2.17 |
 | swinging balls (the second state 52): pictures 20 to 120 sixtieths in | the same | the same | the same |
+| a body looked at (the second state 54): the room behind the message, of 255 | 43 | 43 | 43 |
 | bats (state 32): the way of nine of them a sixtieth, over 300 | 0.100 | 0.105 | 0.110 |
 | the player's pose in a held move (state 53): frames of eight in a row in another pose | 0 | 0 | 0 |
 | a rider's charge takes from the player | 100 | 100 | 100 |
@@ -139,6 +140,8 @@ after 30 sixtieths where 60 is 13.2 after 28.
   player's climb up a wall (16 sixtieths become 21), which is why it is
   held for state 0xff alone. Other states may need the same.
 - The camera on a laid-out path steps 60 times a second at any rate.
+- The code and its words take 984 of the 1024 bytes left of the header's
+  page after the header: the next routine needs another place.
 - A cutscene is shown 60 pictures a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,
   what its script places) is stepped 60 times a second at any rate.

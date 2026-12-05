@@ -165,8 +165,6 @@ held:                           ; the rest of task: the tasks run on whole
         je events
         cmp eax,0x1dbee0        ; a cutscene: its steps, cuts and voices
         je .no
-        cmp eax,0x2cb080        ; what a level has that moves by itself (a
-        je .no                  ; swinging ball, a door): a step every run
         cmp eax,eax
         ret
 .no:    test esp,esp
@@ -292,5 +290,12 @@ cut:    push ecx
         pop eax
         popfd
         jmp 0x30d990
+
+        times 0x3c8-($-$$) db 0xcc
+objects:                        ; 0x2cb1a1: the step of what a level has that
+        cmp byte [whole],0      ; moves by itself (a swinging ball, a door),
+        jne 0x29c9f0            ; one of the calls its task at 0x2cb080 makes
+        ret                     ; for each; the rest (how the room is lit
+                                ; and drawn among it) runs every run
         align 4, db 0xcc
 end:

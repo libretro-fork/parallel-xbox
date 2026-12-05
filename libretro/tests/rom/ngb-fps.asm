@@ -38,6 +38,9 @@ org 0xfff00000
 %define G_REACT 0x298f0         ; the game's: what a hit does to the one hit
 %define N_REACT 0x420014
 %define HITS    (CODE+0x27c)
+%define OBJECTS (CODE+0x3c8)
+%define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
+%define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
 %define N_HITS  0x420018
 %define SPEED   (CODE+12)
@@ -94,6 +97,8 @@ start:
     mov dword [G_CAM+4],0x00c30042
     mov dword [G_REACT],0x001405ff      ; inc dword [N_REACT] / ret
     mov dword [G_REACT+4],0x00c30042
+    mov dword [G_STEP],0x001c05ff       ; inc dword [N_STEP] / ret
+    mov dword [G_STEP+4],0x00c30042
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -351,6 +356,7 @@ rate:
     mov dword [N_CAM],0
     mov dword [N_REACT],0
     mov dword [N_HITS],0
+    mov dword [N_STEP],0
     mov edi,0
 .run:
     mov eax,0x12345678
@@ -382,12 +388,12 @@ rate:
     jnz .not
     inc dword [N_EV]
 .not:
-    mov dword [esi+0xc],0x2cb080    ; what a level has that moves by
-    mov ecx,TASK                    ; itself: on whole runs
+    mov dword [esi+0xc],0x2cb080    ; the task of what a level has that
+    mov ecx,TASK                    ; moves by itself: every run (it sets
+    call ecx                        ; up how the room is drawn); its step
+    jnz fail                        ; alone is held
+    mov ecx,OBJECTS
     call ecx
-    setz al
-    cmp al,[WHOLE]
-    jne fail
     mov dword [esi+0xc],0x320e0     ; any other task: every run
     mov ecx,TASK
     call ecx
@@ -497,6 +503,7 @@ rate:
     check [N_CAM],edx
     check dword [N_REACT],360   ; every run
     check [N_HITS],edx
+    check [N_STEP],edx
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
     ret
