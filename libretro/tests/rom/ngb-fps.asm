@@ -75,6 +75,8 @@ org 0xfff00000
 %define N_FX    0x420048
 %define TIMED   (BASE+0xf5)     ; a timed thing's count (0xf82a7)
 %define TICK    (BASE+0x1e9)    ; an effect's (0xf0a79)
+%define FIRST   (BASE+0xd0)     ; when a cutscene's first run is due
+%define OWED    (CODE+0x2ec)    ; and what it has of a sixtieth then
 %define GOING   (BASE+0xa3)
 %define GOING_1 (BASE+0x4a8)
 %define GOING_2 (BASE+0x4b7)
@@ -395,6 +397,25 @@ rate:
     mov dword [VBLANKS],100     ; standing still (a menu, a map, a message)
     mov dword [N_PADS],0
     mov byte [WHOLE],0
+    mov dword [ACC],45          ; its first run: nothing owed of a sixtieth,
+    mov eax,OWED                ; and due as many blanks after the last run
+    call eax                    ; (one ago) as it is worth; the game's
+    test eax,eax                ; interrupt counts them, so the runs here
+    jnz fail                    ; are the ones after it
+    mov ecx,2
+    mov eax,FIRST
+    call eax
+    cmp edx,101
+    jne fail
+    cmp dword [ACC],45
+    jne fail
+    mov byte [INCUT],1
+    mov eax,OWED
+    call eax
+    cmp eax,45
+    jne fail
+    mov dword [ACC],0
+    mov dword [DUE],100
     mov ecx,3
 .scene:
     mov eax,PADS

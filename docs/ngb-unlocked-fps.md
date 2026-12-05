@@ -40,7 +40,7 @@ Both are set in one place (0x167330), to those constants.
 |---|---|
 | 0x30e1e1, 0x30ca04 | where the pads are read, before each run of the tasks: the flag is worked out here, and the pads are read (0x30d990) on the runs it is set. The two calls after it still run, so a button is newly pressed on one run only, and that is a run the characters act on |
 | 0x30ca49 | the scheduler, at each task: the task of the game's events (0x2df590: who comes in when) and the task that steps a cutscene (0x1dbee0, there while one plays) are run when the flag is set, and not counted down otherwise. A cutscene's first cut came after 103 sixtieths at 120 where it comes after 205, with its voices at their own pace |
-| (0x30e1e1, 0x30ca04: the pads' routine) | while a cutscene plays (the cutscene's task in use: bit 0 of the byte at 0xd21c40), and while there is no play to pace - the play's task at 0x320e0 not in use (the title, the game over screen) or standing still for a menu, a map, a shop or a message (bit 0 clear or 0x20 set in its flags, the byte at 0xd21c80) - the game runs as it does at 60: every run is a whole sixtieth at the game's own speed (speed 1.0, 60 runs a second, the game's fall constants), and a run is not begun before the vertical blank it is due at (the game's count at 0xd21738; two blanks a run at 120, two and one in turn at 90), so the picture stays up for the frames between. The first run after it the rate's speed, runs a second and fall words are put back. Its code has things happen on the frame its count (0xdb9ad0) is at, in parts that run every frame; with the count held between two sixtieths those happened twice. One scene (state 57) takes 400 of a pool of 511 handles at its frame 0xf1 (0x287581): taken twice, the game stopped in the pool's own trap (0x2988b0, a jump to itself). The screens without play draw as they run and count their own frames (a held direction's repeat, the game over screen's fade in): run every frame they went at the rate, held to whole runs their frames between were black, and the game over screen, drawn by neither way on every frame, flickered. |
+| (0x30e1e1, 0x30ca04: the pads' routine) | while a cutscene plays (the cutscene's task in use: bit 0 of the byte at 0xd21c40), and while there is no play to pace - the play's task at 0x320e0 not in use (the title, the game over screen) or standing still for a menu, a map, a shop or a message (bit 0 clear or 0x20 set in its flags, the byte at 0xd21c80) - the game runs as it does at 60: every run is a whole sixtieth at the game's own speed (speed 1.0, 60 runs a second, the game's fall constants), and a run is not begun before the vertical blank it is due at (the game's count at 0xd21738; two blanks a run at 120, two and one in turn at 90), so the picture stays up for the frames between. The first run after it the rate's speed, runs a second and fall words are put back. Its code has things happen on the frame its count (0xdb9ad0) is at, in parts that run every frame; with the count held between two sixtieths those happened twice. One scene (state 57) takes 400 of a pool of 511 handles at its frame 0xf1 (0x287581): taken twice, the game stopped in the pool's own trap (0x2988b0, a jump to itself). The screens without play draw as they run and count their own frames (a held direction's repeat, the game over screen's fade in): run every frame they went at the rate, held to whole runs their frames between were black, and the game over screen, drawn by neither way on every frame, flickered. The first such run is due as many blanks after the last run of the rate's as it is worth, and what that run left owed of a sixtieth is dropped: it came the frame after, half a sixtieth early at 120. |
 | 0x29680 | the note of where a character was (+0xc40 of its object, taken from the character before each run): for one on a path laid out for it (state 0xff at +4 of its object) taken when the flag is set, kept between. Riders ended their path 2.3 above the ground, the step down at its end not being taken |
 | 0x46765 | the camera's step along a path laid out for it (0x435a0, one of the ways the camera's task at 0x466c0 works: a level's opening shot): taken when the flag is set. The shot was over after 60 sixtieths at 120 where it lasts 120, and the place was shown without the player until the events caught up. The other ways (the camera that follows the player) run every run |
 | 0x1fdfe2 | how long the essence counter's flash has lasted (the HUD's update at 0x1fda60): the game takes it as 120 less what is left of a count it starts at (runs a second * 120 + 30) / 60; it is worked out as the runs since the count began, in sixtieths. At 120 the flash started 130 steps out, covering the picture, its fade wrapping round every ten frames |
@@ -155,10 +155,11 @@ the word above it its ticks):
 | the same before | | 16 to 17 | 20 to 22 |
 | the fireball's effect asks what it touches (0x63441), of the runs it flies | all | all | |
 | the same before | | none | |
-| the stop of the play when it lands (state 69): sixtieths | 12 | 10.5 to 11 | 11.3 to 12 |
+| the stop of the play when it lands (state 69): sixtieths | 12 | 11 or 12 | 12 or 13.3 |
+| the same with a cutscene's first run not waited for | | 10.5 to 11 | 11.3 to 12 |
 | the same before | | none | none |
 | casts of state 69 that hurt the boss, of those that let it fly (X and A from 60 to 95 sixtieths after the load, every 5) | 2 of 3 | 5 of 8 | 3 of 4 |
-| his death to the game over screen (state 64), sixtieths | 162 | 161.3 | 161 |
+| his death to the game over screen (state 64), sixtieths | 162 | 163 | 163.3 |
 | the game over screen: frames in a row that differ | none | none | none |
 | an arrow's hit takes from the player | 120 | 120 | 120 |
 | bats (state 32): the way of nine of them a sixtieth, over 300 | 0.100 | 0.105 | 0.110 |
@@ -173,9 +174,11 @@ after 30 sixtieths where 60 is 13.2 after 28.
 
 ## Not done
 
-- The play stops for 12 sixtieths when a fireball lands (state 69) and
-  for 10.5 to 11 at 120: a run that is paced as a cutscene's is comes at
-  once after the last that was not, half a sixtieth early.
+- The play stops for 12 sixtieths when a fireball lands (state 69), for
+  11 or 12 at 120 and 12 or 13.3 at 90, by which run of a sixtieth the
+  hit comes in: the run after it is still one of the rate's, and at 90 a
+  cutscene's first run waits two blanks where a sixtieth is one and a
+  half.
 - Whether the fireball of state 69 hurts the boss is not the same from
   cast to cast at any rate (she is not where she was, and it flies
   straight): 2 of 3 at 60, 5 of 8 at 120, 3 of 4 at 90 is all that was
@@ -195,8 +198,8 @@ after 30 sixtieths where 60 is 13.2 after 28.
   held for state 0xff alone. Other states may need the same.
 - The camera on a laid-out path steps 60 times a second at any rate.
 - The code begins 0x100 before 0x10c00 now, in the zeros the page has
-  after the header (0x10af6 on); 16 of those 256 bytes are free
-  (0x10bd0), and after them 7 (0x10ea5), 11 (0x10eb1), 20 (0x10eec) and
+  after the header (0x10af6 on); 5 of those 256 bytes are free
+  (0x10bdb), and after them 7 (0x10ea5), 11 (0x10eb1), 3 (0x10efd) and
   the 8 after the rest. A routine of up to 12 bytes fits a place of its
   own in the padding after a function (937 runs of 14 or 15 bytes of
   0xcc in .text).

@@ -44,7 +44,7 @@ shot_axis:
 ; frame 0xf1) stopped the game.
 cut:    push ecx
         push edx
-        mov eax,[acc]
+        call owed
         xor ecx,ecx
 .more:  inc ecx                 ; the blanks this run is worth: 2 at 120,
         add eax,60              ; 2 and 1 in turn at 90
@@ -58,8 +58,9 @@ cut:    push ecx
 .live:
         cmp byte [incut],0
         jne .wait
-        mov edx,[VBLANKS]       ; the first run of a cutscene: now
+        call first              ; the first run of a cutscene
         mov [due],edx
+        nop
 .wait:  mov edx,[VBLANKS]       ; counted by the game's own interrupt
         sub edx,[due]
         js .wait                ; not before the blank it is due at
@@ -78,6 +79,10 @@ going:                          ; 0x199efd: one that flies to a place (a boss
         movss [esp+0x30],xmm0   ; the time at 120
         test eax,eax
         ret 8
+first:                          ; (cut: its first run is due as long after the
+        mov edx,[VBLANKS]       ; last run as it is worth, which was a blank
+        lea edx,[edx+ecx-1]     ; ago: a hit's stop of the play was a
+        ret                     ; sixtieth short at 120)
         times 0xe0-($-$$) db 0xcc
 fade:                           ; 0x312d05: how far a fade of the screen is
         addss xmm0,xmm1         ; (0xc06000), which the game steps by the
@@ -279,6 +284,12 @@ shot_placed:                    ; (shot: but not the run its script goes on
         je shot_axis            ; way up from the hand flew in under what
         pop ecx                 ; it was aimed at)
         ret
+owed:                           ; (cut: what is owed of a sixtieth when its
+        mov eax,[acc]           ; first run comes is dropped. That run is a
+        cmp byte [incut],0      ; whole sixtieth from where the last run
+        jne .in                 ; left off, as each after it)
+        xor eax,eax
+.in:    ret
         times 0x200-($-code) db 0xcc
 turn:                           ; 0x47b2e: what the right stick turns the
         mulss xmm4,[0x4152ac]   ; camera round the player by in a run: the
