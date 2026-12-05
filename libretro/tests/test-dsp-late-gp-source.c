@@ -36,6 +36,11 @@ static void mcpx_apu_monitor_end(size_t n)
 static void mcpx_apu_monitor_push_silence(void)
 {
 }
+static void mcpx_apu_monitor_gp51(const uint32_t *planes)
+{
+    /* This fixture routes the GP to the EP reader. */
+    abort();
+}
 /* GP EP CALLERS */
 typedef struct Run {
     MCPXAPUState apu;
