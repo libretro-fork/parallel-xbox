@@ -51,6 +51,10 @@ cut:    push ecx
         jb .more
         sub eax,[fps]
         mov [acc],eax
+        test byte [OVER+3],0x80 ; (twice as many through his death, which
+        jnz .live               ; the game shows a frame of every other
+        shl ecx,1               ; blank)
+.live:
         cmp byte [incut],0
         jne .wait
         mov edx,[VBLANKS]       ; the first run of a cutscene: now
@@ -59,25 +63,21 @@ cut:    push ecx
         sub edx,[due]
         js .wait                ; not before the blank it is due at
         cmp edx,2
-        jb .next
+        jb cutnext
         mov edx,[VBLANKS]       ; late (a load): from here
         mov [due],edx
-.next:  add [due],ecx
-        pop edx
-        pop ecx
-        mov byte [whole],1
-        mov eax,0x3f800000
-        mov [speed],eax
-        mov [SPEED],eax
-        mov byte [RUNS],60
-        mov dword [fall],0x3bc49ba6    ; 0.006, 0.03, 0.012: the game's
-        mov dword [fall+4],0x3cf5c28f
-        mov dword [fall+8],0x3c449ba6
-        mov byte [incut],1
-        pop eax
-        popfd
-        jmp 0x30d990
-
+        jmp cutnext
+going:                          ; 0x199efd: one that flies to a place (a boss
+        movss xmm0,[speed]      ; across the hall) gains speed a run up to
+        movss xmm1,[esp+0x2c]   ; its fastest and slows as it comes there
+        mulss xmm1,xmm0         ; (0x199df0; 0x3bb60 gives the fastest and
+        movss [esp+0x2c],xmm1   ; the gain). A run's fastest is the speed's
+        mulss xmm0,xmm0         ; part, what a run gains its square's: as
+        mulss xmm0,[esp+0x30]   ; they were she crossed the hall in half
+        movss [esp+0x30],xmm0   ; the time at 120
+        test eax,eax
+        ret 8
+        times 0xe0-($-$$) db 0xcc
 fade:                           ; 0x312d05: how far a fade of the screen is
         addss xmm0,xmm1         ; (0xc06000), which the game steps by the
         mulss xmm0,[speed]      ; frame: the speed's part of the step
@@ -317,6 +317,9 @@ pads3:
         jz cut
         test byte [PLAY],0x20   ; or the play standing still for a menu, a
         jnz cut                 ; map or a message: see cut
+        test byte [OVER+3],0x80 ; or his death (the frames of it counted, not
+        jz cut                  ; -1): what is written over it is drawn by
+                                ; the events, held between sixtieths
         cmp byte [incut],0
         je .rate
         mov byte [incut],0      ; the first run after a cutscene: the
@@ -345,7 +348,35 @@ pads3:
         ret                     ; not this run: what was read stays, no
                                 ; button is newly pressed twice
 
+cutnext:                        ; (the rest of cut, for which there is no
+        add [due],ecx           ; room before fade)
+        pop edx
+        pop ecx
+        mov byte [whole],1
+        mov eax,0x3f800000
+        mov [speed],eax
+        mov [SPEED],eax
+        mov byte [RUNS],60
+        mov dword [fall],0x3bc49ba6    ; 0.006, 0.03, 0.012: the game's
+        mov dword [fall+4],0x3cf5c28f
+        mov dword [fall+8],0x3c449ba6
+        mov byte [incut],1
+        pop eax
+        popfd
+        jmp 0x30d990
 
+
+
+
+going_1:                        ; 0x199f5d, 0x199f8a: the fastest is also
+        movss xmm1,[esp+0x24]   ; what a run slows by; that once more
+        mulss xmm1,[speed]
+        ret
+going_2:
+        fld dword [esp+0x24]
+        fmul dword [speed]
+        fmul dword [esp+0x18]
+        ret
         times 0x3c8-($-code) db 0xcc
 objects:                        ; 0x2cb1a1: the step of what a level has that
         cmp byte [whole],0      ; moves by itself (a swinging ball, a door),

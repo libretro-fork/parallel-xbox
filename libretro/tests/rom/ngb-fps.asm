@@ -71,6 +71,11 @@ org 0xfff00000
 %define G_HUD   0x438ab0        ; the game's: what the first place loads with it
 %define N_PULSE 0x42003c
 %define N_PULSE_X 0x420040
+%define N_OVER  0x420044
+%define GOING   (BASE+0xa3)
+%define GOING_1 (BASE+0x4a8)
+%define GOING_2 (BASE+0x4b7)
+%define PUSH    0x15fa1         ; a third in padding: a push's length, the speed's part
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -153,6 +158,10 @@ start:
     mov dword [PULSE_X+4],0x00010c04    ; mov [ecx],eax / ret
     mov dword [PULSE_X+8],0x00c30189
     mov dword [G_HUD],0x1234
+    mov dword [PUSH],0x0d590ff3         ; mulss xmm1,[SPEED] / movd edx,xmm1 / ret
+    mov dword [PUSH+4],0x00010c0c
+    mov dword [PUSH+8],0xca7e0f66
+    mov byte [PUSH+12],0xc3
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -356,6 +365,7 @@ rate:
     ; a cutscene: every run a whole sixtieth at the game's own speed, the
     ; pads read, and due the blanks later that a sixtieth is worth (three
     ; runs: 6 at 120, 2 + 1 + 2 at 90)
+    mov dword [OVER],-1
     mov byte [SCENE],1
     xor edi,edi                 ; and the same with no play at all (a game
 .as_cut:                        ; over, the title) and with the play
@@ -391,11 +401,16 @@ rate:
     mov eax,105
     mov ecx,30                  ; and half a blank owed
 .due:
+    cmp edi,3                   ; (through his death twice the blanks, the
+    jne .once                   ; game showing a frame of it every other)
+    lea eax,[eax+eax-100]
+.once:
     cmp [DUE],eax
     jne fail
     cmp [ACC],ecx
     jne fail
     ; and after it the rate's speed, runs a second and fall again
+    mov dword [OVER],-1
     mov byte [SCENE],0
     mov byte [PLAY],1
     mov dword [RSPEED],0x3f000000
@@ -428,6 +443,11 @@ rate:
     mov byte [PLAY],0x21        ; the play standing still
     jmp .as_cut
 .played:
+    cmp edi,3
+    jne .lived
+    mov dword [OVER],0          ; his death, the play going on
+    jmp .as_cut
+.lived:
     xor edi,edi
     mov dword [WHOLE],1
     pop edx
@@ -451,7 +471,7 @@ rate:
     mov dword [N_MODES],0
     mov dword [N_PULSE],0
     mov dword [N_PULSE_X],0
-    mov dword [OVER],0
+    mov dword [N_OVER],0
     mov dword [FADED],0
     mov edi,0
 .run:
@@ -476,6 +496,8 @@ rate:
     cmp ax,5
     jne fail
 .asked:
+    mov eax,[N_OVER]            ; (the count kept aside: his death itself
+    mov [OVER],eax              ; is run as a cutscene, see above)
     mov ecx,SIXTY               ; his death: what is done at its sixtieth
     call ecx                    ; frame is done once, the frames counted
     jnz .early                  ; on whole runs, and the screen's fade
@@ -485,6 +507,9 @@ rate:
     xor esi,esi
     mov ecx,COUNT
     call ecx
+    mov eax,[OVER]
+    mov [N_OVER],eax
+    mov dword [OVER],-1
     mov dword [F],0x3e800000    ; 0.25 and 0.25: the step of a frame
     movss xmm0,[F]
     movss xmm1,[F]
@@ -513,6 +538,40 @@ rate:
     call ecx
     mov ecx,MODES
     call ecx
+    sub esp,0x40                ; one that flies to a place: its fastest
+    mov dword [esp+0x20],0x40000000     ; (2.0) the speed's part, what it
+    mov dword [esp+0x24],0x40800000     ; gains a run (4.0) its square's,
+    mov dword [esp+0x14],0x41000000     ; and what it slows by the part of
+    push 0                      ; the fastest again
+    push 0
+    mov eax,1
+    mov ecx,GOING
+    call ecx
+    jz fail
+    cmp dword [esp+0x20],0x3f800000
+    jne fail
+    cmp dword [esp+0x24],0x3f800000
+    jne fail
+    mov ecx,GOING_1
+    call ecx
+    movss [F],xmm1
+    cmp dword [F],0x3f000000
+    jne fail
+    mov ecx,GOING_2
+    call ecx
+    fstp dword [F]
+    cmp dword [F],0x40800000
+    jne fail
+    add esp,0x40
+    mov dword [F],0x40000000    ; a push of 2.0 out of what a character
+    movss xmm1,[F]              ; is in: 1.0 a run at the speed here
+    push edx
+    mov eax,PUSH
+    call eax
+    mov eax,edx
+    pop edx
+    cmp eax,0x3f800000
+    jne fail
     mov ecx,[N_PULSE]           ; what pulses in the HUD goes on in whole
     mov eax,PULSE               ; runs, in both places
     call eax
@@ -629,7 +688,7 @@ rate:
     check dword [N_REACT],360   ; every run
     check [N_HITS],edx
     check [N_STEP],edx
-    check [OVER],edx
+    check [N_OVER],edx
     check dword [N_SIXTY],1
     check [N_ENDED],edx
     check [N_WAITS],edx

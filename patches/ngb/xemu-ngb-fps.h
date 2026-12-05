@@ -79,7 +79,7 @@ static int ngb_fps_sites_are(NgbRead read, void *opaque,
                              const NgbFpsSite *sites, unsigned count,
                              int patched)
 {
-    unsigned char bytes[12];
+    unsigned char bytes[16];
     unsigned i;
 
     for (i = 0; i < count; i++) {
@@ -162,8 +162,9 @@ static int ngb_fps_state(NgbRead read, void *opaque)
     }
     /* an earlier version: all it had (the first so many places), none of
      * what came after */
-    for (i = 0; i < 11; i++) {
-        unsigned had = i == 10 ? NGB_FPS_SITES_THIRTEENTH :
+    for (i = 0; i < 12; i++) {
+        unsigned had = i == 11 ? NGB_FPS_SITES_FOURTEENTH :
+                       i == 10 ? NGB_FPS_SITES_THIRTEENTH :
                        i == 9 ? NGB_FPS_SITES_TWELFTH :
                        i == 8 ? NGB_FPS_SITES_ELEVENTH :
                        i == 7 ? NGB_FPS_SITES_TENTH :
