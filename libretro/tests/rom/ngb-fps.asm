@@ -81,6 +81,7 @@ org 0xfff00000
 %define GOING_1 (BASE+0x4a8)
 %define GOING_2 (BASE+0x4b7)
 %define PUSH    0x15fa1         ; a third in padding: a push's length, the speed's part
+%define MODW    0xeb872         ; a fourth: an effect's picture stepped on
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -167,6 +168,10 @@ start:
     mov dword [PUSH+4],0x00010c0c
     mov dword [PUSH+8],0xca7e0f66
     mov byte [PUSH+12],0xc3
+    mov dword [MODW],0x80fdf799         ; cdq / idiv ebp / cmp byte [WHOLE],1 /
+    mov dword [MODW+4],0x010c043d       ; adc edx,0 / ret
+    mov dword [MODW+8],0xd2830100
+    mov word [MODW+12],0xc300
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -641,6 +646,25 @@ rate:
     jle fail
     cmp ax,5
     jne fail
+    push ebp                    ; an effect's picture is stepped on when its
+    mov ebp,8                   ; time comes to one of every so many: on
+    mov dword [WHOLE],1         ; the run that brought it there, not on one
+    mov eax,24                  ; between two that finds it there still
+    mov ecx,MODW
+    call ecx
+    jnz fail
+    cmp eax,3
+    jne fail
+    mov eax,25
+    mov ecx,MODW
+    call ecx
+    jz fail
+    mov dword [WHOLE],0
+    mov eax,24
+    mov ecx,MODW
+    call ecx
+    jz fail
+    pop ebp
     pop edx
     pop ebx
     pop esi

@@ -178,7 +178,7 @@ typedef struct NgbFpsSite {
 
 /* The places are in the order they were added: a state saved by a version
  * that had fewer has the first of them rewritten and the rest not. */
-#define NGB_FPS_SITES 58u
+#define NGB_FPS_SITES 60u
 #define NGB_FPS_SITES_SECOND 24u       /* the second version's */
 #define NGB_FPS_SITES_THIRD 25u        /* the third's */
 #define NGB_FPS_SITES_FOURTH 27u       /* the fourth's */
@@ -192,6 +192,7 @@ typedef struct NgbFpsSite {
 #define NGB_FPS_SITES_THIRTEENTH 47u   /* the thirteenth's */
 #define NGB_FPS_SITES_FOURTEENTH 51u   /* the fourteenth's */
 #define NGB_FPS_SITES_FIFTEENTH 56u    /* the fifteenth's and sixteenth's */
+#define NGB_FPS_SITES_SEVENTEENTH 58u  /* the seventeenth's and eighteenth's */
 static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
     /* the frame loop: the pads */
     { 0x30e1e1u, 5, { 0xe8, 0xaa, 0xf7, 0xff, 0xff },
@@ -352,7 +353,13 @@ static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
       { 0xe8, 0x6b, 0x02, 0xf2, 0xff, 0x90, 0x90 } },
     /* and a timed thing's */
     { 0xf82a7u, 5, { 0x66, 0x40, 0x66, 0x3b, 0xcb },
-      { 0xe8, 0x49, 0x89, 0xf1, 0xff } }
+      { 0xe8, 0x49, 0x89, 0xf1, 0xff } },
+    /* an effect's picture stepped on when its time comes to one: on the run that brought it there (in the padding after a function) */
+    { 0xeb872u, 14, { 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc },
+      { 0x99, 0xf7, 0xfd, 0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x01, 0x83, 0xd2, 0x00, 0xc3 } },
+    /* and its call */
+    { 0xf04d0u, 5, { 0x99, 0xf7, 0xfd, 0x85, 0xd2 },
+      { 0xe8, 0x9d, 0xb3, 0xff, 0xff } }
 };
 
 /* What the first version of the patch wrote (152 bytes of code and these
