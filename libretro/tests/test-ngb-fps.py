@@ -29,10 +29,10 @@ static int rd(void *o, unsigned long a, void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(d, mem + a, n); return 1; }
 static int wr(void *o, unsigned long a, const void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(mem + a, d, n); writes++; return 1; }
-static const unsigned long entries[9] = {
+static const unsigned long entries[10] = {
     NGB_FPS_PADS, NGB_FPS_ACTION, NGB_FPS_MOTION_EAX, NGB_FPS_MOTION_ESI,
     NGB_FPS_STOP_EAX, NGB_FPS_STOP_ESI, NGB_FPS_TASK, NGB_FPS_PLACE,
-    NGB_FPS_CAMERA };
+    NGB_FPS_CAMERA, NGB_FPS_ESSENCE };
 /* the game's own bytes, the first version's or these, in all its places */
 static void fill(int which)
 {
@@ -86,8 +86,8 @@ int main(int argc, char **argv)
         unsigned long to = p[1] | p[2] << 8 | p[3] << 16 | (unsigned long)p[4] << 24;
         if (p[0] == 0xe8) {                 /* a call to a routine, then NOPs */
             to = (to + s->address + 5) & 0xfffffffful;
-            for (j = 0; j < 9 && entries[j] != to; j++) {}
-            assert(j < 9);
+            for (j = 0; j < 10 && entries[j] != to; j++) {}
+            assert(j < 10);
             j = 5;
             if (to == NGB_FPS_TASK) {       /* and the game's jump past the task */
                 assert(p[5] == 0x75 && s->address + 7 + p[6] == 0x30ca8cul);
@@ -133,9 +133,9 @@ int main(int argc, char **argv)
     assert(ngb_fps_set(rd, wr, NULL, 120) && ngb_fps_state(rd, NULL) == NGB_FPS_PATCHED);
     assert(ngb_fps_current(rd, NULL) == 120);
     assert(ngb_fps_set(rd, wr, NULL, 0) && !memcmp(before, mem, SIZE));
-    /* the second and the third version: the first so many of the places */
-    for (k = 0; k < 2; k++) {
-        unsigned had = k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
+    /* the second, third and fourth version: the first so many of the places */
+    for (k = 0; k < 3; k++) {
+        unsigned had = k == 2 ? NGB_FPS_SITES_FOURTH : k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
         fill(0);
         for (i = 0; i < had; i++)
             memcpy(mem + ngb_fps_sites[i].address, ngb_fps_sites[i].patched, ngb_fps_sites[i].size);

@@ -13,6 +13,7 @@
 ; patched to call here count on them alone. Every routine starts where xemu-ngb-fps-code.h says it does.
 bits 32
 org 0x10c00
+RUNS    equ 0xdb9ada            ; the game's runs a second, a byte
 acc:    dd 0                    ; sixtieths of a run owed, times fps
 whole:  dd 1
 fps:    dd 60
@@ -114,6 +115,21 @@ place:                          ; 0x29680: where a character was a run ago,
 camera:                         ; 0x46765: the camera on a path laid out for
         cmp byte [whole],0      ; it (a level's opening), a step a sixtieth
         jne 0x435a0
+        ret
+
+        times 0x134-($-$$) db 0xcc
+essence:                        ; 0x1fdfe2: how long the essence counter's
+        push edx                ; flash has lasted, which the game takes as
+        push ecx                ; 120 less what is left of its two seconds:
+        movzx ecx,byte [RUNS]   ; the two seconds are 2 * runs a second
+        lea eax,[ecx+ecx]
+        movzx edx,word [esi+0xce]
+        sub eax,edx             ; runs since it began
+        imul eax,eax,60
+        cdq
+        idiv ecx                ; sixtieths, as the game goes on to compare
+        pop ecx
+        pop edx
         ret
         align 4, db 0xcc
 end:

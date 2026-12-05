@@ -30,6 +30,8 @@ org 0xfff00000
 %define TASK    (CODE+0xc8)
 %define PLACE   (CODE+0xf8)
 %define CAMERA  (CODE+0x124)
+%define ESSENCE (CODE+0x134)
+%define RUNS    0xdb9ada        ; the game's runs a second
 %define G_CAM   0x435a0         ; the game's: the camera's step on a path
 %define N_CAM   0x420010
 %define OBJ     0x440000        ; a character's object (esi), its state at +4
@@ -78,6 +80,43 @@ rate:
     mov dword [ACC],0
     mov dword [WHOLE],1
     mov [RATE],ebx
+    ; the essence counter's flash: what is left of its two seconds (2 * the
+    ; rate, in runs) is told as the sixtieths it has lasted
+    mov [RUNS],bl
+    mov esi,OBJ
+    lea eax,[ebx+ebx]
+    mov [esi+0xce],ax           ; just begun: 0
+    mov ecx,0x11111111
+    push edx
+    mov edx,0x22222222
+    mov eax,ESSENCE
+    call eax
+    cmp ax,0
+    jne fail
+    cmp ecx,0x11111111          ; ecx and edx are the caller's
+    jne fail
+    cmp edx,0x22222222
+    jne fail
+    lea eax,[ebx+ebx]
+    push eax
+    mov eax,ebx
+    xor edx,edx
+    mov ecx,6
+    div ecx                     ; a sixth of a second of runs
+    mov ecx,eax
+    pop eax
+    sub eax,ecx
+    mov [esi+0xce],ax
+    mov eax,ESSENCE
+    call eax
+    cmp ax,10                   ; ten sixtieths at any rate
+    jne fail
+    mov word [esi+0xce],0
+    mov eax,ESSENCE
+    call eax
+    cmp ax,120
+    jne fail
+    pop edx
     mov word [A+0x14],0
     mov word [B+0x14],0
     mov word [A+0x2644],1000

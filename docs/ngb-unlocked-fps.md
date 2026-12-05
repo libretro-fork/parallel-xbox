@@ -42,6 +42,7 @@ Both are set in one place (0x167330), to those constants.
 | 0x30ca49 | the scheduler, at each task: the task of the game's events (0x2df590: who comes in when) and the task that steps a cutscene (0x1dbee0, there while one plays) are run when the flag is set, and not counted down otherwise. A cutscene's first cut came after 103 sixtieths at 120 where it comes after 205, with its voices at their own pace |
 | 0x29680 | the note of where a character was (+0xc40 of its object, taken from the character before each run): for one on a path laid out for it (state 0xff at +4 of its object) taken when the flag is set, kept between. Riders ended their path 2.3 above the ground, the step down at its end not being taken |
 | 0x46765 | the camera's step along a path laid out for it (0x435a0, one of the ways the camera's task at 0x466c0 works: a level's opening shot): taken when the flag is set. The shot was over after 60 sixtieths at 120 where it lasts 120, and the place was shown without the player until the events caught up. The other ways (the camera that follows the player) run every run |
+| 0x1fdfe2 | how long the essence counter's flash has lasted (the HUD's update at 0x1fda60): the game takes it as 120 less what is left of a count it starts at (runs a second * 120 + 30) / 60; it is worked out as the runs since the count began, in sixtieths. At 120 the flash started 130 steps out, covering the picture, its fade wrapping round every ten frames |
 | 0x32192 | a character's action (0x29d30, called for each of the 64 by the task at 0x320e0): the ticks of its state (four words at +0x1e0 of its object, which the events of a motion are compared with), its events, what it decides. Run when the flag is set. A jump left the ground after 7 runs instead of 7 sixtieths |
 | 0x188ad7, 0x191667, 0x191866 | a character's ticks in its motion (word at +0x14 of its state; some 80 comparisons read it) |
 | 0x18e8e3, 0x191717, 0x191916 | the ticks left of a hit's stop (word at +0x2644) |
@@ -100,6 +101,10 @@ the word above it its ticks):
 | cutscene (state 37): its first cut | 205 | 206 | 205.3 |
 | a level's opening shot (the second state 37): the cut to play | 120 | 120 | 120 |
 | riders (state 38): over the wall after | 150 | 150 | 150 |
+| brightest frame while essence is picked up (state 32), of 255 | 52 | 53 | 53 |
+| a rider's charge takes from the player | 100 | 100 | 100 |
+| being dragged: 50, 11 times 5, then 230, the 5s apart by | 12 | 12 | 12 |
+| a sword hit takes from a rider | 80 | 80 | 80 |
 | riders: the horse's height at the end (the ground is -53.26) | -53.26 | -53.26 | -53.26 |
 
 Before, the climb lasted 8 sixtieths at 120, and the fall was 22.3 deep
@@ -115,12 +120,8 @@ after 30 sixtieths where 60 is 13.2 after 28.
 - The camera on a laid-out path steps 60 times a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,
   what its script places) is stepped 60 times a second at any rate.
-- The white screen when many orbs are picked up at once. It is not the
-  glow: it is the flash of the essence counter, a white quad of the HUD
-  (texture at 0x1da5000) that at 60 starts 32 pixels from the icon and
-  closes in by 3.2 a sixtieth while it fades in over ten. At 120 it
-  starts 129 steps out, covering the screen, and starts over every ten
-  frames. The routine that places it has not been found.
+- The essence counter's flash and a count of ten runs beside it
+  (0x1fdd99) are stepped or counted per sixtieth and per run.
 - The jump from wall to wall lands two sixtieths early at 90 and 120, a
   tenth of a unit higher.
 - The pads are read on 60 runs a second, so a press is acted on up to one
@@ -136,6 +137,9 @@ after 30 sixtieths where 60 is 13.2 after 28.
   twice as fast at 120.
 
 ## Method
+
+- Health is the word at +0x194 of a character's status (0x58a3a0, 0x210
+  bytes each, the player's first).
 
 - Counters of runs are found by comparing the system RAM after N and N+1
   frames, and their writers with a write watchpoint on the address.
