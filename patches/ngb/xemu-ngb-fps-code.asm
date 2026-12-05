@@ -166,10 +166,9 @@ events:                         ; the rest of task for the events' task,
         ret
 
         times 0x1ac-($-$$) db 0xcc
-react:                          ; 0x32152: what a hit does to the one it
-        cmp byte [whole],0      ; lands on (the motion it is put in), on the
-        jne 0x298f0             ; runs the one who hit decides on: the two
-        ret                     ; of a grab stay in step
+react:                          ; 0x32152: what is done for each character
+        jmp 0x298f0             ; before its action, every run (it sets up
+                                ; the pose that is drawn); see hits
 
         times 0x1bc-($-$$) db 0xcc
 held:                           ; the rest of task: the tasks run on whole
@@ -201,5 +200,26 @@ look:                           ; 0x4fa3c: the same through his eyes, the
         addss xmm0,[0x414a5c]   ; factor of both ways
         mulss xmm0,[speed]
         ret
+
+        times 0x23c-($-$$) db 0xcc
+fly:                            ; 0x1949df: the way one that flies (a bat)
+        movss xmm0,[speed]      ; goes forward in a run, which the game
+        movss xmm1,[esp+0x10]   ; takes from its speed as it stands: the
+        mulss xmm1,xmm0         ; part of it a run is worth
+        movss [esp+0x10],xmm1
+        movss xmm1,[esp+0x14]
+        mulss xmm1,xmm0
+        movss [esp+0x14],xmm1
+        movss xmm1,[esp+0x18]
+        mulss xmm1,xmm0
+        movss [esp+0x18],xmm1
+        jmp 0x195f75
+
+        times 0x27c-($-$$) db 0xcc
+hits:                           ; 0x2af77: is the character hit? Looked
+        cmp byte [whole],0      ; for on the runs the one who hit decides
+        jne 0x15fb0             ; on, so that what a hit or a grab puts it
+        or eax,-1               ; in begins in step with the other's motion;
+        ret                     ; between: not hit (0xffff)
         align 4, db 0xcc
 end:

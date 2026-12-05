@@ -16,8 +16,9 @@
  * tasks of the game's events and cutscenes run on 60 runs a second only,
  * a character on a laid-out path keeps its last sixtieth's place between,
  * the camera steps along a laid-out path on those runs,
- * the essence counter's flash is timed in sixtieths, what a hit does to
- * the one hit is worked out, a prompt is looked
+ * the essence counter's flash is timed in sixtieths, whether a character
+ * is hit is asked, one that flies goes forward by a run's
+ * share of its speed, a prompt is looked
  * for and the screen's text is stepped on those runs, the counters of
  * xemu-ngb-fps-code.asm count on
  * those, a pose between two frames of a motion is worked out against
@@ -132,8 +133,9 @@ static int ngb_fps_state(NgbRead read, void *opaque)
     }
     /* an earlier version: all it had (the first so many places), none of
      * what came after */
-    for (i = 0; i < 4; i++) {
-        unsigned had = i == 3 ? NGB_FPS_SITES_FIFTH :
+    for (i = 0; i < 5; i++) {
+        unsigned had = i == 4 ? NGB_FPS_SITES_SIXTH :
+                       i == 3 ? NGB_FPS_SITES_FIFTH :
                        i == 2 ? NGB_FPS_SITES_FOURTH :
                        i ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
 
@@ -239,7 +241,7 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
                 return 0;
             }
         }
-        for (i = 0; !first && i < NGB_FPS_SITES_FIFTH; i++) {
+        for (i = 0; !first && i < NGB_FPS_SITES_SIXTH; i++) {
             /* the places it did not have are the game's own already */
             if (!write(opaque, ngb_fps_sites[i].address,
                        ngb_fps_sites[i].original, ngb_fps_sites[i].size)) {

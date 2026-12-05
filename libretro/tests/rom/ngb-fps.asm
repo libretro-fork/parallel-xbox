@@ -37,6 +37,9 @@ org 0xfff00000
 %define REACT   (CODE+0x1ac)
 %define G_REACT 0x298f0         ; the game's: what a hit does to the one hit
 %define N_REACT 0x420014
+%define HITS    (CODE+0x27c)
+%define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
+%define N_HITS  0x420018
 %define SPEED   (CODE+12)
 %define TURN    (CODE+0x200)
 %define TILT    (CODE+0x214)
@@ -44,6 +47,8 @@ org 0xfff00000
 %define G_TURN  0x4152ac        ; the game's: a turn of the camera for the
 %define G_TILT  0x41492c        ; stick right over, a tilt, and what is
 %define G_LOOK  0x414a5c        ; added to the factor of both in the eyes' view
+%define FLY     (CODE+0x23c)
+%define G_FLOWN 0x195f75        ; the game's: where it goes on with the way gone
 %define F       0x420020        ; a float, to load and to look at
 %define PLAY    0xd21c80        ; the flags of the play's task: 0x20, it stands still
 %define RUNS    0xdb9ada        ; the game's runs a second
@@ -82,9 +87,15 @@ start:
     mov dword [G_CAM+4],0x00c30042
     mov dword [G_REACT],0x001405ff      ; inc dword [N_REACT] / ret
     mov dword [G_REACT+4],0x00c30042
+    mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
+    mov dword [G_HITS+4],0xb8660042
+    mov dword [G_HITS+8],0x00c30005
     mov byte [0x2969e],0x68             ; push rate.kept / ret, where the game
     mov dword [0x2969f],rate.kept       ; goes on after the three stores
     mov byte [0x296a3],0xc3
+    mov byte [G_FLOWN],0x68             ; the same past the way one that
+    mov dword [G_FLOWN+1],rate.flown    ; flies goes
+    mov byte [G_FLOWN+5],0xc3
     mov byte [0x2319d6],0x68            ; the same where it goes on past a
     mov dword [0x2319d7],rate.unasked   ; prompt it did not look at
     mov byte [0x2319db],0xc3
@@ -146,6 +157,29 @@ rate:
     movss [F],xmm0
     sub eax,0x01000000          ; 1.5, 2: a quarter of that
     check [F],eax
+    ; one that flies: the way it goes in a run (at esp+0x10, as the game
+    ; has it) is the speed's part of 3, 3 and 6
+    sub esp,0x1c
+    mov dword [esp+0x10],0x40400000
+    mov dword [esp+0x14],0x40400000
+    mov dword [esp+0x18],0x40c00000
+    mov eax,FLY
+    jmp eax
+.flown:
+    mov eax,0x3fc00000          ; 1.5
+    mov ecx,0x40400000          ; 3
+    cmp ebx,120
+    je .way
+    mov eax,0x40000000          ; 2
+    mov ecx,0x40800000          ; 4
+.way:
+    cmp [esp+0x10],eax
+    jne fail
+    cmp [esp+0x14],eax
+    jne fail
+    cmp [esp+0x18],ecx
+    jne fail
+    add esp,0x1c
     ; the essence counter's flash: what is left of its two seconds (2 * the
     ; rate, in runs) is told as the sixtieths it has lasted
     mov [RUNS],bl
@@ -247,6 +281,7 @@ rate:
     mov dword [N_OTHER],0
     mov dword [N_CAM],0
     mov dword [N_REACT],0
+    mov dword [N_HITS],0
     mov edi,0
 .run:
     mov eax,0x12345678
@@ -259,6 +294,17 @@ rate:
     call ecx
     mov ecx,REACT
     call ecx
+    mov ecx,HITS                ; hit? asked on whole runs, and not hit
+    call ecx                    ; (0xffff) between
+    cmp byte [WHOLE],0
+    jne .hit
+    cmp ax,0xffff
+    jne fail
+    jmp .asked
+.hit:
+    cmp ax,5
+    jne fail
+.asked:
     mov esi,SLOT
     mov dword [esi],1
     mov dword [esi+0xc],0x2df590    ; the game's events: on whole runs
@@ -380,7 +426,8 @@ rate:
     check dword [N_OTHER],360
     inc ebp                     ; 9, 18
     check [N_CAM],edx
-    check [N_REACT],edx
+    check dword [N_REACT],360   ; every run
+    check [N_HITS],edx
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
     ret

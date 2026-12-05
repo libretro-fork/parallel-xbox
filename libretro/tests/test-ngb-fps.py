@@ -29,11 +29,12 @@ static int rd(void *o, unsigned long a, void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(d, mem + a, n); return 1; }
 static int wr(void *o, unsigned long a, const void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(mem + a, d, n); writes++; return 1; }
-static const unsigned long entries[16] = {
+static const unsigned long entries[18] = {
     NGB_FPS_PADS, NGB_FPS_ACTION, NGB_FPS_MOTION_EAX, NGB_FPS_MOTION_ESI,
     NGB_FPS_STOP_EAX, NGB_FPS_STOP_ESI, NGB_FPS_TASK, NGB_FPS_PLACE,
     NGB_FPS_CAMERA, NGB_FPS_ESSENCE, NGB_FPS_PROMPT, NGB_FPS_TEXT,
-    NGB_FPS_REACT, NGB_FPS_TURN, NGB_FPS_TILT, NGB_FPS_LOOK };
+    NGB_FPS_REACT, NGB_FPS_TURN, NGB_FPS_TILT, NGB_FPS_LOOK,
+    NGB_FPS_FLY, NGB_FPS_HITS };
 /* the game's own bytes, the first version's or these, in all its places */
 static void fill(int which)
 {
@@ -87,14 +88,25 @@ int main(int argc, char **argv)
         unsigned long to = p[1] | p[2] << 8 | p[3] << 16 | (unsigned long)p[4] << 24;
         if (p[0] == 0xe8) {                 /* a call to a routine, then NOPs */
             to = (to + s->address + 5) & 0xfffffffful;
-            for (j = 0; j < 16 && entries[j] != to; j++) {}
-            assert(j < 16);
+            for (j = 0; j < 18 && entries[j] != to; j++) {}
+            assert(j < 18);
             j = 5;
             if (to == NGB_FPS_TASK) {       /* and the game's jump past the task */
                 assert(p[5] == 0x75 && s->address + 7 + p[6] == 0x30ca8cul);
                 j = 7;
             }
             for (; j < s->size; j++) assert(p[j] == 0x90);
+        } else if (p[0] == 0xe9) {          /* a jump through a routine that */
+            const unsigned char *r;         /* ends in the jump it replaces */
+            unsigned long on;
+            to = (to + s->address + 5) & 0xfffffffful;
+            assert(to == NGB_FPS_FLY && s->size == 5 && s->original[0] == 0xe9);
+            on = s->original[1] | s->original[2] << 8 | s->original[3] << 16 |
+                 (unsigned long)s->original[4] << 24;
+            on = (on + s->address + 5) & 0xfffffffful;
+            for (r = mem + to; *r != 0xe9; r++) assert(r < mem + NGB_FPS_CODE + NGB_FPS_CODE_SIZE);
+            to = r[1] | r[2] << 8 | r[3] << 16 | (unsigned long)r[4] << 24;
+            assert(((to + (unsigned long)(r - mem) + 5) & 0xfffffffful) == on);
         } else if (p[0] == 0x90) {          /* a jump that is not taken */
             assert(s->size == 2 && p[1] == 0x90 && s->original[0] == 0x74);
         } else {                            /* movss xmm, [a word of the fall's] */
@@ -137,8 +149,8 @@ int main(int argc, char **argv)
     assert(ngb_fps_current(rd, NULL) == 120);
     assert(ngb_fps_set(rd, wr, NULL, 0) && !memcmp(before, mem, SIZE));
     /* the second, third and fourth version: the first so many of the places */
-    for (k = 0; k < 4; k++) {
-        unsigned had = k == 3 ? NGB_FPS_SITES_FIFTH : k == 2 ? NGB_FPS_SITES_FOURTH : k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
+    for (k = 0; k < 5; k++) {
+        unsigned had = k == 4 ? NGB_FPS_SITES_SIXTH : k == 3 ? NGB_FPS_SITES_FIFTH : k == 2 ? NGB_FPS_SITES_FOURTH : k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
         fill(0);
         for (i = 0; i < had; i++)
             memcpy(mem + ngb_fps_sites[i].address, ngb_fps_sites[i].patched, ngb_fps_sites[i].size);
