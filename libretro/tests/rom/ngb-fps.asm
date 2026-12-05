@@ -66,6 +66,11 @@ org 0xfff00000
 %define MODES   (CODE+0x51)
 %define G_MODES 0x32ec0         ; the game's: which way the play takes the pads
 %define N_MODES 0x420038
+%define PULSE   0x1fa2e2        ; the two routines in the padding after
+%define PULSE_X 0x1fa982        ; a function (xemu-ngb-fps-code.h has their bytes)
+%define G_HUD   0x438ab0        ; the game's: what the first place loads with it
+%define N_PULSE 0x42003c
+%define N_PULSE_X 0x420040
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -141,6 +146,13 @@ start:
     mov dword [G_HELD+4],0x00c30042
     mov dword [G_MODES],0x003805ff      ; inc dword [N_MODES] / ret
     mov dword [G_MODES+4],0x00c30042
+    mov dword [PULSE],0x438ab0a1        ; mov eax,[G_HUD] / add ecx,[WHOLE] / ret
+    mov dword [PULSE+4],0x040d0300
+    mov dword [PULSE+8],0xc300010c
+    mov dword [PULSE_X],0x0503018b      ; mov eax,[ecx] / add eax,[WHOLE] /
+    mov dword [PULSE_X+4],0x00010c04    ; mov [ecx],eax / ret
+    mov dword [PULSE_X+8],0x00c30189
+    mov dword [G_HUD],0x1234
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -437,6 +449,8 @@ rate:
     mov dword [N_HIST],0
     mov dword [N_HELD],0
     mov dword [N_MODES],0
+    mov dword [N_PULSE],0
+    mov dword [N_PULSE_X],0
     mov dword [OVER],0
     mov dword [FADED],0
     mov edi,0
@@ -499,6 +513,17 @@ rate:
     call ecx
     mov ecx,MODES
     call ecx
+    mov ecx,[N_PULSE]           ; what pulses in the HUD goes on in whole
+    mov eax,PULSE               ; runs, in both places
+    call eax
+    cmp eax,0x1234
+    jne fail
+    mov [N_PULSE],ecx
+    mov ecx,N_PULSE_X
+    mov eax,PULSE_X
+    call eax
+    cmp eax,[N_PULSE_X]
+    jne fail
     mov ecx,FASTEST             ; the longest step of a fall: the
     call ecx                    ; speed's part of 0.5 (the speed is a
     fstp dword [F]              ; half here)
@@ -611,6 +636,8 @@ rate:
     check [N_HIST],edx
     check [N_HELD],edx
     check [N_MODES],edx
+    check [N_PULSE],edx
+    check [N_PULSE_X],edx
     check dword [FADED],0x42b40000  ; 360 half steps at the speed here, a half
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths

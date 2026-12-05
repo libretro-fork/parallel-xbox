@@ -56,6 +56,7 @@ Both are set in one place (0x167330), to those constants.
 | 0x1965c0, 0x1965d0 | a fall keeps its last step and adds to it, and the step is kept no longer than 0.5: the speed's part of 0.5, a step being the speed's part of a sixtieth's. Left as it was, a long fall went on gaining speed to twice as fast at 120. (From the code: no state here has a fall long enough to measure it.) |
 | 0x32117 | what the play keeps of the pads from run to run (0x32770 and 0x32a50, called by the play's task at 0x320e0 before the characters): where the stick was the last 30 runs (turns and flicks are looked for in the last 22 and 10), how long it has been where it is, how long a press is still taken (a count down from 12 at 0xdb9f82), how long each button is held (0xdba04a on) and how long ago each press before was. In the runs the pads are read in, the whole ones: stepped every run, all of them were half as long at 120. |
 | 0x32121 | which way the play takes the pads (0x32ec0, the next call of the play's task): it counts how long it has taken them the way it does (0xdb9cbc, which an enemy's next move can wait on, read at 0x180d6) and counts down from 30 after the stick is pushed (0xdb9cbe). In the whole runs, as the pads: both went twice as fast at 120. |
+| 0x1fac82, 0x1fba84 | what pulses in the HUD: ten phases at 0x8db10c, each stepped where it is drawn (0x1fa990's two callers). On in whole runs: a frame's step is the patch's `whole` (0 or 1) and no longer 1. Their two routines (12 and 11 bytes) are in the padding after two functions, at 0x1fa2e2 and 0x1fa982, the header's page being full; they are places like the others, the game's bytes there 0xcc. |
 | 0x312d05 | how far a fade of the screen is (the float at 0xc06000, stepped by 0x312ca0 for each frame drawn and each left out): the speed's part of the step. |
 | 0xfe070, 0xfdf88 | his death: the game counts the frames drawn of it at 0x424050 (in what 0xfdeb0 has drawn each frame), fades the screen from the 60th and is over at the 180th. The count goes on on whole runs, and what is done at 60 is done on a whole run, once, the count standing there for more than a run. Counted every frame the game was over in half the time at 120. |
 | 0x1949df | the way one that flies (a bat) goes forward in a run (a case of the collision step at 0x193f70: its speed, the word at +0x594 of its object, made a vector by 0x1996e0 and 0x1999b0): times the speed. Taken as it stands every run, a bat covered some 1.4 times the way at 120. |
@@ -137,6 +138,7 @@ the word above it its ticks):
 | a press is still taken for (state 1), sixtieths | 12 | 12 | 12 |
 | a button held 20 sixtieths is counted as held | 19 | 20 | 20 |
 | the play's count of how long it has taken the pads one way, a sixtieth | 1 | 1 | 1 |
+| a phase of the HUD's pulse, a sixtieth | 1 | 1 | 1 |
 | his death to the game over screen (state 64), sixtieths | 162 | 161.3 | 161 |
 | the game over screen: frames in a row that differ | none | none | none |
 | an arrow's hit takes from the player | 120 | 120 | 120 |
@@ -161,10 +163,9 @@ after 30 sixtieths where 60 is 13.2 after 28.
 - The code begins 0x100 before 0x10c00 now, in the zeros the page has
   after the header (0x10af6 on); 11 of those 256 bytes are free, 1 after
   the pads' routine, 7 where two routines were (0x10da5) and 8 after the
-  rest: the next routine needs another place.
+  rest. A routine of up to 12 bytes fits a place of its own in the
+  padding after a function (937 runs of 14 or 15 bytes of 0xcc in .text).
 - An arrow's first step out of the bow is not made shorter (1.7).
-- The ten phases of what pulses in the HUD (0x8db10c) are stepped as it
-  is drawn, once a frame and not once a sixtieth.
 - A cutscene is shown 60 pictures a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,
   what its script places) is stepped 60 times a second at any rate.

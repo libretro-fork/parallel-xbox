@@ -173,7 +173,7 @@ typedef struct NgbFpsSite {
 
 /* The places are in the order they were added: a state saved by a version
  * that had fewer has the first of them rewritten and the rest not. */
-#define NGB_FPS_SITES 47u
+#define NGB_FPS_SITES 51u
 #define NGB_FPS_SITES_SECOND 24u       /* the second version's */
 #define NGB_FPS_SITES_THIRD 25u        /* the third's */
 #define NGB_FPS_SITES_FOURTH 27u       /* the fourth's */
@@ -184,6 +184,7 @@ typedef struct NgbFpsSite {
 #define NGB_FPS_SITES_TENTH 42u        /* the tenth's */
 #define NGB_FPS_SITES_ELEVENTH 45u     /* the eleventh's */
 #define NGB_FPS_SITES_TWELFTH 46u      /* the twelfth's */
+#define NGB_FPS_SITES_THIRTEENTH 47u   /* the thirteenth's */
 static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
     /* the frame loop: the pads */
     { 0x30e1e1u, 5, { 0xe8, 0xaa, 0xf7, 0xff, 0xff },
@@ -311,7 +312,19 @@ static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
       { 0xe8, 0xc8, 0xee, 0xfd, 0xff, 0x90, 0x90, 0x90, 0x90, 0x90 } },
     /* which way the play takes the pads, and what it counts in it */
     { 0x32121u, 5, { 0xe8, 0x9a, 0x0d, 0x00, 0x00 },
-      { 0xe8, 0x2b, 0xeb, 0xfd, 0xff } }
+      { 0xe8, 0x2b, 0xeb, 0xfd, 0xff } },
+    /* what pulses in the HUD: how far it is, on in whole runs (in the padding after a function) */
+    { 0x1fa2e2u, 12, { 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc },
+      { 0xa1, 0xb0, 0x8a, 0x43, 0x00, 0x03, 0x0d, 0x04, 0x0c, 0x01, 0x00, 0xc3 } },
+    /* the same, as the other of the two places takes it */
+    { 0x1fa982u, 11, { 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc },
+      { 0x8b, 0x01, 0x03, 0x05, 0x04, 0x0c, 0x01, 0x00, 0x89, 0x01, 0xc3 } },
+    /* the HUD's pulse where it is drawn */
+    { 0x1fac82u, 6, { 0xa1, 0xb0, 0x8a, 0x43, 0x00, 0x41 },
+      { 0xe8, 0x5b, 0xf6, 0xff, 0xff, 0x90 } },
+    /* and in the other place */
+    { 0x1fba84u, 5, { 0x8b, 0x01, 0x40, 0x89, 0x01 },
+      { 0xe8, 0xf9, 0xee, 0xff, 0xff } }
 };
 
 /* What the first version of the patch wrote (152 bytes of code and these
