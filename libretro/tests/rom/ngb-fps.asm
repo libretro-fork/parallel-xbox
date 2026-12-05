@@ -31,6 +31,21 @@ org 0xfff00000
 %define PLACE   (CODE+0xf8)
 %define CAMERA  (CODE+0x124)
 %define ESSENCE (CODE+0x134)
+%define PROMPT  (CODE+0x154)
+%define TEXT    (CODE+0x16c)
+%define ASKED   0xbce04c        ; the game's: a prompt was asked for
+%define REACT   (CODE+0x1ac)
+%define G_REACT 0x298f0         ; the game's: what a hit does to the one hit
+%define N_REACT 0x420014
+%define SPEED   (CODE+12)
+%define TURN    (CODE+0x200)
+%define TILT    (CODE+0x214)
+%define LOOK    (CODE+0x228)
+%define G_TURN  0x4152ac        ; the game's: a turn of the camera for the
+%define G_TILT  0x41492c        ; stick right over, a tilt, and what is
+%define G_LOOK  0x414a5c        ; added to the factor of both in the eyes' view
+%define F       0x420020        ; a float, to load and to look at
+%define PLAY    0xd21c80        ; the flags of the play's task: 0x20, it stands still
 %define RUNS    0xdb9ada        ; the game's runs a second
 %define G_CAM   0x435a0         ; the game's: the camera's step on a path
 %define N_CAM   0x420010
@@ -48,6 +63,13 @@ org 0xfff00000
 
 start:
     rep_test_init
+    mov eax,cr0                 ; SSE, as the game has it
+    and eax,~0xc                ; (no EM, no TS)
+    or eax,2
+    mov cr0,eax
+    mov eax,cr4
+    or eax,0x600                ; OSFXSR, OSXMMEXCPT
+    mov cr4,eax
     mov esi,code
     mov edi,CODE
     mov ecx,code_end-code
@@ -58,9 +80,14 @@ start:
     mov dword [G_ACT+4],0x00c30042
     mov dword [G_CAM],0x001005ff        ; inc dword [N_CAM] / ret
     mov dword [G_CAM+4],0x00c30042
+    mov dword [G_REACT],0x001405ff      ; inc dword [N_REACT] / ret
+    mov dword [G_REACT+4],0x00c30042
     mov byte [0x2969e],0x68             ; push rate.kept / ret, where the game
     mov dword [0x2969f],rate.kept       ; goes on after the three stores
     mov byte [0x296a3],0xc3
+    mov byte [0x2319d6],0x68            ; the same where it goes on past a
+    mov dword [0x2319d7],rate.unasked   ; prompt it did not look at
+    mov byte [0x2319db],0xc3
 
     mov ebx,120
     mov edx,180
@@ -80,6 +107,45 @@ rate:
     mov dword [ACC],0
     mov dword [WHOLE],1
     mov [RATE],ebx
+    ; the camera by the right stick: 3 times the game's 8 and 4, and 1 with
+    ; the game's 2 added, are 24, 12 and 3 a sixtieth; a run is the speed
+    ; of that (half at 120, two thirds at 90)
+    mov dword [G_TURN],0x41000000
+    mov dword [G_TILT],0x40800000
+    mov dword [G_LOOK],0x40000000
+    mov dword [SPEED],0x3f000000
+    cmp ebx,120
+    je .speed
+    mov dword [SPEED],0x3f2aaaab
+.speed:
+    mov dword [F],0x40400000
+    movss xmm4,[F]
+    movss xmm5,[F]
+    mov dword [F],0x3f800000
+    movss xmm0,[F]
+    cmp ebx,ebx                 ; the flags are the caller's (ZF)
+    mov eax,TURN
+    call eax
+    jne fail
+    mov eax,TILT
+    call eax
+    jne fail
+    mov eax,LOOK
+    call eax
+    jne fail
+    movss [F],xmm4
+    mov eax,0x41400000          ; 12
+    cmp ebx,120
+    je .turn
+    mov eax,0x41800000          ; 16
+.turn:
+    check [F],eax
+    movss [F],xmm5
+    sub eax,0x00800000          ; 6, 8: half of it
+    check [F],eax
+    movss [F],xmm0
+    sub eax,0x01000000          ; 1.5, 2: a quarter of that
+    check [F],eax
     ; the essence counter's flash: what is left of its two seconds (2 * the
     ; rate, in runs) is told as the sixtieths it has lasted
     mov [RUNS],bl
@@ -116,6 +182,60 @@ rate:
     call eax
     cmp ax,120
     jne fail
+    ; a piece of the screen's text: a run further into its fade on a run
+    ; that completes a sixtieth, where it was between two
+    mov dword [esi+0x24],7
+    mov eax,TEXT
+    call eax
+    cmp eax,7
+    jne fail
+    cmp dword [esi+0x24],8
+    jne fail
+    mov byte [WHOLE],0
+    mov eax,TEXT
+    call eax
+    cmp eax,8
+    jne fail
+    cmp dword [esi+0x24],8
+    jne fail
+    ; a prompt: looked at (asked for or not, as the game goes on to jump
+    ; by) on a run that completes a sixtieth, passed by between two
+    push ebx
+    xor ebx,ebx
+    mov byte [WHOLE],1
+    mov dword [ASKED],1
+    mov eax,PROMPT
+    call eax
+    je fail
+    mov dword [ASKED],0
+    mov eax,PROMPT
+    call eax
+    jne fail
+    mov byte [WHOLE],0
+    mov dword [ASKED],1
+    mov eax,PROMPT
+    call eax                    ; comes back through 0x2319d6
+    jmp fail
+.unasked:
+    cmp dword [ASKED],1         ; and it is not forgotten
+    jne fail
+    mov byte [WHOLE],1
+    pop ebx
+    ; while the play stands still (a menu, a map, a message) the pads are
+    ; read every run
+    mov byte [PLAY],0x21
+    mov dword [N_PADS],0
+    mov ecx,PADS
+    call ecx
+    mov ecx,PADS
+    call ecx
+    mov ecx,PADS
+    call ecx
+    cmp dword [N_PADS],3
+    jne fail
+    mov byte [PLAY],1
+    mov dword [ACC],0
+    mov dword [WHOLE],1
     pop edx
     mov word [A+0x14],0
     mov word [B+0x14],0
@@ -126,6 +246,7 @@ rate:
     mov dword [N_EV],0
     mov dword [N_OTHER],0
     mov dword [N_CAM],0
+    mov dword [N_REACT],0
     mov edi,0
 .run:
     mov eax,0x12345678
@@ -136,6 +257,8 @@ rate:
     call ecx
     mov ecx,CAMERA
     call ecx
+    mov ecx,REACT
+    call ecx
     mov esi,SLOT
     mov dword [esi],1
     mov dword [esi+0xc],0x2df590    ; the game's events: on whole runs
@@ -144,6 +267,12 @@ rate:
     jnz .not
     inc dword [N_EV]
 .not:
+    mov dword [esi+0xc],0x2cb080    ; what a level has that moves by
+    mov ecx,TASK                    ; itself: on whole runs
+    call ecx
+    setz al
+    cmp al,[WHOLE]
+    jne fail
     mov dword [esi+0xc],0x320e0     ; any other task: every run
     mov ecx,TASK
     call ecx
@@ -158,6 +287,21 @@ rate:
     mov ecx,TASK
     call ecx
     jz fail
+    ; while the play stands still the events' task, which draws the menu,
+    ; is run every run; a cutscene's on whole runs as ever
+    mov byte [PLAY],0x21
+    mov dword [esi],1
+    mov dword [esi+0xc],0x2df590
+    mov ecx,TASK
+    call ecx
+    jnz fail
+    mov dword [esi+0xc],0x1dbee0
+    mov ecx,TASK
+    call ecx
+    setz al
+    cmp al,[WHOLE]
+    jne fail
+    mov byte [PLAY],1
     ; where a character was: noted every run, but on whole runs only for
     ; one on a laid-out path (state 0xff), whose run between goes on past
     ; the three stores (the return is moved to 0x2969e, left on the stack)
@@ -236,6 +380,7 @@ rate:
     check dword [N_OTHER],360
     inc ebp                     ; 9, 18
     check [N_CAM],edx
+    check [N_REACT],edx
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
     ret

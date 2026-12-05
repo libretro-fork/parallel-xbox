@@ -34,10 +34,7 @@ pads:                           ; 0x30e1e1, 0x30ca04: before each run of the
 .keep:  mov [acc],eax
         pop eax
         popfd
-        cmp byte [whole],0
-        jne 0x30d990            ; the pads, as the game reads them
-        ret                     ; not this run: what was read stays, no
-                                ; button is newly pressed twice
+        jmp pads2
 
         times 0x60-($-$$) db 0xcc
 action:                         ; 0x32192: a character's action - the ticks
@@ -89,10 +86,7 @@ task:                           ; 0x30ca49: is this task run now? (ZF: yes)
         cmp byte [whole],0
         jne .yes
         mov eax,[esi+0xc]       ; what the task is, by where it starts
-        cmp eax,0x2df590        ; the game's events: who comes in when
-        je .no
-        cmp eax,0x1dbee0        ; a cutscene: its steps, cuts and voices
-        je .no
+        jmp held
 .yes:   cmp eax,eax
         ret
 .no:    test esp,esp
@@ -130,6 +124,82 @@ essence:                        ; 0x1fdfe2: how long the essence counter's
         idiv ecx                ; sixtieths, as the game goes on to compare
         pop ecx
         pop edx
+        ret
+
+        times 0x154-($-$$) db 0xcc
+prompt:                         ; 0x23171f: a prompt (what a button does
+        cmp byte [whole],0      ; here) is taken down on a run nothing asked
+        je .skip                ; for it; what asks runs a sixtieth apart
+        cmp [0xbce04c],ebx      ; asked for since the last look?
+        ret
+.skip:  mov dword [esp],0x2319d6 ; between two: neither looked at nor
+        ret                     ; forgotten
+
+        times 0x16c-($-$$) db 0xcc
+text:                           ; 0x1ebe1a: how far a piece of the screen's
+        mov eax,[esi+0x24]      ; text is into its fade or move, in runs
+        cmp byte [whole],0
+        je .held
+        lea ecx,[eax+1]
+        mov [esi+0x24],ecx
+.held:  ret
+
+        times 0x180-($-$$) db 0xcc
+PLAY    equ 0xd21c80            ; the task of what the characters decide:
+                                ; its flags, 0x20 while the play stands
+                                ; still for a menu, a map or a message
+pads2:                          ; the rest of pads
+        cmp byte [whole],0
+        jne 0x30d990            ; the pads, as the game reads them
+        test byte [PLAY],0x20   ; a menu is run by the events' task every
+        jnz 0x30d990            ; run (below): it reads them every run too
+        ret                     ; not this run: what was read stays, no
+                                ; button is newly pressed twice
+
+        times 0x19c-($-$$) db 0xcc
+events:                         ; the rest of task for the events' task,
+        test byte [PLAY],0x20   ; between two sixtieths: it draws a menu,
+        jnz .yes                ; a map or a message as it runs, and a run
+        test esp,esp            ; without it is a black frame
+        ret
+.yes:   cmp eax,eax
+        ret
+
+        times 0x1ac-($-$$) db 0xcc
+react:                          ; 0x32152: what a hit does to the one it
+        cmp byte [whole],0      ; lands on (the motion it is put in), on the
+        jne 0x298f0             ; runs the one who hit decides on: the two
+        ret                     ; of a grab stay in step
+
+        times 0x1bc-($-$$) db 0xcc
+held:                           ; the rest of task: the tasks run on whole
+        cmp eax,0x2df590        ; runs. The game's events: who comes in when
+        je events
+        cmp eax,0x1dbee0        ; a cutscene: its steps, cuts and voices
+        je .no
+        cmp eax,0x2cb080        ; what a level has that moves by itself (a
+        je .no                  ; swinging ball, a door): a step every run
+        cmp eax,eax
+        ret
+.no:    test esp,esp
+        ret
+
+        times 0x200-($-$$) db 0xcc
+turn:                           ; 0x47b2e: what the right stick turns the
+        mulss xmm4,[0x4152ac]   ; camera round the player by in a run: the
+        mulss xmm4,[speed]      ; game's own, times the speed
+        ret
+
+        times 0x214-($-$$) db 0xcc
+tilt:                           ; 0x47b36: the same, up and down
+        mulss xmm5,[0x41492c]
+        mulss xmm5,[speed]
+        ret
+
+        times 0x228-($-$$) db 0xcc
+look:                           ; 0x4fa3c: the same through his eyes, the
+        addss xmm0,[0x414a5c]   ; factor of both ways
+        mulss xmm0,[speed]
         ret
         align 4, db 0xcc
 end:
