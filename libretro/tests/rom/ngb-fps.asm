@@ -50,6 +50,13 @@ org 0xfff00000
 %define FLY     (CODE+0x23c)
 %define G_FLOWN 0x195f75        ; the game's: where it goes on with the way gone
 %define F       0x420020        ; a float, to load and to look at
+%define INCUT   (CODE+0x290)
+%define RSPEED  (CODE+0x294)
+%define RFALL   (CODE+0x298)
+%define DUE     (CODE+0x2a4)
+%define SCENE   0xd21c40        ; the flags of the cutscene's task: 1, one plays
+%define G_SPEED 0xdb988c        ; the game's speed
+%define VBLANKS 0xd21738        ; its count of vertical blanks
 %define PLAY    0xd21c80        ; the flags of the play's task: 0x20, it stands still
 %define RUNS    0xdb9ada        ; the game's runs a second
 %define G_CAM   0x435a0         ; the game's: the camera's step on a path
@@ -268,6 +275,68 @@ rate:
     cmp dword [N_PADS],3
     jne fail
     mov byte [PLAY],1
+    mov dword [ACC],0
+    mov dword [WHOLE],1
+    ; a cutscene: every run a whole sixtieth at the game's own speed, the
+    ; pads read, and due the blanks later that a sixtieth is worth (three
+    ; runs: 6 at 120, 2 + 1 + 2 at 90)
+    mov byte [SCENE],1
+    mov dword [VBLANKS],100
+    mov dword [N_PADS],0
+    mov byte [WHOLE],0
+    mov ecx,3
+.scene:
+    mov eax,PADS
+    call eax
+    mov eax,[DUE]               ; the blank the next is due at has come
+    mov [VBLANKS],eax
+    dec ecx
+    jnz .scene
+    cmp dword [N_PADS],3
+    jne fail
+    cmp byte [WHOLE],1
+    jne fail
+    cmp dword [SPEED],0x3f800000
+    jne fail
+    cmp dword [G_SPEED],0x3f800000
+    jne fail
+    cmp byte [RUNS],60
+    jne fail
+    cmp dword [CODE+16],0x3bc49ba6      ; a fall's 0.006
+    jne fail
+    cmp byte [INCUT],1
+    jne fail
+    mov eax,106
+    xor ecx,ecx
+    cmp ebx,120
+    je .due
+    mov eax,105
+    mov ecx,30                  ; and half a blank owed
+.due:
+    cmp [DUE],eax
+    jne fail
+    cmp [ACC],ecx
+    jne fail
+    ; and after it the rate's speed, runs a second and fall again
+    mov byte [SCENE],0
+    mov dword [RSPEED],0x3f000000
+    mov dword [RFALL],0x11111111
+    mov dword [RFALL+4],0x22222222
+    mov dword [RFALL+8],0x33333333
+    mov eax,PADS
+    call eax
+    cmp byte [INCUT],0
+    jne fail
+    cmp dword [SPEED],0x3f000000
+    jne fail
+    cmp dword [G_SPEED],0x3f000000
+    jne fail
+    cmp [RUNS],bl
+    jne fail
+    cmp dword [CODE+16],0x11111111
+    jne fail
+    cmp dword [CODE+24],0x33333333
+    jne fail
     mov dword [ACC],0
     mov dword [WHOLE],1
     pop edx

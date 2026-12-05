@@ -40,6 +40,7 @@ Both are set in one place (0x167330), to those constants.
 |---|---|
 | 0x30e1e1, 0x30ca04 | where the pads are read, before each run of the tasks: the flag is worked out here, and the pads are read (0x30d990) on the runs it is set. The two calls after it still run, so a button is newly pressed on one run only, and that is a run the characters act on |
 | 0x30ca49 | the scheduler, at each task: the task of the game's events (0x2df590: who comes in when) and the task that steps a cutscene (0x1dbee0, there while one plays) are run when the flag is set, and not counted down otherwise. A cutscene's first cut came after 103 sixtieths at 120 where it comes after 205, with its voices at their own pace |
+| (0x30e1e1, 0x30ca04: the pads' routine) | while a cutscene plays (the cutscene's task in use: bit 0 of the byte at 0xd21c40) it is played as the game plays it: every run is a whole sixtieth at the game's own speed (speed 1.0, 60 runs a second, the game's fall constants), and a run is not begun before the vertical blank it is due at (the game's count at 0xd21738; two blanks a run at 120, two and one in turn at 90), so the picture stays up for the frames between. The first run after it the rate's speed, runs a second and fall words are put back. Its code has things happen on the frame its count (0xdb9ad0) is at, in parts that run every frame; with the count held between two sixtieths those happened twice. One scene (state 57) takes 400 of a pool of 511 handles at its frame 0xf1 (0x287581): taken twice, the game stopped in the pool's own trap (0x2988b0, a jump to itself). |
 | 0x29680 | the note of where a character was (+0xc40 of its object, taken from the character before each run): for one on a path laid out for it (state 0xff at +4 of its object) taken when the flag is set, kept between. Riders ended their path 2.3 above the ground, the step down at its end not being taken |
 | 0x46765 | the camera's step along a path laid out for it (0x435a0, one of the ways the camera's task at 0x466c0 works: a level's opening shot): taken when the flag is set. The shot was over after 60 sixtieths at 120 where it lasts 120, and the place was shown without the player until the events caught up. The other ways (the camera that follows the player) run every run |
 | 0x1fdfe2 | how long the essence counter's flash has lasted (the HUD's update at 0x1fda60): the game takes it as 120 less what is left of a count it starts at (runs a second * 120 + 30) / 60; it is worked out as the runs since the count began, in sixtieths. At 120 the flash started 130 steps out, covering the picture, its fade wrapping round every ten frames |
@@ -107,6 +108,8 @@ the word above it its ticks):
 | Y in the air (0x3d1) | 61 | 61 | 60 |
 | fall after it, depth after 28 sixtieths | 12.95 | 13.08 | 13.12 |
 | cutscene (state 37): its first cut | 205 | 206 | 205.3 |
+| the cutscene of state 57: its count 400 sixtieths in (it stopped at 164.5 at 120 before) | 477 | 477 | 477 |
+| the same: its end, sixtieths in | 1603 | 1603 | 1603.5 |
 | a level's opening shot (the second state 37): the cut to play | 120 | 120 | 120 |
 | riders (state 38): over the wall after | 150 | 150 | 150 |
 | brightest frame while essence is picked up (state 32), of 255 | 52 | 53 | 53 |
@@ -136,6 +139,7 @@ after 30 sixtieths where 60 is 13.2 after 28.
   player's climb up a wall (16 sixtieths become 21), which is why it is
   held for state 0xff alone. Other states may need the same.
 - The camera on a laid-out path steps 60 times a second at any rate.
+- A cutscene is shown 60 pictures a second at any rate.
 - What the two tasks held to 60 runs a second move (a cutscene's camera,
   what its script places) is stepped 60 times a second at any rate.
 - The essence counter's flash and a count of ten runs beside it

@@ -23,18 +23,7 @@ fall:   dd 0, 0, 0              ; what a fall adds to a step (the game's
 
         times 0x20-($-$$) db 0xcc
 pads:                           ; 0x30e1e1, 0x30ca04: before each run of the
-        pushfd                  ; tasks, where the pads are read
-        push eax
-        mov eax,[acc]
-        add eax,60
-        cmp eax,[fps]
-        setae byte [whole]
-        jb .keep
-        sub eax,[fps]
-.keep:  mov [acc],eax
-        pop eax
-        popfd
-        jmp pads2
+        jmp pads3               ; tasks, where the pads are read
 
         times 0x60-($-$$) db 0xcc
 action:                         ; 0x32192: a character's action - the ticks
@@ -221,5 +210,87 @@ hits:                           ; 0x2af77: is the character hit? Looked
         jne 0x15fb0             ; on, so that what a hit or a grab puts it
         or eax,-1               ; in begins in step with the other's motion;
         ret                     ; between: not hit (0xffff)
+
+        times 0x290-($-$$) db 0xcc
+SCENE   equ 0xd21c40            ; the flags of the cutscene's task: 1, one plays
+SPEED   equ 0xdb988c            ; the game's speed
+VBLANKS equ 0xd21738            ; the game's count of vertical blanks
+incut:  dd 0                    ; the last run was a cutscene's
+rspeed: dd 0x3f800000           ; the rate's speed and what a fall adds at
+rfall:  dd 0, 0, 0              ; it, to come back to (xemu-ngb-fps.h)
+due:    dd 0                    ; the blank a cutscene's next run is due at
+
+pads3:
+        pushfd
+        push eax
+        test byte [SCENE],1
+        jnz cut
+        cmp byte [incut],0
+        je .rate
+        mov byte [incut],0      ; the first run after a cutscene: the
+        mov eax,[rspeed]        ; rate's speed again
+        mov [speed],eax
+        mov [SPEED],eax
+        mov al,[fps]
+        mov [RUNS],al
+        mov eax,[rfall]
+        mov [fall],eax
+        mov eax,[rfall+4]
+        mov [fall+4],eax
+        mov eax,[rfall+8]
+        mov [fall+8],eax
+.rate:  mov eax,[acc]
+        add eax,60
+        cmp eax,[fps]
+        setae byte [whole]
+        jb .keep
+        sub eax,[fps]
+.keep:  mov [acc],eax
+        pop eax
+        popfd
+        jmp pads2
+
+; A cutscene is played as the game plays it: every run a sixtieth at the
+; game's own speed, and the frames between waited out (the picture stays).
+; Its code has things happen on the frame its count is at, in parts that
+; run every frame: with the count held between two sixtieths they happened
+; twice, and one of them (a scene that takes 400 of a pool of 511 at its
+; frame 0xf1) stopped the game.
+cut:    push ecx
+        push edx
+        mov eax,[acc]
+        xor ecx,ecx
+.more:  inc ecx                 ; the blanks this run is worth: 2 at 120,
+        add eax,60              ; 2 and 1 in turn at 90
+        cmp eax,[fps]
+        jb .more
+        sub eax,[fps]
+        mov [acc],eax
+        cmp byte [incut],0
+        jne .wait
+        mov edx,[VBLANKS]       ; the first run of a cutscene: now
+        mov [due],edx
+.wait:  mov edx,[VBLANKS]       ; counted by the game's own interrupt
+        sub edx,[due]
+        js .wait                ; not before the blank it is due at
+        cmp edx,2
+        jb .next
+        mov edx,[VBLANKS]       ; late (a load): from here
+        mov [due],edx
+.next:  add [due],ecx
+        pop edx
+        pop ecx
+        mov byte [whole],1
+        mov eax,0x3f800000
+        mov [speed],eax
+        mov [SPEED],eax
+        mov byte [RUNS],60
+        mov dword [fall],0x3bc49ba6    ; 0.006, 0.03, 0.012: the game's
+        mov dword [fall+4],0x3cf5c28f
+        mov dword [fall+8],0x3c449ba6
+        mov byte [incut],1
+        pop eax
+        popfd
+        jmp 0x30d990
         align 4, db 0xcc
 end:

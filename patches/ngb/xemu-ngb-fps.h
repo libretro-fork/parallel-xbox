@@ -17,7 +17,8 @@
  * a character on a laid-out path keeps its last sixtieth's place between,
  * the camera steps along a laid-out path on those runs,
  * the essence counter's flash is timed in sixtieths, whether a character
- * is hit is asked, one that flies goes forward by a run's
+ * is hit is asked (a cutscene is played whole sixtieths, at the game's
+ * own speed), one that flies goes forward by a run's
  * share of its speed, a prompt is looked
  * for and the screen's text is stepped on those runs, the counters of
  * xemu-ngb-fps-code.asm count on
@@ -105,6 +106,26 @@ static int ngb_fps_site_is_earlier(unsigned long address)
     return 0;
 }
 
+/* Is the code from one address up to another the code of
+ * xemu-ngb-fps-code.h? */
+static int ngb_fps_code_is(NgbRead read, void *opaque, unsigned long from,
+                           unsigned long to)
+{
+    unsigned char bytes[64];
+
+    while (from < to) {
+        unsigned n = to - from > sizeof(bytes) ? (unsigned)sizeof(bytes)
+                                               : (unsigned)(to - from);
+
+        if (!read(opaque, from, bytes, n) ||
+            memcmp(bytes, ngb_fps_code + (from - NGB_FPS_CODE), n)) {
+            return 0;
+        }
+        from += n;
+    }
+    return 1;
+}
+
 /* What the game's code is: its own, the patch's, an earlier version of
  * the patch's, or none of them - this build of the game and nothing else
  * is touched. */
@@ -128,8 +149,15 @@ static int ngb_fps_state(NgbRead read, void *opaque)
     }
     if (ngb_fps_sites_are(read, opaque, ngb_fps_sites, NGB_FPS_SITES, 1) == 1) {
         /* the one place of the first version that is not one of these */
-        return ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
-               ? NGB_FPS_PATCHED : NGB_FPS_UNKNOWN;
+        if (ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) != 1) {
+            return NGB_FPS_UNKNOWN;
+        }
+        /* these places with other code behind them: a version that had
+         * them all and other routines */
+        return ngb_fps_code_is(read, opaque, NGB_FPS_PADS, NGB_FPS_INCUT) &&
+               ngb_fps_code_is(read, opaque, NGB_FPS_PADS3,
+                               NGB_FPS_CODE + NGB_FPS_CODE_SIZE)
+               ? NGB_FPS_PATCHED : NGB_FPS_EARLIER;
     }
     /* an earlier version: all it had (the first so many places), none of
      * what came after */
@@ -188,7 +216,7 @@ static int ngb_fps_pc_inside(unsigned long pc)
  * what is there is not one of them. */
 static int ngb_fps_current(NgbRead read, void *opaque)
 {
-    unsigned char rate[4], speed[4], want[4], runs;
+    unsigned char rate[4], speed[4], want[4], runs, cut = 0;
     int state = ngb_fps_state(read, opaque);
     unsigned fps;
 
@@ -205,9 +233,20 @@ static int ngb_fps_current(NgbRead read, void *opaque)
     }
     fps = rate[0];
     ngb_fps_speed(fps, want);
-    if (!ngb_fps_rate_valid(fps) || rate[1] || rate[2] || rate[3] ||
-        runs != fps || memcmp(speed, want, 4) ||
+    if (!ngb_fps_rate_valid(fps) || rate[1] || rate[2] || rate[3]) {
+        return -1;
+    }
+    if (read(opaque, NGB_FPS_INCUT, &cut, 1) && cut) {
+        /* a cutscene: the code has the game at its own speed meanwhile */
+        ngb_fps_speed(0, want);
+        runs = (unsigned char)(runs == 60 ? fps : 0);
+    }
+    if (runs != fps || memcmp(speed, want, 4) ||
         !read(opaque, NGB_FPS_SPEED, speed, 4) || memcmp(speed, want, 4)) {
+        return -1;
+    }
+    ngb_fps_speed(fps, want);
+    if (!read(opaque, NGB_FPS_RSPEED, speed, 4) || memcmp(speed, want, 4)) {
         return -1;
     }
     return (int)fps;
@@ -241,7 +280,7 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
                 return 0;
             }
         }
-        for (i = 0; !first && i < NGB_FPS_SITES_SIXTH; i++) {
+        for (i = 0; !first && i < NGB_FPS_SITES; i++) {
             /* the places it did not have are the game's own already */
             if (!write(opaque, ngb_fps_sites[i].address,
                        ngb_fps_sites[i].original, ngb_fps_sites[i].size)) {
@@ -267,7 +306,9 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
         }
         ngb_fps_speed(fps, word);
         if (!write(opaque, NGB_FPS_SPEED, word, 4) ||
-            !write(opaque, NGB_FPS_FALL, ngb_fps_fall[fps == 120], 12)) {
+            !write(opaque, NGB_FPS_FALL, ngb_fps_fall[fps == 120], 12) ||
+            !write(opaque, NGB_FPS_RSPEED, word, 4) ||
+            !write(opaque, NGB_FPS_RFALL, ngb_fps_fall[fps == 120], 12)) {
             return 0;
         }
         if (state == NGB_FPS_ORIGINAL) {
