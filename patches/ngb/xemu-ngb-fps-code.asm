@@ -111,6 +111,10 @@ waits:                          ; 0x2930c: what a character has counted of
         cmp byte [whole],0      ; frames since it was last aimed at (words
         jne 0x2a950             ; at 0x1f8 to 0x1fe of its object, which
         ret                     ; what it does next waits on): whole runs
+modes:                          ; 0x32121: which way the play takes the pads
+        cmp byte [whole],0      ; (0x32ec0): how long it has (0xdb9cbc,
+        jne 0x32ec0             ; which enemies wait on) and a count down
+        ret                     ; of 30 (0xdb9cbe) are stepped in it
 
         times 0x60-($-code) db 0xcc
 action:                         ; 0x32192: a character's action - the ticks

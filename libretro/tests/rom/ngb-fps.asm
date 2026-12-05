@@ -63,6 +63,9 @@ org 0xfff00000
 %define G_HELD  0x32a50         ; and how long each button is held
 %define N_HIST  0x420030
 %define N_HELD  0x420034
+%define MODES   (CODE+0x51)
+%define G_MODES 0x32ec0         ; the game's: which way the play takes the pads
+%define N_MODES 0x420038
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -136,6 +139,8 @@ start:
     mov dword [G_HIST+4],0x00c30042
     mov dword [G_HELD],0x003405ff       ; inc dword [N_HELD] / ret
     mov dword [G_HELD+4],0x00c30042
+    mov dword [G_MODES],0x003805ff      ; inc dword [N_MODES] / ret
+    mov dword [G_MODES+4],0x00c30042
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -431,6 +436,7 @@ rate:
     mov dword [N_WAITS],0
     mov dword [N_HIST],0
     mov dword [N_HELD],0
+    mov dword [N_MODES],0
     mov dword [OVER],0
     mov dword [FADED],0
     mov edi,0
@@ -490,6 +496,8 @@ rate:
     mov ecx,WAITS               ; the frames it counts: whole runs
     call ecx
     mov ecx,INPUTS              ; what is kept of the pads: whole runs
+    call ecx
+    mov ecx,MODES
     call ecx
     mov ecx,FASTEST             ; the longest step of a fall: the
     call ecx                    ; speed's part of 0.5 (the speed is a
@@ -602,6 +610,7 @@ rate:
     check [N_WAITS],edx
     check [N_HIST],edx
     check [N_HELD],edx
+    check [N_MODES],edx
     check dword [FADED],0x42b40000  ; 360 half steps at the speed here, a half
     inc ebp                     ; 10, 19
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
