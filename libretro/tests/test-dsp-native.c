@@ -777,7 +777,9 @@ static void check_qq_program_moves(Machine *a, Machine *b, unsigned mode)
                     if (!engine) { m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle; }
                     else { m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1); }
                     c->read_peripheral = saved_read; c->write_peripheral = saved_write;
-                    if (c->pc != target + 1 || c->cycle_count != (self ? 0 : 2) + (absolute ? 8 : 6) + 2 ||
+                    /* Each register-only CLR costs one clock. The warm-up
+                     * CLR runs only when MOVEP targets another address. */
+                    if (c->pc != target + 1 || c->cycle_count != (self ? 0 : 1) + (absolute ? 8 : 6) + 1 ||
                         c->registers[DSP_REG_A0] != 0x123456 || c->registers[DSP_REG_A1] != 0x234567 || c->registers[DSP_REG_A2] ||
                         c->registers[DSP_REG_B0] || c->registers[DSP_REG_B1] || c->registers[DSP_REG_B2] ||
                         c->pram[target] != 0x20001b || qq_reads != 1 || qq_writes || qq_read_address != 0xffff80 + ports[p]) {
@@ -5352,7 +5354,7 @@ static void check_native_rep_first_pass(Machine *a, Machine *b, unsigned mode)
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
             if (op == 0 && !endpoint && active && (c->pc != 0x41 || c->pc_on_rep ||
                 !c->loop_rep || c->registers[DSP_REG_LC] != (counts[count] ? counts[count] : 0x10000) ||
-                c->cycle_count != 2 || c->interrupt_counter != (irq == 2 ? 1 : 0) ||
+                c->cycle_count != 1 || c->interrupt_counter != (irq == 2 ? 1 : 0) ||
                 c->interrupt_pipeline_count != (irq == 1 ? 5 : 0))) {
                 fputs("REP first-pass independent oracle failed\n", stderr); exit(1);
             }
@@ -5426,16 +5428,16 @@ static void check_native_rep_first_resume(Machine *a, Machine *b, unsigned mode)
             if (!engine) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
             if (c->pc != 0x41 || c->pc_on_rep || !c->loop_rep || c->registers[DSP_REG_LC] != counts[n] ||
-                c->cycle_count != 2 || c->interrupt_pipeline_count != 5) exit(1);
+                c->cycle_count != 1 || c->interrupt_pipeline_count != 5) exit(1);
         }
         if (dspjit_test_fallback_count() || compare_machines(a, b)) exit(1);
         dspjit_test_reset_entry_count();
         for (unsigned engine = 0; engine < 2; engine++) {
             Machine *m = machines[engine]; dsp_core_t *c = m->dsp->backend;
             if (!engine) {for (unsigned i = 0; i < iterations; i++) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}}
-            else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 2 * iterations - 1);}
+            else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, iterations);}
             if (c->pc != 0x42 || c->loop_rep || c->pc_on_rep || c->registers[DSP_REG_LC] != 9 ||
-                c->cycle_count != 2 + 2 * iterations || c->interrupt_pipeline_count != 4) exit(1);
+                c->cycle_count != 1 + iterations || c->interrupt_pipeline_count != 4) exit(1);
         }
         if (dspjit_test_fallback_count() || compare_machines(a, b) || dspjit_test_entry_count() != 1) exit(1);
         cases += 2;
