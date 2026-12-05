@@ -12,8 +12,8 @@
  * game scales by its speed keeps its pace.
  *
  * What it counts in whole runs does not, nor what it takes for granted
- * about a run: the pads are read and a character's action is run on 60
- * runs a second only, the counters of xemu-ngb-fps-code.asm count on
+ * about a run: the pads are read, a character's action is run and the
+ * tasks of the game's events and cutscenes run on 60 runs a second only, the counters of xemu-ngb-fps-code.asm count on
  * those, a pose between two frames of a motion is worked out against
  * where the character is now, and a fall adds to a step what that step
  * is worth. docs/ngb-unlocked-fps.md has what is done and what is not.
@@ -98,7 +98,7 @@ static int ngb_fps_site_is_earlier(unsigned long address)
     return 0;
 }
 
-/* What the game's code is: its own, the patch's, the first version of
+/* What the game's code is: its own, the patch's, an earlier version of
  * the patch's, or none of them - this build of the game and nothing else
  * is touched. */
 static int ngb_fps_state(NgbRead read, void *opaque)
@@ -123,6 +123,15 @@ static int ngb_fps_state(NgbRead read, void *opaque)
         /* the one place of the first version that is not one of these */
         return ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
                ? NGB_FPS_PATCHED : NGB_FPS_UNKNOWN;
+    }
+    /* the second version: all it had, none of what came after */
+    if (ngb_fps_sites_are(read, opaque, ngb_fps_sites,
+                          NGB_FPS_SITES_SECOND, 1) == 1) {
+        return ngb_fps_sites_are(read, opaque,
+                                 ngb_fps_sites + NGB_FPS_SITES_SECOND,
+                                 NGB_FPS_SITES - NGB_FPS_SITES_SECOND, 0) == 1 &&
+               ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
+               ? NGB_FPS_EARLIER : NGB_FPS_UNKNOWN;
     }
     if (ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites,
                           NGB_FPS_EARLIER_SITES, 1) != 1) {
@@ -206,12 +215,22 @@ static int ngb_fps_set(NgbRead read, NgbWrite write, void *opaque, unsigned fps)
         return 0;
     }
     if (state == NGB_FPS_EARLIER) {
-        unsigned char zero[NGB_FPS_EARLIER_CODE_SIZE];
+        /* whichever earlier version it is: each place that is not the
+         * game's own is one it rewrote */
+        unsigned char zero[NGB_FPS_CODE_SIZE];
+        unsigned first = ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites,
+                                           NGB_FPS_EARLIER_SITES, 1) == 1;
 
-        for (i = 0; i < NGB_FPS_EARLIER_SITES; i++) {
+        for (i = 0; first && i < NGB_FPS_EARLIER_SITES; i++) {
             if (!write(opaque, ngb_fps_earlier_sites[i].address,
                        ngb_fps_earlier_sites[i].original,
                        ngb_fps_earlier_sites[i].size)) {
+                return 0;
+            }
+        }
+        for (i = 0; !first && i < NGB_FPS_SITES_SECOND; i++) {
+            if (!write(opaque, ngb_fps_sites[i].address,
+                       ngb_fps_sites[i].original, ngb_fps_sites[i].size)) {
                 return 0;
             }
         }

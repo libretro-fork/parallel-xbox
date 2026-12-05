@@ -8,8 +8,8 @@
 ; game counts in whole runs must count 60 a second all the same. Over 360
 ; runs that is 180 at 120 and 240 at 90: the times the pads are read and a
 ; character's action is run (the game's own routines, two counting stubs
-; here), a character's ticks in its motion and the ticks left of a hit's
-; stop; a run that does not count leaves them alone.
+; here), the runs the task of the game's events is let run, a character's
+; ticks in its motion and the ticks left of a hit's stop; a run that does not count leaves them alone.
 ;
 ; Results at 0x300000: R+0 "NGOK" when every case passed, R+4 the number
 ; of the case that did not (EBP).
@@ -27,6 +27,10 @@ org 0xfff00000
 %define M_ESI   (CODE+0x88)
 %define S_EAX   (CODE+0xa0)
 %define S_ESI   (CODE+0xb4)
+%define TASK    (CODE+0xc8)
+%define SLOT    0x430000        ; a task's slot: flags, wait, fiber, where it starts
+%define N_EV    0x420008        ; the runs the events' task was let run
+%define N_OTHER 0x42000c        ; and another task
 %define G_PADS  0x30d990        ; the game's: its pads
 %define G_ACT   0x29d30         ; a character's action
 %define N_PADS  0x420000        ; how often each was called
@@ -47,11 +51,11 @@ start:
 
     mov ebx,120
     mov edx,180
-    call rate                   ; 1, then 2..7 inside
-    mov ebp,8
+    call rate                   ; 1, then 2..9 inside
+    mov ebp,10
     mov ebx,90
     mov edx,240
-    call rate                   ; 8..14
+    call rate                   ; 10..18
     mov dword [R],0x4b4f474e
 .halt:
     cli
@@ -69,6 +73,8 @@ rate:
     mov word [B+0x2644],0
     mov dword [N_PADS],0
     mov dword [N_ACT],0
+    mov dword [N_EV],0
+    mov dword [N_OTHER],0
     mov edi,0
 .run:
     mov eax,0x12345678
@@ -77,6 +83,28 @@ rate:
     check eax,0x12345678        ; eax is the caller's
     mov ecx,ACTION
     call ecx
+    mov esi,SLOT
+    mov dword [esi],1
+    mov dword [esi+0xc],0x2df590    ; the game's events: on whole runs
+    mov ecx,TASK
+    call ecx
+    jnz .not
+    inc dword [N_EV]
+.not:
+    mov dword [esi+0xc],0x320e0     ; any other task: every run
+    mov ecx,TASK
+    call ecx
+    jnz .other
+    inc dword [N_OTHER]
+.other:
+    mov dword [esi],0x21            ; suspended: never
+    mov ecx,TASK
+    call ecx
+    jz fail
+    mov dword [esi],0               ; not in use: never
+    mov ecx,TASK
+    call ecx
+    jz fail
     mov eax,A
     mov ecx,M_EAX
     call ecx
@@ -102,21 +130,25 @@ rate:
     inc edi
     cmp edi,360
     jb .run
-    inc ebp                     ; 2, 9
+    inc ebp                     ; 2, 11
     movzx eax,word [A+0x14]
     check eax,edx
-    inc ebp                     ; 3, 10
+    inc ebp                     ; 3, 12
     movzx eax,word [B+0x14]
     check eax,edx
-    inc ebp                     ; 4, 11
+    inc ebp                     ; 4, 13
     movzx eax,word [A+0x2644]
     add eax,edx
     check eax,1000
-    inc ebp                     ; 5, 12
+    inc ebp                     ; 5, 14
     check [N_PADS],edx
-    inc ebp                     ; 6, 13
+    inc ebp                     ; 6, 15
     check [N_ACT],edx
-    inc ebp                     ; 7, 14
+    inc ebp                     ; 7, 16
+    check [N_EV],edx
+    inc ebp                     ; 8, 17
+    check dword [N_OTHER],360
+    inc ebp                     ; 9, 18
     check dword [ACC],0         ; 360 runs are a whole number of sixtieths
     ret
 

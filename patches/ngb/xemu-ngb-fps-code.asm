@@ -9,8 +9,8 @@
 ; what it counts in runs. With the speed at 60/fps a run is that part of a
 ; sixtieth; `whole` is set on the runs that complete one, 60 of them a
 ; second. The pads are read on those runs, what a character decides is
-; decided on them, and the counters patched to call here count on them
-; alone. Every routine starts where xemu-ngb-fps-code.h says it does.
+; decided on them, the tasks of its events and cutscenes run on them, and the counters
+; patched to call here count on them alone. Every routine starts where xemu-ngb-fps-code.h says it does.
 bits 32
 org 0x10c00
 acc:    dd 0                    ; sixtieths of a run owed, times fps
@@ -77,5 +77,24 @@ stop_esi:                       ; 0x191717, 0x191916
         dec eax
         mov [esi+0x2644],ax
 .held:  ret
+
+        times 0xc8-($-$$) db 0xcc
+task:                           ; 0x30ca49: is this task run now? (ZF: yes)
+        mov eax,[esi]
+        test al,1               ; as the game asks: in use, not suspended
+        jz .no
+        test al,0x20
+        jnz .no
+        cmp byte [whole],0
+        jne .yes
+        mov eax,[esi+0xc]       ; what the task is, by where it starts
+        cmp eax,0x2df590        ; the game's events: who comes in when
+        je .no
+        cmp eax,0x1dbee0        ; a cutscene: its steps, cuts and voices
+        je .no
+.yes:   cmp eax,eax
+        ret
+.no:    test esp,esp
+        ret
         align 4, db 0xcc
 end:
