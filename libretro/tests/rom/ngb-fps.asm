@@ -106,6 +106,9 @@ org 0xfff00000
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
+%define DECIDE  0x257a71        ; in padding: what a character that is not his decides, on whole runs
+%define G_DECIDE 0x112f0        ; (the game's)
+%define N_DECIDE 0x420054
 %define STRUCK  (CODE+0x1b1)    ; who hit a character: the read of it
 %define TAKEN   0x252841        ; in padding: a hit that waits is kept; or the game's read
 %define WAITING 0x252ab1        ; in padding: between whole runs a hit just read waits
@@ -290,6 +293,15 @@ start:
     mov dword [WAITING2+4],0x83064093
     mov word [WAITING2+8],0xffc8
     mov byte [WAITING2+10],0xc3
+    mov word [DECIDE+0],0x3d80          ; cmp byte [WHOLE],0 / jne G_DECIDE / ret
+    mov dword [DECIDE+2],WHOLE
+    mov byte [DECIDE+6],0
+    mov word [DECIDE+7],0x850f
+    mov dword [DECIDE+9],G_DECIDE-(DECIDE+13)
+    mov byte [DECIDE+13],0xc3
+    mov word [G_DECIDE],0x05ff          ; inc dword [N_DECIDE] / ret
+    mov dword [G_DECIDE+2],N_DECIDE
+    mov byte [G_DECIDE+6],0xc3
     mov word [G_READ],0x05ff            ; inc dword [N_READ] / ret
     mov dword [G_READ+2],N_READ
     mov byte [G_READ+6],0xc3
@@ -703,6 +715,7 @@ rate:
     mov dword [N_CAM],0
     mov dword [N_REACT],0
     mov dword [N_HITS],0
+    mov dword [N_DECIDE],0
     mov dword [N_STEP],0
     mov dword [N_SIXTY],0
     mov dword [N_ENDED],0
@@ -725,6 +738,8 @@ rate:
     mov ecx,CAMERA
     call ecx
     mov ecx,REACT
+    call ecx
+    mov ecx,DECIDE              ; what one that is not his decides
     call ecx
     mov ecx,HITS                ; hit? asked on whole runs, and not hit
     call ecx                    ; (0xffff) between
@@ -1098,6 +1113,7 @@ rate:
     check [N_CAM],edx
     check dword [N_REACT],360   ; every run
     check [N_HITS],edx
+    check [N_DECIDE],edx
     check [N_STEP],edx
     check [N_OVER],edx
     check dword [N_SIXTY],1
