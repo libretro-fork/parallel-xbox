@@ -91,6 +91,10 @@ org 0xfff00000
 %define ESS_BOB   0xe57e1         ; in padding: what it bobs by
 %define ESS_GO    0xe78b1         ; in padding: where it goes, on a whole run
 %define ESS_TRAIL 0xe6951         ; in padding: its trail moved on
+%define DYING     0xd3e61         ; in padding: a cutscene's run worth twice the blanks through his death
+%define MOVIE     0xd5741         ; in padding: and through a movie
+%define MOVIE_N   0xd5ab1         ; in padding: which is three blanks at 90, four at 120
+%define N_MOVIE 0xd21de0        ; (the game's: the task a movie holds)
 %define N_WAIT1 0x5a212c        ; (the game's two waits,
 %define N_WAIT2 0x5a8fe8
 %define N_BOB   0x414afc        ; what a piece bobs by
@@ -233,6 +237,23 @@ start:
     mov byte [ESS_TRAIL+12],0xd2
     mov byte [ESS_TRAIL+13],0x00
     mov byte [ESS_TRAIL+14],0xc3
+                                        ; a cutscene's run worth twice the blanks through his death
+    mov dword [DYING+0],0x405305f6
+    mov dword [DYING+4],0x75800042
+    mov dword [DYING+8],0xc3e1d102
+                                        ; and through a movie
+    mov dword [MOVIE+0],0x1de005f6
+    mov dword [MOVIE+4],0x742000d2
+    mov dword [MOVIE+8],0x0362e905
+    mov byte [MOVIE+12],0x00
+    mov byte [MOVIE+13],0x00
+    mov byte [MOVIE+14],0xc3
+                                        ; which is three blanks at 90, four at 120
+    mov dword [MOVIE_N+0],0x0c080d8b
+    mov dword [MOVIE_N+4],0xe9c10001
+    mov byte [MOVIE_N+8],0x05
+    mov byte [MOVIE_N+9],0x41
+    mov byte [MOVIE_N+10],0xc3
     mov dword [N_GO],0x001234b8         ; (mov eax,0x1234 / ret)
     mov word [N_GO+4],0xc300
     mov dword [N_BOB],0x40000000        ; (2.0)
@@ -758,6 +779,21 @@ rate:
     mov eax,DROPP
     call eax
     jz fail
+    mov byte [N_MOVIE],0x20     ; a movie (its task held): a frame of it every
+    mov ecx,1                   ; other blank of the game's sixty, which is 2,
+    mov eax,MOVIE               ; 3 and 4 of the rate's
+    call eax
+    mov eax,[RATE]
+    shr eax,5
+    inc eax
+    cmp ecx,eax
+    jne fail
+    mov byte [N_MOVIE],1
+    mov ecx,1
+    mov eax,MOVIE
+    call eax
+    cmp ecx,1
+    jne fail
     mov ebx,1                   ; the essence in the air: its waits, a piece's
 .ess:   mov [WHOLE],ebx             ; counts, bob, trail and way are a sixtieth's
     mov word [N_WAIT1],9        ; on a whole run (ebx 1) and none between two

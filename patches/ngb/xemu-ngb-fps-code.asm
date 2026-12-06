@@ -52,10 +52,10 @@ cut:    push ecx
         jb .more
         sub eax,[fps]
         mov [acc],eax
-        test byte [OVER+3],0x80 ; (twice as many through his death, which
-        jnz .live               ; the game shows a frame of every other
-        shl ecx,1               ; blank)
-.live:
+        call DYING              ; (twice as many through his death and
+        call MOVIE              ; through a movie, which the game shows a
+        nop                     ; frame of every other blank: two routines
+.live:                          ; in the padding after functions)
         cmp byte [incut],0
         jne .wait
         call first              ; the first run of a cutscene
@@ -245,6 +245,8 @@ PLAY    equ 0xd21c80            ; the task of what the characters decide:
                                 ; its flags, 0x20 while the play stands
                                 ; still for a menu, a map or a message
                                 ; (the rest of pads was here)
+DYING   equ 0xd3e61             ; doubles ecx through his death
+MOVIE   equ 0xd5741             ; and while the task at 0xd21de0 is held (a movie)
 OVER    equ 0x424050            ; how far his death is: the game counts the
                                 ; frames it draws of it (the screen fades
                                 ; from 60, the game is over at 180)
