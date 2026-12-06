@@ -7,8 +7,11 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 base=0xFFF1C000
+build() {   # the .inc, and what else the compiler is given
+out=$1
+shift
 gcc -m32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
-    -mno-sse -mno-mmx -O2 -Wall -c -o "$work/hdd.o" "$here/hdd.c"
+    -mno-sse -mno-mmx -O2 -Wall "$@" -c -o "$work/hdd.o" "$here/hdd.c"
 ld -m elf_i386 -Ttext=$base -e hdd_main -o "$work/hdd.elf" "$work/hdd.o"
 entry=$(nm "$work/hdd.elf" | awk '$3 == "hdd_main" { print $1 }')
 objcopy -O binary -j .text -j .rodata -j .data "$work/hdd.elf" "$work/hdd.bin"
@@ -20,6 +23,10 @@ objcopy -O binary -j .text -j .rodata -j .data "$work/hdd.elf" "$work/hdd.bin"
     echo "%macro hdd_bytes 0"
     od -An -v -tx1 "$work/hdd.bin" | sed 's/^ *//; s/ *$//; s/ /, 0x/g; s/^/        db 0x/'
     echo "%endmacro"
-} > "$here/hdd.inc"
+} > "$here/$out"
+}
+build hdd.inc
+# the same in the cache partitions (X begins at sector 0x400): what a game
+# does when it builds its cache, for the test of a session cut off at it
+build hdd-cache.inc -DHDD_LBA=0x00000800u
 rm -rf "$work"
-echo "hdd.inc: $(wc -c < "$here/hdd.inc") bytes, entry 0x$entry"

@@ -244,7 +244,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xemu_hdd_trim",
         "Trim HDD on Close",
         NULL,
-        "When the game is closed, empties the hard disk's cache partitions X, Y and Z (games format them again when they need them) and gives the space they took back to the disk, so the image takes less (not on FAT32 or exFAT, whose files cannot have holes). Done when the game closes, not at its next start.",
+        "When the game is closed, empties the hard disk's cache partitions X, Y and Z (games format them again when they need them) and gives the space they took back to the disk, so the image takes less (not on FAT32 or exFAT, whose files cannot have holes). Done when the game closes, not at its next start. A savestate of a game that reads its cache (Ninja Gaiden Black reads a level's data from it) stops at the game's next read of it once the caches are emptied: with this on, go on from the game's own save.",
         NULL,
         "system",
         {

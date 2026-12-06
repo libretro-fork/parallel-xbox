@@ -187,11 +187,16 @@ after 30 sixtieths where 60 is 13.2 after 28.
 
 ## Not done
 
-- What becomes of the game after a movie could not be run here: a state
-  of his (62, 63) stops at the movie's end with the option off too, on
-  a fault of the game's own at 0x3072ed (a table it has not loaded),
-  his disc and what the game keeps on it not being here. That the wait
-  starved the game's threads is what the code shows, not what was seen.
+- The game stopping at the end of a movie from a savestate (states 61,
+  62, 63) was not this option: with it off it stops the same, on a
+  fault of the game's own at 0x3072ed, a table of a level's data it
+  reads from the HDD's cache (partition Y) and finds empty. The core
+  emptied X, Y and Z at the load after every session that did not
+  close, and a frontend killed for a game that had stopped is one: see
+  the session mark in ui/libretro.c, which empties them now only when
+  the session was cut off writing them. States made before the caches
+  were emptied go on only once the game has built its cache again (its
+  own save loaded from a boot).
 - The play stops for 12 sixtieths when a fireball lands (state 69), for
   11 or 12 at 120 and 12 or 13.3 at 90, by which run of a sixtieth the
   hit comes in: the run after it is still one of the rate's, and at 90 a

@@ -14,6 +14,8 @@
  *
  *   harness <core.so> <system dir> [content] [options]
  *     --frames N        runs to do (default 600)
+ *     --die-after N     the process ends on the spot after run N, nothing
+ *                       closed (a frontend killed or crashed in the game)
  *     --vulkan          a Vulkan context instead of GL (libvulkan loaded at
  *                       run time; exit 3 when there is no Vulkan device)
  *     --vulkan-v1       the same, as a frontend that knows only version 1
@@ -1631,7 +1633,7 @@ static void *read_file(const char *path, size_t *size)
 int main(int argc, char **argv)
 {
    void *core;
-   int frames = 600, realtime = 0, rt_runs = -1, i;
+   int frames = 600, realtime = 0, rt_runs = -1, die_after = -1, i;
    int save_at = -1, load_at = -1, load2_at = -1, load_every = 0, reset_at = -1, reload_at = -1;
    int runahead = 0;
    void *ra_state = NULL;
@@ -1714,6 +1716,8 @@ int main(int argc, char **argv)
          use_vulkan = vulkan_mismatch_device = 1;
       else if (!strcmp(argv[i], "--realtime"))
          realtime = 1;
+      else if (!strcmp(argv[i], "--die-after") && i + 1 < argc)
+         die_after = atoi(argv[++i]);
       else if (!strcmp(argv[i], "--save") && i + 1 < argc)
          save_at = atoi(argv[++i]);
       else if (!strcmp(argv[i], "--load") && i + 1 < argc)
@@ -2022,6 +2026,8 @@ int main(int argc, char **argv)
       run_video_dupe = 0;
       batches_this_run = 0;
       p_run();
+      if (run_no == die_after)
+         _exit(9);
       d = now_us() - a;
       for (k = 0; k < npixels; k++)
          if (pixel_at[k] == run_no)

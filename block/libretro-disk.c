@@ -414,6 +414,23 @@ static bool lr_medium_open(LRMedium *m, const char *path, uint64_t offset,
 
 /* The request whole, or -errno. The guest's own memory is the I/O vector
  * (dma-helpers maps it), so a DMA goes straight between it and the file. */
+/* the range whose writes are counted (lr_disk_count_writes) */
+static BlockBackend *lr_counted_blk;
+static int64_t lr_counted_start, lr_counted_end;
+static retro_atomic_int_t lr_counted;
+
+void lr_disk_count_writes(BlockBackend *blk, int64_t offset, int64_t bytes)
+{
+    lr_counted_blk = blk;
+    lr_counted_start = offset;
+    lr_counted_end = offset + bytes;
+}
+
+int lr_disk_counted_writes(void)
+{
+    return retro_atomic_load_acquire_int(&lr_counted);
+}
+
 static int lr_disk_rw(BlockBackend *blk, int64_t offset, QEMUIOVector *qiov,
                       bool write)
 {
@@ -429,6 +446,10 @@ static int lr_disk_rw(BlockBackend *blk, int64_t offset, QEMUIOVector *qiov,
     }
     if (write && !m->writable) {
         return -EPERM;
+    }
+    if (write && blk == lr_counted_blk && offset < lr_counted_end &&
+        offset + bytes > lr_counted_start) {
+        retro_atomic_inc_int(&lr_counted);
     }
     switch (m->kind) {
     case LR_MEDIUM_CHD:

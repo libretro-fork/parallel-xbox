@@ -30,7 +30,10 @@ typedef unsigned int u32;
 #define HDD_WORDS    0x0030000Cu
 #define HDD_BAD      0x00300010u
 
+/* (hdd.sh builds it again in the cache partitions: hdd-cache.inc) */
+#ifndef HDD_LBA
 #define HDD_LBA      0x00FFF800u     /* 8 GB less 1 MB */
+#endif
 #define HDD_SECTORS  0x01000000u     /* the disk's end */
 #define HDD_WORD(lba, i) (((u32)(lba) << 7) + (u32)(i) + 0x48440000u)
 

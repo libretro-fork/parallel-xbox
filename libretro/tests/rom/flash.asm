@@ -51,7 +51,10 @@
 %ifdef DVD
 %include "dvd.inc"          ; DVD_BASE, DVD_ENTRY and the bytes, laid out at the end
 %endif
-%ifdef HDD
+%ifdef HDDCACHE
+%define HDD
+%include "hdd-cache.inc"    ; the same, in the cache partitions
+%elifdef HDD
 %include "hdd.inc"          ; HDD_BASE, HDD_ENTRY and the bytes, laid out at the end
 %endif
 %macro pcicfg 3          ; dev, reg, value (bus 0, function 0)
