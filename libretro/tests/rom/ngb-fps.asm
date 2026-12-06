@@ -76,7 +76,7 @@ org 0xfff00000
 %define TIMED   (BASE+0xf5)     ; a timed thing's count (0xf82a7)
 %define TICK    (BASE+0x1e9)    ; an effect's (0xf0a79)
 %define FIRST   (BASE+0xd0)     ; when a cutscene's first run is due
-%define OWED    (CODE+0x2ec)    ; and what it has of a sixtieth then
+%define OWED    (BASE+0x2ec)    ; and what it has of a sixtieth then
 %define GOING   (BASE+0xa3)
 %define GOING_1 (BASE+0x4a8)
 %define GOING_2 (BASE+0x4b7)
@@ -84,7 +84,7 @@ org 0xfff00000
 %define MODW    0xeb872         ; a fourth: an effect's picture stepped on
 %define DROPT   0xf3791         ; a fifth: a dropped thing's time
 %define DROPP   0xf45b2         ; a sixth: its picture stepped on
-%define N_HELD  0x4235cc        ; (the game's: the dropped things' time goes)
+%define N_DROPS 0x4235cc        ; (the game's: the dropped things' time goes)
 %define ESS_W1    0xdd661         ; in padding: essence in the air: the wait before the next piece is let go
 %define ESS_W2    0xdff71         ; in padding: a second wait
 %define ESS_CNT   0xe3ce1         ; in padding: a piece's two counts
@@ -94,6 +94,10 @@ org 0xfff00000
 %define DYING     0xd3e61         ; in padding: a cutscene's run worth twice the blanks through his death
 %define MOVIE     0xd5741         ; in padding: and through a movie
 %define MOVIE_N   0xd5ab1         ; in padding: which is three blanks at 90, four at 120
+%define CUTWAIT 0xf7e01         ; in padding: cut's wait for the blank a run is due at
+%define NAP     0xd8f81         ; in padding: its sleep
+%define SLEEPEX 0x32b013        ; (the game's SleepEx: here it counts its calls and a blank each)
+%define N_SLEEPS 0x42004c
 %define N_MOVIE 0xd21de0        ; (the game's: the task a movie holds)
 %define N_WAIT1 0x5a212c        ; (the game's two waits,
 %define N_WAIT2 0x5a8fe8
@@ -189,7 +193,7 @@ start:
     mov dword [MODW+4],0x010c043d       ; adc edx,0 / ret
     mov dword [MODW+8],0xd2830100
     mov word [MODW+12],0xc300
-                                        ; cmp [N_HELD],edi / je +6 / cmp [WHOLE],edi / ret
+                                        ; cmp [N_DROPS],edi / je +6 / cmp [WHOLE],edi / ret
     mov dword [DROPT+0],0x35cc3d39
     mov dword [DROPT+4],0x06740042
     mov dword [DROPT+8],0x0c043d39
@@ -254,6 +258,24 @@ start:
     mov byte [MOVIE_N+8],0x05
     mov byte [MOVIE_N+9],0x41
     mov byte [MOVIE_N+10],0xc3
+                                        ; the wait and its sleep
+    mov dword [CUTWAIT+0],0x0ea4152b
+    mov dword [CUTWAIT+4],0x05790001
+    mov dword [CUTWAIT+8],0xfe1173e8
+    mov byte [CUTWAIT+12],0xff
+    mov byte [CUTWAIT+13],0xc3
+    mov dword [NAP+0],0x6a006a51
+    mov dword [NAP+4],0x2088e801
+    mov dword [NAP+8],0x83590025
+    mov byte [NAP+12],0xca
+    mov byte [NAP+13],0xff
+    mov byte [NAP+14],0xc3
+    mov word [SLEEPEX],0x05ff           ; inc dword [N_SLEEPS] / inc dword [VBLANKS] / ret 8
+    mov dword [SLEEPEX+2],N_SLEEPS
+    mov word [SLEEPEX+6],0x05ff
+    mov dword [SLEEPEX+8],VBLANKS
+    mov byte [SLEEPEX+12],0xc2
+    mov word [SLEEPEX+13],8
     mov dword [N_GO],0x001234b8         ; (mov eax,0x1234 / ret)
     mov word [N_GO+4],0xc300
     mov dword [N_BOB],0x40000000        ; (2.0)
@@ -489,9 +511,9 @@ rate:
     mov byte [WHOLE],0
     mov dword [ACC],45          ; its first run: nothing owed of a sixtieth,
     mov eax,OWED                ; and due as many blanks after the last run
-    call eax                    ; (one ago) as it is worth; the game's
-    test eax,eax                ; interrupt counts them, so the runs here
-    jnz fail                    ; are the ones after it
+    call eax                    ; (one ago) as it is worth
+    test eax,eax
+    jnz fail
     mov ecx,2
     mov eax,FIRST
     call eax
@@ -504,16 +526,14 @@ rate:
     call eax
     cmp eax,45
     jne fail
-    mov dword [ACC],0
-    mov dword [DUE],100
-    mov ecx,3
-.scene:
-    mov eax,PADS
-    call eax
-    mov eax,[DUE]               ; the blank the next is due at has come
-    mov [VBLANKS],eax
-    dec ecx
-    jnz .scene
+    mov byte [INCUT],0          ; three runs of it. The blanks are counted by
+    mov dword [N_SLEEPS],0      ; the game's interrupt while the thread is
+    mov ecx,3                   ; asleep (SleepEx, which lets the game's other
+.scene:                         ; threads run: its loader starved and the game
+    mov eax,PADS                ; stopped after a movie when the wait turned
+    call eax                    ; on the spot). Here SleepEx counts a blank a
+    dec ecx                     ; call, so a wait that does not sleep never
+    jnz .scene                  ; ends and the test with it
     cmp dword [N_PADS],3
     jne fail
     cmp byte [WHOLE],1
@@ -528,21 +548,35 @@ rate:
     jne fail
     cmp byte [INCUT],1
     jne fail
-    mov eax,106
-    xor ecx,ecx
+    push edx
+    mov eax,107                 ; due 101, 103, 105 and next 107, slept 1, 2
+    mov edx,5                   ; and 2 blanks (at 90: 101, 103, 104, 106 and
+    xor ecx,ecx                 ; 1, 2, 1, half a blank owed)
     cmp ebx,120
     je .due
-    mov eax,105
-    mov ecx,30                  ; and half a blank owed
+    mov eax,106
+    mov edx,4
+    mov ecx,30
 .due:
     cmp edi,3                   ; (through his death twice the blanks, the
-    jne .once                   ; game showing a frame of it every other)
-    lea eax,[eax+eax-100]
+    jne .once                   ; game showing a frame of it every other:
+    mov eax,115                 ; 103, 107, 111 and 3, 4, 4; at 90 103, 107,
+    mov edx,11                  ; 109 and 3, 4, 2)
+    cmp ebx,120
+    je .once
+    mov eax,113
+    mov edx,9
 .once:
     cmp [DUE],eax
     jne fail
     cmp [ACC],ecx
     jne fail
+    cmp [N_SLEEPS],edx
+    jne fail
+    add edx,100
+    cmp [VBLANKS],edx
+    jne fail
+    pop edx
     ; and after it the rate's speed, runs a second and fall again
     mov dword [OVER],-1
     mov byte [SCENE],0
@@ -751,7 +785,7 @@ rate:
     jz fail
     push edi                    ; a thing dropped: its time goes on (the
     xor edi,edi                 ; game's own word for it set) on a whole run,
-    mov dword [N_HELD],1        ; and its picture is stepped on every fourth
+    mov dword [N_DROPS],1       ; and its picture is stepped on every fourth
     mov dword [WHOLE],1         ; of it on the run that brought it there
     mov eax,DROPT
     call eax
@@ -766,11 +800,11 @@ rate:
     jz fail
     cmp ecx,3
     jne fail
-    mov dword [N_HELD],0
+    mov dword [N_DROPS],0
     mov eax,DROPT
     call eax
     jnz fail
-    mov dword [N_HELD],1
+    mov dword [N_DROPS],1
     mov dword [WHOLE],0
     mov eax,DROPT
     call eax

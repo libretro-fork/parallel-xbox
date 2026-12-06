@@ -145,6 +145,32 @@ int main(int argc, char **argv)
         assert((j < NGB_FPS_SITES) == ngb_fps_pc_inside(s->address + s->size));
     }
     assert(ngb_fps_pc_inside(NGB_FPS_CODE + 0x20) && !ngb_fps_pc_inside(0x30c9d0));
+    {   /* a cutscene's wait for the blank its run is due at sleeps (the
+         * game's SleepEx at 0x32b013, called by the routine at 0xd8f81,
+         * called by the one at 0xf7e01, called by the code): turning on the
+         * spot it starved the game's other threads, and the game stopped
+         * after a movie */
+        const unsigned char *nap = mem + 0xd8f81ul, *wait = mem + 0xf7e01ul;
+        const unsigned char *c = mem + NGB_FPS_BASE;
+        unsigned long to;
+        int found = 0;
+        for (j = 0; j + 5 <= 15 && !found; j++) {
+            to = nap[j + 1] | nap[j + 2] << 8 | nap[j + 3] << 16 | (unsigned long)nap[j + 4] << 24;
+            found = nap[j] == 0xe8 && ((to + 0xd8f81ul + j + 5) & 0xfffffffful) == 0x32b013ul;
+        }
+        assert(found);
+        for (found = 0, j = 0; j + 5 <= 14 && !found; j++) {
+            to = wait[j + 1] | wait[j + 2] << 8 | wait[j + 3] << 16 | (unsigned long)wait[j + 4] << 24;
+            found = wait[j] == 0xe8 && ((to + 0xf7e01ul + j + 5) & 0xfffffffful) == 0xd8f81ul;
+        }
+        assert(found);
+        for (found = 0, j = 0x3b; j < 0xa3 && !found; j++) {
+            to = c[j + 1] | c[j + 2] << 8 | c[j + 3] << 16 | (unsigned long)c[j + 4] << 24;
+            found = c[j] == 0xe8 && ((to + NGB_FPS_BASE + j + 5) & 0xfffffffful) == 0xf7e01ul &&
+                    c[j + 5] == 0x78;   /* js back to the read of the blanks */
+        }
+        assert(found);
+    }
     assert(ngb_fps_set(rd, wr, NULL, 90) && ngb_fps_current(rd, NULL) == 90);
     assert(mem[NGB_RUNS] == 90 && mem[NGB_SPEED + 3] == 0x3f && mem[NGB_SPEED] == 0xab);
     /* the game sets its speed again (a new scene): not the rate any more,

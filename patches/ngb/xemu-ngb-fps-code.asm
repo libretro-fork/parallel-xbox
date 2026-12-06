@@ -62,8 +62,9 @@ cut:    push ecx
         mov [due],edx
         nop
 .wait:  mov edx,[VBLANKS]       ; counted by the game's own interrupt
-        sub edx,[due]
-        js .wait                ; not before the blank it is due at
+        call CUTWAIT            ; (sub edx,[due], and where that is before
+        js .wait                ; the blank it is due at the thread sleeps a
+        nop                     ; millisecond: see CUTWAIT)
         cmp edx,2
         jb cutnext
         mov edx,[VBLANKS]       ; late (a load): from here
@@ -245,6 +246,7 @@ PLAY    equ 0xd21c80            ; the task of what the characters decide:
                                 ; its flags, 0x20 while the play stands
                                 ; still for a menu, a map or a message
                                 ; (the rest of pads was here)
+CUTWAIT equ 0xf7e01             ; cut's wait for the blank a run is due at: asleep, not turning
 DYING   equ 0xd3e61             ; doubles ecx through his death
 MOVIE   equ 0xd5741             ; and while the task at 0xd21de0 is held (a movie)
 OVER    equ 0x424050            ; how far his death is: the game counts the
