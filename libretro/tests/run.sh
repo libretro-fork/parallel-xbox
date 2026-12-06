@@ -2219,20 +2219,18 @@ if command -v qemu-img >/dev/null 2>&1; then
 fi
 
 # A session killed with the game running (a crash, the frontend killed).
-# Cut off partway through writing its cache in the HDD's cache partitions,
-# a game read it back broken at every boot after (Jet Set Radio Future and
-# Ninja Gaiden Black black past the Xbox logo, with the qcow2 images of
-# earlier builds): the next load empties X, Y and Z and says so. Cut off
-# with the caches at rest it must find them as they were: a savestate goes
-# on reading the cache its game built (Ninja Gaiden Black a level's data),
-# and with them emptied at every load after a session that did not close,
-# a game that stopped once - the frontend killed for it - stopped at the
-# same place from every state made before, at every load after. The mark
-# beside the image (<image>.open) says which: "w" from a write to X, Y or
-# Z till 600 frames have passed without one. The guest of rom/hdd.c built
-# for the cache partitions (hdd-cache.inc) writes 40 sectors of X as it
-# starts and then nothing; the harness ends on the spot after the run it
-# is told (--die-after), nothing closed. Linux only, as it was.
+# A session that did not close (the frontend killed, a crash) leaves the
+# HDD's cache partitions as they are, whether the guest was writing them
+# or not: nothing it wrote is lost, and a savestate goes on reading the
+# cache its game built. They were emptied at the next load (against the
+# qcow2 images of earlier builds, whose tables were written only at the
+# close): Ninja Gaiden Black copies a level's data into its cache as it
+# plays, through a movie too, and every state made before then showed a
+# black screen at the game's next read of it, at every load after. The
+# guest of rom/hdd.c built for the cache partitions (hdd-cache.inc) writes
+# 40 sectors of X as it starts and then nothing; the harness ends on the
+# spot after the run it is told (--die-after), nothing closed. Linux only,
+# as it was.
 case $core in
 *.so)
     hdd="$work/syshc/xemu/xbox_hdd.img"
@@ -2240,47 +2238,25 @@ case $core in
     # a word put in Y by hand, which no guest here writes: 4 KB into it
     y_put() { printf 'NGBY' | dd of="$hdd" bs=1 seek=787353600 conv=notrunc 2>/dev/null; }
     y_word() { od -An -c -j 787353600 -N 4 "$hdd" | tr -d ' '; }
-    echo "== a session killed while it writes the HDD's caches, then the next load"
-    rm -f "$work/syshc/xemu/xbox_hdd."*
-    set +e
-    timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1000000 \
-      --die-after 300 >/dev/null 2>&1
-    set -e
-    [ "$(cat "$hdd.open")" = w ] || {
-        echo "FAIL: the mark of a session killed within 600 frames of a write to X does not say so"; exit 1; }
-    [ "$(x_words)" = " 48480000 48480001" ] || {
-        echo "FAIL: the guest's sectors are not in X ($(x_words))"; exit 1; }
-    y_put
-    timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1 >"$work/hdd.txt" 2>&1
-    grep "X, Y and Z were emptied" "$work/hdd.txt" || {
-        echo "FAIL: the load after a session killed writing the caches did not empty them"; exit 1; }
-    [ "$(y_word)" = '\0\0\0\0' ] || {
-        echo "FAIL: Y was not emptied ($(y_word))"; exit 1; }
-    [ ! -f "$hdd.open" ] || { echo "FAIL: the session mark is left after a clean close"; exit 1; }
-
-    echo "== a session killed with the HDD's caches at rest, then the next load"
-    set +e
-    timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1000000 \
-      --die-after 1200 >"$work/hdd-rest.txt" 2>&1
-    set -e
-    [ -f "$hdd.open" ] || { echo "FAIL: no session mark beside the HDD image"; exit 1; }
-    [ ! -s "$hdd.open" ] || {
-        echo "FAIL: the mark still says the caches are written, 600 frames after the last write"; exit 1; }
-    [ "$(x_words)" = " 48480000 48480001" ] || {
-        echo "FAIL: the guest's sectors are not in X ($(x_words))"; exit 1; }
-    y_put
-    timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1 >"$work/hdd2.txt" 2>&1
-    grep "cache partitions at rest: they are kept" "$work/hdd2.txt" || {
-        echo "FAIL: the load after a session killed with the caches at rest does not say they are kept"; exit 1; }
-    if grep "were emptied" "$work/hdd2.txt"; then
-        echo "FAIL: the caches were emptied after a session killed with them at rest"; exit 1
-    fi
-    [ "$(y_word)" = NGBY ] || {
-        echo "FAIL: a session killed with the caches at rest lost what was in Y ($(y_word))"; exit 1; }
-    timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1 >"$work/hdd3.txt" 2>&1
-    if grep "last session did not close" "$work/hdd3.txt"; then
-        echo "FAIL: a clean close left its mark"; exit 1
-    fi
+    for after in 300 1200; do
+        echo "== a session killed $after frames after it wrote the HDD's caches, then the next load"
+        rm -f "$work/syshc/xemu/xbox_hdd."*
+        set +e
+        timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1000000 \
+          --die-after $after >/dev/null 2>&1
+        set -e
+        [ "$(x_words)" = " 48480000 48480001" ] || {
+            echo "FAIL: the guest's sectors are not in X ($(x_words))"; exit 1; }
+        y_put
+        printf w >"$hdd.open"   # (an earlier build's mark of a session cut off writing them)
+        timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1 >"$work/hdd.txt" 2>&1
+        if grep "were emptied" "$work/hdd.txt"; then
+            echo "FAIL: the caches were emptied after a session that did not close"; exit 1
+        fi
+        [ "$(y_word)" = NGBY ] || {
+            echo "FAIL: a session that did not close lost what was in Y ($(y_word))"; exit 1; }
+        [ ! -f "$hdd.open" ] || { echo "FAIL: an earlier build's session mark is left"; exit 1; }
+    done
     ;;
 esac
 

@@ -63,12 +63,6 @@ bool lr_disk_change(BlockBackend *blk, const char *path, uint64_t offset,
  * (a hole); the hard disk's cache partitions. 0 or -errno. */
 int lr_disk_zero(BlockBackend *blk, int64_t offset, int64_t bytes);
 
-/* The guest's writes to a range of an image are counted (the hard disk's
- * cache partitions: ui/libretro.c tells from the count whether a session
- * that never closed was cut off writing them). */
-void lr_disk_count_writes(BlockBackend *blk, int64_t offset, int64_t bytes);
-int lr_disk_counted_writes(void);
-
 /* every writable image's data to the host's disk (the guest's flushes do
  * not wait for that: block/libretro-disk.c) */
 void lr_disk_sync_all(void);

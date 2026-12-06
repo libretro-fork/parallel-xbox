@@ -192,14 +192,18 @@ after 30 sixtieths where 60 is 13.2 after 28.
 
 ## Not done
 
-- The game stopping at the end of a movie from a savestate (states 61,
-  62, 63) was not this option: with it off it stops the same, on a
-  fault of the game's own at 0x3072ed, a table of a level's data it
-  reads from the HDD's cache (partition Y) and finds empty. The core
-  emptied X, Y and Z at the load after every session that did not
-  close, and a frontend killed for a game that had stopped is one: see
-  the session mark in ui/libretro.c, which empties them now only when
-  the session was cut off writing them. States made before the caches
+- A black screen (or the game stopped) at the end of a movie from a
+  savestate (states 61, 62, 63) was not this option: with it off it is
+  the same. The game copies a level's data from the DVD into the HDD's
+  cache (partition Y here: tln_a_14.afs through that movie, 64 KB at a
+  time) and reads it back when the movie is over (the boss's, from
+  chr_aruma.afs); the core emptied X, Y and Z at the load after a
+  session that did not close, and a frontend killed for a game that had
+  stopped is one. It empties them no more (ui/libretro.c,
+  hdd_session_begin). With state 62's cache built again as its kernel
+  knew it (the directory in its memory, the files from the DVD) the
+  movie ends in the fight at 60, 90 and 120; with the caches empty the
+  screen is black from the movie's end. States made before the caches
   were emptied go on only once the game has built its cache again (its
   own save loaded from a boot).
 - The play stops for 12 sixtieths when a fireball lands (state 69), for

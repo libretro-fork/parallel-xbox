@@ -252,7 +252,6 @@ static char opt_hdd_path[4096] = "";
 static bool opt_hdd_trim = false;
 static void hdd_trim(void);
 static void hdd_session_begin(void);
-static void hdd_session_frame(void);
 static void hdd_session_end(void);
 static char opt_eeprom_path[4096] = "";
 static char opt_dvd_path[4096] = "";
@@ -2408,7 +2407,6 @@ static bool lr_command(int cmd)
 
     if (cmd == LR_CMD_FRAME) {
         bql_lock();
-        hdd_session_frame();
         lr_run_frame();
         bql_unlock();
         return true;
@@ -2577,131 +2575,40 @@ static bool hdd_empty_cache(BlockBackend *blk)
 }
 
 /*
- * A session the HDD image was open in, marked by a file beside it
- * (<image>.open) from the content's load to its close. When RetroArch
- * died or was killed with a game running (a crash in the core, the
- * frontend's), the game could be cut off partway through writing its
- * cache in X, Y and Z, as pulling an Xbox's plug would, and read it back
- * broken at every boot after: a black screen past the Xbox logo (Jet Set
- * Radio Future, Ninja Gaiden Black, with the qcow2 images of earlier
- * builds, whose tables of where the data lay were written only at the
- * close). C and E, the system and the saves, are not touched.
+ * X, Y and Z are never emptied for a session that did not close (RetroArch
+ * died or was killed with a game running). They were, at the next load:
+ * with the qcow2 images of earlier builds, whose tables of where the data
+ * lay were written only at the close, a game cut off writing its cache
+ * read it back broken at every boot after. Nothing the guest wrote is
+ * lost that way now, on either kind of image (a write is in the host's
+ * cache of the file when it returns, a qcow2's tables with it), so the
+ * disk is as an Xbox's whose plug was pulled, which the games are made
+ * for. And a savestate goes on reading the cache its game had built:
+ * Ninja Gaiden Black copies a level's data into it as it plays, through a
+ * movie too, and with the caches emptied every state made before showed a
+ * black screen at the game's next read of them - which is when the
+ * frontend was killed, and they were emptied again.
  *
- * The mark says whether the guest was writing the caches: "w" from a
- * write to X, Y or Z till HDD_QUIET_RUNS frames have passed without one,
- * nothing otherwise. Only a mark that says so empties them at the next
- * load. A savestate goes on reading the cache its game had built (Ninja
- * Gaiden Black reads a level's data from it), and a game that stopped
- * with the caches at rest - the frontend killed for it - had them emptied
- * at the next load, every state made before stopped at the game's next
- * read of them, the frontend was killed for that, and so on at every
- * load after.
+ * An earlier build marked the session with a file beside the image
+ * (<image>.open): one left there is taken away.
  */
-#define HDD_QUIET_RUNS 600
-
-static int hdd_writes_seen;     /* lr_disk_counted_writes() at the last look */
-static int hdd_quiet_runs;      /* frames since a write to X, Y or Z */
-static bool hdd_mark_writing;   /* what the mark says */
-static bool hdd_marked;         /* a mark is kept this session */
-
-static char *hdd_session_mark(void)
-{
-    const char *path = g_config.sys.files.hdd_path;
-    return path && path[0] ? g_strdup_printf("%s.open", path) : NULL;
-}
-
-/* (a byte or none written to the host's cache of the file and left
- * there: a process that is killed loses none of it, and nothing waits for
- * the disk) */
-static void hdd_mark_write(bool writing)
-{
-    char *mark = hdd_session_mark();
-    FILE *f = mark ? g_fopen(mark, "wb") : NULL;
-
-    if (f) {
-        if (writing) {
-            fputc('w', f);
-        }
-        fclose(f);
-    } else if (mark) {
-        LRLOG_ERROR("[xemu] Cannot write %s: a session cut off writing the "
-                    "HDD's caches will not be noticed at the next load\n",
-                    mark);
-    }
-    hdd_mark_writing = writing;
-    g_free(mark);
-}
-
-/* Was the session the mark is left of cut off writing the caches? */
-static bool hdd_mark_says_writing(const char *mark)
-{
-    char *text = NULL;
-    gsize len = 0;
-    bool writing = g_file_get_contents(mark, &text, &len, NULL) && len &&
-                   text[0] == 'w';
-
-    g_free(text);
-    return writing;
-}
-
 static void hdd_session_begin(void)
 {
-    BlockBackend *blk = hdd_drive();
-    char *mark = blk ? hdd_session_mark() : NULL;
+    const char *path = g_config.sys.files.hdd_path;
+    char *mark = hdd_drive() && path && path[0] ?
+                 g_strdup_printf("%s.open", path) : NULL;
 
-    if (!mark) {
-        return;
-    }
-    if (g_file_test(mark, G_FILE_TEST_EXISTS)) {
-        if (!hdd_mark_says_writing(mark)) {
-            LRLOG_INFO("[xemu] The last session did not close, with the HDD's "
-                       "cache partitions at rest: they are kept\n");
-        } else if (hdd_empty_cache(blk)) {
-            LRLOG_INFO("[xemu] The last session did not close while it wrote "
-                       "the HDD's cache partitions: X, Y and Z were emptied\n");
-        }
-    }
-    g_free(mark);
-    lr_disk_count_writes(blk, HDD_CACHE_START, HDD_CACHE_LEN);
-    hdd_writes_seen = lr_disk_counted_writes();
-    hdd_quiet_runs = 0;
-    hdd_marked = true;
-    hdd_mark_write(false);
-}
-
-/* Once a frame: the mark follows what the guest does to the caches. It is
- * written when that changes, twice for each burst of writes. */
-static void hdd_session_frame(void)
-{
-    int writes;
-
-    if (!hdd_marked) {
-        return;
-    }
-    writes = lr_disk_counted_writes();
-    if (writes != hdd_writes_seen) {
-        hdd_writes_seen = writes;
-        hdd_quiet_runs = 0;
-        if (!hdd_mark_writing) {
-            hdd_mark_write(true);
-        }
-    } else if (hdd_mark_writing && ++hdd_quiet_runs >= HDD_QUIET_RUNS) {
-        hdd_mark_write(false);
-    }
-}
-
-/* The content closed (vm_shutdown): what the guest wrote goes to the disk
- * (its flushes did not wait for that), then the mark goes */
-static void hdd_session_end(void)
-{
-    char *mark = hdd_session_mark();
-
-    hdd_marked = false;
-    lr_disk_sync_all();
     if (mark) {
         g_remove(mark);
         g_free(mark);
     }
+}
+
+/* The content closed (vm_shutdown): what the guest wrote goes to the disk
+ * (its flushes did not wait for that) */
+static void hdd_session_end(void)
+{
+    lr_disk_sync_all();
 }
 
 /* Trim HDD on Close (experimental, NNshi, Akrido): when the content closes,
