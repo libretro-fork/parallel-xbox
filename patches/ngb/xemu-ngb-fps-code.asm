@@ -246,6 +246,10 @@ PLAY    equ 0xd21c80            ; the task of what the characters decide:
                                 ; its flags, 0x20 while the play stands
                                 ; still for a menu, a map or a message
                                 ; (the rest of pads was here)
+OBJECT  equ 0xdb9e9c            ; the character's object: +0x600 what hit it (2 and up: a hit),
+                                ; +0x606 not used by the game: 1, the hit waits for a whole run
+TAKEN   equ 0x252841            ; a hit that waits is kept, and waits no more; or the game's read
+WAITING equ 0x252ab1            ; between: a hit read this run waits (with 0x255041); not hit
 CUTWAIT equ 0xf7e01             ; cut's wait for the blank a run is due at: asleep, not turning
 DYING   equ 0xd3e61             ; doubles ecx through his death
 MOVIE   equ 0xd5741             ; and while the task at 0xd21de0 is held (a movie)
@@ -268,6 +272,10 @@ sixty:                          ; 0xfdf88: is it at 60? (ZF: yes) What is
 react:                          ; 0x32152: what is done for each character
         jmp 0x298f0             ; before its action, every run (it sets up
                                 ; the pose that is drawn); see hits
+
+struck:                         ; 0x29307: who hit the character is read
+        mov eax,[OBJECT]        ; from the hits found, a run after they were
+        jmp TAKEN               ; found: not over one that waits (see hits)
 
         times 0x1bc-($-code) db 0xcc
 held:                           ; the rest of task: the tasks run on whole
@@ -330,8 +338,10 @@ fly:                            ; 0x1949df: the way one that flies (a bat)
 hits:                           ; 0x2af77: is the character hit? Looked
         cmp byte [whole],0      ; for on the runs the one who hit decides
         jne 0x15fb0             ; on, so that what a hit or a grab puts it
-        or eax,-1               ; in begins in step with the other's motion;
-        ret                     ; between: not hit (0xffff)
+        jmp WAITING             ; in begins in step with the other's motion;
+                                ; between: not hit (0xffff), and a hit read
+                                ; this run waits for the next: it was lost,
+                                ; half the hits at 120 and a third at 90
 
         times 0x290-($-code) db 0xcc
 SCENE   equ 0xd21c40            ; the flags of the cutscene's task: 1, one plays

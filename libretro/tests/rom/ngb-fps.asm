@@ -106,6 +106,13 @@ org 0xfff00000
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
+%define STRUCK  (CODE+0x1b1)    ; who hit a character: the read of it
+%define TAKEN   0x252841        ; in padding: a hit that waits is kept; or the game's read
+%define WAITING 0x252ab1        ; in padding: between whole runs a hit just read waits
+%define WAITING2 0x255041       ; in padding: the rest of it
+%define OBJECT  0xdb9e9c        ; (the game's: the character's object)
+%define G_READ  0x2a750         ; the game's: who hit the character, read and forgotten every run
+%define N_READ  0x420050
 %define N_HITS  0x420018
 %define SPEED   (CODE+12)
 %define TURN    (CODE+0x200)
@@ -270,6 +277,23 @@ start:
     mov byte [NAP+12],0xca
     mov byte [NAP+13],0xff
     mov byte [NAP+14],0xc3
+    mov dword [TAKEN+0],0x0606a8d0      ; shr byte [eax+0x606],1 / jnc G_READ / ret
+    mov dword [TAKEN+4],0x830f0000
+    mov dword [TAKEN+8],G_READ-(TAKEN+12)
+    mov byte [TAKEN+12],0xc3
+    mov byte [WAITING+0],0xa1           ; mov eax,[OBJECT] / add eax,0x600 / jmp WAITING2
+    mov dword [WAITING+1],OBJECT
+    mov dword [WAITING+5],0x00060005
+    mov word [WAITING+9],0xe900
+    mov dword [WAITING+11],WAITING2-(WAITING+15)
+    mov dword [WAITING2+0],0x0f023880   ; cmp byte [eax],2 / setae [eax+6] / or eax,-1 / ret
+    mov dword [WAITING2+4],0x83064093
+    mov word [WAITING2+8],0xffc8
+    mov byte [WAITING2+10],0xc3
+    mov word [G_READ],0x05ff            ; inc dword [N_READ] / ret
+    mov dword [G_READ+2],N_READ
+    mov byte [G_READ+6],0xc3
+    mov dword [OBJECT],OBJ
     mov word [SLEEPEX],0x05ff           ; inc dword [N_SLEEPS] / inc dword [VBLANKS] / ret 8
     mov dword [SLEEPEX+2],N_SLEEPS
     mov word [SLEEPEX+6],0x05ff
@@ -299,6 +323,55 @@ start:
     mov ebx,90
     mov edx,240
     call rate                   ; 11..19
+    mov ebp,20                  ; a hit read between whole runs waits for
+    mov dword [N_READ],0        ; the next: the game reads who hit a
+    mov byte [OBJ+0x600],0      ; character every run and forgets it by the
+    mov byte [OBJ+0x606],0      ; next, and what it does about one is done
+    mov dword [N_HITS],0        ; on whole runs. Between: read,
+    mov byte [WHOLE],0
+    mov ecx,STRUCK
+    call ecx
+    check dword [N_READ],1
+    mov byte [OBJ+0x600],2      ; and a hit was found: not hit yet, and it
+    mov ecx,HITS                ; waits
+    call ecx
+    cmp ax,0xffff
+    jne fail
+    check dword [N_HITS],0
+    cmp byte [OBJ+0x606],1
+    jne fail
+    inc ebp                     ; 21: the whole run after: not read over,
+    mov byte [WHOLE],1          ; and asked about
+    mov ecx,STRUCK
+    call ecx
+    check dword [N_READ],1
+    cmp byte [OBJ+0x600],2
+    jne fail
+    cmp byte [OBJ+0x606],0
+    jne fail
+    mov ecx,HITS
+    call ecx
+    cmp ax,5
+    jne fail
+    check dword [N_HITS],1
+    inc ebp                     ; 22: a whole run after a whole run (at 90):
+    mov ecx,STRUCK              ; read again, the hit was decided on
+    call ecx
+    check dword [N_READ],2
+    inc ebp                     ; 23: between, and nothing hit it, or one
+    mov byte [WHOLE],0          ; holds it (1): nothing waits
+    mov byte [OBJ+0x600],1
+    mov ecx,STRUCK
+    call ecx
+    check dword [N_READ],3
+    mov ecx,HITS
+    call ecx
+    cmp ax,0xffff
+    jne fail
+    cmp byte [OBJ+0x606],0
+    jne fail
+    mov byte [OBJ+0x600],0
+    mov byte [WHOLE],1
     mov dword [R],0x4b4f474e
 .halt:
     cli
