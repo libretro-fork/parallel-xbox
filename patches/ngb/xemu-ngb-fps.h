@@ -162,8 +162,9 @@ static int ngb_fps_state(NgbRead read, void *opaque)
     }
     /* an earlier version: all it had (the first so many places), none of
      * what came after */
-    for (i = 0; i < 15; i++) {
-        unsigned had = i == 14 ? NGB_FPS_SITES_NINETEENTH :
+    for (i = 0; i < 16; i++) {
+        unsigned had = i == 15 ? NGB_FPS_SITES_TWENTIETH :
+                       i == 14 ? NGB_FPS_SITES_NINETEENTH :
                        i == 13 ? NGB_FPS_SITES_SEVENTEENTH :
                        i == 12 ? NGB_FPS_SITES_FIFTEENTH :
                        i == 11 ? NGB_FPS_SITES_FOURTEENTH :

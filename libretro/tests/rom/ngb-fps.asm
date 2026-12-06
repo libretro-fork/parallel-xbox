@@ -85,6 +85,16 @@ org 0xfff00000
 %define DROPT   0xf3791         ; a fifth: a dropped thing's time
 %define DROPP   0xf45b2         ; a sixth: its picture stepped on
 %define N_HELD  0x4235cc        ; (the game's: the dropped things' time goes)
+%define ESS_W1    0xdd661         ; in padding: essence in the air: the wait before the next piece is let go
+%define ESS_W2    0xdff71         ; in padding: a second wait
+%define ESS_CNT   0xe3ce1         ; in padding: a piece's two counts
+%define ESS_BOB   0xe57e1         ; in padding: what it bobs by
+%define ESS_GO    0xe78b1         ; in padding: where it goes, on a whole run
+%define ESS_TRAIL 0xe6951         ; in padding: its trail moved on
+%define N_WAIT1 0x5a212c        ; (the game's two waits,
+%define N_WAIT2 0x5a8fe8
+%define N_BOB   0x414afc        ; what a piece bobs by
+%define N_GO    0xdde70         ; and its routine for where one goes)
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -188,6 +198,44 @@ start:
     mov dword [DROPP+8],0xd1830100
     mov byte [DROPP+12],0x00
     mov byte [DROPP+13],0xc3
+                                        ; essence in the air: the wait before the next piece is let go
+    mov dword [ESS_W1+0],0x04052b66
+    mov dword [ESS_W1+4],0x6600010c
+    mov dword [ESS_W1+8],0x5a212ca3
+    mov byte [ESS_W1+12],0x00
+    mov byte [ESS_W1+13],0xc3
+                                        ; a second wait
+    mov dword [ESS_W2+0],0x0c04a150
+    mov dword [ESS_W2+4],0x29660001
+    mov dword [ESS_W2+8],0x5a8fe805
+    mov byte [ESS_W2+12],0x00
+    mov byte [ESS_W2+13],0x58
+    mov byte [ESS_W2+14],0xc3
+                                        ; a piece's two counts
+    mov dword [ESS_CNT+0],0x0c04158b
+    mov dword [ESS_CNT+4],0xd0010001
+    mov dword [ESS_CNT+8],0xc3785603
+                                        ; what it bobs by
+    mov dword [ESS_BOB+0],0x4afc0dd8
+    mov dword [ESS_BOB+4],0x0dda0041
+    mov dword [ESS_BOB+8],0x00010c04
+    mov byte [ESS_BOB+12],0xc3
+                                        ; where it goes, on a whole run
+    mov dword [ESS_GO+0],0x0c043d80
+    mov dword [ESS_GO+4],0x0f000001
+    mov dword [ESS_GO+8],0xff65b285
+    mov byte [ESS_GO+12],0xff
+    mov byte [ESS_GO+13],0xc3
+                                        ; its trail moved on
+    mov dword [ESS_TRAIL+0],0x182474f7
+    mov dword [ESS_TRAIL+4],0x0c043d83
+    mov dword [ESS_TRAIL+8],0x83010001
+    mov byte [ESS_TRAIL+12],0xd2
+    mov byte [ESS_TRAIL+13],0x00
+    mov byte [ESS_TRAIL+14],0xc3
+    mov dword [N_GO],0x001234b8         ; (mov eax,0x1234 / ret)
+    mov word [N_GO+4],0xc300
+    mov dword [N_BOB],0x40000000        ; (2.0)
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -710,6 +758,73 @@ rate:
     mov eax,DROPP
     call eax
     jz fail
+    mov ebx,1                   ; the essence in the air: its waits, a piece's
+.ess:   mov [WHOLE],ebx             ; counts, bob, trail and way are a sixtieth's
+    mov word [N_WAIT1],9        ; on a whole run (ebx 1) and none between two
+    mov eax,5
+    mov ecx,ESS_W1
+    call ecx
+    mov ecx,5
+    sub ecx,ebx
+    cmp ax,cx
+    jne fail
+    cmp [N_WAIT1],cx
+    jne fail
+    mov word [N_WAIT2],5
+    mov eax,0x77
+    mov edx,ESS_W2
+    call edx
+    cmp eax,0x77
+    jne fail
+    cmp [N_WAIT2],cx
+    jne fail
+    push esi
+    mov esi,N_FX-0x78
+    mov dword [N_FX],10
+    mov eax,7
+    mov ecx,ESS_CNT
+    call ecx
+    pop esi
+    sub eax,ebx
+    cmp eax,7
+    jne fail
+    sub edx,ebx
+    cmp edx,10
+    jne fail
+    fld1
+    mov ecx,ESS_BOB
+    call ecx
+    fistp dword [N_FX]
+    mov eax,ebx
+    add eax,eax
+    cmp [N_FX],eax
+    jne fail
+    xor eax,eax
+    mov ecx,ESS_GO
+    call ecx
+    imul ecx,ebx,0x1234
+    cmp eax,ecx
+    jne fail
+    sub esp,0x18
+    mov dword [esp+0x14],5
+    mov eax,10
+    xor edx,edx
+    mov ecx,ESS_TRAIL
+    call ecx
+    lea esp,[esp+0x18]
+    setz al
+    cmp al,bl
+    jne fail
+    sub esp,0x18
+    mov dword [esp+0x14],5
+    mov eax,11
+    xor edx,edx
+    mov ecx,ESS_TRAIL
+    call ecx
+    lea esp,[esp+0x18]
+    jz fail
+    dec ebx
+    jz .ess
     pop edi
     pop ebp
     pop edx
