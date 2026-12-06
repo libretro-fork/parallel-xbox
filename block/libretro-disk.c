@@ -431,6 +431,16 @@ int lr_disk_counted_writes(void)
     return retro_atomic_load_acquire_int(&lr_counted);
 }
 
+/* (by the guest's two ways to write, not in lr_disk_rw: that is read and
+ * written alone by libretro/tests/test-block-memory.py) */
+static void lr_disk_count(BlockBackend *blk, int64_t offset, int64_t bytes)
+{
+    if (blk == lr_counted_blk && offset < lr_counted_end &&
+        offset + bytes > lr_counted_start) {
+        retro_atomic_inc_int(&lr_counted);
+    }
+}
+
 static int lr_disk_rw(BlockBackend *blk, int64_t offset, QEMUIOVector *qiov,
                       bool write)
 {
@@ -446,10 +456,6 @@ static int lr_disk_rw(BlockBackend *blk, int64_t offset, QEMUIOVector *qiov,
     }
     if (write && !m->writable) {
         return -EPERM;
-    }
-    if (write && blk == lr_counted_blk && offset < lr_counted_end &&
-        offset + bytes > lr_counted_start) {
-        retro_atomic_inc_int(&lr_counted);
     }
     switch (m->kind) {
     case LR_MEDIUM_CHD:
@@ -954,6 +960,7 @@ BlockAIOCB *blk_aio_pwritev(BlockBackend *blk, int64_t offset,
                             QEMUIOVector *qiov, BdrvRequestFlags flags,
                             BlockCompletionFunc *cb, void *opaque)
 {
+    lr_disk_count(blk, offset, qiov->size);
     return lr_disk_submit(blk, lr_disk_rw(blk, offset, qiov, true), cb,
                           opaque);
 }
@@ -1139,6 +1146,7 @@ int blk_pwrite(BlockBackend *blk, int64_t offset, int64_t bytes,
     QEMUIOVector qiov;
 
     qemu_iovec_init_buf(&qiov, (void *)buf, bytes);
+    lr_disk_count(blk, offset, bytes);
     return lr_disk_rw(blk, offset, &qiov, true);
 }
 
