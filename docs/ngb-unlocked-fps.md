@@ -62,6 +62,7 @@ Both are set in one place (0x167330), to those constants.
 | 0xf0a79 | how long an effect has been going. The forty at 0x5b6930 (0x180 bytes each: what a ninpo, a hit or a pickup shows, and what it sets off when) are gone through once a run by 0xf0320 of the draw task, each by the routine of its kind, and the word at 0x15c of each counted up after it: what the routine does when, how far it has faded and when it is over all go by that word. Counted in whole runs. At 120 an effect was over in half its time: the one that carries the fireball of Art of the Inferno (0x62f80) was gone before the fireball left his hand, so no flame was drawn on it and nothing came of what it hit. The routines themselves still run every run, as they draw what they are of: a step one of them takes by itself a run (a fade it counts down) is taken twice a sixtieth at 120, and what one sets off on the run its count comes to a number it sets off on the run after too, the count being the same. |
 | 0xf82a7 | how long a timed thing has been going (the twenty at 0x5b67a0, gone through by 0xf8260 of the draw task: the stop of the play after a hit is one, kind 0x63, 12 long): counted in whole runs. |
 | 0xf04d0 (0xeb872) | an effect that is a run of pictures (the spark of a hit, kind 0x4b) is stepped on to its next when its time comes to one of every so many (0xf04c6 of 0xf0320: the time over the number at 0x423984 of its kind leaves nothing). Its time staying the same for the runs of a sixtieth, it was stepped on on each of them: two pictures at once at 120, and over in half its time. Stepped on on a whole run only. The routine is in the padding after a function, the header's page being full. |
+| 0xe055d (0xf3791), 0xe0549 (0xf45b2) | what the dead leave (the essence of state 32: the list at 0x5aa2b0, gone through once a run by 0xe0480 of the draw task). Each counts the runs it has been there in the word at 0x5c, fades by that and is taken in when the count is past 240 (120 in one kind of place), and its picture is stepped on every fourth count. The count and the fade go on a whole run, where the game's own word for them (0x4235cc) lets them; the picture is stepped on on the run that brought the count there. At 120 they were gone in half the time. Both routines are in the padding after a function. |
 | (0x30e1e1, 0x30ca04: the pads' routine) | his death too is run as a cutscene is (the frames of it counted at 0x424050, not -1): GAME OVER is written over it by the events, held between sixtieths, and was there every other frame. The game shows a frame of his death every other blank; a run of it is due twice the blanks. With it the three places of his death above have whole runs only. |
 | 0x312d05 | how far a fade of the screen is (the float at 0xc06000, stepped by 0x312ca0 for each frame drawn and each left out): the speed's part of the step. |
 | 0xfe070, 0xfdf88 | his death: the game counts the frames drawn of it at 0x424050 (in what 0xfdeb0 has drawn each frame), fades the screen from the 60th and is over at the 180th. The count goes on on whole runs, and what is done at 60 is done on a whole run, once, the count standing there for more than a run. Counted every frame the game was over in half the time at 120. |
@@ -156,6 +157,8 @@ the word above it its ticks):
 | the same before | | 16 to 17 | 20 to 22 |
 | the fireball's effect asks what it touches (0x63441), of the runs it flies | all | all | |
 | the same before | | none | |
+| essence left of 48 (state 32) 60 and 90 sixtieths on | 33, 6 | 35, 6 | 35, 6 |
+| the same before | | 6, none | 6, none |
 | the spark where it lands (state 69): pictures every 8 sixtieths | 1 | 1 | 1 |
 | the same before | | | 2 |
 | the stop of the play when it lands (state 69): sixtieths | 12 | 11 or 12 | 12 or 13.3 |
@@ -193,8 +196,9 @@ after 30 sixtieths where 60 is 13.2 after 28.
   many at 120 as at 60 at every sixtieth looked at.
 - Other counts of the draw task's effects (0xe7cd0) go a run: the
   things set off after a wait (0x5b6124, counted at 0xf7a79: only waits
-  of 1 were met), and those at 0xe056f, 0xe0b15, 0xde69c, 0x13b35f and
-  0x13b58f, which were not looked into.
+  of 1 were met), the fifteen at 0x5b0bd0 (0xe0b15: none was in use in
+  a state here), and those at 0xde69c, 0x13b35f and 0x13b58f, which
+  were not looked into.
 - Why the riders' path needs the note of a sixtieth ago is not understood:
   it was found by holding parts of the game to 60 runs a second one at a
   time. The same note taken on whole runs for every character breaks the

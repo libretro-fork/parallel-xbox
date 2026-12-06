@@ -82,6 +82,9 @@ org 0xfff00000
 %define GOING_2 (BASE+0x4b7)
 %define PUSH    0x15fa1         ; a third in padding: a push's length, the speed's part
 %define MODW    0xeb872         ; a fourth: an effect's picture stepped on
+%define DROPT   0xf3791         ; a fifth: a dropped thing's time
+%define DROPP   0xf45b2         ; a sixth: its picture stepped on
+%define N_HELD  0x4235cc        ; (the game's: the dropped things' time goes)
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
@@ -172,6 +175,19 @@ start:
     mov dword [MODW+4],0x010c043d       ; adc edx,0 / ret
     mov dword [MODW+8],0xd2830100
     mov word [MODW+12],0xc300
+                                        ; cmp [N_HELD],edi / je +6 / cmp [WHOLE],edi / ret
+    mov dword [DROPT+0],0x35cc3d39
+    mov dword [DROPT+4],0x06740042
+    mov dword [DROPT+8],0x0c043d39
+    mov byte [DROPT+12],0x01
+    mov byte [DROPT+13],0x00
+    mov byte [DROPT+14],0xc3
+                                        ; and ecx,3 / cmp dword [WHOLE],1 / adc ecx,0 / ret
+    mov dword [DROPP+0],0x8303e183
+    mov dword [DROPP+4],0x010c043d
+    mov dword [DROPP+8],0xd1830100
+    mov byte [DROPP+12],0x00
+    mov byte [DROPP+13],0xc3
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
@@ -664,6 +680,37 @@ rate:
     mov ecx,MODW
     call ecx
     jz fail
+    push edi                    ; a thing dropped: its time goes on (the
+    xor edi,edi                 ; game's own word for it set) on a whole run,
+    mov dword [N_HELD],1        ; and its picture is stepped on every fourth
+    mov dword [WHOLE],1         ; of it on the run that brought it there
+    mov eax,DROPT
+    call eax
+    jz fail
+    mov ecx,8
+    mov eax,DROPP
+    call eax
+    jnz fail
+    mov ecx,7
+    mov eax,DROPP
+    call eax
+    jz fail
+    cmp ecx,3
+    jne fail
+    mov dword [N_HELD],0
+    mov eax,DROPT
+    call eax
+    jnz fail
+    mov dword [N_HELD],1
+    mov dword [WHOLE],0
+    mov eax,DROPT
+    call eax
+    jnz fail
+    mov ecx,8
+    mov eax,DROPP
+    call eax
+    jz fail
+    pop edi
     pop ebp
     pop edx
     pop ebx
