@@ -106,6 +106,8 @@ org 0xfff00000
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
+%define TOUCH   0x25a0a1        ; in padding: how long a shape has touched the same thing, counted on whole runs
+%define TOUCHED 0x420060        ; (the thing, and the count after it)
 %define NEXT    0x258991        ; in padding: the motion a character goes on in, asked on whole runs
 %define G_NEXT  0x2b280         ; (the game's)
 %define N_NEXT  0x420058
@@ -308,6 +310,12 @@ start:
     mov word [NEXT+7],0x850f
     mov dword [NEXT+9],G_NEXT-(NEXT+13)
     mov byte [NEXT+13],0xc3
+    mov dword [TOUCH+0],0x80fc4689      ; mov [esi-4],eax / cmp byte [WHOLE],0 / je +2 / inc dword [esi] / ret
+    mov byte [TOUCH+4],0x3d
+    mov dword [TOUCH+5],WHOLE
+    mov byte [TOUCH+9],0
+    mov dword [TOUCH+10],0x06ff0274
+    mov byte [TOUCH+14],0xc3
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -729,6 +737,8 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
+    mov dword [TOUCHED],0
+    mov dword [TOUCHED+4],0
     mov dword [N_STEP],0
     mov dword [N_SIXTY],0
     mov dword [N_ENDED],0
@@ -752,6 +762,13 @@ rate:
     call ecx
     mov ecx,REACT
     call ecx
+    push esi                    ; a shape still touches the same thing
+    mov esi,TOUCHED+4
+    mov eax,0x7e57
+    mov ecx,TOUCH
+    call ecx
+    pop esi
+    check dword [TOUCHED],0x7e57
     mov ecx,NEXT                ; the motion it goes on in
     call ecx
     mov ecx,DECIDE              ; what one that is not his decides
@@ -1130,6 +1147,7 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
+    check [TOUCHED+4],edx
     check [N_STEP],edx
     check [N_OVER],edx
     check dword [N_SIXTY],1

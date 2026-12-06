@@ -29,7 +29,7 @@ static int rd(void *o, unsigned long a, void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(d, mem + a, n); return 1; }
 static int wr(void *o, unsigned long a, const void *d, unsigned n)
 { (void)o; if (a + n > SIZE) return 0; memcpy(mem + a, d, n); writes++; return 1; }
-static const unsigned long entries[49] = {
+static const unsigned long entries[50] = {
     NGB_FPS_PADS, NGB_FPS_ACTION, NGB_FPS_MOTION_EAX, NGB_FPS_MOTION_ESI,
     NGB_FPS_STOP_EAX, NGB_FPS_STOP_ESI, NGB_FPS_TASK, NGB_FPS_PLACE,
     NGB_FPS_CAMERA, NGB_FPS_ESSENCE, NGB_FPS_PROMPT, NGB_FPS_TEXT,
@@ -43,7 +43,7 @@ static const unsigned long entries[49] = {
     0xeb872ul, 0xf3791ul, 0xf45b2ul,
     0xdd661ul, 0xdff71ul, 0xe3ce1ul, 0xe57e1ul, 0xe78b1ul, 0xe6951ul,
     NGB_FPS_GOING, NGB_FPS_GOING_1, NGB_FPS_GOING_2,
-    NGB_FPS_TIMED, NGB_FPS_TICK, NGB_FPS_STRUCK, 0x257a71ul, 0x258991ul };
+    NGB_FPS_TIMED, NGB_FPS_TICK, NGB_FPS_STRUCK, 0x257a71ul, 0x258991ul, 0x25a0a1ul };
 /* the game's own bytes, the first version's or these, in all its places */
 static void fill(int which)
 {
@@ -116,8 +116,8 @@ int main(int argc, char **argv)
         }
         if (p[0] == 0xe8) {                 /* a call to a routine, then NOPs */
             to = (to + s->address + 5) & 0xfffffffful;
-            for (j = 0; j < 49 && entries[j] != to; j++) {}
-            assert(j < 49);
+            for (j = 0; j < 50 && entries[j] != to; j++) {}
+            assert(j < 50);
             j = 5;
             if (to == NGB_FPS_TASK) {       /* and the game's jump past the task */
                 assert(p[5] == 0x75 && s->address + 7 + p[6] == 0x30ca8cul);
@@ -138,6 +138,10 @@ int main(int argc, char **argv)
             for (r = mem + to; *r != 0xe9; r++) assert(r < mem + NGB_FPS_CODE + NGB_FPS_CODE_SIZE);
             to = r[1] | r[2] << 8 | r[3] << 16 | (unsigned long)r[4] << 24;
             assert(((to + (unsigned long)(r - mem) + 5) & 0xfffffffful) == on);
+        } else if (s->address == 0x14e6e7ul) {  /* a count put to 0 and a thing noted in */
+            assert(s->size == 8 &&              /* shorter forms, past the call after them */
+                   !memcmp(p, "\x83\x26\x00\x89\x46\xfc\xeb\x05", 8) &&
+                   s[1].address == 0x14e6eful && mem[0x14e6ef] == 0xe8);
         } else if (p[0] == 0x90) {          /* a jump that is not taken */
             assert(s->size == 2 && p[1] == 0x90 && s->original[0] == 0x74);
         } else {                            /* movss xmm, [a word of the fall's] */
@@ -201,6 +205,19 @@ int main(int argc, char **argv)
         assert(((to + NGB_FPS_HITS + 18) & 0xfffffffful) == 0x252ab1ul);
         assert(!memcmp(w, "\xa1\x9c\x9e\xdb\x00\x05\x00\x06\x00\x00\xe9", 11));   /* mov eax,[0xdb9e9c]; add eax,0x600; jmp */
         assert(!memcmp(m, "\x80\x38\x02\x0f\x93\x40\x06\x83\xc8\xff\xc3", 11));   /* cmp byte [eax],2; setae [eax+6]; or eax,-1; ret */
+    }
+    {   /* how long a character's shape has touched the same thing is counted
+         * on whole runs: the call at 0x14e6ef goes to the routine at
+         * 0x25a0a1, which notes the thing and counts when the run is one.
+         * The shape's size grows by the count (0x14e720): twice as fast at
+         * 120 */
+        const unsigned char *r = mem + 0x25a0a1ul;
+        unsigned long to;
+        to = mem[0x14e6f0] | mem[0x14e6f1] << 8 | mem[0x14e6f2] << 16 | (unsigned long)mem[0x14e6f3] << 24;
+        assert(mem[0x14e6ef] == 0xe8 && ((to + 0x14e6f4ul) & 0xfffffffful) == 0x25a0a1ul);
+        to = r[5] | r[6] << 8 | r[7] << 16 | (unsigned long)r[8] << 24;
+        assert(!memcmp(r, "\x89\x46\xfc\x80\x3d", 5) && to == NGB_FPS_CODE + 4 && !r[9] &&
+               !memcmp(r + 10, "\x74\x02\xff\x06\xc3", 5));
     }
     {   /* the motion a character goes on in when one is over is asked on
          * whole runs: the call at 0x2af61 goes to the routine at 0x258991,
@@ -269,8 +286,8 @@ int main(int argc, char **argv)
     assert(ngb_fps_current(rd, NULL) == 120);
     assert(ngb_fps_set(rd, wr, NULL, 0) && !memcmp(before, mem, SIZE));
     /* the second, third and fourth version: the first so many of the places */
-    for (k = 0; k < 22; k++) {   /* (and the one that had them all, with other code) */
-        unsigned had = k == 21 ? NGB_FPS_SITES : k == 20 ? NGB_FPS_SITES_TWENTY_FIFTH : k == 19 ? NGB_FPS_SITES_TWENTY_FOURTH : k == 18 ? NGB_FPS_SITES_TWENTY_THIRD : k == 17 ? NGB_FPS_SITES_TWENTY_SECOND : k == 16 ? NGB_FPS_SITES_TWENTY_FIRST : k == 15 ? NGB_FPS_SITES_TWENTIETH : k == 14 ? NGB_FPS_SITES_NINETEENTH : k == 13 ? NGB_FPS_SITES_SEVENTEENTH : k == 12 ? NGB_FPS_SITES_FIFTEENTH : k == 11 ? NGB_FPS_SITES_FOURTEENTH : k == 10 ? NGB_FPS_SITES_THIRTEENTH : k == 9 ? NGB_FPS_SITES_TWELFTH : k == 8 ? NGB_FPS_SITES_ELEVENTH : k == 7 ? NGB_FPS_SITES_TENTH : k == 6 ? NGB_FPS_SITES_NINTH : k == 5 ? NGB_FPS_SITES_SEVENTH : k == 4 ? NGB_FPS_SITES_SIXTH : k == 3 ? NGB_FPS_SITES_FIFTH : k == 2 ? NGB_FPS_SITES_FOURTH : k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
+    for (k = 0; k < 23; k++) {   /* (and the one that had them all, with other code) */
+        unsigned had = k == 22 ? NGB_FPS_SITES : k == 21 ? NGB_FPS_SITES_TWENTY_SIXTH : k == 20 ? NGB_FPS_SITES_TWENTY_FIFTH : k == 19 ? NGB_FPS_SITES_TWENTY_FOURTH : k == 18 ? NGB_FPS_SITES_TWENTY_THIRD : k == 17 ? NGB_FPS_SITES_TWENTY_SECOND : k == 16 ? NGB_FPS_SITES_TWENTY_FIRST : k == 15 ? NGB_FPS_SITES_TWENTIETH : k == 14 ? NGB_FPS_SITES_NINETEENTH : k == 13 ? NGB_FPS_SITES_SEVENTEENTH : k == 12 ? NGB_FPS_SITES_FIFTEENTH : k == 11 ? NGB_FPS_SITES_FOURTEENTH : k == 10 ? NGB_FPS_SITES_THIRTEENTH : k == 9 ? NGB_FPS_SITES_TWELFTH : k == 8 ? NGB_FPS_SITES_ELEVENTH : k == 7 ? NGB_FPS_SITES_TENTH : k == 6 ? NGB_FPS_SITES_NINTH : k == 5 ? NGB_FPS_SITES_SEVENTH : k == 4 ? NGB_FPS_SITES_SIXTH : k == 3 ? NGB_FPS_SITES_FIFTH : k == 2 ? NGB_FPS_SITES_FOURTH : k ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
         fill(0);
         for (i = 0; i < had; i++)
             memcpy(mem + ngb_fps_sites[i].address, ngb_fps_sites[i].patched, ngb_fps_sites[i].size);
