@@ -179,7 +179,7 @@ typedef struct NgbFpsSite {
 
 /* The places are in the order they were added: a state saved by a version
  * that had fewer has the first of them rewritten and the rest not. */
-#define NGB_FPS_SITES 88u
+#define NGB_FPS_SITES 90u
 #define NGB_FPS_SITES_SECOND 24u       /* the second version's */
 #define NGB_FPS_SITES_THIRD 25u        /* the third's */
 #define NGB_FPS_SITES_FOURTH 27u       /* the fourth's */
@@ -200,6 +200,7 @@ typedef struct NgbFpsSite {
 #define NGB_FPS_SITES_TWENTY_SECOND 80u /* the twenty-second's */
 #define NGB_FPS_SITES_TWENTY_THIRD 82u /* the twenty-third's */
 #define NGB_FPS_SITES_TWENTY_FOURTH 86u /* the twenty-fourth's */
+#define NGB_FPS_SITES_TWENTY_FIFTH 88u /* the twenty-fifth's */
 static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
     /* the frame loop: the pads */
     { 0x30e1e1u, 5, { 0xe8, 0xaa, 0xf7, 0xff, 0xff },
@@ -450,7 +451,13 @@ static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
       { 0xe8, 0x01, 0xcb, 0x22, 0x00 } },
     /* (in the padding after a function) */
     { 0x257a71u, 14, { 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc },
-      { 0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x00, 0x0f, 0x85, 0x72, 0x98, 0xdb, 0xff, 0xc3 } }
+      { 0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x00, 0x0f, 0x85, 0x72, 0x98, 0xdb, 0xff, 0xc3 } },
+    /* the motion a character goes on in when one is over or its script names the next (0x2b280): asked on whole runs, as the one it waits in is put (0x2af5c) */
+    { 0x2af61u, 5, { 0xe8, 0x1a, 0x03, 0x00, 0x00 },
+      { 0xe8, 0x2b, 0xda, 0x22, 0x00 } },
+    /* (in the padding after a function) */
+    { 0x258991u, 14, { 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc },
+      { 0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x00, 0x0f, 0x85, 0xe2, 0x28, 0xdd, 0xff, 0xc3 } }
 };
 
 /* What the first version of the patch wrote (152 bytes of code and these

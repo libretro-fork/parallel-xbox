@@ -106,6 +106,9 @@ org 0xfff00000
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
+%define NEXT    0x258991        ; in padding: the motion a character goes on in, asked on whole runs
+%define G_NEXT  0x2b280         ; (the game's)
+%define N_NEXT  0x420058
 %define DECIDE  0x257a71        ; in padding: what a character that is not his decides, on whole runs
 %define G_DECIDE 0x112f0        ; (the game's)
 %define N_DECIDE 0x420054
@@ -299,6 +302,15 @@ start:
     mov word [DECIDE+7],0x850f
     mov dword [DECIDE+9],G_DECIDE-(DECIDE+13)
     mov byte [DECIDE+13],0xc3
+    mov word [NEXT+0],0x3d80            ; cmp byte [WHOLE],0 / jne G_NEXT / ret
+    mov dword [NEXT+2],WHOLE
+    mov byte [NEXT+6],0
+    mov word [NEXT+7],0x850f
+    mov dword [NEXT+9],G_NEXT-(NEXT+13)
+    mov byte [NEXT+13],0xc3
+    mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
+    mov dword [G_NEXT+2],N_NEXT
+    mov byte [G_NEXT+6],0xc3
     mov word [G_DECIDE],0x05ff          ; inc dword [N_DECIDE] / ret
     mov dword [G_DECIDE+2],N_DECIDE
     mov byte [G_DECIDE+6],0xc3
@@ -716,6 +728,7 @@ rate:
     mov dword [N_REACT],0
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
+    mov dword [N_NEXT],0
     mov dword [N_STEP],0
     mov dword [N_SIXTY],0
     mov dword [N_ENDED],0
@@ -738,6 +751,8 @@ rate:
     mov ecx,CAMERA
     call ecx
     mov ecx,REACT
+    call ecx
+    mov ecx,NEXT                ; the motion it goes on in
     call ecx
     mov ecx,DECIDE              ; what one that is not his decides
     call ecx
@@ -1114,6 +1129,7 @@ rate:
     check dword [N_REACT],360   ; every run
     check [N_HITS],edx
     check [N_DECIDE],edx
+    check [N_NEXT],edx
     check [N_STEP],edx
     check [N_OVER],edx
     check dword [N_SIXTY],1
