@@ -125,6 +125,9 @@ org 0xfff00000
 %define RECS 0x286c91        ; in padding: the records of what a character touched, moved on whole runs
 %define G_RECS 0x1ffa0       ; (the game's)
 %define N_RECS 0x42007c
+%define CAMGOAL 0x28a431        ; in padding: follow camera goal
+%define G_CAMGOAL 0x48920       ; (the game's)
+%define N_CAMGOAL 0x420080
 %define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
 %define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
 %define G_FXRUN 0x327b10        ; (the game's)
@@ -435,6 +438,15 @@ start:
     mov word [G_RECS],0x05ff          ; inc dword [N_RECS] / ret
     mov dword [G_RECS+2],N_RECS
     mov byte [G_RECS+6],0xc3
+    mov word [CAMGOAL+0],0x3d80          ; cmp byte [WHOLE],0 / jne G_CAMGOAL / ret
+    mov dword [CAMGOAL+2],WHOLE
+    mov byte [CAMGOAL+6],0
+    mov word [CAMGOAL+7],0x850f
+    mov dword [CAMGOAL+9],G_CAMGOAL-(CAMGOAL+13)
+    mov byte [CAMGOAL+13],0xc3
+    mov word [G_CAMGOAL],0x05ff          ; inc dword [N_CAMGOAL] / ret
+    mov dword [G_CAMGOAL+2],N_CAMGOAL
+    mov byte [G_CAMGOAL+6],0xc3
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -853,6 +865,7 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
+    mov dword [N_CAMGOAL],0
     mov dword [N_RECS],0
     mov dword [N_CHTURN],0
     mov word [OBJ+0x1e6],0
@@ -908,6 +921,8 @@ rate:
     je fail
 .fxran:
     mov ecx,NEXT                ; the motion it goes on in
+    call ecx
+    mov ecx,CAMGOAL
     call ecx
     mov ecx,RECS
     call ecx
@@ -1366,6 +1381,7 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
+    check [N_CAMGOAL],edx
     check [N_RECS],edx
     check [N_CHTURN],edx
     movzx eax,word [OBJ+0x1e6]  ; up by the sixtieths
