@@ -109,6 +109,11 @@ org 0xfff00000
 %define SCRIPT  0x2634d1        ; in padding: what a motion's script has for the time reached, looked at on whole runs
 %define G_SCRIPT 0x188e70       ; (the game's)
 %define N_SCRIPT 0x420074
+%define LINKED  0x265081        ; in padding: how long a motion has stood where it may be left, counted on whole runs
+%define DOWN_A  0x265491        ; in padding: three counts down a character has, in sixtieths
+%define DOWN_B  0x26a0f1
+%define DOWN_C  0x26c931
+%define N_DOWN  0x494b32        ; (the game's: the third of them)
 %define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
 %define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
 %define G_FXRUN 0x327b10        ; (the game's)
@@ -359,6 +364,27 @@ start:
     mov word [G_SCRIPT],0x05ff          ; inc dword [N_SCRIPT] / ret
     mov dword [G_SCRIPT+2],N_SCRIPT
     mov byte [G_SCRIPT+6],0xc3
+    ; mov eax,[WHOLE] / add [esi+0x1e6],ax / ret
+    mov dword [LINKED+0],0x010c04a1
+    mov dword [LINKED+4],0x86016600
+    mov dword [LINKED+8],0x000001e6
+    mov byte [LINKED+12],0xc3
+    ; mov al,[WHOLE] / neg al / and al,[esi+0x654] / ret
+    mov dword [DOWN_A+0],0x010c04a0
+    mov dword [DOWN_A+4],0x22d8f600
+    mov dword [DOWN_A+8],0x00065486
+    mov byte [DOWN_A+12],0x00
+    mov byte [DOWN_A+13],0xc3
+    ; mov eax,[WHOLE] / sub [esi+0x182],ax / ret
+    mov dword [DOWN_B+0],0x010c04a1
+    mov dword [DOWN_B+4],0x86296600
+    mov dword [DOWN_B+8],0x00000182
+    mov byte [DOWN_B+12],0xc3
+    ; mov eax,[WHOLE] / sub [N_DOWN],ax / ret
+    mov dword [DOWN_C+0],0x010c04a1
+    mov dword [DOWN_C+4],0x05296600
+    mov dword [DOWN_C+8],0x00494b32
+    mov byte [DOWN_C+12],0xc3
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -777,6 +803,10 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
+    mov word [OBJ+0x1e6],0
+    mov word [OBJ+0x182],1000
+    mov word [N_DOWN],1000
+    mov byte [OBJ+0x654],7
     mov dword [N_SCRIPT],0
     mov dword [N_FXRUN],0
     mov dword [N_EV3],0
@@ -827,6 +857,27 @@ rate:
 .fxran:
     mov ecx,NEXT                ; the motion it goes on in
     call ecx
+    push esi
+    mov esi,OBJ
+    mov ecx,LINKED              ; how long it has stood where it may be left
+    call ecx
+    mov ecx,DOWN_A              ; the byte: read on whole runs, as none
+    call ecx                    ; between
+    cmp byte [WHOLE],0
+    jne .down_whole
+    test al,al
+    jnz fail
+    jmp .down_read
+.down_whole:
+    cmp al,7
+    jne fail
+.down_read:
+    mov ecx,DOWN_B
+    call ecx
+    mov ecx,DOWN_C              ; (not at its end: not zero)
+    call ecx
+    jz fail
+    pop esi
     mov ecx,SCRIPT              ; what its script has for the time reached
     call ecx
     mov ecx,DECIDE              ; what one that is not his decides
@@ -1198,6 +1249,14 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
+    movzx eax,word [OBJ+0x1e6]  ; up by the sixtieths
+    check eax,edx
+    movzx eax,word [OBJ+0x182]  ; and both down by them
+    add eax,edx
+    check eax,1000
+    movzx eax,word [N_DOWN]
+    add eax,edx
+    check eax,1000
     check [N_SCRIPT],edx
     check [N_FXRUN],edx
     check [N_EV3],edx
