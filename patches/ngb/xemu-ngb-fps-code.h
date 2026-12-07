@@ -180,7 +180,7 @@ typedef struct NgbFpsSite {
 
 /* The places are in the order they were added: a state saved by a version
  * that had fewer has the first of them rewritten and the rest not. */
-#define NGB_FPS_SITES 122u
+#define NGB_FPS_SITES 124u
 #define NGB_FPS_SITES_SECOND 24u       /* the second version's */
 #define NGB_FPS_SITES_THIRD 25u        /* the third's */
 #define NGB_FPS_SITES_FOURTH 27u       /* the fourth's */
@@ -208,6 +208,7 @@ typedef struct NgbFpsSite {
 #define NGB_FPS_SITES_TWENTY_NINTH 106u /* the twenty-ninth's */
 #define NGB_FPS_SITES_THIRTIETH 106u /* the thirtieth's */
 #define NGB_FPS_SITES_THIRTY_FIRST 114u /* the thirty-first's */
+#define NGB_FPS_SITES_THIRTY_SECOND 122u /* the thirty-second's */
 static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
     /* the frame loop: the pads */
     { 0x30e1e1u, 5, { 0xe8, 0xaa, 0xf7, 0xff, 0xff },
@@ -558,7 +559,13 @@ static const NgbFpsSite ngb_fps_sites[NGB_FPS_SITES] = {
       { 0xe8, 0xce, 0xad, 0x0e, 0x00, 0x90 } },
     /* (in the padding after a function) */
     { 0x283711u, 15, { 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc },
-      { 0xf3, 0x0f, 0x5e, 0x44, 0x24, 0x24, 0xf3, 0x0f, 0x59, 0x05, 0x0c, 0x0c, 0x01, 0x00, 0xc3 } }
+      { 0xf3, 0x0f, 0x5e, 0x44, 0x24, 0x24, 0xf3, 0x0f, 0x59, 0x05, 0x0c, 0x0c, 0x01, 0x00, 0xc3 } },
+    /* the records of what a character touched, moved down one each run (0x1ffa0: the newest at +0x440/+0x4a0 of its object, a run ago at +0x460/+0x4c0, two at +0x480/+0x4e0; what it may do next asks for the one a run ago, 0x16f6b): moved on whole runs. Moved every run, the one it asks for at 120 was half a sixtieth old and cleared before the whole run that asks: turning about from a ledge took 6 sixtieths where it takes 3 */
+    { 0x1fbd0u, 5, { 0xe8, 0xcb, 0x03, 0x00, 0x00 },
+      { 0xe8, 0xbc, 0x70, 0x26, 0x00 } },
+    /* (in the padding after a function) */
+    { 0x286c91u, 14, { 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc },
+      { 0x80, 0x3d, 0x04, 0x0c, 0x01, 0x00, 0x00, 0x0f, 0x85, 0x02, 0x93, 0xd9, 0xff, 0xc3 } }
 };
 
 /* What the twenty-ninth version wrote in three of the places above, which

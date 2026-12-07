@@ -122,6 +122,9 @@ org 0xfff00000
 %define G_CHTURNED 0x199737
 %define N_CHTURN 0x420078
 %define MARK    0x283711        ; in padding: a turn towards a mark, the speed's part of a sixtieth's
+%define RECS 0x286c91        ; in padding: the records of what a character touched, moved on whole runs
+%define G_RECS 0x1ffa0       ; (the game's)
+%define N_RECS 0x42007c
 %define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
 %define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
 %define G_FXRUN 0x327b10        ; (the game's)
@@ -423,6 +426,15 @@ start:
     mov dword [G_CHTURN+2],N_CHTURN
     mov word [G_CHTURN+6],0xc359
     mov word [G_CHTURNED],0xc359         ; pop ecx / ret
+    mov word [RECS+0],0x3d80          ; cmp byte [WHOLE],0 / jne G_RECS / ret
+    mov dword [RECS+2],WHOLE
+    mov byte [RECS+6],0
+    mov word [RECS+7],0x850f
+    mov dword [RECS+9],G_RECS-(RECS+13)
+    mov byte [RECS+13],0xc3
+    mov word [G_RECS],0x05ff          ; inc dword [N_RECS] / ret
+    mov dword [G_RECS+2],N_RECS
+    mov byte [G_RECS+6],0xc3
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -841,6 +853,7 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
+    mov dword [N_RECS],0
     mov dword [N_CHTURN],0
     mov word [OBJ+0x1e6],0
     mov word [OBJ+0x182],1000
@@ -895,6 +908,8 @@ rate:
     je fail
 .fxran:
     mov ecx,NEXT                ; the motion it goes on in
+    call ecx
+    mov ecx,RECS
     call ecx
     push esi
     xor esi,esi                 ; a turn of none: never taken
@@ -1351,6 +1366,7 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
+    check [N_RECS],edx
     check [N_CHTURN],edx
     movzx eax,word [OBJ+0x1e6]  ; up by the sixtieths
     check eax,edx
