@@ -129,6 +129,9 @@ org 0xfff00000
 %define GOAL1   0x290841        ; its 128th (xmm1) times the speed
 %define GOAL0   0x2924a1        ; xmm0 times its eighth and the speed
 %define G_K8    0x414a2c        ; the game's 0.125
+%define LOOK3   0x2941f1        ; in padding: through his eyes, the look stick's eighth (xmm3) times the speed
+%define VIEW0   0x295b21        ; xmm0 times the quarter the width of the view goes by (0x4149c0) and the speed
+%define G_K4    0x4149c0        ; the game's 0.25
 %define G_K128  0x414aa4        ; the game's 1/128
 %define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
 %define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
@@ -467,6 +470,25 @@ start:
     mov dword [0x293601],0x05590ff3
     mov dword [0x293605],0x00010c0c
     mov byte [0x293609],0xc3
+    ; (LOOK3: its bytes as the patch puts them)
+    mov dword [0x2941f1],0x1d100ff3
+    mov dword [0x2941f5],0x00414a2c
+    mov dword [0x2941f9],0x0012c3e9
+    mov byte [0x2941fd],0x00
+    ; (LOOK3, and on: its bytes as the patch puts them)
+    mov dword [0x2954c1],0x1d590ff3
+    mov dword [0x2954c5],0x00010c0c
+    mov byte [0x2954c9],0xc3
+    ; (VIEW0: its bytes as the patch puts them)
+    mov dword [0x295b21],0x05590ff3
+    mov dword [0x295b25],0x004149c0
+    mov dword [0x295b29],0x002323e9
+    mov byte [0x295b2d],0x00
+    ; (VIEW0, and on: its bytes as the patch puts them)
+    mov dword [0x297e51],0x05590ff3
+    mov dword [0x297e55],0x00010c0c
+    mov byte [0x297e59],0xc3
+    mov dword [G_K4],0x3e800000
     mov dword [G_K8],0x3e000000
     mov dword [G_K128],0x3c000000
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
@@ -1368,6 +1390,26 @@ rate:
     mov eax,GOAL0
     call eax
     mov eax,0x3ec00000          ; 3 / 8
+    movd xmm1,eax
+    mulss xmm1,[SPEED]
+    ucomiss xmm0,xmm1
+    jne fail
+    jp fail
+    ; through his eyes: the look stick's eighth and the width of the view's
+    ; quarter, times the speed
+    mov eax,LOOK3
+    call eax
+    mov eax,0x3e000000
+    movd xmm1,eax
+    mulss xmm1,[SPEED]
+    ucomiss xmm3,xmm1
+    jne fail
+    jp fail
+    mov eax,0x40000000          ; 2
+    movd xmm0,eax
+    mov eax,VIEW0
+    call eax
+    mov eax,0x3f000000          ; 2 / 4
     movd xmm1,eax
     mulss xmm1,[SPEED]
     ucomiss xmm0,xmm1

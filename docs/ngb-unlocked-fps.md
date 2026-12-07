@@ -53,6 +53,7 @@ Both are set in one place (0x167330), to those constants.
 | 0x2af61 (0x258991) | the motion a character goes on in when one is over, or when its script names the next (0x2b280: it asks, 0x15fb0 with 1, and puts the character in the answer). It follows 0x2af5c, which puts the character in the motion it waits in and is run on whole runs; asked on the run between, before that, the answer was the motion before the one that ended. Getting up from the ground (0x495, from lying in 0x487, at the press of A) ended in lying down again, every time. On whole runs. |
 | 0x47b2e, 0x47b36 | what the right stick turns the camera round the player by in a run, and tilts it (the follow camera, 0x479b0: the stick's curve times the constants at 0x4152ac and 0x41492c): times the speed. It turned 2.17 degrees a sixtieth at 60, 3.25 at 90 and 4.3 at 120; walking goes by the camera, so the player turned sooner too. |
 | 0x4fa3c | the same through his eyes (0x4f800): the factor of turn and tilt, times the speed |
+| 0x4f821 (0x2941f1), 0x4f9a4, 0x4f9d4 (0x295b21) | through his eyes (R3, then the right stick: 0x4f800): how far the look stick has come is eased to where it is by an eighth of the way left (0x4f90d) and the width of the view to the narrow or the wide by a quarter (0x4f9a4, 0x4f9d4, while the bow is drawn), every run: the eighth and the quarter the speed's part of them. Looking up for 40 sixtieths in state 1 the view had turned 39.5 degrees in 30 sixtieths at 120 where it turns 35.6 at 60 |
 | 0x40f21, 0x41065 (0x25e571) | the camera's shakes (0x429b0, called by the camera's two ways of following: six of 0x40 bytes at +0x1f4 of the camera, 0x4b3810, each with a length in frames, a count of them, a period, and a turn stepped by 65536 over the period, with a new chance drawn each time round). Stepped every run, a shake was over in half its time at 120 and shook twice as quick. On whole runs. |
 | 0x2cb1a1 | the step of what a level has that moves by itself (0x29c9f0, one of the calls the task at 0x2cb080 makes for each: a swinging spiked ball, as in the second state 52): taken when the flag is set; it was taken once a frame, so the balls swung twice as fast at 120. The whole task was held to those runs first: the call after it (0x29f500) sets up how the room is lit, and left out on the last run before a message stopped the play, the walls and floor were drawn with a light on and came out black for as long as the message was up (state 54). |
 | 0x152a9e | the way an arrow (or what else is shot or thrown) flies in a run (0x1598d0, called for it in flight by 0x152a30 of the task at 0x1516b0, moves it by what its motion gives a sixtieth): from where it was, the speed's part of that. An arrow flew 1.5 a frame, 3 a sixtieth at 120. Its step is made shorter and not left out between two sixtieths: what it hits and what comes of the hit go from one run to the next both ways, and taken apart from each other the arrow went through the player, or hit and flew on. Not in the run its script goes on to its next part (the word at 0x277c of the character no longer the one at 0x277e): that run it is put where it starts from. A fireball (state 69) was put half the way up from his hand, 0.5 where it is 0.9, and flew in under the boss it was thrown at. |
@@ -232,6 +233,11 @@ the word above it its ticks):
 | the same before | | 0x71 8, 0xb3 (0x72 22, 0x97, 0x71, 0xa8, the fall, before that) | |
 | a fight (state 64, no pad): the camera's aim on 60's over 56 sixtieths, most | | 0.09 | 0.06 |
 | the same before (worked out on whole runs only) | | 0.75 | 0.35 |
+| through his eyes (state 1, R3 at 10, the right stick up from 20 for 40): degrees up, 30 sixtieths after the stick is first taken | 35.6 | 33.5 | 34.0 |
+| the same before | | 39.5 | 38.0 |
+| the same: the stick's ease, 20 sixtieths after | 0.939 | 0.929 | 0.933 |
+| the same before | | 0.996 | 0.984 |
+| bats (state 32, nine of them, no pad): the ground they cover in 240 sixtieths | 236.5 | 236.4 | |
 
 Before, the climb lasted 8 sixtieths at 120, and the fall was 22.3 deep
 after 30 sixtieths where 60 is 13.2 after 28.
@@ -296,9 +302,13 @@ after 30 sixtieths where 60 is 13.2 after 28.
   120 and 0.06 at 90, and comes back.
 - The game does not skip frames by the time one took: a run of its tasks
   is one frame at every rate (two in the scenes it sets to 30 a second).
-- A bat still covers a twentieth more at 90 and a tenth more at 120: the
-  step its pose gives it (0x197e00, the case of 0x197f36) is taken as it
-  stands every run.
+- The step a bat's pose gives it (0x197e00, the case of 0x197f36) is
+  taken as it stands every run; the nine of state 32 cover as much ground
+  at 120 as at 60 (236.4 and 236.5 in 240 sixtieths).
+- Through his eyes the stick is taken by the view half a step later at
+  120 (the camera's two runs of a sixtieth come together, the stick read
+  between them) and a sixtieth later at 90; the view turns some 2 degrees
+  less in 30 sixtieths of the stick held.
 - The other cases of the collision step that make a step of a speed
   (some twenty calls of 0x1999b0 and its like) are taken every run as
   they stand; which characters go through them is not known.
