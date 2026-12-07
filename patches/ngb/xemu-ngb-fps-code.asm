@@ -194,6 +194,14 @@ place:                          ; 0x29680: where a character was a run ago,
         mov eax,[edx+0x8c0]     ; as the game notes it before each run
         mov [esi+0xc40],eax
         ret
+ease:                           ; 0x3fff0: an angle the camera turns
+        divss xmm0,[speed]      ; after (its ease made the speed's part of
+        cvtsi2ss xmm1,edx       ; a sixtieth's, its most a turn in a run
+        mulss xmm1,[speed]      ; too); then as the game begins
+        cvttss2si edx,xmm1
+        xorps xmm1,xmm1
+        ucomiss xmm1,xmm0
+        ret
 
         times 0x124-($-code) db 0xcc
 camera:                         ; 0x46765: the camera on a path laid out for

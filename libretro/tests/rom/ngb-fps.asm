@@ -114,6 +114,14 @@ org 0xfff00000
 %define DOWN_B  0x26a0f1
 %define DOWN_C  0x26c931
 %define N_DOWN  0x494b32        ; (the game's: the third of them)
+%define CAMEASE 0x272271        ; in padding: the camera's eye and aim, a step the speed's part of a sixtieth's
+%define EASE    (CODE+0x105)    ; the angles the camera turns after: their ease over the speed, their most times it
+%define CTURN   0x438000        ; a character's turn (the game's 0x1996e0, as patched: its call, here
+                                ; where the stack is not): taken on whole runs
+%define G_CHTURN 0x1996e5
+%define G_CHTURNED 0x199737
+%define N_CHTURN 0x420078
+%define MARK    0x283711        ; in padding: a turn towards a mark, the speed's part of a sixtieth's
 %define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
 %define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
 %define G_FXRUN 0x327b10        ; (the game's)
@@ -385,6 +393,36 @@ start:
     mov dword [DOWN_C+4],0x05296600
     mov dword [DOWN_C+8],0x00494b32
     mov byte [DOWN_C+12],0xc3
+    ; (CAMEASE: its bytes as the patch puts them)
+    mov dword [0x272271],0x05590ff3
+    mov dword [0x272275],0x00010c0c
+    mov dword [0x272279],0x01580ff3
+    mov byte [0x27227d],0xc3
+    ; (the turn, whole runs: its bytes as the patch puts them)
+    mov dword [0x274b91],0x840ff685
+    mov dword [0x274b95],0xfff24b9e
+    mov dword [0x274b99],0x007b43e9
+    mov byte [0x274b9d],0x00
+    ; (and its other half: its bytes as the patch puts them)
+    mov dword [0x27c6e1],0x0c043d80
+    mov dword [0x27c6e5],0x0f000001
+    mov dword [0x27c6e9],0xf1cff785
+    mov byte [0x27c6ed],0xff
+    mov byte [0x27c6ee],0x59
+    mov byte [0x27c6ef],0xc3
+    ; (MARK: its bytes as the patch puts them)
+    mov dword [0x283711],0x445e0ff3
+    mov dword [0x283715],0x0ff32424
+    mov dword [0x283719],0x0c0c0559
+    mov byte [0x28371d],0x01
+    mov byte [0x28371e],0x00
+    mov byte [0x28371f],0xc3
+    mov byte [CTURN],0xe8                ; call 0x274b91 (the site as patched)
+    mov dword [CTURN+1],0x274b91-(CTURN+5)
+    mov word [G_CHTURN],0x05ff           ; inc dword [N_CHTURN] / pop ecx / ret
+    mov dword [G_CHTURN+2],N_CHTURN
+    mov word [G_CHTURN+6],0xc359
+    mov word [G_CHTURNED],0xc359         ; pop ecx / ret
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -803,6 +841,7 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
+    mov dword [N_CHTURN],0
     mov word [OBJ+0x1e6],0
     mov word [OBJ+0x182],1000
     mov word [N_DOWN],1000
@@ -857,6 +896,14 @@ rate:
 .fxran:
     mov ecx,NEXT                ; the motion it goes on in
     call ecx
+    push esi
+    xor esi,esi                 ; a turn of none: never taken
+    mov ecx,CTURN
+    call ecx
+    mov esi,5                   ; a turn: on whole runs
+    mov ecx,CTURN
+    call ecx
+    pop esi
     push esi
     mov esi,OBJ
     mov ecx,LINKED              ; how long it has stood where it may be left
@@ -1198,6 +1245,61 @@ rate:
     call ecx
     cmp dword [esi+0xc40],0x1000
     jne fail
+    ; the camera's eye and aim: a step the speed's part of a sixtieth's
+    ; (cur 1, step 3: 1 + 3 * speed); the angles it turns after: the ease
+    ; over the speed, the most (291) times it, the flags of the ease against
+    ; none; a turn towards a mark: the angle left over the time left, times
+    ; the speed
+    push ebx
+    push ecx
+    push edx
+    sub esp,0x30
+    mov dword [esp+0x28],0x3f800000
+    lea ecx,[esp+0x28]
+    mov eax,0x40400000
+    movd xmm0,eax
+    mov eax,CAMEASE
+    call eax
+    mov eax,0x40400000
+    movd xmm1,eax
+    mulss xmm1,[SPEED]
+    addss xmm1,[esp+0x28]
+    ucomiss xmm0,xmm1
+    jne fail
+    jp fail
+    mov eax,0x41000000          ; ease 8, most 291
+    movd xmm0,eax
+    mov edx,291
+    mov eax,EASE
+    call eax
+    jz fail                     ; (not none)
+    mov eax,0x41000000
+    movd xmm1,eax
+    divss xmm1,[SPEED]
+    ucomiss xmm0,xmm1
+    jne fail
+    jp fail
+    mov eax,291
+    cvtsi2ss xmm1,eax
+    mulss xmm1,[SPEED]
+    cvttss2si eax,xmm1
+    cmp edx,eax
+    jne fail
+    mov dword [esp+0x20],0x41000000     ; 8 sixtieths left, 4 to turn
+    mov eax,0x40800000
+    movd xmm0,eax
+    mov eax,MARK
+    call eax
+    mov eax,0x3f000000
+    movd xmm1,eax
+    mulss xmm1,[SPEED]
+    ucomiss xmm0,xmm1
+    jne fail
+    jp fail
+    add esp,0x30
+    pop edx
+    pop ecx
+    pop ebx
 .placed:
     pop edx
     mov eax,A
@@ -1249,6 +1351,7 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
+    check [N_CHTURN],edx
     movzx eax,word [OBJ+0x1e6]  ; up by the sixtieths
     check eax,edx
     movzx eax,word [OBJ+0x182]  ; and both down by them
