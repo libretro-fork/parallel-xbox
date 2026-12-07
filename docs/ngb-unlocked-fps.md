@@ -76,7 +76,7 @@ Both are set in one place (0x167330), to those constants.
 | 0x1996e0 (0x274b91, 0x27c6e1) | a character's turn by the angle its state asks (half the way left, at most the motion's most, or a state's own rate; 26 places call it): taken on whole runs, a run between turning by none. A turn about at 120 came round in 2 sixtieths where it takes 4 |
 | 0x19893e (0x283711) | a character's turn towards a mark while its motion turns it (0x1988b0: the angle left over 8): the speed's part of a sixtieth's |
 | 0x1fbd0 (0x286c91) | the records of what a character touched (0x1ffa0: the newest at +0x440 and +0x4a0 of its object, the one before at +0x460/+0x4c0, the one before that at +0x480/+0x4e0), moved down one each run: moved on whole runs. What a character may do next asks for the one before (0x16f6b, the byte at +0x4c2); moved every run, at 120 it was half a sixtieth old, and cleared again before the whole run that asks. Turning about to run on after a landing came at its third sixtieth at 60 and was missed at 120: the turn went on its 6 to the motion after it |
-| 0x46926 (0x28a431) | what the camera that follows the player is after (0x48920, called by that way of the camera, 0x46910, before it moves): where its eye and aim are to go, each eased there by an eighth of the way left beyond a slack (a 128th in one case) every run. Run every run, the eighths came twice a sixtieth at 120, and the aim ran ahead of the player by up to 0.28 when running sideways, at 90 by 0.18; it is worked out on whole runs. The eye and aim still follow it every run (0x3ffdd, above) |
+| 0x48ae9, 0x48bed, 0x48cca (0x28f901), 0x48b12 (0x290841), 0x48c0d, 0x48e1b, 0x48e48 (0x2924a1) | what the camera that follows the player is after (0x48920, called by that way of the camera, 0x46910, before it moves): where its eye and aim are to go, each eased there by an eighth of the way left beyond a slack (a 128th in one case) every run: the eighths and the 128th the speed's part of them. Taken whole every run, the aim ran ahead of the player by up to 0.28 when running sideways at 120. The version before worked it out on whole runs only (0x46926, 0x28a431, the game's own again): in a fight, where it is after what moves by the run, it went half as far a sixtieth and the aim was 0.75 behind 60's after a second (state 64) |
 | 0xf04d0 (0xeb872) | an effect that is a run of pictures (the spark of a hit, kind 0x4b) is stepped on to its next when its time comes to one of every so many (0xf04c6 of 0xf0320: the time over the number at 0x423984 of its kind leaves nothing). Its time staying the same for the runs of a sixtieth, it was stepped on on each of them: two pictures at once at 120, and over in half its time. Stepped on on a whole run only. The routine is in the padding after a function, the header's page being full. |
 | 0xe055d (0xf3791), 0xe0549 (0xf45b2) | what the dead leave (the essence of state 32: the list at 0x5aa2b0, gone through once a run by 0xe0480 of the draw task). Each counts the runs it has been there in the word at 0x5c, fades by that and is taken in when the count is past 240 (120 in one kind of place), and its picture is stepped on every fourth count. The count and the fade go on a whole run, where the game's own word for them (0x4235cc) lets them; the picture is stepped on on the run that brought the count there. At 120 they were gone in half the time. Both routines are in the padding after a function. |
 | 0xde70a (0xdd661), 0xde725 (0xdff71), 0xde447 and 0xde52e (0xe78b1), 0xde6a2 (0xe3ce1), 0xde6cf (0xe57e1), 0xde62c (0xe6951) | the essence in the air (the thirty at 0x5a2140, 0x3b0 bytes each, gone through once a run by 0xde560 of the draw task, which draws them too). A run's worth of each was a sixtieth's: the two waits before the next piece is let go to him (the words at 0x5a212c and 0x5a8fe8, counted down), where a piece goes and how fast (0xdde70: its speed is taken down by a part and added to its place), its two counts of its time, what it bobs by, and its trail moved on every so many counts. All are a whole run's now; pieces came to him twice as fast one after another at 120, and one in the air drifted twice as far. The count at 0x388 of a piece is left a run's: the game weighs it against its own runs a second (0xdb9ada). The six routines are in the padding after functions. |
@@ -223,13 +223,15 @@ the word above it its ticks):
 | landing on the ledge (state 1, A at 20 and 51, stick held): the turn about after it, sixtieths, then | 3, run | 2.5, run | 6.3, next part (as at 60 after a cling) |
 | the same before | | 6.5, next part, run | |
 | the same with the ground looked for as far as a sixtieth's step goes | | 40, 48 | 40, 48 |
-| running sideways (state 1, stick from the 5th sixtieth): the camera's eye along x at 60 sixtieths | 21.327 | 21.322 | 21.329 |
-| the same: its aim along x | 18.703 | 18.704 | 18.727 |
+| running sideways (state 1, stick from the 5th sixtieth): the camera's eye along x at 60 sixtieths | 21.327 | 21.319 | 21.327 |
+| the same: its aim along x | 18.703 | 18.692 | 18.717 |
 | the same before | | 21.366, 18.889 | 21.359, 18.849 |
-| the same, with the pad a sixtieth later at 120 and 90: the aim's lead on 60 while running, most | | 0.007 | 0.02 |
+| the same, with the pad a sixtieth later at 120 and 90: the aim on 60 while running, most | | 0.023 | 0.034 |
 | the same before | | 0.28 | 0.18 |
-| a run sideways and a jump (state 1, stick from 5, A at 41; at 120 and 90 a sixtieth later): the motions after landing on the ledge (0xab ends at 128), sixtieths | 0x71 22, 0x88, 0x89, 0x72 | 0x71 8, 0xb3 | 0x71 22, 0x88, 0x89, 0x72 |
-| the same before | | 0x72 22, 0x97, 0x71, 0xa8 (the fall) | 0x71 4, 0xb3, 0xb5, 0xa8 |
+| a run sideways and a jump (state 1, stick from 5, A at 41; at 120 and 90 a sixtieth later): the motions after landing on the ledge (0xab ends at 128), sixtieths | 0x71 22, 0x88, 0x89, 0x72 | 0x71 22, 0x88, 0x89, 0x72 | 0x71 22, 0x88, 0x89, 0x72 |
+| the same before | | 0x71 8, 0xb3 (0x72 22, 0x97, 0x71, 0xa8, the fall, before that) | |
+| a fight (state 64, no pad): the camera's aim on 60's over 56 sixtieths, most | | 0.09 | 0.06 |
+| the same before (worked out on whole runs only) | | 0.75 | 0.35 |
 
 Before, the climb lasted 8 sixtieths at 120, and the fall was 22.3 deep
 after 30 sixtieths where 60 is 13.2 after 28.
@@ -289,11 +291,9 @@ after 30 sixtieths where 60 is 13.2 after 28.
   which stops within its slack (0.02) of where it is after: there the
   camera ends some 4 degrees from where it ends at 60 (both ways of it,
   by how the aim came into the slack), as it did before at 120 the other
-  way. After a run sideways and a jump to the ledge the eye comes over
-  the player and the camera turns about two sixtieths sooner at 120, and
-  the run goes on its other way (0xb3); the player is a few hundredths
-  further on there (the motions' root half a sixtieth ahead, see the jump
-  from wall to wall).
+  way.
+- In a fight (state 64) the aim of the camera is up to 0.09 off 60's at
+  120 and 0.06 at 90, and comes back.
 - The game does not skip frames by the time one took: a run of its tasks
   is one frame at every rate (two in the scenes it sets to 30 a second).
 - A bat still covers a twentieth more at 90 and a tenth more at 120: the

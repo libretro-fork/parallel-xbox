@@ -162,8 +162,9 @@ static int ngb_fps_state(NgbRead read, void *opaque)
     }
     /* an earlier version: all it had (the first so many places), none of
      * what came after */
-    for (i = 0; i < 29; i++) {
-        unsigned had = i == 28 ? NGB_FPS_SITES_THIRTY_THIRD :
+    for (i = 0; i < 30; i++) {
+        unsigned had = i == 29 ? NGB_FPS_SITES_THIRTY_FOURTH :
+                       i == 28 ? NGB_FPS_SITES_THIRTY_THIRD :
                        i == 27 ? NGB_FPS_SITES_THIRTY_SECOND :
                        i == 26 ? NGB_FPS_SITES_THIRTY_FIRST :
                        i == 25 ? NGB_FPS_SITES_THIRTIETH :
@@ -192,7 +193,8 @@ static int ngb_fps_state(NgbRead read, void *opaque)
                        i == 2 ? NGB_FPS_SITES_FOURTH :
                        i ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
 
-        /* (the twenty-ninth had three places the later ones leave alone) */
+        /* (the twenty-ninth had three places the later ones leave alone,
+         * the thirty-fourth two) */
         if ((i == 24
              ? ngb_fps_sites_are(read, opaque, ngb_fps_sites,
                                  NGB_FPS_GONE_AT, 1) == 1 &&
@@ -201,6 +203,14 @@ static int ngb_fps_state(NgbRead read, void *opaque)
                ngb_fps_sites_are(read, opaque,
                                  ngb_fps_sites + NGB_FPS_GONE_AT + NGB_FPS_GONE,
                                  had - NGB_FPS_GONE_AT - NGB_FPS_GONE, 1) == 1
+             : i == 29
+             ? ngb_fps_sites_are(read, opaque, ngb_fps_sites,
+                                 NGB_FPS_GONE2_AT, 1) == 1 &&
+               ngb_fps_sites_are(read, opaque, ngb_fps_gone2,
+                                 NGB_FPS_GONE2, 1) == 1 &&
+               ngb_fps_sites_are(read, opaque,
+                                 ngb_fps_sites + NGB_FPS_GONE2_AT + NGB_FPS_GONE2,
+                                 had - NGB_FPS_GONE2_AT - NGB_FPS_GONE2, 1) == 1
              : ngb_fps_sites_are(read, opaque, ngb_fps_sites, had, 1) == 1) &&
             ngb_fps_sites_are(read, opaque, ngb_fps_sites + had,
                               NGB_FPS_SITES - had, 0) == 1) {

@@ -125,9 +125,11 @@ org 0xfff00000
 %define RECS 0x286c91        ; in padding: the records of what a character touched, moved on whole runs
 %define G_RECS 0x1ffa0       ; (the game's)
 %define N_RECS 0x42007c
-%define CAMGOAL 0x28a431        ; in padding: follow camera goal
-%define G_CAMGOAL 0x48920       ; (the game's)
-%define N_CAMGOAL 0x420080
+%define GOAL4   0x28f901        ; in padding: what the follow camera is after, its eighth (xmm4) times the speed
+%define GOAL1   0x290841        ; its 128th (xmm1) times the speed
+%define GOAL0   0x2924a1        ; xmm0 times its eighth and the speed
+%define G_K8    0x414a2c        ; the game's 0.125
+%define G_K128  0x414aa4        ; the game's 1/128
 %define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
 %define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
 %define G_FXRUN 0x327b10        ; (the game's)
@@ -438,15 +440,35 @@ start:
     mov word [G_RECS],0x05ff          ; inc dword [N_RECS] / ret
     mov dword [G_RECS+2],N_RECS
     mov byte [G_RECS+6],0xc3
-    mov word [CAMGOAL+0],0x3d80          ; cmp byte [WHOLE],0 / jne G_CAMGOAL / ret
-    mov dword [CAMGOAL+2],WHOLE
-    mov byte [CAMGOAL+6],0
-    mov word [CAMGOAL+7],0x850f
-    mov dword [CAMGOAL+9],G_CAMGOAL-(CAMGOAL+13)
-    mov byte [CAMGOAL+13],0xc3
-    mov word [G_CAMGOAL],0x05ff          ; inc dword [N_CAMGOAL] / ret
-    mov dword [G_CAMGOAL+2],N_CAMGOAL
-    mov byte [G_CAMGOAL+6],0xc3
+    ; (GOAL4: its bytes as the patch puts them)
+    mov dword [0x28f901],0x25100ff3
+    mov dword [0x28f905],0x00414a2c
+    mov dword [0x28f909],0x000693e9
+    mov byte [0x28f90d],0x00
+    ; (GOAL4, and on: its bytes as the patch puts them)
+    mov dword [0x28ffa1],0x25590ff3
+    mov dword [0x28ffa5],0x00010c0c
+    mov byte [0x28ffa9],0xc3
+    ; (GOAL1: its bytes as the patch puts them)
+    mov dword [0x290841],0x0d100ff3
+    mov dword [0x290845],0x00414aa4
+    mov dword [0x290849],0x001333e9
+    mov byte [0x29084d],0x00
+    ; (GOAL1, and on: its bytes as the patch puts them)
+    mov dword [0x291b81],0x0d590ff3
+    mov dword [0x291b85],0x00010c0c
+    mov byte [0x291b89],0xc3
+    ; (GOAL0: its bytes as the patch puts them)
+    mov dword [0x2924a1],0x05590ff3
+    mov dword [0x2924a5],0x00414a2c
+    mov dword [0x2924a9],0x001153e9
+    mov byte [0x2924ad],0x00
+    ; (GOAL0, and on: its bytes as the patch puts them)
+    mov dword [0x293601],0x05590ff3
+    mov dword [0x293605],0x00010c0c
+    mov byte [0x293609],0xc3
+    mov dword [G_K8],0x3e000000
+    mov dword [G_K128],0x3c000000
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -865,7 +887,6 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
-    mov dword [N_CAMGOAL],0
     mov dword [N_RECS],0
     mov dword [N_CHTURN],0
     mov word [OBJ+0x1e6],0
@@ -921,8 +942,6 @@ rate:
     je fail
 .fxran:
     mov ecx,NEXT                ; the motion it goes on in
-    call ecx
-    mov ecx,CAMGOAL
     call ecx
     mov ecx,RECS
     call ecx
@@ -1326,6 +1345,34 @@ rate:
     ucomiss xmm0,xmm1
     jne fail
     jp fail
+    ; what the follow camera is after: its eases (an eighth, a 128th, an
+    ; eighth multiplied in) times the speed
+    mov eax,GOAL4
+    call eax
+    mov eax,0x3e000000
+    movd xmm1,eax
+    mulss xmm1,[SPEED]
+    ucomiss xmm4,xmm1
+    jne fail
+    jp fail
+    mov eax,GOAL1
+    call eax
+    mov eax,0x3c000000
+    movd xmm2,eax
+    mulss xmm2,[SPEED]
+    ucomiss xmm1,xmm2
+    jne fail
+    jp fail
+    mov eax,0x40400000          ; 3
+    movd xmm0,eax
+    mov eax,GOAL0
+    call eax
+    mov eax,0x3ec00000          ; 3 / 8
+    movd xmm1,eax
+    mulss xmm1,[SPEED]
+    ucomiss xmm0,xmm1
+    jne fail
+    jp fail
     add esp,0x30
     pop edx
     pop ecx
@@ -1381,7 +1428,6 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
-    check [N_CAMGOAL],edx
     check [N_RECS],edx
     check [N_CHTURN],edx
     movzx eax,word [OBJ+0x1e6]  ; up by the sixtieths
