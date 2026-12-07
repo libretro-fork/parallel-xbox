@@ -28,13 +28,25 @@
 #define NV2A_PROF_SHADER_BIND_NOTDIRTY 2
 typedef struct ShaderModuleInfo ShaderModuleInfo;
 /* TYPES */
-typedef struct {Lru shader_cache;ShaderBinding entry,initial,*shader_binding;bool shader_bindings_changed,ahead_valid,sibling_retry;ShaderState ahead_state;uint64_t ahead_hash;struct {bool route;} ready_vertex,ready_fragment;struct {bool enabled,failed;} shader_objects;unsigned uniforms_changed;struct {bool valid;} vi_last;} PGRAPHVkState;
+typedef struct {Lru shader_cache;ShaderBinding entry,initial,*shader_binding;bool shader_bindings_changed,ahead_valid,sibling_retry;ShaderState ahead_state;uint64_t ahead_hash;struct {bool route;} ready_vertex,ready_fragment;struct {bool enabled,failed,ordinary_lookup;uint16_t waiting_fragment;} shader_objects;unsigned uniforms_changed;struct {bool valid;} vi_last;bool has_gs_ubo_binding;} PGRAPHVkState;
 struct PGRAPHState {PGRAPHVkState *vk_renderer_state;bool program_data_dirty;};
 /* This fixture compares the unchanged ordinary hash/copy schedules. Prepared
  * mode and pressure transitions have their own owner/route fixtures. */
 static bool vk_ready_vertex_route(PGRAPHState *pg){assert(!pg->vk_renderer_state->ready_vertex.route&&!pg->vk_renderer_state->shader_objects.enabled);return false;}
 static bool vk_ready_fragment_route(PGRAPHState *pg,const PshState *state){(void)state;assert(!pg->vk_renderer_state->ready_fragment.route&&!pg->vk_renderer_state->shader_objects.enabled);return false;}
 static void pgraph_vk_shader_objects_disable(PGRAPHState *pg){(void)pg;abort();}
+/* No fragment is demanded ahead here (test-vk-worker-modules has those):
+ * nothing waits, and a schedule that asks for one fails instead of
+ * silently modeling an answer. */
+static struct {struct {bool shader_seeding;} perf;} g_config={{true}};
+#define VK_FRAGMENT_READY 2
+#define VK_PRE_REQUESTS 8
+typedef struct {unsigned fragment_index;} VkPreRequest;
+static VkPreRequest vk_pre_requests[VK_PRE_REQUESTS];
+static unsigned vk_fragment_count,vk_fragment_phase[1];
+static uint8_t vk_fragment_request_slot[1];
+static bool vk_pre_finish_fragment(PGRAPHVkState *r,VkPreRequest *request,bool install){(void)r;(void)request;(void)install;abort();}
+static bool vk_fragment_ordinary_needed(PGRAPHVkState *r,const PshState *state){(void)state;assert(!r->shader_objects.enabled&&!r->shader_objects.waiting_fragment);abort();}
 bool pgraph_glsl_need_geom(const GeomState *state){(void)state;abort();}
 /* These historical hash/copy schedules have no outstanding worker job.
  * test-pending-key-lend exercises the real retry/lend path separately. Fail

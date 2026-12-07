@@ -68,7 +68,7 @@ static int vk_state_module_keys(const ShaderState *st,bool push,ShaderModuleCach
 static int vk_spec_out;
 static VkSpecDone emitted[3];
 static unsigned emitted_n,queue_limit=3,reservations;
-static size_t retro_spsc_write(void *ring,const void *data,size_t n){assert(ring==&vk_spec_out&&n==sizeof(VkSpecDone));if(emitted_n==queue_limit)return 0;emitted[emitted_n++]=*(const VkSpecDone *)data;return n;}
+static size_t retro_spsc_write_pair(void *ring,const void *data,size_t n,const void *second,size_t second_n){assert(ring==&vk_spec_out&&n==sizeof(VkSpecDone)&&!second&&!second_n);if(emitted_n==queue_limit)return 0;emitted[emitted_n++]=*(const VkSpecDone *)data;return n;}
 /* Model both direct reservation and the unchanged copy/drop fallback. */
 static bool retro_spsc_write_reserve(void *ring,void **out,size_t n){
  assert(ring==&vk_spec_out&&n==sizeof(VkSpecDone));*out=NULL;

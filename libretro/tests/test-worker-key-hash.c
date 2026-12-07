@@ -44,7 +44,8 @@ static ShaderSource *vk_spec_compile_module(const ShaderModuleCacheKey *key,uint
 static ShaderSource *reference_module(const ShaderModuleCacheKey *key){return vk_spec_compile_module(key,counted_hash((const uint8_t*)key,sizeof(*key),0));}
 #endif
 static void pgraph_vk_shader_source_unref(ShaderSource *s){assert(s->refs>1);s->refs--;}
-static size_t retro_spsc_write(void *ring,const void *data,size_t size){assert(ring==&vk_spec_out&&size==sizeof(VkSpecDone));if(emitted_n==queue_limit)return 0;memcpy(&emitted[emitted_n++],data,size);return size;}
+static size_t retro_spsc_write_pair(void *ring,const void *data,size_t size,const void *second,size_t second_size){assert(ring==&vk_spec_out&&size==sizeof(VkSpecDone)&&!second&&!second_size);if(emitted_n==queue_limit)return 0;memcpy(&emitted[emitted_n++],data,size);return size;}
+static size_t retro_spsc_write(void *ring,const void *data,size_t size){return retro_spsc_write_pair(ring,data,size,NULL,0);}
 /* Model both direct reservation and the unchanged copy/drop fallback. */
 static bool retro_spsc_write_reserve(void *ring,void **out,size_t n){
  assert(ring==&vk_spec_out&&n==sizeof(VkSpecDone));*out=NULL;
