@@ -250,6 +250,7 @@ OBJECT  equ 0xdb9e9c            ; the character's object: +0x600 what hit it (2 
                                 ; +0x606 not used by the game: 1, the hit waits for a whole run
 TAKEN   equ 0x252841            ; a hit that waits is kept, and waits no more; or the game's read
 WAITING equ 0x252ab1            ; between: a hit read this run waits (with 0x255041); not hit
+HELD3   equ 0x25ea21            ; the third of the tasks run on whole runs: (ZF: run now)
 CUTWAIT equ 0xf7e01             ; cut's wait for the blank a run is due at: asleep, not turning
 DYING   equ 0xd3e61             ; doubles ecx through his death
 MOVIE   equ 0xd5741             ; and while the task at 0xd21de0 is held (a movie)
@@ -268,6 +269,9 @@ sixty:                          ; 0xfdf88: is it at 60? (ZF: yes) What is
         cmp byte [whole],1
 .no:    ret
 
+held_more:                      ; (held: there is more of it in the padding
+        jmp HELD3               ; after a function)
+
         times 0x1ac-($-code) db 0xcc
 react:                          ; 0x32152: what is done for each character
         jmp 0x298f0             ; before its action, every run (it sets up
@@ -283,10 +287,10 @@ held:                           ; the rest of task: the tasks run on whole
         je .no
         cmp eax,0x1dbee0        ; a cutscene: its steps, cuts and voices
         je .no
-        cmp eax,eax
-        ret
-.no:    test esp,esp
-        ret
+        jmp short held_more     ; what a level has happen (0x297250): each
+.no:    test esp,esp            ; thing's count of frames and what it does
+        ret                     ; at them
+        int3
 
 shot_placed:                    ; (shot: but not the run its script goes on
         push ecx                ; to its next part in - the word at 0x277c

@@ -106,6 +106,14 @@ org 0xfff00000
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
+%define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
+%define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
+%define G_FXRUN 0x327b10        ; (the game's)
+%define N_FXRUN 0x42006c
+%define N_EV3   0x420070
+%define SHAKE   0x25e571        ; in padding: the camera's shakes, stepped on whole runs
+%define G_SHAKE 0x429b0         ; (the game's)
+%define N_SHAKE 0x420068
 %define TOUCH   0x25a0a1        ; in padding: how long a shape has touched the same thing, counted on whole runs
 %define TOUCHED 0x420060        ; (the thing, and the count after it)
 %define NEXT    0x258991        ; in padding: the motion a character goes on in, asked on whole runs
@@ -316,6 +324,29 @@ start:
     mov byte [TOUCH+9],0
     mov dword [TOUCH+10],0x06ff0274
     mov byte [TOUCH+14],0xc3
+    mov word [SHAKE+0],0x3d80           ; cmp byte [WHOLE],0 / jne G_SHAKE / ret
+    mov dword [SHAKE+2],WHOLE
+    mov byte [SHAKE+6],0
+    mov word [SHAKE+7],0x850f
+    mov dword [SHAKE+9],G_SHAKE-(SHAKE+13)
+    mov byte [SHAKE+13],0xc3
+    mov word [G_SHAKE],0x05ff           ; inc dword [N_SHAKE] / ret
+    mov dword [G_SHAKE+2],N_SHAKE
+    mov byte [G_SHAKE+6],0xc3
+    mov dword [HELD3+0],0x2972503d      ; cmp eax,0x297250 / je +3 / cmp eax,eax / ret / test esp,esp / ret
+    mov dword [HELD3+4],0x39037400
+    mov dword [HELD3+8],0xe485c3c0
+    mov byte [HELD3+12],0xc3
+    mov word [FXRUN+0],0x3d80           ; cmp byte [WHOLE],0 / jne G_FXRUN / ret
+    mov dword [FXRUN+2],WHOLE
+    mov byte [FXRUN+6],0
+    mov word [FXRUN+7],0x850f
+    mov dword [FXRUN+9],G_FXRUN-(FXRUN+13)
+    mov byte [FXRUN+13],0xc3
+    mov word [G_FXRUN],0x05ff           ; inc dword [N_FXRUN] / mov eax,2 / ret
+    mov dword [G_FXRUN+2],N_FXRUN
+    mov dword [G_FXRUN+6],0x000002b8
+    mov word [G_FXRUN+10],0xc300
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -737,6 +768,9 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
+    mov dword [N_FXRUN],0
+    mov dword [N_EV3],0
+    mov dword [N_SHAKE],0
     mov dword [TOUCHED],0
     mov dword [TOUCHED+4],0
     mov dword [N_STEP],0
@@ -769,6 +803,18 @@ rate:
     call ecx
     pop esi
     check dword [TOUCHED],0x7e57
+    mov eax,0x5a4e              ; the camera's shakes (eax is the camera,
+    mov ecx,SHAKE               ; and the game's own to keep)
+    call ecx
+    check eax,0x5a4e
+    mov eax,0x5ba540            ; an effect that is a routine of its own:
+    mov ecx,FXRUN               ; between whole runs it does not go on, and
+    call ecx                    ; is not taken for one that ended (2)
+    cmp byte [WHOLE],0
+    jne .fxran
+    cmp eax,2
+    je fail
+.fxran:
     mov ecx,NEXT                ; the motion it goes on in
     call ecx
     mov ecx,DECIDE              ; what one that is not his decides
@@ -812,6 +858,12 @@ rate:
     jnz .not
     inc dword [N_EV]
 .not:
+    mov dword [esi+0xc],0x297250    ; what a level has happen: on whole runs
+    mov ecx,TASK
+    call ecx
+    jnz .not3
+    inc dword [N_EV3]
+.not3:
     mov dword [esi+0xc],0x2cb080    ; the task of what a level has that
     mov ecx,TASK                    ; moves by itself: every run (it sets
     call ecx                        ; up how the room is drawn); its step
@@ -1147,6 +1199,9 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
+    check [N_FXRUN],edx
+    check [N_EV3],edx
+    check [N_SHAKE],edx
     check [TOUCHED+4],edx
     check [N_STEP],edx
     check [N_OVER],edx
