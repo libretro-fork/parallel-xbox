@@ -69,7 +69,7 @@ Both are set in one place (0x167330), to those constants.
 | 0xf82a7 | how long a timed thing has been going (the twenty at 0x5b67a0, gone through by 0xf8260 of the draw task: the stop of the play after a hit is one, kind 0x63, 12 long): counted in whole runs. |
 | 0xf8eb7 (0x260481) | the effects that are routines of their own: those of 0x1a0 bytes at 0x5ba540 (as many as the word at 0x5eeee0), each gone on a frame by 0x327b10 in 0xf8e80 of the draw task - smoke, the fire of a blast. The routine steps where the effect is, how big and how bright by itself, so all of it went twice as fast at 120 and was over in half the time. On whole runs; the effect is drawn from what its routine left (the matrix at +0x160), every run. |
 | 0x191532, 0x1916cd, 0x1918cc (0x2634d1) | what a motion's script has for the time reached (0x188e70, called by the three kinds of character after the motion's time is stepped: sounds, effects, when it may be left, its end): looked at on whole runs. It takes what is due up to the time plus a half, rounded down, which at whole sixtieths is the time; on a run between, the half made the next sixtieth's due, a run early, and a motion ended before its last step was taken. A horse's leap over the wall (80 sixtieths) ended at 79.5 without the step that brings the ground within reach, and horse and rider stayed 2.3 above it |
-| 0x202dd, 0x20310 (0x260ff1) | how far under and around a character the ground is looked for (0x20040, every run): the motion's own reach and what the character falls and goes in a frame (+0x30 of its object, a smoothed step). A run's step is the speed's part of a sixtieth's; both are divided by the speed, for the reach of 60 |
+| 0x202dd, 0x20310 (0x260ff1) | no longer rewritten. How far under and around a character the ground is looked for (0x20040, every run) is the motion's own reach and what the character falls and goes in a frame (+0x30 of its object, a smoothed step); one version divided a run's step by the speed, for the reach of 60. The ground was then met a run sooner than the character comes to it: a jump was over after 40 sixtieths where it takes 41, and the riders land without it. A state saved with that version is known by what it wrote there (`ngb_fps_gone`) |
 | 0xf04d0 (0xeb872) | an effect that is a run of pictures (the spark of a hit, kind 0x4b) is stepped on to its next when its time comes to one of every so many (0xf04c6 of 0xf0320: the time over the number at 0x423984 of its kind leaves nothing). Its time staying the same for the runs of a sixtieth, it was stepped on on each of them: two pictures at once at 120, and over in half its time. Stepped on on a whole run only. The routine is in the padding after a function, the header's page being full. |
 | 0xe055d (0xf3791), 0xe0549 (0xf45b2) | what the dead leave (the essence of state 32: the list at 0x5aa2b0, gone through once a run by 0xe0480 of the draw task). Each counts the runs it has been there in the word at 0x5c, fades by that and is taken in when the count is past 240 (120 in one kind of place), and its picture is stepped on every fourth count. The count and the fade go on a whole run, where the game's own word for them (0x4235cc) lets them; the picture is stepped on on the run that brought the count there. At 120 they were gone in half the time. Both routines are in the padding after a function. |
 | 0xde70a (0xdd661), 0xde725 (0xdff71), 0xde447 and 0xde52e (0xe78b1), 0xde6a2 (0xe3ce1), 0xde6cf (0xe57e1), 0xde62c (0xe6951) | the essence in the air (the thirty at 0x5a2140, 0x3b0 bytes each, gone through once a run by 0xde560 of the draw task, which draws them too). A run's worth of each was a sixtieth's: the two waits before the next piece is let go to him (the words at 0x5a212c and 0x5a8fe8, counted down), where a piece goes and how fast (0xdde70: its speed is taken down by a part and added to its place), its two counts of its time, what it bobs by, and its trail moved on every so many counts. All are a whole run's now; pieces came to him twice as fast one after another at 120, and one in the air drifted twice as far. The count at 0x388 of a piece is left a run's: the game weighs it against its own runs a second (0xdb9ada). The six routines are in the padding after functions. |
@@ -114,7 +114,9 @@ seven places with the flag worked out at 0x30ca19, the second all of the
 places above but the scheduler's and the note of where a character was,
 the third all but that note. A state saved with one has that in it;
 it is known by those bytes and taken back to the game's own before
-anything else, whatever the option is set to. (The places are kept in the
+anything else, whatever the option is set to. (One version wrote three places that later ones leave alone: they stay
+in the list with the game's own bytes, and what it wrote is kept beside
+it.) (The places are kept in the
 order they were added, so a version is the first so many of them.)
 
 ## Measured
@@ -202,9 +204,9 @@ the word above it its ticks):
 | riders (the first state 38): the horse's leap, how far along at its end (-30 to) | -23.99 | -23.99 | -23.99 |
 | the same: its height at the top | -48.95 | -48.95 | -48.95 |
 | the same before (the note kept between whole runs): of the way | | 65 % | 76 % |
-| the same: on the ground (-53.26) after, sixtieths | 183 | 182.5 | 182.7 |
-| a jump (state 1): in the air, sixtieths | 35 | 35 | 34.7 |
-| the same before | | 36 | 35.3 |
+| the same: on the ground (-53.26) after, sixtieths | 183 | 183 | 183.3 |
+| a jump (state 1, A every 12): the motion of the jump, then the next jump | 41, 49 | 41, 49 | 40.7, 48.7 |
+| the same with the ground looked for as far as a sixtieth's step goes | | 40, 48 | 40, 48 |
 
 Before, the climb lasted 8 sixtieths at 120, and the fall was 22.3 deep
 after 30 sixtieths where 60 is 13.2 after 28.

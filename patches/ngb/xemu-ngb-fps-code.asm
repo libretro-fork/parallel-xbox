@@ -194,10 +194,6 @@ place:                          ; 0x29680: where a character was a run ago,
         mov eax,[edx+0x8c0]     ; as the game notes it before each run
         mov [esi+0xc40],eax
         ret
-reach:                          ; 0x202dd: how far under a character the
-        subss xmm0,[ebx+0xbe4]  ; ground is looked for - further by what
-        divss xmm0,[speed]      ; it falls in a sixtieth, which its fall of
-        ret                     ; a run is the speed's part of
 
         times 0x124-($-code) db 0xcc
 camera:                         ; 0x46765: the camera on a path laid out for

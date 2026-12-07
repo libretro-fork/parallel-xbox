@@ -106,8 +106,6 @@ org 0xfff00000
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
-%define REACH   (CODE+0x105)    ; how far under a character the ground is looked for
-%define REACH_H 0x260ff1        ; in padding: and how far around it
 %define SCRIPT  0x2634d1        ; in padding: what a motion's script has for the time reached, looked at on whole runs
 %define G_SCRIPT 0x188e70       ; (the game's)
 %define N_SCRIPT 0x420074
@@ -361,11 +359,6 @@ start:
     mov word [G_SCRIPT],0x05ff          ; inc dword [N_SCRIPT] / ret
     mov dword [G_SCRIPT+2],N_SCRIPT
     mov byte [G_SCRIPT+6],0xc3
-    mov word [REACH_H+0],0x35d8         ; fdiv dword [SPEED] / fadd dword [esp+0x20] /
-    mov dword [REACH_H+2],SPEED         ; fstp dword [esp+0x20] / ret
-    mov dword [REACH_H+6],0x202444d8
-    mov dword [REACH_H+10],0x20245cd9
-    mov byte [REACH_H+14],0xc3
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -1154,41 +1147,6 @@ rate:
     call ecx
     cmp dword [esi+0xc40],0x1000
     jne fail
-    ; how far the ground is looked for: by what it falls and goes in a
-    ; sixtieth, a run's being the speed's part of it (3 - 1 and 6, over
-    ; the speed)
-    push ebx
-    mov ebx,OBJ
-    mov dword [ebx+0xbe4],0x3f800000
-    mov eax,0x40400000
-    movd xmm0,eax
-    mov ecx,REACH
-    call ecx
-    mov eax,0x40000000
-    movd xmm1,eax
-    divss xmm1,[SPEED]
-    ucomiss xmm0,xmm1
-    jne fail
-    jp fail
-    sub esp,0x20
-    mov dword [esp+0x1c],0x3f800000
-    mov dword [esp],0x40c00000
-    fld dword [esp]
-    mov ecx,REACH_H
-    call ecx
-    mov dword [esp+4],0x3f800000
-    fld dword [esp]
-    fdiv dword [SPEED]
-    fadd dword [esp+4]
-    fstp dword [esp+8]
-    mov eax,[esp+0x1c]
-    mov ecx,[esp+8]
-    add esp,0x20
-    cmp eax,ecx
-    jne fail
-    cmp eax,0x3f800000          ; (and it is further)
-    je fail
-    pop ebx
 .placed:
     pop edx
     mov eax,A

@@ -162,8 +162,9 @@ static int ngb_fps_state(NgbRead read, void *opaque)
     }
     /* an earlier version: all it had (the first so many places), none of
      * what came after */
-    for (i = 0; i < 24; i++) {
-        unsigned had = i == 23 ? NGB_FPS_SITES_TWENTY_EIGHTH :
+    for (i = 0; i < 25; i++) {
+        unsigned had = i == 24 ? NGB_FPS_SITES_TWENTY_NINTH :
+                       i == 23 ? NGB_FPS_SITES_TWENTY_EIGHTH :
                        i == 22 ? NGB_FPS_SITES_TWENTY_SEVENTH :
                        i == 21 ? NGB_FPS_SITES_TWENTY_SIXTH :
                        i == 20 ? NGB_FPS_SITES_TWENTY_FIFTH :
@@ -187,7 +188,16 @@ static int ngb_fps_state(NgbRead read, void *opaque)
                        i == 2 ? NGB_FPS_SITES_FOURTH :
                        i ? NGB_FPS_SITES_THIRD : NGB_FPS_SITES_SECOND;
 
-        if (ngb_fps_sites_are(read, opaque, ngb_fps_sites, had, 1) == 1 &&
+        /* (the twenty-ninth had three places the later ones leave alone) */
+        if ((i == 24
+             ? ngb_fps_sites_are(read, opaque, ngb_fps_sites,
+                                 NGB_FPS_GONE_AT, 1) == 1 &&
+               ngb_fps_sites_are(read, opaque, ngb_fps_gone,
+                                 NGB_FPS_GONE, 1) == 1 &&
+               ngb_fps_sites_are(read, opaque,
+                                 ngb_fps_sites + NGB_FPS_GONE_AT + NGB_FPS_GONE,
+                                 had - NGB_FPS_GONE_AT - NGB_FPS_GONE, 1) == 1
+             : ngb_fps_sites_are(read, opaque, ngb_fps_sites, had, 1) == 1) &&
             ngb_fps_sites_are(read, opaque, ngb_fps_sites + had,
                               NGB_FPS_SITES - had, 0) == 1) {
             return ngb_fps_sites_are(read, opaque, ngb_fps_earlier_sites, 1, 0) == 1
