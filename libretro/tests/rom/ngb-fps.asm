@@ -106,6 +106,11 @@ org 0xfff00000
 %define G_STEP  0x29c9f0        ; the game's: the step of what moves by itself
 %define N_STEP  0x42001c
 %define G_HITS  0x15fb0         ; the game's: is the character hit, and by what
+%define REACH   (CODE+0x105)    ; how far under a character the ground is looked for
+%define REACH_H 0x260ff1        ; in padding: and how far around it
+%define SCRIPT  0x2634d1        ; in padding: what a motion's script has for the time reached, looked at on whole runs
+%define G_SCRIPT 0x188e70       ; (the game's)
+%define N_SCRIPT 0x420074
 %define HELD3   0x25ea21        ; in padding: the third of the tasks run on whole runs
 %define FXRUN   0x260481        ; in padding: an effect that is a routine of its own goes on, on whole runs
 %define G_FXRUN 0x327b10        ; (the game's)
@@ -347,6 +352,20 @@ start:
     mov dword [G_FXRUN+2],N_FXRUN
     mov dword [G_FXRUN+6],0x000002b8
     mov word [G_FXRUN+10],0xc300
+    mov word [SCRIPT+0],0x3d80          ; cmp byte [WHOLE],0 / jne G_SCRIPT / ret
+    mov dword [SCRIPT+2],WHOLE
+    mov byte [SCRIPT+6],0
+    mov word [SCRIPT+7],0x850f
+    mov dword [SCRIPT+9],G_SCRIPT-(SCRIPT+13)
+    mov byte [SCRIPT+13],0xc3
+    mov word [G_SCRIPT],0x05ff          ; inc dword [N_SCRIPT] / ret
+    mov dword [G_SCRIPT+2],N_SCRIPT
+    mov byte [G_SCRIPT+6],0xc3
+    mov word [REACH_H+0],0x35d8         ; fdiv dword [SPEED] / fadd dword [esp+0x20] /
+    mov dword [REACH_H+2],SPEED         ; fstp dword [esp+0x20] / ret
+    mov dword [REACH_H+6],0x202444d8
+    mov dword [REACH_H+10],0x20245cd9
+    mov byte [REACH_H+14],0xc3
     mov word [G_NEXT],0x05ff            ; inc dword [N_NEXT] / ret
     mov dword [G_NEXT+2],N_NEXT
     mov byte [G_NEXT+6],0xc3
@@ -369,9 +388,6 @@ start:
     mov dword [G_HITS],0x001805ff       ; inc dword [N_HITS] / mov ax,5 / ret
     mov dword [G_HITS+4],0xb8660042
     mov dword [G_HITS+8],0x00c30005
-    mov byte [0x2969e],0x68             ; push rate.kept / ret, where the game
-    mov dword [0x2969f],rate.kept       ; goes on after the three stores
-    mov byte [0x296a3],0xc3
     mov byte [G_FLOWN],0x68             ; the same past the way one that
     mov dword [G_FLOWN+1],rate.flown    ; flies goes
     mov byte [G_FLOWN+5],0xc3
@@ -768,6 +784,7 @@ rate:
     mov dword [N_HITS],0
     mov dword [N_DECIDE],0
     mov dword [N_NEXT],0
+    mov dword [N_SCRIPT],0
     mov dword [N_FXRUN],0
     mov dword [N_EV3],0
     mov dword [N_SHAKE],0
@@ -816,6 +833,8 @@ rate:
     je fail
 .fxran:
     mov ecx,NEXT                ; the motion it goes on in
+    call ecx
+    mov ecx,SCRIPT              ; what its script has for the time reached
     call ecx
     mov ecx,DECIDE              ; what one that is not his decides
     call ecx
@@ -1117,9 +1136,9 @@ rate:
     mov ecx,TASK
     call ecx
     jz fail
-    ; where a character was: noted every run, but on whole runs only for
-    ; one on a laid-out path (state 0xff), whose run between goes on past
-    ; the three stores (the return is moved to 0x2969e, left on the stack)
+    ; where a character was: noted every run, whatever its state (one on a
+    ; laid-out path, 0xff, was once noted on whole runs only: it then went
+    ; a shorter way)
     push edx                    ; the counts expected, kept
     mov esi,OBJ
     mov edx,CHR
@@ -1130,24 +1149,46 @@ rate:
     cmp [esi+0xc40],edi
     jne fail
     mov byte [esi+4],0xff
-    mov dword [esi+0xc48],0x77
     mov dword [edx+0x8c0],0x1000
-    push .back                  ; as the call from the game would
     mov ecx,PLACE
-    jmp ecx
-.back:
-    cmp byte [WHOLE],0
-    je fail                     ; a run between does not come back here
+    call ecx
     cmp dword [esi+0xc40],0x1000
     jne fail
-    jmp .placed
-.kept:                          ; a run between, through 0x2969e
-    cmp byte [WHOLE],0
+    ; how far the ground is looked for: by what it falls and goes in a
+    ; sixtieth, a run's being the speed's part of it (3 - 1 and 6, over
+    ; the speed)
+    push ebx
+    mov ebx,OBJ
+    mov dword [ebx+0xbe4],0x3f800000
+    mov eax,0x40400000
+    movd xmm0,eax
+    mov ecx,REACH
+    call ecx
+    mov eax,0x40000000
+    movd xmm1,eax
+    divss xmm1,[SPEED]
+    ucomiss xmm0,xmm1
     jne fail
-    cmp eax,0x77                ; what the game stores next is in eax
+    jp fail
+    sub esp,0x20
+    mov dword [esp+0x1c],0x3f800000
+    mov dword [esp],0x40c00000
+    fld dword [esp]
+    mov ecx,REACH_H
+    call ecx
+    mov dword [esp+4],0x3f800000
+    fld dword [esp]
+    fdiv dword [SPEED]
+    fadd dword [esp+4]
+    fstp dword [esp+8]
+    mov eax,[esp+0x1c]
+    mov ecx,[esp+8]
+    add esp,0x20
+    cmp eax,ecx
     jne fail
-    cmp [esi+0xc40],edi         ; and the note is the last whole run's
-    jne fail
+    cmp eax,0x3f800000          ; (and it is further)
+    je fail
+    pop ebx
 .placed:
     pop edx
     mov eax,A
@@ -1199,6 +1240,7 @@ rate:
     check [N_HITS],edx
     check [N_DECIDE],edx
     check [N_NEXT],edx
+    check [N_SCRIPT],edx
     check [N_FXRUN],edx
     check [N_EV3],edx
     check [N_SHAKE],edx

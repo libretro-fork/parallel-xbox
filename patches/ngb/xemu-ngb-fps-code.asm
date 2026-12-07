@@ -191,16 +191,13 @@ tick:                           ; 0xf0a79: how long an effect has been going
         ret
         times 0xf8-($-code) db 0xcc
 place:                          ; 0x29680: where a character was a run ago,
-        cmp byte [whole],0      ; as the game notes it before each run
-        jne .note
-        cmp byte [esi+4],0xff   ; one on a path laid out for it (a rider
-        je .keep                ; coming in): where it was a sixtieth ago
-.note:  mov eax,[edx+0x8c0]
+        mov eax,[edx+0x8c0]     ; as the game notes it before each run
         mov [esi+0xc40],eax
         ret
-.keep:  mov eax,[esi+0xc48]     ; the two after it too
-        mov dword [esp],0x2969e
-        ret
+reach:                          ; 0x202dd: how far under a character the
+        subss xmm0,[ebx+0xbe4]  ; ground is looked for - further by what
+        divss xmm0,[speed]      ; it falls in a sixtieth, which its fall of
+        ret                     ; a run is the speed's part of
 
         times 0x124-($-code) db 0xcc
 camera:                         ; 0x46765: the camera on a path laid out for
