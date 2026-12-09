@@ -120,7 +120,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xemu_doa3_expansion_ram",
         "Dead or Alive 3 - Enable Expansion RAM (Restart Content)",
         "Enable Expansion RAM (Restart Content)",
-        "Use additional guest RAM for a bounded working set of repeated asset reads from a supported compressed disc image. Requires System Memory set to 128 MB, a running 128 MB machine, and Fast I/O enabled. Raw ISO reads keep their existing mapped path without an extra RAM copy. This option does not change System Memory. Restart content after changing it.",
+        "Use additional guest RAM for character motion buffers, freeing 8 MB of normal game memory in the supported original USA release. Requires System Memory set to 128 MB and a supported kernel. With Fast I/O enabled, supported CHD images also use a bounded asset-sector cache; raw ISO reads keep their existing mapped path. This option does not change System Memory. Restart content after changing it.",
         NULL,
         "patch_manager",
         {

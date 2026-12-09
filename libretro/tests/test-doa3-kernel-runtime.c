@@ -95,6 +95,15 @@ static bool doa3_boot_source(Doa3UpperRead read,void*p,bool owned)
 {assert(owned);uint8_t b;return source_owned&&read(p,DOA3_MM_BOOT_ENTRY,&b,1);}
 static bool doa3_boot_image(Doa3UpperRead read,void*p,uint8_t image[4096])
 {(void)read;(void)p;if(!image_ok)return false;memset(image,0xcc,4096);return true;}
+/* CPU adapter fixture keeps original owner/source fixtures separate. */
+#define XEMU_DOA3_KERNEL_OWNERS_H
+typedef struct {uint32_t cache_physical,motion_physical;} Doa3UpperOwners;
+static bool xemu_doa3_motion_retiring(Doa3UpperOwners *o)
+{(void)o;return false;}
+static void xemu_doa3_motion_boot_finished(bool success){(void)success;}
+static bool doa3_kernel_owners_prepare(Doa3UpperRead read,void*p,uint32_t ram,uint32_t pc,
+                                     bool admitted,const Doa3UpperOwners *o,Doa3KernelBootPlan *q)
+{(void)o;return doa3_kernel_boot_prepare(read,p,ram,pc,admitted,q);}
 #include "../../patches/doa3/xemu-doa3-kernel-runtime.inc"
 static void reset(void)
 {

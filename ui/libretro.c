@@ -43,6 +43,7 @@
 #include "xemu-xbe.h"
 #include "hw/xbox/xbe-runtime.h"
 #include "patches/doa3/xemu-doa3-expansion-reservation.h"
+#include "patches/doa3/xemu-doa3-motion-runtime.h"
 #include "patches/doa3/xemu-doa3-sector-cache.h"
 #include "qemu/bswap.h"
 #include "data/xbox_hdd.qcow2.h"
@@ -2299,13 +2300,21 @@ static void lr_run_frame(void)
 static bool doa3_expansion_latched;
 static bool doa3_fast_io_latched;
 static bool doa3_expansion_lifecycle_ok = true;
+bool lr_doa3_cache_requested(void)
+{
+    return doa3_fast_io_latched && doa3_expansion_latched &&
+           lr_doa3_cache_backend_eligible();
+}
 static void lr_doa3_expansion_reset(void *opaque)
 {
+    if (lr_state_restoring()) return;
     DriveInfo *dvd = drive_get(IF_IDE, 0, 1);
     uint64_t ram = MACHINE(qdev_get_machine())->ram_size;
-    bool requested = doa3_fast_io_latched && doa3_expansion_latched &&
+    bool requested = doa3_expansion_latched &&
                      ram == UINT64_C(0x08000000);
     bool enabled;
+    uint32_t old_base = 0, old_bytes = 0;
+    xemu_doa3_expansion_reservation(&old_base, &old_bytes);
 
     bdrv_drain_all_begin();
     doa3_expansion_lifecycle_ok = lr_doa3_cache_disable();
@@ -2317,15 +2326,24 @@ static void lr_doa3_expansion_reset(void *opaque)
         bdrv_drain_all_end();
         return;
     }
+    if (!xemu_doa3_motion_begin_reset(old_base, old_bytes)) {
+        error_report("DOA3 upper RAM reset ownership could not be retired");
+        doa3_expansion_lifecycle_ok = false;
+        vm_stop(RUN_STATE_INTERNAL_ERROR);
+        bdrv_drain_all_end();
+        return;
+    }
     enabled = lr_doa3_cache_configure(requested) && requested;
     xemu_doa3_expansion_reset();
     xemu_doa3_fast_io_configure(doa3_fast_io_latched);
+    xemu_doa3_motion_configure(enabled, ram,
+        enabled && xemu_doa3_motion_disc_eligible(dvd ? blk_by_legacy_dinfo(dvd) : NULL));
     xemu_doa3_expansion_configure(enabled, ram);
     xemu_doa3_mm_watch(enabled && ram == UINT64_C(0x08000000) &&
-                       lr_doa3_cache_backend_eligible());
+                       (lr_doa3_cache_requested() || xemu_doa3_motion_requested()));
     xemu_doa3_expansion_set_publisher(lr_doa3_cache_register);
     xemu_doa3_expansion_set_reservation_required(
-        enabled && lr_doa3_cache_backend_eligible());
+        enabled && lr_doa3_cache_requested());
     xemu_xbe_runtime_disc(dvd ? blk_by_legacy_dinfo(dvd) : NULL);
     bdrv_drain_all_end();
 }
@@ -2463,7 +2481,9 @@ static void lr_stop_machine(void)
     lr_aiocb_cache_clear();
     ide_buffered_read_cache_clear();
     /* Async-media closure above retires every borrowed source view. */
-    if (lr_doa3_cache_configure(false)) {
+    uint32_t old_base = 0, old_bytes = 0;
+    xemu_doa3_expansion_reservation(&old_base, &old_bytes);
+    if (xemu_doa3_motion_unload(old_base, old_bytes) && lr_doa3_cache_configure(false)) {
         xemu_doa3_expansion_reset();
     } else {
         error_report("DOA3 expansion unload retained an outstanding I/O owner");

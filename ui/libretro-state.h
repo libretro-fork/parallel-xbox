@@ -11,5 +11,8 @@ size_t lr_state_size(void);
 bool lr_state_save(void *data, size_t size, Error **errp);
 bool lr_state_load(const void *data, size_t size, bool *disk_newer,
                    Error **errp);
+/* Latched cache policy, distinct from mounted-media identity and motion RAM. */
+bool lr_doa3_cache_requested(void);
+bool lr_state_restoring(void);
 
 #endif

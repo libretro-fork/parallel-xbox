@@ -15,8 +15,52 @@
 #include "qemu/error-report.h"
 
 #include "patches/d3d8/xemu-d3d8-state.h"
+#include "patches/doa3/xemu-doa3-motion-disc.h"
 #include "patches/doa3/xemu-doa3-expansion-reservation.inc"
 #include "patches/doa3/xemu-doa3-startup-runtime.inc"
+
+static bool doa3_motion_entry_publish(CPUState *cpu, uint32_t upper_virtual)
+{
+    Doa3StartupMemory m = { .cpu = cpu };
+    Doa3MotionBankPlan plan;
+    CPUX86State *e = &X86_CPU(cpu)->env;
+    uint8_t stack[24];
+    if (e->regs[R_ESP] < sizeof(stack) ||
+        !startup_read(&m, e->regs[R_ESP] - sizeof(stack), stack, sizeof(stack)) ||
+        !doa3_motion_bank_plan(startup_read, &m, upper_virtual, &plan) ||
+        plan.count > 3) return false;
+    uint32_t physical[3];
+    for (unsigned i = 0; i < plan.count; i++) {
+        const Doa3MotionBankIntent *w = &plan.writes[i];
+        if (!w->size || w->size > sizeof(w->bytes) ||
+            (w->address & 4095) + w->size > 4096 ||
+            !translate(e, w->address, false, &physical[i]) ||
+            physical[i] >= 0x04000000 ||
+            !physical_ram(physical[i], w->size)) return false;
+        for (unsigned j = 0; j < m.tables; j++)
+            if ((physical[i] & ~4095u) == m.table[j]) return false;
+        uint32_t entry_page;
+        if (!translate(e, DOA3_EXPANSION_ENTRY, false, &entry_page) ||
+            (physical[i] & ~4095u) == (entry_page & ~4095u)) return false;
+        for (unsigned s = 0; s < 2; s++) {
+            uint32_t stack_page;
+            uint32_t va = e->regs[R_ESP] - (s ? 1 : sizeof(stack));
+            if (!translate(e, va, false, &stack_page) ||
+                (physical[i] & ~4095u) == (stack_page & ~4095u)) return false;
+        }
+        for (unsigned j = 0; j < i; j++)
+            if ((uint64_t)physical[i] < (uint64_t)physical[j] + plan.writes[j].size &&
+                (uint64_t)physical[j] < (uint64_t)physical[i] + w->size) return false;
+    }
+    for (unsigned i = 0; i < plan.count; i++) {
+        const Doa3MotionBankIntent *w = &plan.writes[i];
+        if (address_space_write(&address_space_memory, physical[i],
+                MEMTXATTRS_UNSPECIFIED, w->bytes, w->size) != MEMTX_OK)
+            g_assert_not_reached();
+    }
+    return true;
+}
+
 
 uint32_t xemu_xbe_runtime_entry;
 uint32_t xemu_xbe_runtime_entry2;
@@ -42,6 +86,7 @@ void xemu_doa3_mm_watch(bool enable)
     doa3_mm_set_entry(enable ? UINT32_C(0x8001e88a) : 0);
 }
 #include "patches/doa3/xemu-doa3-kernel-runtime.inc"
+#include "patches/doa3/xemu-doa3-motion-runtime.inc"
 bool xemu_xbe_runtime_enabled = true;
 bool xemu_d3d8_state_filter;
 static bool doa3_fast_io;
@@ -60,6 +105,19 @@ static const uint8_t *disc_bytes(BlockBackend *blk, uint64_t offset,
     const uint8_t *view = lr_disk_view(blk, offset, size);
     return view ? view :
         (lr_disk_read_metadata(blk, offset, scratch, size) < 0 ? NULL : scratch);
+}
+
+static bool doa3_motion_source_read(void *opaque, uint64_t offset,
+                                    void *data, unsigned bytes)
+{
+    return lr_disk_read_metadata(opaque, offset, data, bytes) == 0;
+}
+
+bool xemu_doa3_motion_disc_eligible(BlockBackend *blk)
+{
+    int64_t bytes = blk ? blk_getlength(blk) : -1;
+    return bytes > 0 && doa3_motion_disc_eligible(doa3_motion_source_read, blk,
+                                                (uint64_t)bytes);
 }
 
 static uint32_t disc_entry(BlockBackend *blk)
@@ -299,8 +357,10 @@ void xemu_xbe_runtime_frame(CPUState *cpu)
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
 {
     doa3_kernel_runtime_entry(cpu, pc);
+    xemu_doa3_motion_entry(cpu, pc);
     if (pc == DOA3_EXPANSION_ENTRY && doa3_fast_io &&
-        !xemu_doa3_expansion_pending() && !doa3_startup_entry_apply(cpu)) {
+        !xemu_doa3_expansion_pending() && !xemu_doa3_motion_pending() &&
+        !doa3_startup_entry_apply(cpu)) {
         xemu_doa3_expansion_set_reservation_required(false);
     }
     xemu_doa3_expansion_entry(cpu, pc);

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-#include "xemu-doa3-kernel-boot.h"
+#include "xemu-doa3-kernel-owners.h"
 
 static bool doa3_mm_read(void *opaque, uint32_t va, void *out, size_t n)
 {
@@ -93,12 +93,17 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
         Doa3KernelBootPlan plan;
         uint8_t stack[132];
         uint32_t sp = e->regs[R_ESP];
-        bool ok = flat && sp >= 128 &&
+        Doa3UpperOwners retiring;
+        bool typed=xemu_doa3_motion_retiring(&retiring);
+        bool prepared=typed ? doa3_kernel_owners_prepare(doa3_mm_read,&m,
+            MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
+            xemu_doa3_expansion_enabled(),&retiring,&plan) :
+            doa3_kernel_boot_prepare(doa3_mm_read,&m,
+            MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
+            xemu_doa3_expansion_enabled(),&plan);
+        bool ok = flat && prepared && sp >= 128 &&
             doa3_mm_read(&m, sp - 128, stack, sizeof(stack)) &&
-            doa3_boot_u32(stack + 128) == UINT32_C(0x80015743) &&
-            doa3_kernel_boot_prepare(doa3_mm_read, &m,
-                MACHINE(qdev_get_machine())->ram_size, (uint32_t)pc,
-                xemu_doa3_expansion_enabled(), &plan);
+            doa3_boot_u32(stack + 128) == UINT32_C(0x80015743);
         const uint32_t va[] = { DOA3_UPPER_CODE, DOA3_MM_BOOT_CALL,
                                DOA3_MM_BOOT_PDE_LIMIT };
         const unsigned n[] = { 4096, 5, 4 };
@@ -131,6 +136,7 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
             doa3_mm_set_entry(DOA3_MM_BOOT_FINISH);
         } else {
             xemu_doa3_expansion_set_reservation_required(false);
+            xemu_doa3_motion_boot_finished(false);
             doa3_mm_set_entry(0);
         }
         cpu_loop_exit_noexc(cpu);
@@ -149,6 +155,7 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
         }
         doa3_mm_ready_state = ok;
         doa3_mm_pending_state = false;
+        xemu_doa3_motion_boot_finished(ok);
         if (!ok) {
             xemu_doa3_expansion_set_reservation_required(false);
             error_report("DOA3 upper RAM bootstrap ownership validation failed; CPU stopped");

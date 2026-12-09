@@ -1,11 +1,6 @@
 # DOA3 expansion RAM reservation
 
-Enable Expansion RAM is a separate Auto/OFF option. Auto requires Fast I/O,
-the original supported USA title, an actual 128 MiB machine and a supported
-CHD. It does not change System Memory. Restart content after changing either
-option. A mapped raw ISO keeps its existing direct view and needs neither the
-private MM extension nor this cache allocation. Unsupported profiles retain
-ordinary reads without using unreserved upper memory.
+Enable Expansion RAM is a separate Auto/OFF option. Motion-buffer relocation requires the supported original USA title, actual 128 MiB RAM and the known kernel, independently of Fast I/O. The sector-cache reservation described here additionally requires Fast I/O and a supported CHD. RAW keeps its direct mapped source while using upper RAM for motion buffers. Restart content after changing the option; it does not change System Memory. Unsupported profiles retain ordinary reads without using unreserved upper memory.
 
 ## Guest ownership and call transport
 
