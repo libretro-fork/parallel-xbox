@@ -8,7 +8,7 @@ cc=shlex.split(os.environ.get('CC','cc'));runner=shlex.split(os.environ.get('DOA
 flags=shlex.split(os.environ.get('CFLAGS','-fsanitize=address,undefined -fno-sanitize-recover=all'))
 with tempfile.TemporaryDirectory() as d:
  d=Path(d)
- for name in ['cache','provider','provider-noassert','provider-sideeffect-negative','provider-noownership-negative','provider-fill-read-negative','provider-fill-repeat-negative','provider-marker-read-negative','cache-map-negative','cache-cross-negative','cache-pins-negative']:
+ for name in ['cache','provider','provider-noassert','provider-sideeffect-negative','provider-noownership-negative','provider-fill-read-negative','provider-fill-repeat-negative','provider-marker-read-negative','provider-rollback-negative','provider-second-release-negative','cache-map-negative','cache-cross-negative','cache-pins-negative']:
   provider=name.startswith('provider')
   source=root/'libretro/tests'/('test-doa3-sector-'+('provider' if provider else 'cache')+'.c')
   if provider:
@@ -30,11 +30,19 @@ with tempfile.TemporaryDirectory() as d:
     before='doa3_sector_u32(doa3_sector_tag(&doa3_cache.core,slot))==expected'
     assert actual.count(before)==1
     actual=actual.replace(before,'false')
+   if name=='provider-rollback-negative':
+    before='bool rolled_back=doa3_sector_release(&doa3_cache.core,slot,count);'
+    assert actual.count(before)==1
+    actual=actual.replace(before,'bool rolled_back=true;assert(doa3_sector_release(&doa3_cache.core,slot,count));')
+   if name=='provider-second-release-negative':
+    before='bool second_released=doa3_sector_release(&doa3_cache.core,v->slot2,v->count2);'
+    assert actual.count(before)==1
+    actual=actual.replace(before,'bool second_released=true;assert(doa3_sector_release(&doa3_cache.core,v->slot2,v->count2));')
    if name=='provider-sideeffect-negative':
     before='bool released=doa3_sector_release(&doa3_cache.core,v->slot,v->count);'
     assert actual.count(before)==1
     actual=actual.replace(before,'bool released=true;assert(doa3_sector_release(&doa3_cache.core,v->slot,v->count));')
-   if name in ['provider-noassert','provider-sideeffect-negative']:
+   if name in ['provider-noassert','provider-sideeffect-negative','provider-rollback-negative','provider-second-release-negative']:
     # Model NDEBUG only for production assertions; fixture checks stay enabled.
     actual='#define DOA3_CACHE_RUNTIME_ASSERT(x) ((void)0)\n'+actual.replace('assert(','DOA3_CACHE_RUNTIME_ASSERT(')
    code=source.read_text().replace('/* PRODUCTION */',actual)
@@ -63,10 +71,13 @@ with tempfile.TemporaryDirectory() as d:
   elif name=='provider-noownership-negative':
    assert result.returncode and 'external_depth' in result.stderr,result.stdout+result.stderr
    print('PASS omitted cold-fill ownership guard rejected')
+  elif name in ['provider-rollback-negative','provider-second-release-negative']:
+   assert result.returncode and 'composite_tests' in result.stderr,result.stdout+result.stderr
+   print('PASS composite pin lifetime mutant rejected with assertions disabled: '+name)
   elif name=='provider-marker-read-negative':
    assert result.returncode and 'mapping_restore_tests' in result.stderr,result.stdout+result.stderr
    print('PASS decode-before-ownership marker mutant rejected')
-  elif name in ['provider-fill-read-negative','provider-fill-repeat-negative','provider-marker-read-negative','cache-map-negative','cache-cross-negative','cache-pins-negative']:
+  elif name in ['provider-fill-read-negative','provider-fill-repeat-negative','provider-marker-read-negative','provider-rollback-negative','provider-second-release-negative','cache-map-negative','cache-cross-negative','cache-pins-negative']:
    assert result.returncode and ('read_bytes-r==16' in result.stderr or 'write_bytes-w==2052' in result.stderr),result.stdout+result.stderr
    print('PASS selective-fill ownership/copy mutant rejected: '+name)
   elif name=='provider-sideeffect-negative':
@@ -77,3 +88,6 @@ with tempfile.TemporaryDirectory() as d:
    print(result.stdout.strip())
 
 subprocess.run([sys.executable,str(root/"libretro/tests/test-doa3-cache-map-replay.py")],check=True)
+subprocess.run([sys.executable,str(root/"libretro/tests/test-doa3-dma-composite.py")],check=True)
+env=os.environ.copy();env['DOA3_COMPOSITE_FLAT_NEGATIVE']='1'
+subprocess.run([sys.executable,str(root/"libretro/tests/test-doa3-dma-composite.py")],env=env,check=True)

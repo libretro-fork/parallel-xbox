@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include "block/libretro-read-view.h"
 #define LR_DISK_REQS 8
+#define LR_CHD_MAX_READ (1024*1024)
 static unsigned external_depth;
 static int external_enter(void){external_depth++;return 1;}
 static void external_leave(int *held){assert(*held&&external_depth);external_depth--;}
@@ -144,6 +145,43 @@ static void mapping_restore_tests(void)
  assert(lr_doa3_cache_configure(false)&&doa3_cache.core.mapping==DOA3_SECTOR_MAP_INVALID);
  free(saved);puts("PASS production mapping:legacy full-RAM-exact restore,old hit,new-bind marker,wrong slot/unknown fail closed,reservation retained");
 }
+static void composite_tests(void)
+{
+ init_disc();assert(lr_doa3_cache_configure(true));assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));
+ const void *a,*b;void *oa,*ob;unsigned old;size_t n;uint8_t expected[4096];
+ ScatterGatherEntry entry={0x1000,4096};QEMUSGList sg={&entry,1,NULL};
+ /* Fold blocks15->16 are physically NONCONTIGUOUS (8191->512). */
+ assert(lr_disk_aio_read_view(&medium,8191*2048,4096,&a,&oa,complete,NULL));poll_one();memcpy(expected,a,4096);((LRReadViewOwner*)oa)->release(oa);
+ old=backend;uint64_t w=write_bytes,d=dirty_bytes;unsigned before=completions;
+ assert(lr_disk_aio_read_view_dma(&medium,8191*2048,4096,&a,&oa,complete,NULL,&sg));
+ assert(completions==before&&backend==old&&lr_doa3_cache_is_composite(oa)&&doa3_cache.core.loans==2);
+ poll_one();assert(completions==before+1&&write_bytes==w&&dirty_bytes==d);
+ n=4096;assert(lr_doa3_cache_read_slice(oa,a,0,&n)==a&&n==2048&&!memcmp(a,expected,2048));
+ n=2048;b=lr_doa3_cache_read_slice(oa,a,2048,&n);assert(b&&n==2048&&!memcmp(b,expected+2048,2048));
+ assert(b!=(const uint8_t*)a+2048);
+ n=1;assert(!lr_doa3_cache_read_slice(oa,a,4096,&n));
+ n=4097;assert(!lr_doa3_cache_read_slice(oa,a,0,&n));
+ n=1;assert(!lr_doa3_cache_read_slice(oa,(const uint8_t*)a+1,0,&n));
+ n=7;assert(lr_doa3_cache_read_slice((void*)1,expected,5,&n)==expected+5&&n==7);
+ /* PIO remains a contiguous backend request; both cached spans stay pinned. */
+ assert(lr_disk_aio_read_view(&medium,8191*2048,4096,&b,&ob,complete,NULL));poll_one();assert(backend==old+1);
+ ((LRReadViewOwner*)ob)->release(ob);assert(doa3_cache.core.loans==2&&write_bytes==w);
+ ((LRReadViewOwner*)oa)->release(oa);assert(!doa3_cache.core.loans&&!lr_doa3_cache_is_composite(oa));
+ n=1;assert(!lr_doa3_cache_read_slice(oa,a,0,&n));
+ /* Missing second span must roll back the first pin before normal fallback. */
+ unsigned first=doa3_sector_slot(&doa3_cache.core,8191),second=doa3_sector_slot(&doa3_cache.core,8192);
+ doa3_sector_put32(doa3_sector_tag(&doa3_cache.core,second),0);
+ w=write_bytes;d=dirty_bytes;
+ assert(lr_disk_aio_read_view_dma(&medium,8191*2048,4096,&a,&oa,complete,NULL,&sg));
+ assert(!a&&!oa&&!doa3_cache.core.loans&&!doa3_cache.core.pins[first]);
+ poll_one();assert(write_bytes-w==2052&&dirty_bytes-d==2052);((LRReadViewOwner*)oa)->release(oa);
+ assert(lr_disk_aio_read_view_dma(&medium,8191*2048,4096,&a,&oa,complete,NULL,&sg));poll_one();
+ assert(lr_doa3_cache_is_composite(oa)&&doa3_cache.core.pins[first]&&doa3_cache.core.pins[second]);
+ doa3_cache_media_changed(&medium);n=4096;assert(lr_doa3_cache_read_slice(oa,a,0,&n)==a&&n==2048);
+ ((LRReadViewOwner*)oa)->release(oa);assert(!doa3_cache.core.loans);
+ assert(lr_doa3_cache_configure(false));
+ puts("PASS composite:one deferred provider,noncontiguous spans,slice bounds,PIO unchanged,atomic rollback,both pin lifetimes,media invalidation");
+}
 int main(void){
  init_disc();assert(lr_doa3_cache_configure(true));assert(lr_doa3_cache_backend_eligible());LRDoa3CacheState pre,saved;
  assert(lr_doa3_cache_state(&pre)&&pre.physical_base==0&&pre.flags==(LR_DOA3_CACHE_CONFIGURED|LR_DOA3_CACHE_CHD));assert(lr_doa3_cache_compatible(&pre));
@@ -178,6 +216,6 @@ int main(void){
  assert(lr_doa3_cache_disable());medium.m.chd=NULL;medium.m.kind=LR_MEDIUM_FILE;assert(lr_doa3_cache_configure(true)&&!lr_doa3_cache_backend_eligible());assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));old=dirty;
  assert(lr_disk_aio_read_view(&medium,100*2048,2048,&out,&owner,complete,NULL));poll_one();drop();assert(dirty==old&&!doa3_cache.core.active); LRDoa3CacheState rawmm;assert(lr_doa3_cache_state(&rawmm));rawmm.flags&=~LR_DOA3_CACHE_RESERVED;rawmm.physical_base=rawmm.allocation_size=0;assert(lr_doa3_cache_compatible(&rawmm));rawmm.flags|=LR_DOA3_CACHE_KERNEL_MM;assert(!lr_doa3_cache_compatible(&rawmm));
  assert(lr_doa3_cache_configure(false));assert(!region.refs);
- selective_fill_tests();mapping_restore_tests();
+ selective_fill_tests();mapping_restore_tests();composite_tests();
  puts("PASS actual provider/API: deferred miss/hit, real guest storage, pins/collision, state mode/restore, identity refusal, RAM admission, media invalidation and mapped ISO bypass");return 0;
 }

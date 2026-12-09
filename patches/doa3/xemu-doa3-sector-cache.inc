@@ -7,7 +7,7 @@
 #include "system/dma.h"
 typedef struct Doa3CacheView {
     LRReadViewOwner owner;
-    unsigned slot,count;
+    unsigned slot,count,slot2,count2;
     bool used;
 } Doa3CacheView;
 typedef struct Doa3CacheMiss {
@@ -206,7 +206,12 @@ static void doa3_cache_view_release(void *opaque)
 {
     Doa3CacheView *v=opaque;assert(v->used);
     bool released=doa3_sector_release(&doa3_cache.core,v->slot,v->count);
-    assert(released);(void)released;v->used=false;
+    assert(released);(void)released;
+    if(v->count2) {
+        bool second_released=doa3_sector_release(&doa3_cache.core,v->slot2,v->count2);
+        assert(second_released);(void)second_released;
+    }
+    v->used=false;
 }
 static void doa3_cache_media_changed(BlockBackend *blk)
 {
@@ -273,7 +278,7 @@ BlockAIOCB *lr_disk_aio_read_view(BlockBackend *blk,int64_t offset,size_t size,
         if(!hit)break;
         lr_dsp_ownership_callback(NULL,doa3_cache.mr,
             doa3_cache.mr_offset+DOA3_SECTOR_META+slot*DOA3_SECTOR_BYTES,size,false);
-        Doa3CacheView *v=&doa3_cache.views[i];*v=(Doa3CacheView){{doa3_cache_view_release},slot,count,true};
+        Doa3CacheView *v=&doa3_cache.views[i];*v=(Doa3CacheView){.owner={doa3_cache_view_release},.slot=slot,.count=count,.used=true};
         *data=hit;*owner=v;return lr_disk_submit(blk,0,cb,opaque);
     }
     for(unsigned i=0;i<LR_DISK_REQS;i++)if(!doa3_cache.misses[i].used) {
@@ -297,6 +302,70 @@ bool lr_doa3_cache_mapped_destination_safe(void *host,size_t bytes)
     bool overlap=p<begin+DOA3_SECTOR_EXTENT && begin<p+bytes;
     if(overlap){doa3_cache.core.active=false;doa3_cache.epoch++;}
     return !overlap || !doa3_cache.core.loans;
+}
+bool lr_doa3_cache_is_composite(void *owner)
+{
+    if(!doa3_cache.mr)return false;
+    for(unsigned i=0;i<LR_DISK_REQS;i++)if(owner==&doa3_cache.views[i])
+        return doa3_cache.views[i].used&&doa3_cache.views[i].count2;
+    return false;
+}
+const void *lr_doa3_cache_read_slice(void *owner,const void *data,size_t position,size_t *bytes)
+{
+    if(!data||!bytes||!*bytes)return NULL;
+    if(doa3_cache.mr)for(unsigned i=0;i<LR_DISK_REQS;i++) {
+        Doa3CacheView *v=&doa3_cache.views[i];
+        if(owner!=v)continue;
+        if(!v->used||!doa3_cache.core.guest||!v->count||v->slot>=DOA3_SECTOR_SLOTS||
+           v->count>DOA3_SECTOR_SLOTS-v->slot||v->slot2>=DOA3_SECTOR_SLOTS||
+           v->count2>DOA3_SECTOR_SLOTS-v->slot2)return NULL;
+        const uint8_t *first=doa3_cache.core.guest+DOA3_SECTOR_META+v->slot*DOA3_SECTOR_BYTES;
+        size_t first_bytes=v->count*DOA3_SECTOR_BYTES,total=first_bytes+v->count2*DOA3_SECTOR_BYTES;
+        if(data!=first||position>=total||*bytes>total-position)return NULL;
+        if(position<first_bytes) {
+            if(*bytes>first_bytes-position)*bytes=first_bytes-position;
+            return first+position;
+        }
+        size_t second_offset=position-first_bytes;
+        return doa3_cache.core.guest+DOA3_SECTOR_META+v->slot2*DOA3_SECTOR_BYTES+second_offset;
+    }
+    if(position>UINTPTR_MAX-(uintptr_t)data)return NULL;
+    return (const uint8_t*)data+position;
+}
+static BlockAIOCB *doa3_cache_dma_composite(BlockBackend *blk,int64_t offset,size_t size,
+    const void **data,void **owner,BlockCompletionFunc *cb,void *opaque)
+{
+    if(offset<0||size>LR_CHD_MAX_READ||!doa3_cache_live(blk)||
+       !doa3_sector_range(&doa3_cache.core,offset,size))return NULL;
+    uint64_t sector=(uint64_t)offset/DOA3_SECTOR_BYTES;
+    size_t sectors=size/DOA3_SECTOR_BYTES,span=doa3_sector_span(&doa3_cache.core,sector,sectors);
+    if(span==sectors||doa3_sector_span(&doa3_cache.core,sector+span,sectors-span)!=sectors-span)return NULL;
+    LR_DSP_EXTERNAL_GUARD;
+    for(unsigned i=0;i<LR_DISK_REQS;i++)if(!doa3_cache.views[i].used) {
+        unsigned slot=doa3_sector_slot(&doa3_cache.core,sector),count,slot2,count2;
+        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
+            doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot*4,span*4,false);
+        const uint8_t *first=doa3_sector_acquire(&doa3_cache.core,offset,span*DOA3_SECTOR_BYTES,&slot,&count);
+        if(!first)return NULL;
+        slot2=doa3_sector_slot(&doa3_cache.core,sector+span);
+        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
+            doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot2*4,(sectors-span)*4,false);
+        const uint8_t *second=doa3_sector_acquire(&doa3_cache.core,offset+span*DOA3_SECTOR_BYTES,
+            size-span*DOA3_SECTOR_BYTES,&slot2,&count2);
+        if(!second) {
+            bool rolled_back=doa3_sector_release(&doa3_cache.core,slot,count);
+            assert(rolled_back);(void)rolled_back;return NULL;
+        }
+        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
+            doa3_cache.mr_offset+DOA3_SECTOR_META+slot*DOA3_SECTOR_BYTES,span*DOA3_SECTOR_BYTES,false);
+        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
+            doa3_cache.mr_offset+DOA3_SECTOR_META+slot2*DOA3_SECTOR_BYTES,size-span*DOA3_SECTOR_BYTES,false);
+        Doa3CacheView *v=&doa3_cache.views[i];
+        *v=(Doa3CacheView){.owner={doa3_cache_view_release},.slot=slot,.count=count,
+                            .slot2=slot2,.count2=count2,.used=true};
+        *data=first;*owner=v;return lr_disk_submit(blk,0,cb,opaque);
+    }
+    return NULL;
 }
 BlockAIOCB *lr_disk_aio_read_view_dma(BlockBackend *blk,int64_t offset,size_t size,
     const void **data,void **owner,BlockCompletionFunc *cb,void *opaque,QEMUSGList *sg)
@@ -324,5 +393,6 @@ BlockAIOCB *lr_disk_aio_read_view_dma(BlockBackend *blk,int64_t offset,size_t si
             return lr_disk_aio_read_view_uncached(blk,offset,size,data,owner,cb,opaque);
         }
     }
-    return lr_disk_aio_read_view(blk,offset,size,data,owner,cb,opaque);
+    BlockAIOCB *composite=doa3_cache_dma_composite(blk,offset,size,data,owner,cb,opaque);
+    return composite?composite:lr_disk_aio_read_view(blk,offset,size,data,owner,cb,opaque);
 }

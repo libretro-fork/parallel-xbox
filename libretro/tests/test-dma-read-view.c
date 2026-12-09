@@ -82,6 +82,11 @@ BlockAIOCB *lr_disk_aio_read_view_dma(BlockBackend*b,int64_t o,size_t n,const vo
 {(void)sg;return lr_disk_aio_read_view(b,o,n,data,owner,cb,a);}
 static unsigned cache_alias_at,cache_map_checks;
 bool lr_doa3_cache_mapped_destination_safe(void *host,size_t bytes){(void)host;(void)bytes;return ++cache_map_checks!=cache_alias_at;}
+/* Ordinary-owner oracle; composite ownership is exercised by the dedicated
+ * actual-provider-pool fixture, not modeled as a flat buffer here. */
+bool lr_doa3_cache_is_composite(void *owner){(void)owner;return false;}
+const void *lr_doa3_cache_read_slice(void *owner,const void *data,size_t position,size_t *bytes)
+{(void)owner;(void)bytes;return (const uint8_t*)data+position;}
 #include "system/dma-read-view.inc"
 static void ide_dma_buf_commit(IDEState*s,unsigned n){assert(s==&bus.ifs[1] && !n);s->commits++;retire_descriptors();}
 static void ide_abort_command(IDEState*s){s->aborts++;}

@@ -16,7 +16,7 @@ typedef struct DMAReadViewAIOCB {
     int sg_index;
     dma_addr_t sg_byte;
     AddressSpaceMapClient map_client;
-    bool waiting, cancelled, copying, completing;
+    bool waiting, cancelled, copying, completing, composite;
 } DMAReadViewAIOCB;
 
 static void dma_read_view_copy(DMAReadViewAIOCB *r);
@@ -27,6 +27,7 @@ static void dma_read_view_drop(DMAReadViewAIOCB *r)
     void *owner = r->owner;
     r->owner = NULL;
     r->data = NULL;
+    r->composite = false;
     if (owner) lr_disk_release_read_view(owner);
 }
 
@@ -77,6 +78,16 @@ static void dma_read_view_copy(DMAReadViewAIOCB *r)
             r->sg_byte > UINT64_MAX - r->sg->sg[r->sg_index].base) goto invalid;
         address = r->sg->sg[r->sg_index].base + r->sg_byte;
         n = MIN(entry_length - r->sg_byte, r->length - r->position);
+        const void *source;
+        if (r->composite) {
+            size_t source_bytes = (size_t)n;
+            source = lr_doa3_cache_read_slice(r->owner, r->data,
+                                             r->position, &source_bytes);
+            if (!source || !source_bytes || source_bytes > n) goto invalid;
+            n = source_bytes;
+        } else {
+            source = (const uint8_t *)r->data + r->position;
+        }
         mem = dma_memory_map(r->as, address, &n, DMA_DIRECTION_FROM_DEVICE,
                              MEMTXATTRS_UNSPECIFIED);
         if (r->cancelled) {
@@ -96,7 +107,7 @@ static void dma_read_view_copy(DMAReadViewAIOCB *r)
             dma_memory_unmap(r->as, mem, n, DMA_DIRECTION_FROM_DEVICE, 0);
             goto invalid;
         }
-        memcpy(mem, (const uint8_t *)r->data + r->position, n);
+        memcpy(mem, source, n);
         dma_memory_unmap(r->as, mem, n, DMA_DIRECTION_FROM_DEVICE, n);
         /* Unmap may notify another owner callback that abandons this read
          * and retires its SG. Never inspect that SG after cancellation. */
@@ -132,6 +143,7 @@ static void dma_read_view_cb(void *opaque, int ret)
         dma_read_view_complete(r, r->cancelled ? -ECANCELED : ret < 0 ? ret : -EIO);
         return;
     }
+    r->composite = lr_doa3_cache_is_composite(r->owner);
     dma_read_view_copy(r);
 }
 
@@ -205,7 +217,7 @@ static BlockAIOCB *dma_read_view_start_at(BlockBackend *blk, QEMUSGList *sg,
         return NULL;
     }
     r->map_client = (AddressSpaceMapClient){0};
-    r->waiting = r->cancelled = r->copying = r->completing = false;
+    r->waiting = r->cancelled = r->copying = r->completing = r->composite = false;
     if (!dma_read_view_submit(r)) {
         dma_read_view_drop(r);
         qemu_aio_unref(&r->common);

@@ -39,4 +39,9 @@ struct BlockBackend; struct BlockAIOCB; struct QEMUSGList;
 struct BlockAIOCB *lr_disk_aio_read_view_dma(struct BlockBackend *,int64_t,size_t,
     const void **,void **,void (*)(void *,int),void *,struct QEMUSGList *);
 bool lr_doa3_cache_mapped_destination_safe(void *host,size_t bytes);
+/* DMA-only cache composites keep one provider/owner. Clamp each final copy to
+ * a pinned span; ordinary owners retain their existing contiguous source. */
+bool lr_doa3_cache_is_composite(void *owner);
+const void *lr_doa3_cache_read_slice(void *owner,const void *data,
+                                    size_t position,size_t *bytes);
 #endif
