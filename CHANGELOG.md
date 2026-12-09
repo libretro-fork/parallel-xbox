@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DOA3 expansion RAM distributes 1 MiB CHD asset blocks across the existing 16 MiB working set to reduce repeat-read collisions. Earlier direct-mapped states keep their original cache layout; unsupported mapping markers fall back to ordinary DVD reads. No additional guest RAM is reserved.
+
 - DOA3 expansion RAM avoids recopying immutable sectors already present when a larger CHD read partially misses the working set. Cache ownership notifications and dirty ranges cover only the needed replacements; deferred DVD completion and borrowed-view lifetimes remain unchanged.
 
 - Raw ISO savestates use the native format with Enable Expansion RAM on Auto, so older native checkpoints remain loadable. Earlier raw-ISO expansion wrappers remain readable in their original mode. CHD expansion-memory layout checks remain strict.

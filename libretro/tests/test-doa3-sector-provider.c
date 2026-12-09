@@ -7,6 +7,7 @@
 #include <string.h>
 #include <strings.h>
 #include <errno.h>
+#include <stdlib.h>
 #include "block/libretro-read-view.h"
 #define LR_DISK_REQS 8
 static unsigned external_depth;
@@ -30,6 +31,7 @@ static uint8_t guest[0x08000000],disc[1024*1024],source[8][4096];
 static MemoryRegion region={true,false,false,0};static int address_space_memory;
 static BlockBackend medium,*lr_disks=&medium;static DriveInfo dinfo={true};
 static unsigned backend,dirty,read_notifications,write_notifications,releases,short_map;
+static bool publish_legacy_marker_on_read;
 static uint64_t dirty_bytes,read_bytes,write_bytes;
 static BlockAIOCB queue[8];
 static BlockAIOCB *lr_disk_submit(BlockBackend*b,int ret,BlockCompletionFunc*cb,void*a){(void)b;for(unsigned i=0;i<8;i++)if(!queue[i].busy){queue[i]=(BlockAIOCB){cb,a,ret,true};return queue+i;}assert(0);return NULL;}
@@ -44,7 +46,7 @@ static bool memory_region_is_ram(MemoryRegion*m){return m->ram;}static bool memo
 static uint64_t memory_region_size(MemoryRegion*m){(void)m;return sizeof(guest);}static void *memory_region_get_ram_ptr(MemoryRegion*m){(void)m;return guest;}
 static void memory_region_ref(MemoryRegion*m){m->refs++;}static void memory_region_unref(MemoryRegion*m){assert(m->refs);m->refs--;}
 static void memory_region_set_dirty(MemoryRegion*m,hwaddr off,hwaddr len){assert(m==&region&&off+len<=sizeof(guest));dirty++;dirty_bytes+=len;}
-static void lr_dsp_ownership_callback(void*o,MemoryRegion*m,hwaddr off,hwaddr len,bool write){(void)o;assert(external_depth);assert(m==&region&&off+len<=sizeof(guest));if(write){write_notifications++;write_bytes+=len;}else {read_notifications++;read_bytes+=len;}}
+static void lr_dsp_ownership_callback(void*o,MemoryRegion*m,hwaddr off,hwaddr len,bool write){(void)o;assert(external_depth);assert(m==&region&&off+len<=sizeof(guest));if(write){write_notifications++;write_bytes+=len;}else {read_notifications++;read_bytes+=len;if(publish_legacy_marker_on_read&&off==0x04000000&&len==65536){memset(guest+off+88,0,4);publish_legacy_marker_on_read=false;}}}
 /* PRODUCTION */
 static void put(uint8_t*p,uint32_t v){doa3_sector_put32(p,v);}
 static void init_disc(void){
@@ -92,11 +94,11 @@ static void selective_fill_tests(void)
  w=write_bytes;d=dirty_bytes;
  assert(lr_disk_aio_read_view(&medium,200*2048,2048,&a,&oa,complete,NULL));poll_one();
  assert(write_bytes==w&&dirty_bytes==d);((LRReadViewOwner*)oa)->release(oa);
- assert(lr_disk_aio_read_view(&medium,(200+8192)*2048,2048,&a,&oa,complete,NULL));poll_one();
+ assert(lr_disk_aio_read_view(&medium,(200+17*512)*2048,2048,&a,&oa,complete,NULL));poll_one();
  assert(write_bytes==w&&dirty_bytes==d);((LRReadViewOwner*)oa)->release(oa);
  for(unsigned k=0;k<8;k++)((LRReadViewOwner*)o[k])->release(o[k]);
  /* Once unpinned, the same collision performs the normal full replacement. */
- assert(lr_disk_aio_read_view(&medium,(200+8192)*2048,2048,&a,&oa,complete,NULL));poll_one();
+ assert(lr_disk_aio_read_view(&medium,(200+17*512)*2048,2048,&a,&oa,complete,NULL));poll_one();
  assert(write_bytes-w==2052&&dirty_bytes-d==2052);((LRReadViewOwner*)oa)->release(oa);
  /* Stale outstanding completion must neither compare tags nor write data. */
  assert(lr_disk_aio_read_view(&medium,400*2048,4096,&a,&oa,complete,NULL));
@@ -104,6 +106,43 @@ static void selective_fill_tests(void)
  poll_one();assert(write_bytes==w&&dirty_bytes==d&&read_bytes==r);((LRReadViewOwner*)oa)->release(oa);
  assert(lr_doa3_cache_configure(false));
  puts("PASS selective fill:partial hole,overlapping misses,wrapped valid fallback,8 borrowed views,pinned collision,stale epoch,exact dirty/ownership bytes");
+}
+static void mapping_restore_tests(void)
+{
+ init_disc();assert(lr_doa3_cache_configure(true));
+ assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));
+ uint8_t *cache=guest+0x04000000,*saved=malloc(DOA3_SECTOR_EXTENT);assert(saved);
+ assert(doa3_sector_u32(cache+88)==DOA3_SECTOR_MAP_FOLD);
+ LRDoa3CacheState state;assert(lr_doa3_cache_state(&state));
+ uint8_t header[128];doa3_cache_header(&state,header,DOA3_SECTOR_MAP_DIRECT);
+ Doa3SectorCore legacy={0};
+ assert(doa3_sector_bind(&legacy,cache,DOA3_SECTOR_EXTENT,doa3_cache.first,doa3_cache.count,header,false));
+ doa3_sector_fill(&legacy,8292*2048,source[0],2048);
+ memcpy(saved,cache,DOA3_SECTOR_EXTENT);uint64_t w=write_bytes,d=dirty_bytes;
+ /* DSP ownership synchronization publishes the actual legacy marker. Decode
+  * before the READ callback would incorrectly reject this valid saved image. */
+ doa3_sector_put32(cache+88,0xdeadbeef);publish_legacy_marker_on_read=true;
+ assert(lr_doa3_cache_restore(&state)&&doa3_cache.core.mapping==DOA3_SECTOR_MAP_DIRECT);
+ assert(!publish_legacy_marker_on_read&&!memcmp(saved,cache,DOA3_SECTOR_EXTENT)&&write_bytes==w&&dirty_bytes==d);
+ const void *a;void *oa;unsigned old=backend;
+ assert(lr_disk_aio_read_view(&medium,8292*2048,2048,&a,&oa,complete,NULL));poll_one();
+ assert(backend==old);((LRReadViewOwner*)oa)->release(oa);
+ /* Only the marker changes: direct placement cannot be accepted as folded. */
+ doa3_sector_put32(cache+88,DOA3_SECTOR_MAP_FOLD);
+ assert(!lr_doa3_cache_restore(&state)&&!doa3_cache.core.active);
+ assert(doa3_cache.core.mapping==DOA3_SECTOR_MAP_INVALID&&!doa3_cache.core.guest);
+ assert(write_bytes==w&&dirty_bytes==d);
+ assert(lr_doa3_cache_state(&state)&&(state.flags&LR_DOA3_CACHE_RESERVED));
+ memcpy(cache,saved,DOA3_SECTOR_EXTENT);doa3_sector_put32(cache+88,0xdeadbeef);
+ assert(!lr_doa3_cache_restore(&state)&&!doa3_cache.core.active);
+ assert(doa3_cache.core.mapping==DOA3_SECTOR_MAP_INVALID&&!doa3_cache.core.guest);
+ assert(write_bytes==w&&dirty_bytes==d);
+ memcpy(cache,saved,DOA3_SECTOR_EXTENT);
+ assert(lr_doa3_cache_restore(&state)&&!memcmp(cache,saved,DOA3_SECTOR_EXTENT));
+ assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));
+ assert(doa3_cache.core.mapping==DOA3_SECTOR_MAP_FOLD&&doa3_sector_u32(cache+88)==DOA3_SECTOR_MAP_FOLD);
+ assert(lr_doa3_cache_configure(false)&&doa3_cache.core.mapping==DOA3_SECTOR_MAP_INVALID);
+ free(saved);puts("PASS production mapping:legacy full-RAM-exact restore,old hit,new-bind marker,wrong slot/unknown fail closed,reservation retained");
 }
 int main(void){
  init_disc();assert(lr_doa3_cache_configure(true));assert(lr_doa3_cache_backend_eligible());LRDoa3CacheState pre,saved;
@@ -124,7 +163,7 @@ int main(void){
  LRDoa3CacheState wrong=saved;wrong.raw_sha1[0]^=1;assert(!lr_doa3_cache_compatible(&wrong));wrong=saved;wrong.flags^=LR_DOA3_CACHE_CHD|LR_DOA3_CACHE_RAW_NATIVE;assert(!lr_doa3_cache_compatible(&wrong));
  /* Pinned collisions fall back; media replacement disables hits, not payload ownership. */
  assert(lr_disk_aio_read_view(&medium,100*2048,2048,&out,&owner,complete,NULL));poll_one();void *pin=owner;
- assert(lr_disk_aio_read_view(&medium,(100+8192)*2048,2048,&out,&owner,complete,NULL));poll_one();drop();owner=pin;drop();
+ assert(lr_disk_aio_read_view(&medium,(100+17*512)*2048,2048,&out,&owner,complete,NULL));poll_one();drop();owner=pin;drop();
  medium.media_id++;doa3_cache_media_changed(&medium);assert(!lr_doa3_cache_state(&pre));assert(lr_disk_aio_read_view(&medium,100*2048,2048,&out,&owner,complete,NULL));poll_one();drop();
  assert(lr_doa3_cache_configure(true));assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));
  ScatterGatherEntry entries[2]={{0x100000,2048},{0x04010000,2048}};QEMUSGList sg={entries,2,&address_space_memory};
@@ -139,6 +178,6 @@ int main(void){
  assert(lr_doa3_cache_disable());medium.m.chd=NULL;medium.m.kind=LR_MEDIUM_FILE;assert(lr_doa3_cache_configure(true)&&!lr_doa3_cache_backend_eligible());assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));old=dirty;
  assert(lr_disk_aio_read_view(&medium,100*2048,2048,&out,&owner,complete,NULL));poll_one();drop();assert(dirty==old&&!doa3_cache.core.active); LRDoa3CacheState rawmm;assert(lr_doa3_cache_state(&rawmm));rawmm.flags&=~LR_DOA3_CACHE_RESERVED;rawmm.physical_base=rawmm.allocation_size=0;assert(lr_doa3_cache_compatible(&rawmm));rawmm.flags|=LR_DOA3_CACHE_KERNEL_MM;assert(!lr_doa3_cache_compatible(&rawmm));
  assert(lr_doa3_cache_configure(false));assert(!region.refs);
- selective_fill_tests();
+ selective_fill_tests();mapping_restore_tests();
  puts("PASS actual provider/API: deferred miss/hit, real guest storage, pins/collision, state mode/restore, identity refusal, RAM admission, media invalidation and mapped ISO bypass");return 0;
 }
