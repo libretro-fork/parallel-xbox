@@ -104,6 +104,13 @@ static void xemu_doa3_motion_boot_finished(bool success){(void)success;}
 static bool doa3_kernel_owners_prepare(Doa3UpperRead read,void*p,uint32_t ram,uint32_t pc,
                                      bool admitted,const Doa3UpperOwners *o,Doa3KernelBootPlan *q)
 {(void)o;return doa3_kernel_boot_prepare(read,p,ram,pc,admitted,q);}
+typedef struct {uint32_t cache_physical,motion_physical,motion_bytes;} Doa3UpperLayout;
+static bool xemu_doa3_motion_retiring_layout(Doa3UpperLayout *o)
+{Doa3UpperOwners old;if(!xemu_doa3_motion_retiring(&old))return false;
+ *o=(Doa3UpperLayout){old.cache_physical,old.motion_physical,old.motion_physical?0x800000:0};return true;}
+static bool doa3_kernel_layout_prepare(Doa3UpperRead read,void*p,uint32_t ram,uint32_t pc,
+                                     bool admitted,const Doa3UpperLayout *o,Doa3KernelBootPlan *q)
+{Doa3UpperOwners old={o->cache_physical,o->motion_physical};return doa3_kernel_owners_prepare(read,p,ram,pc,admitted,&old,q);}
 #include "../../patches/doa3/xemu-doa3-kernel-runtime.inc"
 static void reset(void)
 {

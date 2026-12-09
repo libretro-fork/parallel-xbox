@@ -6080,3 +6080,25 @@ expected bases[-12000,5000,3000,7000,-2000,11000] and steps[3,-5,7,-11,13,-17]
 are per-channel signed16 samples repeated each32-source-frame GP block.
 
 `test-seed-completion.py` exercises final-input exhaustion with delayed and split real-SPSC publications, exact key collisions and source ownership; six exact faults restore the parent starvation or break publication/lifetime/idle behavior. `test-seed-dispatch.py` executes the actual FIFO prefix and word-only service with 12-record/four-tail/free-slot bounds, wrap, partial lends, queue framing, saturation, renderer teardown and 13 exact fault controls. Both run in shader CI, including AArch64. MinGW uses fail-fast UBSan traps because it has no ASan runtime; Linux uses ASan plus fail-fast UBSan. No compiler or GPU API is used by the bounded hook.
+
+
+### DOA3 retained motion owners
+
+The asset-free `test-doa3-kernel-layout.py`, `test-doa3-motion-runtime.py`,
+`test-doa3-retain-state.py`, `test-doa3-retain-profiles.py`,
+`test-doa3-retain-meta.py`, `test-doa3-retain-payload.py`,
+`test-doa3-retain-runtime.py` and `test-doa3-retain-state-runtime.py` cover the
+explicit v3/8MiB and v4/0x9B3000 layouts. The runtime fixtures compile the actual
+manager/state coordinator with bounded CPU, media and migration adapters. The
+manager uses a synthetic source profile; original USA source assets are optional
+private fixtures, never embedded in tests. GCC/Clang sanitizer tests and compiled
+semantic mutants cover publication, failed fills, native retries, source epochs,
+borrowed lifetimes, corrupted images, page-table aliases, reset and old readers.
+The state-coordinator mutant run is enabled with `DOA3_STATE_MUTANTS=1`.
+
+Set `DOA3_XBE` and `DOA3_ISO` for original USA source/profile proofs in
+`test-doa3-retain-profiles.py`. `DOA3_FIXED_RYU` optionally supplies the privately
+owned original-native-fixed Ryu image at VA86800000 for the payload validator.
+The separate private 60-asset proof executes the original native fixup before
+validating reconstruction. These correctness tests do not qualify gameplay
+latency, allocation costs, cold shader/PSO recovery or reference-hardware timing.

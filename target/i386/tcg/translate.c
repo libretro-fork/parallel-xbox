@@ -4635,7 +4635,10 @@ static void i386_tr_tb_start(DisasContextBase *db, CPUState *cpu)
         gen_helper_xemu_memory_wait(wait, tcg_env, tcg_constant_ptr(db->tb));
         tcg_gen_brcondi_i32(TCG_COND_NE, wait, 0, tcg_ctx->exitreq_label);
     }
-    if ((xemu_doa3_mm_init_entry && db->pc_first == xemu_doa3_mm_init_entry) ||
+    if ((xemu_doa3_retain_hooks &&
+         (db->pc_first == 0x7e720 || db->pc_first == 0x7e7aa ||
+          db->pc_first == 0x7e030)) ||
+        (xemu_doa3_mm_init_entry && db->pc_first == xemu_doa3_mm_init_entry) ||
         (xemu_xbe_runtime_entry && db->pc_first == xemu_xbe_runtime_entry) ||
         (xemu_xbe_runtime_entry2 && db->pc_first == xemu_xbe_runtime_entry2)) {
         gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first));

@@ -54,6 +54,19 @@ jobs:
         run: python3 libretro/tests/test-vk-index-packing.py . cc
       - name: Batched vertex constants preserve word upload behavior
         run: python3 libretro/tests/test-constant-rows.py . cc
+      - name: DOA3 retained motion ownership and state compatibility
+        run: |
+          python3 libretro/tests/test-doa3-kernel-layout.py
+          cc -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -I. libretro/tests/test-doa3-kernel-runtime.c -o /tmp/doa3-kernel-runtime
+          /tmp/doa3-kernel-runtime
+          python3 libretro/tests/test-doa3-motion-runtime.py
+          python3 libretro/tests/test-doa3-retain-state.py
+          python3 libretro/tests/test-doa3-retain-profiles.py
+          python3 libretro/tests/test-doa3-retain-payload.py
+          python3 libretro/tests/test-doa3-retain-meta.py
+          python3 libretro/tests/test-doa3-retain-runtime.py
+          python3 libretro/tests/test-doa3-retain-state-runtime.py
+          python3 libretro/tests/test-doa3-fastio-entry.py
       - name: TLB dirty promotion preserves unrelated physical mappings
         run: |
           python3 libretro/tests/test-tlb-dirty.py . cc

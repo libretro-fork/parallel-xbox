@@ -18,6 +18,7 @@ static bool doa3_fast_io=true,constructor,native_call,cache_call,apply_ok=true;
 static unsigned applications,disabled,cache_entries;
 static void doa3_kernel_runtime_entry(CPUState*c,uint64_t p){(void)c;(void)p;}
 static void xemu_doa3_motion_entry(CPUState*c,uint64_t p){(void)c;(void)p;}
+static void doa3_retain_entry(CPUState*c,uint64_t p){(void)c;(void)p;}
 static bool xemu_doa3_expansion_pending(void){return cache_call;}
 bool xemu_doa3_motion_pending(void){return native_call||constructor;}
 static bool xemu_doa3_motion_native_pending(void){return native_call;}

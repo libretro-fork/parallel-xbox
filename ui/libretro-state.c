@@ -22,6 +22,7 @@
 #include "exec/cpu-common.h"
 #include "exec/target_page.h"
 #include "hw/boards.h"
+#include "hw/xbox/xbe-runtime.h"
 #include "migration/qemu-file.h"
 #include "migration/savevm.h"
 #include "migration/migration.h"
@@ -52,6 +53,7 @@ typedef struct LRStateHeader {
     uint64_t hdd_writes; /* the HDD's writes by then, in that process */
 } LRStateHeader;
 _Static_assert(sizeof(LRStateHeader)==DOA3_STATE_HEADER_BYTES,"state envelope ABI");
+_Static_assert((unsigned)DOA3_RETAIN_PREFIX_BYTES==(unsigned)DOA3_MOTION_PREFIX_BYTES,"v3/v4 prefix capacity");
 
 /* Room for everything but RAM: the devices' sections, 5.5 MB measured
  * (the GPU 4.3 MB, the APU 1.1 MB), nearly all of it arrays of fixed size */
@@ -118,7 +120,7 @@ bool lr_state_save(void *data, size_t size, Error **errp)
         return false;
     }
     if (xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending() ||
-        xemu_doa3_motion_pending()) {
+        xemu_doa3_motion_pending() || xemu_doa3_retain_pending()) {
         error_setg(errp,"DOA3 expansion allocation is still starting; retry the state");
         return false;
     }
@@ -138,6 +140,10 @@ bool lr_state_save(void *data, size_t size, Error **errp)
         error_setg(errp,"DOA3 expansion cache still has an outstanding owner");
         bdrv_drain_all_end();vm_resume(saved_state);return false;
     }
+    if (!xemu_doa3_retain_save_validate()) {
+        error_setg(errp,"DOA3 retained motion metadata or payload failed validation");
+        bdrv_drain_all_end();vm_resume(saved_state);return false;
+    }
     bool configured=lr_doa3_cache_requested() && doa3_xram_uses_layout(cache.flags);
     uint32_t base,bytes;
     bool allocated=xemu_doa3_expansion_reservation(&base,&bytes);
@@ -145,6 +151,7 @@ bool lr_state_save(void *data, size_t size, Error **errp)
     cache.flags&=~LR_DOA3_CACHE_KERNEL_MM;
     if(kernel_ready && (cache.flags&LR_DOA3_CACHE_CHD))cache.flags|=LR_DOA3_CACHE_KERNEL_MM;
     bool motion_layout = motion.flags & DOA3_MOTION_MM_READY;
+    bool retained_layout = motion_layout && motion.version==DOA3_RETAIN_STATE_VERSION;
     if ((!motion_layout && kernel_ready && !configured) || (allocated && !kernel_ready) ||
         (allocated && !configured) ||
         ((cache.flags&LR_DOA3_CACHE_RESERVED) &&
@@ -160,10 +167,12 @@ bool lr_state_save(void *data, size_t size, Error **errp)
             cache.physical_base=base;cache.allocation_size=bytes;
         }
         prefix=motion_layout ? DOA3_MOTION_PREFIX_BYTES : DOA3_EXPANSION_STATE_BYTES;
-        version=motion_layout ? DOA3_MOTION_OUTER_VERSION : LR_STATE_EXPANSION_VERSION;
-        if (!lr_state_expansion_128() || size-sizeof(hdr)<prefix ||
-            !(motion_layout ? doa3_motion_prefix_encode(extension,sizeof(extension),&cache,&motion) :
-              doa3_xram_state_encode(extension,sizeof(extension),&cache))) {
+        version=retained_layout ? DOA3_RETAIN_OUTER_VERSION :
+            (motion_layout ? DOA3_MOTION_OUTER_VERSION : LR_STATE_EXPANSION_VERSION);
+        bool encoded=retained_layout ? doa3_retain_prefix_encode(extension,sizeof(extension),&cache,&motion) :
+            (motion_layout ? doa3_motion_prefix_encode(extension,sizeof(extension),&cache,&motion) :
+             doa3_xram_state_encode(extension,sizeof(extension),&cache));
+        if (!lr_state_expansion_128() || size-sizeof(hdr)<prefix || !encoded) {
             error_setg(errp,"DOA3 expansion state has an incompatible layout");
             bdrv_drain_all_end();vm_resume(saved_state);return false;
         }
@@ -242,20 +251,23 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
         return false;
     }
     if (xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending() ||
-        xemu_doa3_motion_pending() || !lr_doa3_cache_state(&live)) {
+        xemu_doa3_motion_pending() || xemu_doa3_retain_pending() || !lr_doa3_cache_state(&live)) {
         error_setg(errp,"DOA3 expansion has an outstanding allocation or cache owner");
         return false;
     }
     bool configured=lr_doa3_cache_requested() && doa3_xram_uses_layout(live.flags);
     unsigned version=le32_to_cpu(hdr.version);
-    bool motion_layout=version==DOA3_MOTION_OUTER_VERSION;
+    bool retained_layout=version==DOA3_RETAIN_OUTER_VERSION;
+    bool motion_layout=retained_layout || version==DOA3_MOTION_OUTER_VERSION;
     uint32_t legacy_flags=live.flags;
     if (!configured && (legacy_flags&LR_DOA3_CACHE_CHD)) legacy_flags=0;
-    bool layout_ok=motion_layout ?
-        doa3_motion_state_layout(version,le32_to_cpu(hdr.reserved),len,data,size,
+    bool layout_ok=retained_layout ?
+        doa3_retain_state_layout(version,le32_to_cpu(hdr.reserved),len,data,size,
             xemu_doa3_motion_requested(),lr_state_expansion_128(),&stream_offset,&cache,&motion) :
-        doa3_xram_state_backend_layout(version,le32_to_cpu(hdr.reserved),
-            len,data,size,legacy_flags,lr_state_expansion_128(),&stream_offset,&cache);
+        (motion_layout ? doa3_motion_state_layout(version,le32_to_cpu(hdr.reserved),len,data,size,
+            xemu_doa3_motion_requested(),lr_state_expansion_128(),&stream_offset,&cache,&motion) :
+         doa3_xram_state_backend_layout(version,le32_to_cpu(hdr.reserved),
+            len,data,size,legacy_flags,lr_state_expansion_128(),&stream_offset,&cache));
     if (!layout_ok || ((motion_layout || version==LR_STATE_EXPANSION_VERSION) &&
          !lr_doa3_cache_compatible(&cache)) ||
         (motion_layout && (motion.flags&DOA3_MOTION_CACHE_ALLOCATED) && !lr_doa3_cache_requested())) {
@@ -293,13 +305,20 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
     if (ret==0) {
         uint32_t base=motion_layout?motion.cache_physical:(configured?cache.physical_base:0);
         uint32_t bytes=motion_layout?motion.cache_bytes:(configured?cache.allocation_size:0);
-        if (!(motion_layout ? xemu_doa3_motion_restore(&motion) :
-              (xemu_doa3_motion_restore_legacy() &&
-               xemu_doa3_kernel_restore(configured && (cache.flags&LR_DOA3_CACHE_KERNEL_MM))))) {
+        bool kernel_valid=retained_layout ? xemu_doa3_motion_restore_retained(&motion) :
+            (motion_layout ? xemu_doa3_motion_restore(&motion) :
+             (xemu_doa3_motion_restore_legacy() &&
+              xemu_doa3_kernel_restore(configured && (cache.flags&LR_DOA3_CACHE_KERNEL_MM))));
+        if (!kernel_valid) {
             error_setg(errp,"restored DOA3 kernel MM layout failed ownership attestation");
             ret=-EINVAL;post_load_valid=false;
         } else if (!xemu_doa3_expansion_restore(base,bytes)) {
             error_setg(errp,"restored DOA3 expansion reservation is not writable owned-layout RAM");
+            ret=-EINVAL;post_load_valid=false;
+        } else if (!xemu_doa3_retain_restore_validate()) {
+            /* Existing controllers may borrow retained interior pointers. A
+             * malformed claimed payload cannot merely become a cache miss. */
+            error_setg(errp,"restored DOA3 retained motion payload failed validation");
             ret=-EINVAL;post_load_valid=false;
         } else if ((motion_layout || configured) && !lr_doa3_cache_restore(&cache)) {
             /* Payload tags are a recoverable cache miss, not a reason to run

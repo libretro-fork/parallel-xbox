@@ -93,9 +93,9 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
         Doa3KernelBootPlan plan;
         uint8_t stack[132];
         uint32_t sp = e->regs[R_ESP];
-        Doa3UpperOwners retiring;
-        bool typed=xemu_doa3_motion_retiring(&retiring);
-        bool prepared=typed ? doa3_kernel_owners_prepare(doa3_mm_read,&m,
+        Doa3UpperLayout retiring;
+        bool typed=xemu_doa3_motion_retiring_layout(&retiring);
+        bool prepared=typed ? doa3_kernel_layout_prepare(doa3_mm_read,&m,
             MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
             xemu_doa3_expansion_enabled(),&retiring,&plan) :
             doa3_kernel_boot_prepare(doa3_mm_read,&m,

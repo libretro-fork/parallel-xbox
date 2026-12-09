@@ -5,12 +5,12 @@
 static struct {
     bool requested,eligible,session,settled,inflight,constructor,patched,booted,resetting;
     bool retiring_valid;
-    uint32_t ram,physical,cache_physical,stack,cr3,flags,fp_hflags;
-    Doa3UpperOwners retiring;
+    uint32_t ram,physical,motion_bytes,state_version,cache_physical,stack,cr3,flags,fp_hflags;
+    Doa3UpperLayout retiring;
     target_ulong regs[CPU_NB_REGS];uint8_t stack_bytes[24];uint32_t stack_phys[2];
     uint8_t fp[offsetof(CPUX86State,opmask_regs)-offsetof(CPUX86State,fpstt)];
 } motion_runtime;
-static void motion_current_cache(Doa3UpperOwners *o)
+static void motion_current_cache(Doa3UpperLayout *o)
 {
     uint32_t n=0,p=0;
     if(xemu_doa3_expansion_reservation(&p,&n) && n==DOA3_EXPANSION_BYTES)o->cache_physical=p;
@@ -52,6 +52,7 @@ void xemu_doa3_motion_configure(bool requested,uint32_t actual_ram,bool source_e
     motion_runtime.requested=requested;motion_runtime.ram=actual_ram;motion_runtime.eligible=source_eligible;
     if(!motion_runtime.inflight && !motion_runtime.physical && !motion_runtime.patched) {
         motion_runtime.session=xemu_doa3_motion_requested();motion_runtime.settled=false;
+        if(motion_runtime.session)motion_runtime.state_version=DOA3_RETAIN_STATE_VERSION;
         if(motion_runtime.session) {
             motion_runtime.retiring_valid=true;motion_runtime.resetting=true;
         } else {motion_runtime.resetting=false;motion_runtime.settled=true;}
@@ -66,8 +67,14 @@ bool xemu_doa3_motion_native_pending(void)
 {return motion_runtime.inflight;}
 uint32_t xemu_doa3_motion_watch(void)
 {return motion_runtime.constructor?0x81d31:0;}
-bool xemu_doa3_motion_retiring(Doa3UpperOwners *owners)
+bool xemu_doa3_motion_retiring_layout(Doa3UpperLayout *owners)
 {if(!owners||!motion_runtime.retiring_valid)return false;*owners=motion_runtime.retiring;return true;}
+bool xemu_doa3_motion_retiring(Doa3UpperOwners *owners)
+{
+    if(!owners||!motion_runtime.retiring_valid||
+       (motion_runtime.retiring.motion_physical&&motion_runtime.retiring.motion_bytes!=DOA3_MOTION_BYTES))return false;
+    *owners=(Doa3UpperOwners){motion_runtime.retiring.cache_physical,motion_runtime.retiring.motion_physical};return true;
+}
 void xemu_doa3_motion_boot_finished(bool success)
 {
     if(!success) {
@@ -75,7 +82,7 @@ void xemu_doa3_motion_boot_finished(bool success)
         motion_runtime.booted=false;return;
     }
     bool active=motion_runtime.session||motion_runtime.retiring_valid;
-    motion_runtime.retiring=(Doa3UpperOwners){0};motion_runtime.retiring_valid=false;
+    motion_runtime.retiring=(Doa3UpperLayout){0};motion_runtime.retiring_valid=false;
     motion_runtime.resetting=false;motion_runtime.booted=active;
 }
 /* QEMU resets CPU registers before some reset callbacks. Attest retiring
@@ -93,19 +100,25 @@ static bool motion_retired_read(void *opaque,uint32_t va,void *out,size_t n)
 }
 bool xemu_doa3_motion_begin_reset(uint32_t old_cache_physical,uint32_t old_cache_bytes)
 {
-    if(motion_runtime.inflight||motion_runtime.constructor ||
+    /* The guest graph is already reset/unloaded. A completed upper owner can
+     * retire even if the lower-bank constructor had not reached81D31. Saving
+     * that interval remains forbidden; an in-flight native allocation does not
+     * yet have a complete owner and must never be abandoned by this API. */
+    if(motion_runtime.inflight || (motion_runtime.constructor&&!motion_runtime.physical) ||
        (old_cache_physical && old_cache_bytes!=DOA3_EXPANSION_BYTES) ||
        (!old_cache_physical && old_cache_bytes))return false;
-    Doa3UpperOwners old={old_cache_physical?old_cache_physical:motion_runtime.cache_physical,motion_runtime.physical};
+    Doa3UpperLayout old={old_cache_physical?old_cache_physical:motion_runtime.cache_physical,
+                        motion_runtime.physical,motion_runtime.motion_bytes};
     if(!old.cache_physical&&!old.motion_physical&&motion_runtime.retiring_valid)
         old=motion_runtime.retiring;
     bool extended=xemu_doa3_motion_requested() || old.motion_physical;
     if(old.cache_physical||old.motion_physical) {
         if(!first_cpu)return false;
-        if(!doa3_kernel_owners_attest(motion_retired_read,NULL,&old))return false;
+        if(!doa3_kernel_layout_attest(motion_retired_read,NULL,&old))return false;
     }
     motion_runtime.retiring=old;motion_runtime.retiring_valid=extended;
-    motion_runtime.physical=0;motion_runtime.cache_physical=0;motion_runtime.patched=false;motion_runtime.booted=false;
+    motion_runtime.physical=0;motion_runtime.motion_bytes=0;motion_runtime.cache_physical=0;motion_runtime.patched=false;motion_runtime.booted=false;
+    motion_runtime.constructor=false;
     motion_runtime.session=xemu_doa3_motion_requested();motion_runtime.settled=false;
     motion_runtime.resetting=extended;return true;
 }
@@ -123,46 +136,58 @@ bool xemu_doa3_motion_state(Doa3MotionState *out)
     if(xemu_doa3_motion_pending())return false;
     if(!motion_runtime.booted)return true; /* native/cache-only uses legacy codec */
     if(!first_cpu||!xemu_doa3_kernel_ready())return false;
-    Doa3UpperOwners owners={.motion_physical=motion_runtime.physical};motion_current_cache(&owners);
+    Doa3UpperLayout owners={.motion_physical=motion_runtime.physical,.motion_bytes=motion_runtime.motion_bytes};motion_current_cache(&owners);
     Doa3StartupMemory m={.cpu=first_cpu};
-    if(!doa3_kernel_owners_attest(doa3_mm_read,&m,&owners) ||
+    if(!doa3_kernel_layout_attest(doa3_mm_read,&m,&owners) ||
        !doa3_motion_recipe(doa3_mm_read,&m,motion_runtime.physical,motion_runtime.patched) ||
        (motion_runtime.patched && !doa3_motion_bindings(doa3_mm_read,&m,motion_runtime.physical)))return false;
     motion_runtime.cache_physical=owners.cache_physical;
-    *out=(Doa3MotionState){.version=1,.flags=DOA3_MOTION_MM_READY,
+    *out=(Doa3MotionState){.version=motion_runtime.state_version,.flags=DOA3_MOTION_MM_READY,
         .profile_id=DOA3_MOTION_PROFILE};
-    if(owners.motion_physical){out->flags|=DOA3_MOTION_ALLOCATED;out->motion_physical=owners.motion_physical;out->motion_bytes=DOA3_MOTION_BYTES;}
+    if(owners.motion_physical){out->flags|=DOA3_MOTION_ALLOCATED;out->motion_physical=owners.motion_physical;out->motion_bytes=owners.motion_bytes;}
     if(motion_runtime.patched)out->flags|=DOA3_MOTION_PATCHED;
     if(owners.cache_physical){out->flags|=DOA3_MOTION_CACHE_ALLOCATED;out->cache_physical=owners.cache_physical;out->cache_bytes=DOA3_EXPANSION_BYTES;}
     return true;
 }
-bool xemu_doa3_motion_restore(const Doa3MotionState *saved)
+static bool motion_restore_record(const Doa3MotionState *saved,unsigned version,uint32_t expected_bytes)
 {
     if(!saved||!first_cpu||motion_runtime.inflight||!xemu_doa3_motion_requested()||
-       saved->version!=1 || saved->profile_id!=DOA3_MOTION_PROFILE || saved->reserved ||
+       saved->version!=version || saved->profile_id!=DOA3_MOTION_PROFILE || saved->reserved ||
        !(saved->flags&DOA3_MOTION_MM_READY) || (saved->flags&~15u) ||
        (!!(saved->flags&DOA3_MOTION_ALLOCATED)!=!!saved->motion_physical) ||
        (!!(saved->flags&DOA3_MOTION_CACHE_ALLOCATED)!=!!saved->cache_physical) ||
-       (saved->motion_physical?saved->motion_bytes!=DOA3_MOTION_BYTES:saved->motion_bytes!=0) ||
+       (saved->motion_physical?saved->motion_bytes!=expected_bytes:saved->motion_bytes!=0) ||
        (saved->cache_physical?saved->cache_bytes!=DOA3_EXPANSION_BYTES:saved->cache_bytes!=0) ||
        ((saved->flags&DOA3_MOTION_PATCHED)&&!saved->motion_physical))return false;
-    Doa3UpperOwners owners={saved->cache_physical,saved->motion_physical};
+    Doa3UpperLayout owners={saved->cache_physical,saved->motion_physical,saved->motion_bytes};
     Doa3StartupMemory m={.cpu=first_cpu};
     bool patched=saved->flags&DOA3_MOTION_PATCHED;
     if(!doa3_mm_context(&X86_CPU(first_cpu)->env) ||
-       !doa3_kernel_owners_attest(doa3_mm_read,&m,&owners) ||
+       !doa3_kernel_layout_attest(doa3_mm_read,&m,&owners) ||
        !doa3_motion_recipe(doa3_mm_read,&m,owners.motion_physical,patched) ||
        (patched&&!doa3_motion_bindings(doa3_mm_read,&m,owners.motion_physical)))return false;
-    motion_runtime.physical=owners.motion_physical;motion_runtime.cache_physical=owners.cache_physical;
+    motion_runtime.physical=owners.motion_physical;motion_runtime.motion_bytes=owners.motion_bytes;
+    motion_runtime.state_version=version;motion_runtime.cache_physical=owners.cache_physical;
     motion_runtime.patched=patched;
     motion_runtime.session=false;motion_runtime.settled=true;motion_runtime.booted=true;
     motion_runtime.constructor=false;motion_runtime.resetting=false;motion_runtime.retiring_valid=false;
     doa3_mm_ready_state=true;doa3_mm_set_entry(0);return true;
 }
+bool xemu_doa3_motion_restore(const Doa3MotionState *saved)
+{return motion_restore_record(saved,DOA3_MOTION_STATE_VERSION,DOA3_MOTION_BYTES);}
+bool xemu_doa3_motion_restore_retained(const Doa3MotionState *saved)
+{return motion_restore_record(saved,DOA3_RETAIN_STATE_VERSION,DOA3_RETAIN_BYTES);}
+bool xemu_doa3_motion_owner(uint32_t *physical,uint32_t *bytes)
+{
+    if(!motion_runtime.physical||motion_runtime.inflight||motion_runtime.constructor)return false;
+    if(physical)*physical=motion_runtime.physical;
+    if(bytes)*bytes=motion_runtime.motion_bytes;
+    return true;
+}
 bool xemu_doa3_motion_restore_legacy(void)
 {
     if(motion_runtime.inflight)return false;
-    motion_runtime.physical=0;motion_runtime.cache_physical=0;motion_runtime.patched=false;motion_runtime.booted=false;
+    motion_runtime.physical=0;motion_runtime.motion_bytes=0;motion_runtime.cache_physical=0;motion_runtime.patched=false;motion_runtime.booted=false;
     motion_runtime.session=false;motion_runtime.settled=true;motion_runtime.constructor=false;
     motion_runtime.resetting=false;motion_runtime.retiring_valid=false;return true;
 }
@@ -194,12 +219,12 @@ void xemu_doa3_motion_entry(CPUState *cpu,uint64_t pc)
            !doa3_mm_context(e))motion_runtime_stop(cpu,"wrong native return context");
         uint32_t result=e->regs[R_EAX],physical=0;
         Doa3StartupMemory m={.cpu=cpu};
-        bool valid=result>=0x84012000 && result<=0x87800000 && !(result&4095);
+        bool valid=result>=0x84012000 && result<=UINT32_C(0x88000000)-DOA3_RETAIN_BYTES && !(result&4095);
         if(valid)physical=result-0x80000000;
-        Doa3UpperOwners owners={.motion_physical=physical};
+        Doa3UpperLayout owners={.motion_physical=physical,.motion_bytes=DOA3_RETAIN_BYTES};
         motion_current_cache(&owners);
-        valid=valid && doa3_kernel_owners_attest(doa3_mm_read,&m,&owners);
-        for(uint32_t off=0;valid && off<DOA3_MOTION_BYTES;off+=4096) {
+        valid=valid && doa3_kernel_layout_attest(doa3_mm_read,&m,&owners);
+        for(uint32_t off=0;valid && off<DOA3_RETAIN_BYTES;off+=4096) {
             uint32_t pa;
             valid=translate(e,result+off,true,&pa) && pa==physical+off && physical_ram(pa,4096);
         }
@@ -222,20 +247,22 @@ void xemu_doa3_motion_entry(CPUState *cpu,uint64_t pc)
         motion_runtime_restore(e);motion_runtime.inflight=false;
         if(!result) {
             Doa3StartupMemory empty={.cpu=cpu};
-            Doa3UpperOwners unchanged={0};motion_current_cache(&unchanged);
-            if(!doa3_kernel_owners_attest(doa3_mm_read,&empty,&unchanged))
+            Doa3UpperLayout unchanged={0};motion_current_cache(&unchanged);
+            if(!doa3_kernel_layout_attest(doa3_mm_read,&empty,&unchanged))
                 motion_runtime_stop(cpu,"NULL allocation changed pool");
             info_report("DOA3 motion allocation unavailable: stock banks retained");
         } else {
             if(!valid)motion_runtime_stop(cpu,"allocation owner proof failed");
-            motion_runtime.physical=physical;
+            motion_runtime.physical=physical;motion_runtime.motion_bytes=DOA3_RETAIN_BYTES;
+            if(!doa3_retain_owner_ready(cpu,physical,DOA3_RETAIN_BYTES))
+                motion_runtime_stop(cpu,"retained metadata initialization refused");
             motion_runtime.patched=doa3_motion_entry_publish(cpu,result);
             Doa3StartupMemory verify={.cpu=cpu};
             if(!doa3_motion_recipe(doa3_mm_read,&verify,physical,motion_runtime.patched))
                 motion_runtime_stop(cpu,"bank recipe publication incoherent");
             motion_runtime.constructor=motion_runtime.patched;
             doa3_mm_set_entry(xemu_doa3_motion_watch());
-            info_report("DOA3 motion RAM owned %08x bytes %08x",physical,DOA3_MOTION_BYTES);
+            info_report("DOA3 motion RAM owned %08x bytes %08x",physical,DOA3_RETAIN_BYTES);
         }
         cpu_loop_exit_noexc(cpu);return;
     }
@@ -250,9 +277,9 @@ void xemu_doa3_motion_entry(CPUState *cpu,uint64_t pc)
     bool identified=identity(e,&imported);
     protected.collect=false;
     if(!identified)motion_runtime_stop(cpu,"USA/kernel identity refused");
-    Doa3StartupMemory m={.cpu=cpu};Doa3UpperOwners owners={0};
+    Doa3StartupMemory m={.cpu=cpu};Doa3UpperLayout owners={0};
     motion_current_cache(&owners);
-    if(!doa3_kernel_owners_attest(doa3_mm_read,&m,&owners))
+    if(!doa3_kernel_layout_attest(doa3_mm_read,&m,&owners))
         motion_runtime_stop(cpu,"initial typed MM ownership refused");
     for(unsigned i=0;i<m.count;i++)protect_page(m.map[i].pa);
     for(unsigned i=0;i<m.tables;i++)protect_page(m.table[i]);
@@ -272,7 +299,7 @@ void xemu_doa3_motion_entry(CPUState *cpu,uint64_t pc)
     motion_runtime.flags=cpu_compute_eflags(e);motion_runtime.fp_hflags=e->hflags&HF_FPU_PC_MASK;
     motion_runtime.stack=sp;motion_runtime.cr3=e->cr[3];
     uint8_t args[24];stl_le_p(args,DOA3_EXPANSION_ENTRY);
-    const uint32_t values[]={DOA3_MOTION_BYTES,0x04012000,0x07ffffff,4096,4};
+    const uint32_t values[]={DOA3_RETAIN_BYTES,0x04012000,0x07ffffff,4096,4};
     for(unsigned i=0;i<5;i++)stl_le_p(args+4+i*4,values[i]);
     for(unsigned k=0;k<24;k++) {
         uint32_t va=sp-24+k;

@@ -3,21 +3,26 @@
 #define XEMU_DOA3_KERNEL_OWNERS_H
 #include "xemu-doa3-kernel-boot.h"
 typedef struct Doa3UpperOwners {uint32_t cache_physical,motion_physical;} Doa3UpperOwners;
+/* Exact declared layout; no byte count is inferred from the PFN database. */
+#define DOA3_UPPER_RETAIN_BYTES UINT32_C(0x009b3000)
+typedef struct Doa3UpperLayout {uint32_t cache_physical,motion_physical,motion_bytes;} Doa3UpperLayout;
 static inline bool doa3_kernel_owner_extent(uint32_t base,uint32_t bytes)
 {return !base || (!(base&4095) && base>=0x04012000 && base<=0x08000000-bytes);}
-static inline bool doa3_kernel_owners_valid(const Doa3UpperOwners *o)
+static inline bool doa3_kernel_layout_valid(const Doa3UpperLayout *o)
 {
-    return o && doa3_kernel_owner_extent(o->cache_physical,0x1010000) &&
-        doa3_kernel_owner_extent(o->motion_physical,0x800000) &&
+    return o && (!o->motion_physical ? !o->motion_bytes :
+        (o->motion_bytes==0x800000 || o->motion_bytes==DOA3_UPPER_RETAIN_BYTES)) &&
+        doa3_kernel_owner_extent(o->cache_physical,0x1010000) &&
+        doa3_kernel_owner_extent(o->motion_physical,o->motion_bytes) &&
         (!o->cache_physical || !o->motion_physical ||
          (uint64_t)o->cache_physical+0x1010000<=o->motion_physical ||
-         (uint64_t)o->motion_physical+0x800000<=o->cache_physical);
+         (uint64_t)o->motion_physical+o->motion_bytes<=o->cache_physical);
 }
-static inline bool doa3_kernel_owners_pool(Doa3UpperRead read,void *p,const uint8_t image[4096],
-                                          const Doa3UpperOwners *owners)
+static inline bool doa3_kernel_layout_pool(Doa3UpperRead read,void *p,const uint8_t image[4096],
+                                          const Doa3UpperLayout *owners)
 {
-    if(!read || !doa3_kernel_owners_valid(owners))return false;
-    const uint32_t expected=(owners->cache_physical?0x1010:0)+(owners->motion_physical?0x800:0);
+    if(!read || !doa3_kernel_layout_valid(owners))return false;
+    const uint32_t expected=(owners->cache_physical?0x1010:0)+(owners->motion_bytes/4096);
     uint8_t b[256],heads[128],seen[(DOA3_MM_BOOT_CAPACITY+7)/8];
     uint32_t freecount,available,allocated,magic,v;
     for(unsigned i=0;i<4096;i+=sizeof(b)) {
@@ -63,7 +68,7 @@ static inline bool doa3_kernel_owners_pool(Doa3UpperRead read,void *p,const uint
         busy++;run++;
         if(v&0x200) {
             bool cache=owners->cache_physical && run_first==(owners->cache_physical>>12) && run==0x1010;
-            bool motion=owners->motion_physical && run_first==(owners->motion_physical>>12) && run==0x800;
+            bool motion=owners->motion_physical && run_first==(owners->motion_physical>>12) && run==owners->motion_bytes/4096;
             if(!cache && !motion)return false;
             terminal++;run=0;
         }
@@ -73,17 +78,17 @@ static inline bool doa3_kernel_owners_pool(Doa3UpperRead read,void *p,const uint
 
 
 
-static inline bool doa3_kernel_owners_attest(Doa3UpperRead read,void *p,const Doa3UpperOwners *owners)
+static inline bool doa3_kernel_layout_attest(Doa3UpperRead read,void *p,const Doa3UpperLayout *owners)
 {
     uint8_t image[4096];
     return read && doa3_boot_image(read,p,image) &&
-        doa3_kernel_owners_pool(read,p,image,owners) &&
+        doa3_kernel_layout_pool(read,p,image,owners) &&
         doa3_boot_pdes(read,p,false) && doa3_boot_source(read,p,true);
 }
 /* Cold reset keeps retiring roles until the genuine guest bootstrap rebuilds
  * its private pool. Early PDEs/source are new; only old pool/code is retained. */
-static inline bool doa3_kernel_owners_prepare(Doa3UpperRead read,void *p,
-                   uint32_t ram,uint32_t pc,bool admitted,const Doa3UpperOwners *old,
+static inline bool doa3_kernel_layout_prepare(Doa3UpperRead read,void *p,
+                   uint32_t ram,uint32_t pc,bool admitted,const Doa3UpperLayout *old,
                    Doa3KernelBootPlan *plan)
 {
     uint8_t flag;uint32_t v;
@@ -94,12 +99,26 @@ static inline bool doa3_kernel_owners_prepare(Doa3UpperRead read,void *p,
     for(unsigned i=0;i<4;i++)if(!doa3_boot_word(read,p,counter[i],&v)||v)return false;
     if(!doa3_boot_image(read,p,plan->image))return false;
     bool pristine=doa3_boot_zero(read,p,0x84000000,0x12000);
-    if(!pristine&&!doa3_kernel_owners_pool(read,p,plan->image,old))return false;
+    if(!pristine&&!doa3_kernel_layout_pool(read,p,plan->image,old))return false;
     plan->reusable=!pristine;plan->call[0]=0xe8;
     doa3_upper_u32(plan->call+1,DOA3_MM_BOOT_GUEST-(DOA3_MM_BOOT_CALL+5));
     doa3_upper_u32(plan->limit,0xc030087c);return true;
 }
+/* Legacy source/state APIs remain strict8MiB wrappers. In particular a
+ * 9B3000 run cannot be concealed behind an old two-field owner declaration. */
+static inline Doa3UpperLayout doa3_kernel_legacy_layout(const Doa3UpperOwners *o)
+{return (Doa3UpperLayout){o->cache_physical,o->motion_physical,o->motion_physical?0x800000:0};}
+static inline bool doa3_kernel_owners_valid(const Doa3UpperOwners *o)
+{if(!o)return false;Doa3UpperLayout l=doa3_kernel_legacy_layout(o);return doa3_kernel_layout_valid(&l);}
+static inline bool doa3_kernel_owners_pool(Doa3UpperRead r,void *p,const uint8_t image[4096],const Doa3UpperOwners *o)
+{if(!o)return false;Doa3UpperLayout l=doa3_kernel_legacy_layout(o);return doa3_kernel_layout_pool(r,p,image,&l);}
+static inline bool doa3_kernel_owners_attest(Doa3UpperRead r,void *p,const Doa3UpperOwners *o)
+{if(!o)return false;Doa3UpperLayout l=doa3_kernel_legacy_layout(o);return doa3_kernel_layout_attest(r,p,&l);}
+static inline bool doa3_kernel_owners_prepare(Doa3UpperRead r,void *p,uint32_t ram,uint32_t pc,
+                                            bool admitted,const Doa3UpperOwners *o,Doa3KernelBootPlan *plan)
+{if(!o)return false;Doa3UpperLayout l=doa3_kernel_legacy_layout(o);return doa3_kernel_layout_prepare(r,p,ram,pc,admitted,&l,plan);}
 /* Runtime coordinator declarations; no retained guest pointers. */
 bool xemu_doa3_motion_retiring(Doa3UpperOwners *owners);
+bool xemu_doa3_motion_retiring_layout(Doa3UpperLayout *layout);
 void xemu_doa3_motion_boot_finished(bool success);
 #endif

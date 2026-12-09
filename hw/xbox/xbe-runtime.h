@@ -63,6 +63,12 @@ void xemu_doa3_mm_watch(bool enable);
 /* a later XBE's, launched by the disc's (xemu_xbe_runtime_frame) */
 extern uint32_t xemu_xbe_runtime_entry2;
 extern bool xemu_xbe_runtime_enabled;
+/* Only the qualified retained-motion layout instruments these read boundaries. */
+extern bool xemu_doa3_retain_hooks;
+bool xemu_doa3_retain_pending(void);
+bool xemu_doa3_retain_save_validate(void);
+bool xemu_doa3_retain_restore_validate(void);
+void xemu_doa3_retain_reset(void);
 /* Video > Skip Redundant Render State */
 extern bool xemu_d3d8_state_filter;
 void xemu_xbe_runtime_frame(CPUState *cpu);

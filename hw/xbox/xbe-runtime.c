@@ -4,6 +4,7 @@
 #include "cpu.h"
 #include "system/block-backend.h"
 #include "block/libretro-disk.h"
+#include "block/libretro-disk-view.h"
 #include "system/memory.h"
 #include "system/address-spaces.h"
 #include "system/cpus.h"
@@ -85,8 +86,23 @@ void xemu_doa3_mm_watch(bool enable)
     doa3_mm_ready_state = doa3_mm_pending_state = false;
     doa3_mm_set_entry(enable ? UINT32_C(0x8001e88a) : 0);
 }
+bool xemu_doa3_retain_hooks;
+static void doa3_retain_set_hooks(bool enabled)
+{
+    if (xemu_doa3_retain_hooks == enabled) return;
+    xemu_doa3_retain_hooks = enabled;
+    if (first_cpu) {
+        RunState saved = runstate_get();
+        bool pause = runstate_is_running() && !current_cpu;
+        if (pause) vm_stop(RUN_STATE_PAUSED);
+        tb_flush__exclusive_or_serial();
+        if (pause) vm_resume(saved);
+    }
+}
+static bool doa3_retain_owner_ready(CPUState *, uint32_t, uint32_t);
 #include "patches/doa3/xemu-doa3-kernel-runtime.inc"
 #include "patches/doa3/xemu-doa3-motion-runtime.inc"
+#include "patches/doa3/xemu-doa3-retain-runtime.inc"
 bool xemu_xbe_runtime_enabled = true;
 bool xemu_d3d8_state_filter;
 static bool doa3_fast_io;
@@ -358,6 +374,7 @@ void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
 {
     doa3_kernel_runtime_entry(cpu, pc);
     xemu_doa3_motion_entry(cpu, pc);
+    doa3_retain_entry(cpu, pc);
     if (pc == DOA3_EXPANSION_ENTRY && doa3_fast_io &&
         !xemu_doa3_expansion_pending() && !xemu_doa3_motion_native_pending() &&
         !doa3_startup_entry_apply(cpu)) {

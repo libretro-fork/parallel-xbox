@@ -1,12 +1,12 @@
 # Slot-owned motion arenas in Expansion RAM
 
-Enable Expansion RAM on Auto uses this recipe for the supported original USA build on actual 128 MiB RAM and the known kernel. RAW ISO and CHD qualify independently of Fast I/O. It relocates four distinct mutable motion buffers without sharing or cloning their payloads. No speed or latency improvement is established.
+Enable Expansion RAM on Auto uses this recipe for the supported original USA build on actual 128 MiB RAM and the known kernel. RAW ISO and CHD qualify independently of Fast I/O. It relocates four distinct mutable motion buffers. A separate bounded retained slot can serve an identical verified source to more than one bank; mutable bank tables remain separate. No speed or latency improvement is established.
 
 The original USA initializer at `81C00..81D34` allocates four permanent
 `0x498000` contiguous banks. Each contains a `0x200000` XPR region, a `0x18000`
 auxiliary region, a `0x80000` CPU model region, and a final `0x200000` motion
 arena. The runtime shrinks each lower bank to `0x298000` and publishes four
-distinct motion arenas from one genuine eight-MiB upper allocation. This can
+distinct motion arenas from one genuine upper allocation. The retained layout uses `0x9B3000` bytes: eight MiB of banks, `0x1B2000` final payload storage and one metadata page. Older v3 states retain the original eight-MiB role. This can
 recover eight MiB of lower RAM without duplicating payloads. The runtime supplies allocation,
 physical ownership, mapping/alias checks, publication timing, and state handling
 with complete typed ownership validation.
@@ -73,3 +73,46 @@ The private native comparison at the same constructor PC measured exactly 2048 a
 Outer version 3 adds a 32-byte typed motion record to the existing 88-byte media descriptor. Exact motion and optional cache owners are validated against the complete kernel/PFN pool, source recipe and bank bindings after RAM restore and before CPU resume. RAW retains its native media descriptor without a sector cache. Cache-owning states refuse when Fast I/O is disabled. Earlier v1/v2 states retain their codecs and do not relocate already-active banks.
 
 State operations remain blocked until the original bank constructor completes. Reset/unload drain I/O lends and retain old owner identities until a supported guest bootstrap validates and recreates the pool. State loading disables old cache views before migration and validates loaded owners rather than initializing them. Failed migration or ownership checks leave the machine stopped.
+
+## Retained source ownership
+
+The supported USA profile admits 60 original main-motion assets. Four bank
+request states must prove that a second queued bank needs the same source before
+claiming the single slot. Character-select and special modes are excluded. There
+is no waiting for a filling slot, replacement policy, bank-size inference, or
+allocation on a hit. Unmatched requests retain the original path.
+
+At the native length-query return, an eligible read's copied destination argument
+changes to final upper storage only after the sector count, source context,
+callback/frame and writable mappings are checked. The original source fingerprint
+and all 44-word record bounds are checked before relocation. Duplicate records
+follow the original fixup guard exactly. Only the canonical index is copied into
+each mutable bank; paired overlays remain local. The native callbacks and their
+completion yields still run. A failed unpublished fill retries the original
+callback with the original ID and destination; an unprovable continuation stops
+rather than fixing up an unfilled bank.
+
+The retained payload and canonical index are never replaced during the session.
+Decoder channels retain interior keyframe pointers even after bank tables change,
+so a bank generation is insufficient evidence to free this owner. DVD/HDD media
+identities, the HDD write generation and a host process cookie restrict new
+borrows. Context changes preserve existing payloads and fall back for new reads.
+A borrowed index is checked before use; payload immutability is source-qualified,
+not established by a whole-file scan on every hit.
+
+Outer v4 keeps the 120-byte prefix but explicitly declares the `0x9B3000` role.
+The final metadata page is a strict, zero-reserved EMPTY/READY record. State save
+and load reject in-flight redirected reads, hits and retries. With guest writers
+stopped, the payload validator reconstructs the original source fingerprint from
+the fixed image, including shared/duplicate records, and checks canonical-index
+and complete fixed-image hashes. Restoring never initializes or repairs guest
+RAM. An invalid claimed image prevents resume because old controllers may still
+borrow it. A fresh process can resume verified old borrowers but its different
+cookie disables new borrows of that old source. v1/v2 and v3 codecs remain
+separate; old eight-MiB owners never trigger retained-tail reads.
+
+The private natural two-player tag test demonstrated a second-bank borrow of a
+1,313,860-byte asset with a 4,404-byte index copy. After moves and partner changes,
+the complete retained image matched the original native fixup byte for byte.
+This establishes a bounded avoided read/fixup, not loading latency, frame-time or
+cold shader/PSO recovery. Those performance gates remain unqualified.

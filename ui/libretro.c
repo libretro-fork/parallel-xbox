@@ -2333,6 +2333,7 @@ static void lr_doa3_expansion_reset(void *opaque)
         bdrv_drain_all_end();
         return;
     }
+    xemu_doa3_retain_reset();
     enabled = lr_doa3_cache_configure(requested) && requested;
     xemu_doa3_expansion_reset();
     xemu_doa3_fast_io_configure(doa3_fast_io_latched);
@@ -2484,6 +2485,7 @@ static void lr_stop_machine(void)
     uint32_t old_base = 0, old_bytes = 0;
     xemu_doa3_expansion_reservation(&old_base, &old_bytes);
     if (xemu_doa3_motion_unload(old_base, old_bytes) && lr_doa3_cache_configure(false)) {
+        xemu_doa3_retain_reset();
         xemu_doa3_expansion_reset();
     } else {
         error_report("DOA3 expansion unload retained an outstanding I/O owner");
