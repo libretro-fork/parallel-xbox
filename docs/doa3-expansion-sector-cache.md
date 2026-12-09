@@ -24,3 +24,8 @@ authored offset. This is a bounded content/ownership check, not a whole-disc
 comparison or a guarantee of cold gameplay. Startup-copy avoidance belongs to
 the already separate Fast I/O option. No throughput, loading-time percentage,
 FPS or cold-play performance improvement is claimed here.
+
+
+Selective miss fills compare current sector tags only after read-ownership notifications for the corresponding contiguous tag span (split at the direct-map wrap). Matching immutable sectors and pinned slots are left untouched. Consecutive missing or replaced slots are materialized as one bounded run, with write ownership and dirty notifications for that run alone. The returned CHD provider bytes and deferred callback remain unchanged, including partial misses, wrap fallback, exhausted view tokens and concurrent overlapping requests. The generic cache-core fill contract is unchanged.
+
+ASan/UBSan production-provider controls verify exact write/dirty bytes for partial holes, overlapping misses, already-valid wrap fallback, eight outstanding borrowed views, pinned collision replacement and invalidated completion. Mutants omitting tag read ownership or recopying matching sectors fail those contracts. This reduces redundant materialization when requests overlap; no loading-latency or frame-rate improvement is inferred from copy counts alone.

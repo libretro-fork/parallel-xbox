@@ -222,18 +222,31 @@ static void doa3_cache_miss_done(void *opaque,int ret)
         size_t sectors=m->size/DOA3_SECTOR_BYTES;
         for(size_t i=0;i<sectors;) {
             unsigned slot=(unsigned)(m->offset/DOA3_SECTOR_BYTES+i)&(DOA3_SECTOR_SLOTS-1);
-            if(doa3_cache.core.pins[slot]){i++;continue;}
-            unsigned run=1;
-            while(i+run<sectors && slot+run<DOA3_SECTOR_SLOTS && !doa3_cache.core.pins[slot+run])run++;
-            hwaddr tags=doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot*4;
-            hwaddr payload=doa3_cache.mr_offset+DOA3_SECTOR_META+slot*DOA3_SECTOR_BYTES;
-            lr_dsp_ownership_callback(NULL,doa3_cache.mr,tags,run*4,true);
-            lr_dsp_ownership_callback(NULL,doa3_cache.mr,payload,run*DOA3_SECTOR_BYTES,true);
-            doa3_sector_fill(&doa3_cache.core,m->offset+i*DOA3_SECTOR_BYTES,
-                (const uint8_t*)m->data+i*DOA3_SECTOR_BYTES,run*DOA3_SECTOR_BYTES);
-            memory_region_set_dirty(doa3_cache.mr,tags,run*4);
-            memory_region_set_dirty(doa3_cache.mr,payload,run*DOA3_SECTOR_BYTES);
-            i+=run;
+            size_t span=sectors-i;
+            if(span>DOA3_SECTOR_SLOTS-slot)span=DOA3_SECTOR_SLOTS-slot;
+            size_t end=i+span;
+            /* Tags can be DSP-owned guest RAM. Read ownership precedes every
+             * comparison; never span the direct-map wrap in one notification. */
+            lr_dsp_ownership_callback(NULL,doa3_cache.mr,
+                doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot*4,span*4,false);
+            while(i<end) {
+                slot=(unsigned)(m->offset/DOA3_SECTOR_BYTES+i)&(DOA3_SECTOR_SLOTS-1);
+                uint32_t expected=(uint32_t)(m->offset/DOA3_SECTOR_BYTES+i+1);
+                if(doa3_cache.core.pins[slot] ||
+                   doa3_sector_u32(doa3_sector_tag(&doa3_cache.core,slot))==expected) {i++;continue;}
+                unsigned run=1;
+                while(i+run<end && !doa3_cache.core.pins[slot+run] &&
+                    doa3_sector_u32(doa3_sector_tag(&doa3_cache.core,slot+run))!=expected+run)run++;
+                hwaddr tags=doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot*4;
+                hwaddr payload=doa3_cache.mr_offset+DOA3_SECTOR_META+slot*DOA3_SECTOR_BYTES;
+                lr_dsp_ownership_callback(NULL,doa3_cache.mr,tags,run*4,true);
+                lr_dsp_ownership_callback(NULL,doa3_cache.mr,payload,run*DOA3_SECTOR_BYTES,true);
+                doa3_sector_fill(&doa3_cache.core,m->offset+i*DOA3_SECTOR_BYTES,
+                    (const uint8_t*)m->data+i*DOA3_SECTOR_BYTES,run*DOA3_SECTOR_BYTES);
+                memory_region_set_dirty(doa3_cache.mr,tags,run*4);
+                memory_region_set_dirty(doa3_cache.mr,payload,run*DOA3_SECTOR_BYTES);
+                i+=run;
+            }
         }
     }
     *m->out_data=m->data;*m->out_owner=m->owner;

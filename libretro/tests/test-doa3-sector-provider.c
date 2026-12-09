@@ -57,6 +57,54 @@ static void init_disc(void){
 static unsigned completions;static const void *out;static void *owner;
 static void complete(void*a,int ret){(void)a;assert(!ret);completions++;}
 static void drop(void){assert(owner);((LRReadViewOwner*)owner)->release(owner);owner=NULL;}
+static void selective_fill_tests(void)
+{
+ init_disc();assert(lr_doa3_cache_configure(true));
+ assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));
+ const void *a,*b;void *oa,*ob;uint64_t w,d,r;unsigned nr;
+ /* Partial hit plus hole: the original 4KiB miss remains deferred, but only
+  * the missing sector is dirtied/copied; the retained tag is not rewritten. */
+ assert(lr_disk_aio_read_view(&medium,200*2048,2048,&a,&oa,complete,NULL));poll_one();((LRReadViewOwner*)oa)->release(oa);
+ w=write_bytes;d=dirty_bytes;r=read_bytes;
+ assert(lr_disk_aio_read_view(&medium,200*2048,4096,&a,&oa,complete,NULL));
+ assert(write_bytes==w&&dirty_bytes==d);poll_one();
+ assert(write_bytes-w==2052&&dirty_bytes-d==2052&&read_bytes-r==16);
+ ((LRReadViewOwner*)oa)->release(oa);
+ /* Two misses outstanding before either callback: second completion sees
+  * the first one's matching sector and materializes just its unique hole. */
+ w=write_bytes;d=dirty_bytes;
+ assert(lr_disk_aio_read_view(&medium,300*2048,4096,&a,&oa,complete,NULL));
+ assert(lr_disk_aio_read_view(&medium,301*2048,4096,&b,&ob,complete,NULL));
+ poll_one();assert(write_bytes-w==4104);poll_one();
+ assert(write_bytes-w==6156&&dirty_bytes-d==6156);
+ ((LRReadViewOwner*)oa)->release(oa);((LRReadViewOwner*)ob)->release(ob);
+ /* Crossing the payload wrap cannot produce a contiguous hit. Once both
+  * sectors exist, its second backend completion must perform no writes. */
+ assert(lr_disk_aio_read_view(&medium,8191*2048,4096,&a,&oa,complete,NULL));poll_one();((LRReadViewOwner*)oa)->release(oa);
+ w=write_bytes;d=dirty_bytes;r=read_bytes;nr=read_notifications;
+ assert(lr_disk_aio_read_view(&medium,8191*2048,4096,&a,&oa,complete,NULL));poll_one();
+ assert(write_bytes==w&&dirty_bytes==d&&read_bytes-r==8&&read_notifications-nr==2);
+ ((LRReadViewOwner*)oa)->release(oa);
+ /* All eight hit tokens are borrowed. Backend fallback for already-valid
+  * bytes must not dirty them; pinned collision data must also remain intact. */
+ const void *v[8];void *o[8];
+ for(unsigned k=0;k<8;k++){assert(lr_disk_aio_read_view(&medium,200*2048,2048,&v[k],&o[k],complete,NULL));poll_one();}
+ w=write_bytes;d=dirty_bytes;
+ assert(lr_disk_aio_read_view(&medium,200*2048,2048,&a,&oa,complete,NULL));poll_one();
+ assert(write_bytes==w&&dirty_bytes==d);((LRReadViewOwner*)oa)->release(oa);
+ assert(lr_disk_aio_read_view(&medium,(200+8192)*2048,2048,&a,&oa,complete,NULL));poll_one();
+ assert(write_bytes==w&&dirty_bytes==d);((LRReadViewOwner*)oa)->release(oa);
+ for(unsigned k=0;k<8;k++)((LRReadViewOwner*)o[k])->release(o[k]);
+ /* Once unpinned, the same collision performs the normal full replacement. */
+ assert(lr_disk_aio_read_view(&medium,(200+8192)*2048,2048,&a,&oa,complete,NULL));poll_one();
+ assert(write_bytes-w==2052&&dirty_bytes-d==2052);((LRReadViewOwner*)oa)->release(oa);
+ /* Stale outstanding completion must neither compare tags nor write data. */
+ assert(lr_disk_aio_read_view(&medium,400*2048,4096,&a,&oa,complete,NULL));
+ w=write_bytes;d=dirty_bytes;r=read_bytes;doa3_cache_media_changed(&medium);medium.media_id++;
+ poll_one();assert(write_bytes==w&&dirty_bytes==d&&read_bytes==r);((LRReadViewOwner*)oa)->release(oa);
+ assert(lr_doa3_cache_configure(false));
+ puts("PASS selective fill:partial hole,overlapping misses,wrapped valid fallback,8 borrowed views,pinned collision,stale epoch,exact dirty/ownership bytes");
+}
 int main(void){
  init_disc();assert(lr_doa3_cache_configure(true));assert(lr_doa3_cache_backend_eligible());LRDoa3CacheState pre,saved;
  assert(lr_doa3_cache_state(&pre)&&pre.physical_base==0&&pre.flags==(LR_DOA3_CACHE_CONFIGURED|LR_DOA3_CACHE_CHD));assert(lr_doa3_cache_compatible(&pre));
@@ -91,5 +139,6 @@ int main(void){
  assert(lr_doa3_cache_disable());medium.m.chd=NULL;medium.m.kind=LR_MEDIUM_FILE;assert(lr_doa3_cache_configure(true)&&!lr_doa3_cache_backend_eligible());assert(lr_doa3_cache_register(0x04000000,LR_DOA3_CACHE_ALLOCATION));old=dirty;
  assert(lr_disk_aio_read_view(&medium,100*2048,2048,&out,&owner,complete,NULL));poll_one();drop();assert(dirty==old&&!doa3_cache.core.active); LRDoa3CacheState rawmm;assert(lr_doa3_cache_state(&rawmm));rawmm.flags&=~LR_DOA3_CACHE_RESERVED;rawmm.physical_base=rawmm.allocation_size=0;assert(lr_doa3_cache_compatible(&rawmm));rawmm.flags|=LR_DOA3_CACHE_KERNEL_MM;assert(!lr_doa3_cache_compatible(&rawmm));
  assert(lr_doa3_cache_configure(false));assert(!region.refs);
+ selective_fill_tests();
  puts("PASS actual provider/API: deferred miss/hit, real guest storage, pins/collision, state mode/restore, identity refusal, RAM admission, media invalidation and mapped ISO bypass");return 0;
 }
