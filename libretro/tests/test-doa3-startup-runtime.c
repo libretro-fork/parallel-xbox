@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #define XEMU_DOA3_STARTUP_DVD_H
-#define XEMU_DOA3_FAST_IO_H
-#define DOA3_STARTUP_RUNTIME_TEST
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,7 +10,7 @@
 #define HF_CPL_MASK 3
 #define R_CS 0
 #define R_ESP 4
-#define DOA3_STARTUP_ENTRY 0x1651a5u
+#define DOA3_EXPANSION_ENTRY 0x1651a5u
 #define MEMTXATTRS_UNSPECIFIED 0
 #define MEMTX_OK 0
 #define g_assert assert
@@ -28,7 +26,7 @@ static uint32_t ldl_le_p(const void*p){uint32_t n;memcpy(&n,p,4);return n;}
 static bool physical_read(uint32_t pa,void*p,unsigned n){if(++reads==fail_read||pa+n>sizeof memory||(pa&~4095u)==invalid_pa)return false;memcpy(p,memory+pa,n);return true;}
 static bool translate(CPUX86State*e,uint32_t va,bool wr,uint32_t*pa){(void)e;(void)wr;if(++translations==fail_translate)return false;*pa=(va&~4095u)==alias_va?alias_pa+(va&4095):va;return *pa<sizeof memory;}
 static MemTxResult address_space_write(void*as,uint32_t pa,int attr,const void*p,unsigned n){(void)as;(void)attr;assert(pa+n<=sizeof memory);writes++;memcpy(memory+pa,p,n);return 0;}
-static bool doa3_startup_probe(const void*h,unsigned n,const void*c,unsigned m){(void)h;(void)n;(void)c;(void)m;return probe_ok;}
+static bool xemu_doa3_expansion_probe(const void*h,unsigned n,const void*c,unsigned m){(void)h;(void)n;(void)c;(void)m;return probe_ok;}
 typedef struct {uint32_t address;unsigned size;uint8_t bytes[9];}Doa3StartupIntent;
 typedef struct {unsigned count;Doa3StartupIntent writes[5];}Doa3StartupPlan;
 static const uint32_t sites[]={0x3b392,0x9c925,0x9c949,0x9c96c,0x9dafe};
@@ -41,7 +39,7 @@ int main(void){reset();assert(doa3_startup_entry_apply(&cpu)&&writes==5);unsigne
  for(unsigned i=1;i<=nr;i++){reset();fail_read=i;refused();cases++;}
  for(unsigned i=1;i<=nt;i++){reset();fail_translate=i;refused();cases++;}
  for(unsigned i=0;i<5;i++)for(unsigned j=0;j<5;j++)if((sites[i]&~4095u)!=(sites[j]&~4095u)){reset();alias_va=sites[i]&~4095u;alias_pa=sites[j]&~4095u;refused();cases++;}
- for(unsigned i=0;i<5;i++)for(unsigned k=0;k<5;k++){reset();alias_va=sites[i]&~4095u;const uint32_t targets[]={0xf000,0xe000,0x700000,0x6ff000,DOA3_STARTUP_ENTRY&~4095u};alias_pa=targets[k];refused();cases++;}
+ for(unsigned i=0;i<5;i++)for(unsigned k=0;k<5;k++){reset();alias_va=sites[i]&~4095u;const uint32_t targets[]={0xf000,0xe000,0x700000,0x6ff000,DOA3_EXPANSION_ENTRY&~4095u};alias_pa=targets[k];refused();cases++;}
  reset();cpu.env.hflags=3;refused();reset();cpu.env.segs[0].base=1;refused();reset();cpu.env.regs[R_ESP]=23;refused();reset();probe_ok=false;refused();reset();many_pages=true;refused();
  reset();invalid_pa=sites[0]&~4095u;refused();
  /* Same physical page cannot identify two distinct source VAs. */

@@ -16,10 +16,12 @@
 
 #include "qemu/osdep.h"
 #include "qemu/cutils.h"
+#include "qemu/error-report.h"
 #include "qemu/timer.h"
 #include "qapi/error.h"
 #include "exec/cpu-common.h"
 #include "exec/target_page.h"
+#include "hw/boards.h"
 #include "migration/qemu-file.h"
 #include "migration/savevm.h"
 #include "migration/migration.h"
@@ -30,12 +32,15 @@
 #include "block/block.h"
 #include "block/snapshot.h"
 #include "libretro-state.h"
+#include "patches/doa3/xemu-doa3-expansion-state.h"
+#include "patches/doa3/xemu-doa3-expansion-reservation.h"
 
 /*
  * The state: a header, then the migration stream. Little-endian.
  */
 #define LR_STATE_MAGIC   "XBOXSTAT"
 #define LR_STATE_VERSION 1
+#define LR_STATE_EXPANSION_VERSION 2
 
 typedef struct LRStateHeader {
     char magic[8];
@@ -45,12 +50,18 @@ typedef struct LRStateHeader {
     uint64_t session;    /* the process the state was saved in */
     uint64_t hdd_writes; /* the HDD's writes by then, in that process */
 } LRStateHeader;
+_Static_assert(sizeof(LRStateHeader)==DOA3_STATE_HEADER_BYTES,"state envelope ABI");
 
 /* Room for everything but RAM: the devices' sections, 5.5 MB measured
  * (the GPU 4.3 MB, the APU 1.1 MB), nearly all of it arrays of fixed size */
 #define LR_STATE_DEVICES_MAX (8 * 1024 * 1024)
 
 static uint64_t lr_session;
+static bool lr_state_expansion_128(void)
+{
+    return xemu_doa3_expansion_enabled() &&
+           MACHINE(qdev_get_machine())->ram_size==0x08000000;
+}
 
 static int lr_state_ram_bound(RAMBlock *rb, void *opaque)
 {
@@ -66,7 +77,7 @@ static int lr_state_ram_bound(RAMBlock *rb, void *opaque)
 
 size_t lr_state_size(void)
 {
-    size_t sum = sizeof(LRStateHeader) + LR_STATE_DEVICES_MAX;
+    size_t sum = sizeof(LRStateHeader) + DOA3_EXPANSION_STATE_BYTES + LR_STATE_DEVICES_MAX;
 
     foreach_not_ignored_block(lr_state_ram_bound, &sum);
     return sum;
@@ -91,11 +102,18 @@ bool lr_state_save(void *data, size_t size, Error **errp)
     QEMUFile file;
     QEMUFile *f = &file;
     size_t stream_len;
+    size_t prefix=0;
+    uint8_t extension[DOA3_EXPANSION_STATE_BYTES];
+    LRDoa3CacheState cache;
     RunState saved_state = runstate_get();
     int ret, ret2;
 
     if (size < sizeof(hdr)) {
         error_setg(errp, "no room for the state's header");
+        return false;
+    }
+    if (xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending()) {
+        error_setg(errp,"DOA3 expansion allocation is still starting; retry the state");
         return false;
     }
     if (!lr_session) {
@@ -110,8 +128,40 @@ bool lr_state_save(void *data, size_t size, Error **errp)
     vm_stop(RUN_STATE_SAVE_VM);
     bdrv_drain_all_begin();
 
-    qemu_file_init_output(f, (uint8_t *)data + sizeof(hdr),
-                          size - sizeof(hdr));
+    if (!lr_doa3_cache_state(&cache)) {
+        error_setg(errp,"DOA3 expansion cache still has an outstanding owner");
+        bdrv_drain_all_end();vm_resume(saved_state);return false;
+    }
+    bool configured=(cache.flags&LR_DOA3_CACHE_CONFIGURED)!=0;
+    uint32_t base,bytes;
+    bool allocated=xemu_doa3_expansion_reservation(&base,&bytes);
+    bool kernel_ready=xemu_doa3_kernel_ready();
+    cache.flags&=~LR_DOA3_CACHE_KERNEL_MM;
+    if(kernel_ready)cache.flags|=LR_DOA3_CACHE_KERNEL_MM;
+    if ((kernel_ready && !configured) || (allocated && !kernel_ready) ||
+        (allocated && !configured) ||
+        ((cache.flags&LR_DOA3_CACHE_RESERVED) &&
+         (!allocated || cache.physical_base!=base || cache.allocation_size!=bytes))) {
+        error_setg(errp,"DOA3 expansion reservation and cache ownership disagree");
+        bdrv_drain_all_end();vm_resume(saved_state);return false;
+    }
+    if (configured) {
+        /* An unused but genuinely allocated extent remains owned in the state,
+         * even when a publisher rejected its cache header. */
+        if (allocated) {
+            cache.flags|=LR_DOA3_CACHE_RESERVED;
+            cache.physical_base=base;cache.allocation_size=bytes;
+        }
+        prefix=sizeof(extension);
+        if (!lr_state_expansion_128() || size-sizeof(hdr)<prefix ||
+            !doa3_xram_state_encode(extension,sizeof(extension),&cache)) {
+            error_setg(errp,"DOA3 expansion state has an incompatible layout");
+            bdrv_drain_all_end();vm_resume(saved_state);return false;
+        }
+    }
+
+    qemu_file_init_output(f, (uint8_t *)data + sizeof(hdr) + prefix,
+                          size - sizeof(hdr) - prefix);
     ret = qemu_savevm_state_libretro(f, errp);
     stream_len = qemu_file_transferred(f);
     ret2 = qemu_fclose(f);
@@ -125,20 +175,21 @@ bool lr_state_save(void *data, size_t size, Error **errp)
 
     if (ret == 0) {
         memcpy(hdr.magic, LR_STATE_MAGIC, sizeof(hdr.magic));
-        hdr.version = cpu_to_le32(LR_STATE_VERSION);
-        hdr.reserved = 0;
+        hdr.version = cpu_to_le32(prefix?LR_STATE_EXPANSION_VERSION:LR_STATE_VERSION);
+        hdr.reserved = cpu_to_le32(prefix);
         hdr.stream_len = cpu_to_le64(stream_len);
         hdr.session = cpu_to_le64(lr_session);
         hdr.hdd_writes = cpu_to_le64(lr_state_hdd_writes());
         memcpy(data, &hdr, sizeof(hdr));
+        if(prefix)memcpy((uint8_t *)data+sizeof(hdr),extension,prefix);
         /* the frontend's buffer is as big as the state can get: the rest
          * is zero, not whatever was in it. Only where it is not already:
          * a buffer the frontend just allocated is fresh pages, and writing
          * zeroes over them had the kernel clear each one first (half of
          * the buffer and most of the save's time: a state of 66 MB in a
          * buffer of 146 MB). Reading them maps the shared zero page. */
-        uint8_t *tail = (uint8_t *)data + sizeof(hdr) + stream_len;
-        size_t left = size - sizeof(hdr) - stream_len;
+        uint8_t *tail = (uint8_t *)data + sizeof(hdr) + prefix + stream_len;
+        size_t left = size - sizeof(hdr) - prefix - stream_len;
         while (left) {
             size_t n = MIN(left, (size_t)64 * 1024);
             if (!buffer_is_zero(tail, n)) {
@@ -163,6 +214,9 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
     QEMUFile *f = &file;
     bool was_running = runstate_is_running();
     uint64_t len;
+    size_t stream_offset;
+    LRDoa3CacheState live,cache;
+    bool post_load_valid=true;
     int ret;
 
     *disk_newer = false;
@@ -177,9 +231,15 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
                    "versions were kept in the HDD image, and are gone)");
         return false;
     }
-    if (le32_to_cpu(hdr.version) != LR_STATE_VERSION ||
-        len > size - sizeof(hdr)) {
-        error_setg(errp, "the state is of another version or cut short");
+    if (xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending() || !lr_doa3_cache_state(&live)) {
+        error_setg(errp,"DOA3 expansion has an outstanding allocation or cache owner");
+        return false;
+    }
+    bool configured=(live.flags&LR_DOA3_CACHE_CONFIGURED)!=0;
+    if (!doa3_xram_state_layout(le32_to_cpu(hdr.version),le32_to_cpu(hdr.reserved),
+            len,data,size,configured,lr_state_expansion_128(),&stream_offset,&cache) ||
+        (configured && !lr_doa3_cache_compatible(&cache))) {
+        error_setg(errp, "the state is cut short or uses another DOA3 expansion mode, disc or layout");
         return false;
     }
     *disk_newer = lr_session &&
@@ -192,14 +252,30 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
 
     /* read where it lies: the page copied into the guest's RAM is the one
      * copy of a page, and what the loaders take in place is not copied */
-    qemu_file_init_input(f, (const uint8_t *)data + sizeof(hdr), len);
+    qemu_file_init_input(f, (const uint8_t *)data + stream_offset, len);
     mis->from_src_file = f;
     ret = qemu_loadvm_state(f, errp);
     /* Finish f while the caller-owned cursor and memory remain live. */
     migration_incoming_state_destroy();
 
+    if (ret==0) {
+        uint32_t base=configured?cache.physical_base:0;
+        uint32_t bytes=configured?cache.allocation_size:0;
+        if (!xemu_doa3_kernel_restore(configured && (cache.flags&LR_DOA3_CACHE_KERNEL_MM))) {
+            error_setg(errp,"restored DOA3 kernel MM layout failed ownership attestation");
+            ret=-EINVAL;post_load_valid=false;
+        } else if (!xemu_doa3_expansion_restore(base,bytes)) {
+            error_setg(errp,"restored DOA3 expansion reservation is not writable owned-layout RAM");
+            ret=-EINVAL;post_load_valid=false;
+        } else if (configured && !lr_doa3_cache_restore(&cache)) {
+            /* Payload tags are a recoverable cache miss, not a reason to run
+             * with stale host pointers or to discard genuine kernel ownership. */
+            warn_report("DOA3 expansion cache metadata rejected; using ordinary DVD reads");
+        }
+    }
+
     bdrv_drain_all_end();
-    if (was_running) {
+    if (was_running && post_load_valid) {
         vm_start();
     }
     return ret == 0;

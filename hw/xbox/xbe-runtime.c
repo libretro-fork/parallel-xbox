@@ -7,6 +7,7 @@
 #include "system/memory.h"
 #include "system/address-spaces.h"
 #include "system/cpus.h"
+#include "system/runstate.h"
 #include "exec/target_page.h"
 #include "exec/tb-flush.h"
 #include "exec/translation-block.h"
@@ -14,14 +15,41 @@
 #include "qemu/error-report.h"
 
 #include "patches/d3d8/xemu-d3d8-state.h"
+#include "patches/doa3/xemu-doa3-expansion-reservation.inc"
 #include "patches/doa3/xemu-doa3-startup-runtime.inc"
 
 uint32_t xemu_xbe_runtime_entry;
 uint32_t xemu_xbe_runtime_entry2;
+uint32_t xemu_doa3_mm_init_entry;
+static bool doa3_mm_ready_state, doa3_mm_pending_state, doa3_mm_requested;
+static void doa3_mm_set_entry(uint32_t entry)
+{
+    if (entry != xemu_doa3_mm_init_entry) {
+        xemu_doa3_mm_init_entry = entry;
+        if (first_cpu) {
+            RunState saved = runstate_get();
+            bool pause = runstate_is_running() && !current_cpu;
+            if (pause) vm_stop(RUN_STATE_PAUSED);
+            tb_flush__exclusive_or_serial();
+            if (pause) vm_resume(saved);
+        }
+    }
+}
+void xemu_doa3_mm_watch(bool enable)
+{
+    doa3_mm_requested = enable;
+    doa3_mm_ready_state = doa3_mm_pending_state = false;
+    doa3_mm_set_entry(enable ? UINT32_C(0x8001e88a) : 0);
+}
+#include "patches/doa3/xemu-doa3-kernel-runtime.inc"
 bool xemu_xbe_runtime_enabled = true;
 bool xemu_d3d8_state_filter;
 static bool doa3_fast_io;
-void xemu_doa3_fast_io_configure(bool enabled){doa3_fast_io=enabled;}
+
+void xemu_doa3_fast_io_configure(bool enabled)
+{
+    doa3_fast_io = enabled;
+}
 
 static const uint8_t *disc_bytes(BlockBackend *blk, uint64_t offset,
                                   size_t size, uint8_t *scratch)
@@ -75,8 +103,11 @@ static uint32_t disc_entry(BlockBackend *blk)
                 return 0;
             }
             XbeRuntimePlan plan;
-            uint32_t doa3_entry=doa3_startup_probe(h,sizeof(hbuf),cert,sizeof(cbuf));
-            if(doa3_entry)return doa3_entry;
+            uint32_t doa3_entry = xemu_doa3_expansion_probe(h, sizeof(hbuf),
+                                                          cert, sizeof(cbuf));
+            if (doa3_entry) {
+                return doa3_entry;
+            }
             return xbe_runtime_plan(h, sizeof(hbuf), cert, sizeof(cbuf), false, &plan) ?
                    plan.entry : 0;
         }
@@ -267,7 +298,12 @@ void xemu_xbe_runtime_frame(CPUState *cpu)
 
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
 {
-    if(pc==DOA3_STARTUP_ENTRY && doa3_fast_io)doa3_startup_entry_apply(cpu);
+    doa3_kernel_runtime_entry(cpu, pc);
+    if (pc == DOA3_EXPANSION_ENTRY && doa3_fast_io &&
+        !xemu_doa3_expansion_pending() && !doa3_startup_entry_apply(cpu)) {
+        xemu_doa3_expansion_set_reservation_required(false);
+    }
+    xemu_doa3_expansion_entry(cpu, pc);
     uint8_t h[0x178], cert[0x1dc], flags[4];
     XbeRuntimePlan plan;
     if ((pc != xemu_xbe_runtime_entry && pc != xemu_xbe_runtime_entry2) ||

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Dead or Alive 3 (original USA release) - Enable Expansion RAM:** Auto uses a bounded 16 MiB guest-owned CHD asset working set plus 64 KiB metadata when actual System Memory is 128 MB and Fast I/O is enabled. A guarded in-memory boot extension supplies a private upper-RAM allocator for the supported kernel; BIOS/disc files and ordinary MM/GPU allocation policy remain unchanged. Unsupported profiles fall back; mapped ISO reads need no extension/cache. Restart content to apply. Cache-v2 states validate mode, disc and MM ownership; older native states require OFF. Native boot/reset and RAM-exact save/load passed; cold gameplay and performance remain unqualified.
+
 - **Dead or Alive 3 (USA) - Fast I/O** defaults to ON: read the three startup archives directly from DVD instead of building large utility-HDD copies. Works with 64MB or 128MB System Memory; restart content after changing the option. OFF retains the original startup path.
 
 - **Ninja Gaiden Black - Unlocked FPS** at 90 and 120: looking through his eyes (R3, then the right stick) turns the view as at 60. How far the look stick has come was eased an eighth of the way every run, so the view started turning twice as fast at 120 and went some 4 degrees further for the same hold. The eighth is the speed's part of it now, as is the quarter the width of the view goes by when the bow is drawn (read from the code: no state here draws the bow).
@@ -291,7 +293,7 @@
 
 - OpenGL keeps helper lanes alive until texture sampling is complete, correcting mip selection at emulated depth-clip boundaries. Old GL program binaries are invalidated. Vulkan behavior is unchanged; shader-stutter recovery remains open.
 
-- Keep hash-interception regression fixtures compatible with RetroArch�s XXH3 dispatch macros. Explicitly undefine the public macro before installing each test wrapper, retaining strict compiler warnings, real-hash helper calls and all numerical, collision, ownership and failure controls. Runtime hashing is unchanged.
+- Keep hash-interception regression fixtures compatible with RetroArch's XXH3 dispatch macros. Explicitly undefine the public macro before installing each test wrapper, retaining strict compiler warnings, real-hash helper calls and all numerical, collision, ownership and failure controls. Runtime hashing is unchanged.
 
 - Make GLSL and direct SPIR-V dynamic fixed-function local/spot light cutoffs reject NaN distances and ranges, matching the ordinary static path while retaining the inclusive boundary. Explicit NaN checks avoid an NVIDIA compiler transformation that defeats an inverted ordered comparison. GPU truth-table tests retain both paths and reject five incorrect guards. Refresh the GL binary-cache revision so old generated code cannot bypass the corrected cutoff. This is a correctness fix; broad prepared-lighting equivalence and performance qualification remain open.
 

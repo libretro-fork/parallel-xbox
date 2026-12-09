@@ -22,9 +22,9 @@ struct BlockAIOCB {const AIOCBInfo*aiocb_info;BlockCompletionFunc*cb;void*opaque
 typedef struct AddressSpaceMapClient {void(*cb)(void*);void*opaque;} AddressSpaceMapClient;
 typedef struct {uintptr_t map_client_owner;AddressSpaceMapClient*client;} AddressSpace;
 typedef struct {dma_addr_t base,len;} ScatterGatherEntry;
-typedef struct {ScatterGatherEntry*sg;int nsg;uint64_t size;AddressSpace*as;} QEMUSGList;
+typedef struct QEMUSGList {ScatterGatherEntry*sg;int nsg;uint64_t size;AddressSpace*as;} QEMUSGList;
 enum {LR_MEDIUM_NONE,LR_MEDIUM_FILE,LR_MEDIUM_OTHER};
-typedef struct {struct {int kind;bool writable;int64_t length;uint64_t base;void*file;void*chd;} m;uint64_t media_id;} BlockBackend;
+typedef struct BlockBackend {struct {int kind;bool writable;int64_t length;uint64_t base;void*file;void*chd;} m;uint64_t media_id;} BlockBackend;
 static uint8_t image[IMAGE],ram[RAM],oracle[RAM];static BlockBackend backend;
 static AddressSpace as;static QEMUSGList list;
 typedef struct IDEBus IDEBus;
@@ -78,6 +78,10 @@ static void dma_memory_unmap(AddressSpace*a,void*p,dma_addr_t n,int dir,dma_addr
 static void wake_map(void){AddressSpaceMapClient*c=as.client;assert(c);as.client=NULL;void(*cb)(void*)=c->cb;void*arg=c->opaque;cb(arg);}
 static void address_space_register_map_client(AddressSpace*a,AddressSpaceMapClient*c,void(*cb)(void*),void*arg){assert(a==&as && !a->client && !mapped);c->cb=cb;c->opaque=arg;a->client=c;if(register_inline){register_inline=false;blocked=false;block_after=SIZE_MAX;wake_map();}}
 static void address_space_unregister_map_client(AddressSpace*a,AddressSpaceMapClient*c){assert(a==&as && a->client==c);a->client=NULL;}
+BlockAIOCB *lr_disk_aio_read_view_dma(BlockBackend*b,int64_t o,size_t n,const void**data,void**owner,BlockCompletionFunc*cb,void*a,QEMUSGList*sg)
+{(void)sg;return lr_disk_aio_read_view(b,o,n,data,owner,cb,a);}
+static unsigned cache_alias_at,cache_map_checks;
+bool lr_doa3_cache_mapped_destination_safe(void *host,size_t bytes){(void)host;(void)bytes;return ++cache_map_checks!=cache_alias_at;}
 #include "system/dma-read-view.inc"
 static void ide_dma_buf_commit(IDEState*s,unsigned n){assert(s==&bus.ifs[1] && !n);s->commits++;retire_descriptors();}
 static void ide_abort_command(IDEState*s){s->aborts++;}
@@ -89,7 +93,7 @@ static void blk_get_geometry(BlockBackend*b,uint64_t*n){assert(b==&backend);*n=(
 static void ide_bus_set_irq(IDEBus*b){b->irqs++;}
 /* MEDIA CALLBACK */
 static void complete(void*arg,int ret){assert(arg==&callbacks && !mapped);callbacks++;result=ret;dma.aiocb=NULL;if(cancel_self)blk_aio_cancel(active);}
-static void reset(size_t limit){
+static void reset(size_t limit){cache_alias_at=cache_map_checks=0;
  assert(!live && !refs && !mapped && !as.client);for(unsigned i=0;i<8;i++)assert(!queue[i].busy);
  memset(ram,0xcc,sizeof(ram));memcpy(oracle,ram,sizeof(ram));
  for(unsigned i=0;i<IMAGE;i++)image[i]=(uint8_t)((i*29)^(i>>7));
@@ -122,6 +126,7 @@ static void randomized(void){
  }
 }
 int main(void){
+ reset(1024);cache_alias_at=1;finish_sources();assert(callbacks==1&&result==-EINVAL&&!dirty&&unmaps==1);done();
  for(unsigned chunk=0;chunk<2;chunk++){
   reset(chunk?512:SIZE_MAX);assert(!callbacks);finish_sources();assert(callbacks==1 && !result && !memcmp(ram,oracle,RAM));assert(submits==(chunk?8u:1u));done();
  }

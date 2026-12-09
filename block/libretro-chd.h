@@ -26,13 +26,15 @@ typedef struct LRCHDSource {
 } LRCHDSource;
 
 /* Lifecycle only: open parses metadata synchronously, then starts one owner.
- * Initially accepts self-contained cooked DVD images (unit 2048, no tracks or
- * external parent). No partially decoded/unsupported layout is mounted. */
+ * Initially accepts self-contained cooked DVD images (unit 2048, trackless or
+ * one synthesised full-image DVD run, no CD/GD tracks or external parent). No partially decoded/unsupported layout is mounted. */
 LRCHD *lr_chd_open(const LRCHDSource *source, int *error);
 /* Lifecycle metadata only. Waits on a lock-free eventcount; never call from
  * guest I/O, retro_run, frame polling, cancellation or savestate callbacks. */
 int lr_chd_read_metadata(LRCHD *chd, uint64_t offset, void *data, size_t len);
 uint64_t lr_chd_size(const LRCHD *chd);
+/* Immutable parsed header identity; false if either checksum is absent. */
+bool lr_chd_identity(const LRCHD *chd, uint8_t raw_sha1[20], uint8_t sha1[20]);
 /* Lifecycle only: stops/joins the worker. Accepted requests remain pollable
  * and releasable after close, including decoded spans already handed out. */
 void lr_chd_close(LRCHD *chd);

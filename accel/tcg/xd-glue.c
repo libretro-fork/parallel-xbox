@@ -1103,7 +1103,8 @@ bool xd_block_prepare(CPUState *cpu, const TranslationBlock *tb, vaddr pc,
     }
     /* the block at an XBE's entry point is TCG's: it calls the helper
      * that changes the loaded image (xbe-runtime.c) */
-    if ((xemu_xbe_runtime_entry && pc == xemu_xbe_runtime_entry) ||
+    if ((xemu_doa3_mm_init_entry && pc == xemu_doa3_mm_init_entry) ||
+        (xemu_xbe_runtime_entry && pc == xemu_xbe_runtime_entry) ||
         (xemu_xbe_runtime_entry2 && pc == xemu_xbe_runtime_entry2)) {
         return false;
     }

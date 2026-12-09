@@ -163,6 +163,15 @@ static void invalid(const char*dir)
         free(s.bytes);
     }
 }
+static void reject_cd_layouts(const char*dir)
+{
+    const char*names[]={"v5-cd.chd","v5-mixed.chd"};
+    for(unsigned i=0;i<2;i++) {
+        Source s={.owner=sthread_get_current_thread_id()};s.bytes=load(dir,names[i],&s.length);
+        LRCHDSource src={&s,s.length,read_source,NULL,close_source,NULL,NULL};int e=0;
+        assert(!lr_chd_open(&src,&e)&&e==-ENOTSUP&&!s.closes);free(s.bytes);
+    }
+}
 static void stop_race(const char*dir)
 {
     for(unsigned pass=0;pass<128;pass++){
@@ -179,11 +188,26 @@ static void stop_race(const char*dir)
         }
     }
 }
+static void identity_controls(const char*dir)
+{
+ for(unsigned mode=0;mode<3;mode++) {
+  Source s={.owner=sthread_get_current_thread_id()};s.bytes=load(dir,"v5.chd",&s.length);
+  if(mode)for(unsigned i=0;i<20;i++){s.bytes[64+i]=(uint8_t)(i+1);s.bytes[84+i]=(uint8_t)(i+31);}
+  if(mode==2)memset(s.bytes+84,0,20);
+  LRCHDSource src={&s,s.length,read_source,NULL,close_source,NULL,NULL};int error;
+  LRCHD*c=lr_chd_open(&src,&error);assert(c&&!error);s.live=true;uint8_t raw[20],all[20];
+  assert(lr_chd_identity(c,raw,all)==(mode==1));
+  if(mode==1){for(unsigned i=0;i<20;i++){assert(raw[i]==i+1);assert(all[i]==i+31);}
+   memset(s.bytes+64,0,40);assert(lr_chd_identity(c,raw,all));assert(raw[0]==1&&all[0]==31);}
+  lr_chd_close(c);assert(s.closes==1);
+ }
+ assert(!lr_chd_identity(NULL,NULL,NULL));
+}
 int main(int argc,char**argv)
 {
     assert(argc==2);
-    const char*names[]={"v5.chd","v5-zstd.chd","v5-lzma.chd"};
-    for(unsigned i=0;i<3;i++)for(unsigned mapped=0;mapped<2;mapped++)run(argv[1],names[i],mapped);
-    invalid(argv[1]);stop_race(argv[1]);
+    const char*names[]={"v5.chd","v5-zstd.chd","v5-lzma.chd","v5-dvd.chd","v5-zstd-dvd.chd"};
+    for(unsigned i=0;i<5;i++)for(unsigned mapped=0;mapped<2;mapped++)run(argv[1],names[i],mapped);
+    reject_cd_layouts(argv[1]);identity_controls(argv[1]);invalid(argv[1]);stop_race(argv[1]);
     puts("CHD worker: held provider/polls, full slots, abandonment, byte oracles, read errors, retained views and close passed");
 }

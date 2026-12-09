@@ -104,13 +104,31 @@ struct retro_core_option_v2_category option_cats_us[] = {
 struct retro_core_option_v2_definition option_defs_us[] = {
     {
         "xemu_doa3_fast_io",
-        "Dead or Alive 3 - Fast I/O (Restart)",
-        "Fast I/O (Restart)",
-        "Read the supported USA game's three startup archives directly from DVD instead of building their large utility-HDD copies. Archive contents and decoding are unchanged. Works with 64MB and 128MB System Memory. Restart content to apply changes.",
+        "Dead or Alive 3 - Fast I/O (Restart Content)",
+        "Fast I/O (Restart Content)",
+        "Read Dead or Alive 3 (USA) archives directly from the disc image instead of copying them to the HDD cache at startup. Enabled by default; works with either 64 MB or 128 MB System Memory. OFF restores the game's original HDD caching path. Restart content after changing it.",
         NULL,
         "patch_manager",
-        {{"enabled","ON"},{"disabled","OFF"},{NULL,NULL}},
+        {
+            { "enabled", "ON" },
+            { "disabled", "OFF" },
+            { NULL, NULL },
+        },
         "enabled"
+    },
+    {
+        "xemu_doa3_expansion_ram",
+        "Dead or Alive 3 - Enable Expansion RAM (Restart Content)",
+        "Enable Expansion RAM (Restart Content)",
+        "Use additional guest RAM for a bounded working set of repeated asset reads from a supported compressed disc image. Requires System Memory set to 128 MB, a running 128 MB machine, and Fast I/O enabled. Raw ISO reads keep their existing mapped path without an extra RAM copy. This option does not change System Memory. Restart content after changing it.",
+        NULL,
+        "patch_manager",
+        {
+            { "auto", "Auto" },
+            { "disabled", "OFF" },
+            { NULL, NULL },
+        },
+        "auto"
     },
     {
         "xemu_doa3_unlocked_fps",

@@ -152,6 +152,8 @@ struct BlockBackend {
     QTAILQ_ENTRY(BlockBackend) link;
 };
 
+static void doa3_cache_media_changed(BlockBackend *blk);
+
 static const AIOCBInfo lr_disk_aiocb_info = {
     .aiocb_size = sizeof(LRDiskReq),
 };
@@ -611,6 +613,7 @@ bool lr_disk_open(BlockBackend *blk, const char *path, uint64_t offset,
     lr_medium_close(&blk->m);
     blk->m = m;
     blk->media_id++;
+    doa3_cache_media_changed(blk);
     blk->error_logged = false;
     return true;
 }
@@ -619,6 +622,7 @@ void lr_disk_open_memory(BlockBackend *blk, AddressSpace *as, uint64_t size)
 {
     lr_medium_close(&blk->m);
     blk->media_id++;
+    doa3_cache_media_changed(blk);
     blk->m.kind = LR_MEDIUM_MEMORY;
     blk->m.as = as;
     blk->m.length = (int64_t)size;
@@ -652,11 +656,13 @@ bool lr_disk_change(BlockBackend *blk, const char *path, uint64_t offset,
     }
     lr_medium_close(&blk->m);
     blk->media_id++;
+    doa3_cache_media_changed(blk);
     if (m.kind == LR_MEDIUM_NONE) {
         return true;
     }
     blk->m = m;
     blk->media_id++;
+    doa3_cache_media_changed(blk);
     blk->error_logged = false;
     if (lr_disk_has_tray(blk) && blk_dev_is_tray_open(blk)) {
         Error *err = NULL;
@@ -886,7 +892,7 @@ static BlockAIOCB *lr_disk_chd_read_view(BlockBackend *blk, int64_t offset,
     return lr_disk_submit(blk, -EAGAIN, cb, opaque);
 }
 
-BlockAIOCB *lr_disk_aio_read_view(BlockBackend *blk, int64_t offset, size_t size,
+static BlockAIOCB *lr_disk_aio_read_view_uncached(BlockBackend *blk, int64_t offset, size_t size,
                                  const void **data, void **owner,
                                  BlockCompletionFunc *cb, void *opaque)
 {
@@ -920,6 +926,8 @@ BlockAIOCB *lr_disk_aio_read_view(BlockBackend *blk, int64_t offset, size_t size
     }
     return lr_disk_submit(blk, ret, cb, opaque);
 }
+
+#include "patches/doa3/xemu-doa3-sector-cache.inc"
 
 BlockAIOCB *blk_aio_preadv(BlockBackend *blk, int64_t offset,
                            QEMUIOVector *qiov, BdrvRequestFlags flags,
@@ -1076,6 +1084,7 @@ static void lr_disk_close_chd(BlockBackend *blk)
     }
     lr_medium_close(&blk->m);
     blk->media_id++;
+    doa3_cache_media_changed(blk);
 }
 
 void lr_disk_close_async_media(void)

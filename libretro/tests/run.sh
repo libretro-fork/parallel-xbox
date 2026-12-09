@@ -273,6 +273,16 @@ python3 "$here/test-frame-completion.py" "$here/../.." "$cc"
 ${cc} -O2 -std=c11 -Wall -Wextra -Werror -I"$here/../.." \
     -o "$work/bin/xberuntimecheck" "$here/test-xbe-runtime.c"
 "$work/bin/xberuntimecheck"
+${cc} -O2 -std=gnu11 -Wall -Wextra -Werror -I"$here/../.." \
+    -o "$work/bin/doa3reservationcheck" "$here/test-doa3-expansion-reservation.c"
+"$work/bin/doa3reservationcheck"
+${cc} -O2 -std=c11 -Wall -Wextra -Werror -I"$here/../.." \
+    -o "$work/bin/doa3expansionstatecheck" "$here/test-doa3-expansion-state.c"
+"$work/bin/doa3expansionstatecheck"
+python3 "$here/test-doa3-kernel-boot.py"
+${cc} -O2 -std=gnu11 -Wall -Wextra -Werror -I"$here/../.." \
+    -o "$work/bin/doa3kernelruntimecheck" "$here/test-doa3-kernel-runtime.c"
+"$work/bin/doa3kernelruntimecheck"
 ${cc} -O2 -std=c89 -pedantic -Wall -Wextra -Werror -I"$here/../.." \
     -o "$work/bin/d3d8statecheck" "$here/test-d3d8-state.c"
 "$work/bin/d3d8statecheck"

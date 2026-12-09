@@ -127,6 +127,29 @@ static void chd_release_owner(void *owner)
     lr_chd_release(owner);
 }
 
+/* Trackless cooked images retain their existing contract. The decoder also
+ * describes a DVD metadata image as one synthesised full-image MODE1 run;
+ * this is not a CD track and must not be rejected as one. */
+static bool chd_cooked_dvd_layout(const rchd_t *decoder,const rchd_info_t *info)
+{
+    unsigned dvd=0;
+    for(uint32_t i=0;i<rchd_metadata_count(decoder);i++) {
+        const rchd_metadata_t *m=rchd_metadata(decoder,i);
+        if(!m)return false;
+        if(m->tag==RCHD_META_CDROM_TRACK || m->tag==RCHD_META_CDROM_TRACK2 ||
+           m->tag==RCHD_META_CDROM_OLD || m->tag==RCHD_META_GDROM_TRACK)return false;
+        if(m->tag==RCHD_META_DVD)dvd++;
+    }
+    uint32_t count=rchd_track_count(decoder);
+    if(!count)return dvd==0;
+    if(count!=1||dvd!=1)return false;
+    const rchd_track_t *t=rchd_track(decoder,0);
+    return t && t->synthesised==1 && t->track==1 && t->type==RCHD_TRACK_MODE1 &&
+        t->subtype==RCHD_SUB_NONE && t->data_size==2048 && !t->sub_size &&
+        !t->logical_offset && !t->lba && !t->pad_frames && !t->pregap &&
+        !t->pregap_stored && !t->postgap && (uint64_t)t->frames*2048==info->logical_bytes;
+}
+
 LRCHD *lr_chd_open(const LRCHDSource *source, int *error)
 {
     LRCHD *c = NULL;
@@ -149,7 +172,7 @@ LRCHD *lr_chd_open(const LRCHDSource *source, int *error)
     if (e != RCHD_OK) { e = chd_error(e); goto fail; }
     info = rchd_info(c->decoder);
     if (!info || info->has_parent || info->unit_bytes != 2048 ||
-        rchd_track_count(c->decoder) || info->hunk_bytes > LR_CHD_MAX_READ ||
+        !chd_cooked_dvd_layout(c->decoder,info) || info->hunk_bytes > LR_CHD_MAX_READ ||
         !info->logical_bytes || info->logical_bytes % 2048) {
         e = -ENOTSUP; goto fail;
     }
@@ -268,6 +291,17 @@ void lr_chd_close(LRCHD *c)
     rchd_free(c->decoder); free(c->input);
     if (c->source.close) c->source.close(c->source.opaque);
     free(c);
+}
+
+bool lr_chd_identity(const LRCHD *c,uint8_t raw_sha1[20],uint8_t sha1[20])
+{
+    if(!c||!raw_sha1||!sha1)return false;
+    const rchd_info_t *info=rchd_info(c->decoder);
+    unsigned raw=0,all=0;
+    if(!info)return false;
+    for(unsigned i=0;i<20;i++){raw|=info->raw_sha1[i];all|=info->sha1[i];}
+    if(!raw||!all)return false;
+    memcpy(raw_sha1,info->raw_sha1,20);memcpy(sha1,info->sha1,20);return true;
 }
 
 int lr_chd_read_metadata(LRCHD *c, uint64_t offset, void *data, size_t len)

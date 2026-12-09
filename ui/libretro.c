@@ -17,6 +17,7 @@
 #include "hw/boards.h"
 #include "system/system.h"
 #include "system/runstate.h"
+#include "system/reset.h"
 #include "system/memory.h"
 #include "system/dma.h"
 #include "libretro/dsp-ownership.h"
@@ -41,7 +42,8 @@
 #include "ui/libretro-widescreen-titles.h"
 #include "xemu-xbe.h"
 #include "hw/xbox/xbe-runtime.h"
-#include "patches/doa3/xemu-doa3-fast-io.h"
+#include "patches/doa3/xemu-doa3-expansion-reservation.h"
+#include "patches/doa3/xemu-doa3-sector-cache.h"
 #include "qemu/bswap.h"
 #include "data/xbox_hdd.qcow2.h"
 
@@ -1127,8 +1129,11 @@ static int opt_aspect = 0; /* 0 auto, 1 4:3, 2 16:9 */
  * guest's memory and the EEPROM device need (poll_guest_title) */
 static retro_atomic_int_t guest_title_id;
 static unsigned opt_doa3_fps;
-static bool opt_doa3_fast_io=true;
-static int doa3_fast_io_visible=-1;
+static bool opt_doa3_expansion_auto = true;
+static bool opt_doa3_fast_io = true;
+static int doa3_fast_io_visible = -1;
+static retro_atomic_int_t active_memory_mb;
+static int doa3_expansion_visible = -1;
 static int doa3_patch_visible = -1;
 /* Ninja Gaiden Black (USA): Patch Manager > Unlocked FPS, as DOA3's. */
 static unsigned opt_ngb_fps;
@@ -1168,10 +1173,17 @@ static void invalidate_doa3_patch(void)
 static void update_doa3_patch_visibility(void)
 {
     bool visible = retro_atomic_load_acquire_int(&doa3_supported) != 0;
-    if(doa3_fast_io_visible!=(int)visible) {
-        struct retro_core_option_display display={"xemu_doa3_fast_io",visible};
-        environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY,&display);
-        doa3_fast_io_visible=visible;
+    if (doa3_fast_io_visible != (int)visible) {
+        struct retro_core_option_display display = {"xemu_doa3_fast_io", visible};
+        environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+        doa3_fast_io_visible = visible;
+    }
+    bool expansion = visible && opt_memory_mb == 128 &&
+                     retro_atomic_load_acquire_int(&active_memory_mb) == 128;
+    if (doa3_expansion_visible != (int)expansion) {
+        struct retro_core_option_display display = {"xemu_doa3_expansion_ram", expansion};
+        environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+        doa3_expansion_visible = expansion;
     }
     if (doa3_patch_visible != (int)visible) {
         struct retro_core_option_display display = {"xemu_doa3_unlocked_fps", visible};
@@ -1350,10 +1362,18 @@ static void update_variables(void)
     get_option_string("xemu_hdd_path", opt_hdd_path, sizeof(opt_hdd_path));
     get_option_string("xemu_eeprom_path", opt_eeprom_path, sizeof(opt_eeprom_path));
 
-    opt_doa3_fast_io=true;
-    var.key="xemu_doa3_fast_io";var.value=NULL;
-    if(environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE,&var) && var.value)
-        opt_doa3_fast_io=!strcmp(var.value,"enabled");
+    opt_doa3_expansion_auto = true;
+    var.key = "xemu_doa3_expansion_ram";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        opt_doa3_expansion_auto = !strcmp(var.value, "auto");
+    }
+    opt_doa3_fast_io = true;
+    var.key = "xemu_doa3_fast_io";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        opt_doa3_fast_io = !strcmp(var.value, "enabled");
+    }
 
     opt_doa3_fps = 0;
     var.key = "xemu_doa3_unlocked_fps";
@@ -2274,6 +2294,42 @@ static void lr_run_frame(void)
 }
 
 
+/* Latched at content load: reset must not apply a menu change to a live
+ * kernel allocation. All provider lends end before releasing its RAM owner. */
+static bool doa3_expansion_latched;
+static bool doa3_fast_io_latched;
+static bool doa3_expansion_lifecycle_ok = true;
+static void lr_doa3_expansion_reset(void *opaque)
+{
+    DriveInfo *dvd = drive_get(IF_IDE, 0, 1);
+    uint64_t ram = MACHINE(qdev_get_machine())->ram_size;
+    bool requested = doa3_fast_io_latched && doa3_expansion_latched &&
+                     ram == UINT64_C(0x08000000);
+    bool enabled;
+
+    bdrv_drain_all_begin();
+    doa3_expansion_lifecycle_ok = lr_doa3_cache_disable();
+    if (!doa3_expansion_lifecycle_ok) {
+        /* Never release a reservation beneath a provider which still lends it.
+         * A failed retirement is an internal error, not permission to reuse RAM. */
+        error_report("DOA3 expansion reset still has an outstanding I/O owner");
+        vm_stop(RUN_STATE_INTERNAL_ERROR);
+        bdrv_drain_all_end();
+        return;
+    }
+    enabled = lr_doa3_cache_configure(requested) && requested;
+    xemu_doa3_expansion_reset();
+    xemu_doa3_fast_io_configure(doa3_fast_io_latched);
+    xemu_doa3_expansion_configure(enabled, ram);
+    xemu_doa3_mm_watch(enabled && ram == UINT64_C(0x08000000) &&
+                       lr_doa3_cache_backend_eligible());
+    xemu_doa3_expansion_set_publisher(lr_doa3_cache_register);
+    xemu_doa3_expansion_set_reservation_required(
+        enabled && lr_doa3_cache_backend_eligible());
+    xemu_xbe_runtime_disc(dvd ? blk_by_legacy_dinfo(dvd) : NULL);
+    bdrv_drain_all_end();
+}
+
 static bool lr_start_machine(void)
 {
     /* QEMU's machine is built once in a process and never taken down (see
@@ -2283,10 +2339,12 @@ static bool lr_start_machine(void)
      * another disc. */
     static bool machine_built = false;
     static char machine_image[4096]; /* the content the machine holds */
-    /* Content-start policy; live option changes apply at the next restart. */
-    xemu_doa3_fast_io_configure(opt_doa3_fast_io);
+    doa3_expansion_latched = opt_doa3_expansion_auto && opt_memory_mb == 128;
+    doa3_fast_io_latched = opt_doa3_fast_io;
     if (!machine_built) {
         qemu_init();
+        retro_atomic_store_release_int(&active_memory_mb,
+                                       MACHINE(qdev_get_machine())->ram_size >> 20);
         /* no JSON description of every field at the end of each state:
          * nothing reads it, and Run-Ahead saves a state every frame */
         MACHINE(qdev_get_machine())->suppress_vmdesc = true;
@@ -2300,6 +2358,12 @@ static bool lr_start_machine(void)
                                       NULL);
         aio_main_notify_hook = lr_main_notify;
         machine_built = true;
+        qemu_register_reset(lr_doa3_expansion_reset, NULL);
+        lr_doa3_expansion_reset(NULL);
+        if (!doa3_expansion_lifecycle_ok) {
+            bql_unlock();
+            return false;
+        }
         /* before the guest's first instruction (lr_run_frame runs it) */
         hdd_session_begin();
     } else {
@@ -2329,6 +2393,10 @@ static bool lr_start_machine(void)
         qemu_libretro_clear_shutdown_request();
         apply_video_aspect();
         qemu_system_reset(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
+        if (!doa3_expansion_lifecycle_ok) {
+            bql_unlock();
+            return false;
+        }
         if (!runstate_check(RUN_STATE_PRELAUNCH)) {
             runstate_set(RUN_STATE_PRELAUNCH);
         }
@@ -2394,6 +2462,15 @@ static void lr_stop_machine(void)
     lr_dma_iov_cache_clear();
     lr_aiocb_cache_clear();
     ide_buffered_read_cache_clear();
+    /* Async-media closure above retires every borrowed source view. */
+    if (lr_doa3_cache_configure(false)) {
+        xemu_doa3_expansion_reset();
+    } else {
+        error_report("DOA3 expansion unload retained an outstanding I/O owner");
+    }
+    doa3_expansion_latched = false;
+    doa3_fast_io_latched = false;
+    xemu_doa3_mm_watch(false);
     xemu_doa3_fast_io_configure(false);
     lr_dsp_ownership_stop();
     if (opt_hdd_trim && !xemu_chihiro_mode()) {
@@ -2676,7 +2753,8 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     bool categories_supported = false;
     libretro_set_core_options(environ_cb, &categories_supported);
     doa3_patch_visible = -1;
-    doa3_fast_io_visible=-1;
+    doa3_expansion_visible = -1;
+    doa3_fast_io_visible = -1;
     ngb_patch_visible = -1;
     update_doa3_patch_visibility();
 

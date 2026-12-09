@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Asset-free guest-cache recurrence and production provider/state contracts."""
+from pathlib import Path
+import os,shlex,subprocess,tempfile
+root=Path(__file__).resolve().parents[2]
+cc=shlex.split(os.environ.get('CC','cc'));runner=shlex.split(os.environ.get('DOA3_STAGE_RUNNER',''))
+flags=shlex.split(os.environ.get('CFLAGS','-fsanitize=address,undefined -fno-sanitize-recover=all'))
+with tempfile.TemporaryDirectory() as d:
+ d=Path(d)
+ for name in ['cache','provider','provider-noassert','provider-sideeffect-negative','provider-noownership-negative']:
+  provider=name.startswith('provider')
+  source=root/'libretro/tests'/('test-doa3-sector-'+('provider' if provider else name)+'.c')
+  if provider:
+   actual=(root/'patches/doa3/xemu-doa3-sector-cache.inc').read_text().replace('#include "system/address-spaces.h"','').replace('#include "system/dma.h"','')
+   if name=='provider-noownership-negative':
+    before='static void doa3_cache_miss_done(void *opaque,int ret)\n{\n    LR_DSP_EXTERNAL_GUARD;'
+    assert actual.count(before)==1
+    actual=actual.replace(before,'static void doa3_cache_miss_done(void *opaque,int ret)\n{')
+   if name=='provider-sideeffect-negative':
+    before='bool released=doa3_sector_release(&doa3_cache.core,v->slot,v->count);'
+    assert actual.count(before)==1
+    actual=actual.replace(before,'bool released=true;assert(doa3_sector_release(&doa3_cache.core,v->slot,v->count));')
+   if name in ['provider-noassert','provider-sideeffect-negative']:
+    # Model NDEBUG only for production assertions; fixture checks stay enabled.
+    actual='#define DOA3_CACHE_RUNTIME_ASSERT(x) ((void)0)\n'+actual.replace('assert(','DOA3_CACHE_RUNTIME_ASSERT(')
+   code=source.read_text().replace('/* PRODUCTION */',actual)
+   source=d/'provider.c';source.write_text(code)
+  exe=d/name
+  subprocess.run(cc+['-std=gnu11','-O1','-Wall','-Wextra','-Werror','-I'+str(root),'-I'+str(root/'patches/doa3'),*flags,str(source),'-o',str(exe)],check=True)
+  result=subprocess.run(runner+[str(exe)],capture_output=True,text=True,timeout=60)
+  if name=='provider-noownership-negative':
+   assert result.returncode and 'external_depth' in result.stderr,result.stdout+result.stderr
+   print('PASS omitted cold-fill ownership guard rejected')
+  elif name=='provider-sideeffect-negative':
+   assert result.returncode and 'lr_doa3_cache_disable' in result.stderr,result.stdout+result.stderr
+   print('PASS assertion-only unpin mutant rejected with production assertions disabled')
+  else:
+   assert result.returncode==0,result.stdout+result.stderr
+   print(result.stdout.strip())

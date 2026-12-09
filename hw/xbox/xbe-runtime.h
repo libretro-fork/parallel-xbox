@@ -58,6 +58,8 @@ static inline bool xbe_runtime_plan(const uint8_t *h, size_t hsize,
 typedef struct CPUState CPUState;
 typedef struct BlockBackend BlockBackend;
 extern uint32_t xemu_xbe_runtime_entry;
+extern uint32_t xemu_doa3_mm_init_entry;
+void xemu_doa3_mm_watch(bool enable);
 /* a later XBE's, launched by the disc's (xemu_xbe_runtime_frame) */
 extern uint32_t xemu_xbe_runtime_entry2;
 extern bool xemu_xbe_runtime_enabled;

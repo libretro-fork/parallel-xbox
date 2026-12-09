@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Included by dma-helpers.c: immutable storage arrives before guest mapping.
  * Classic read/write DMA keeps its existing request shape and direct-I/O path. */
+#include "patches/doa3/xemu-doa3-sector-cache.h"
+
 typedef struct DMAReadViewAIOCB {
     BlockAIOCB common;
     BlockAIOCB *acb;
@@ -43,8 +45,8 @@ static bool dma_read_view_submit(DMAReadViewAIOCB *r)
     if (lr_disk_read_identity(r->blk) != r->media_id) return false;
     r->length = MIN(r->total - r->done, r->limit);
     r->position = 0;
-    r->acb = lr_disk_aio_read_view(r->blk, r->offset + r->done, r->length,
-                                   &r->data, &r->owner, dma_read_view_cb, r);
+    r->acb = lr_disk_aio_read_view_dma(r->blk, r->offset + r->done, r->length,
+                                   &r->data, &r->owner, dma_read_view_cb, r, r->sg);
     return r->acb != NULL;
 }
 
@@ -90,6 +92,10 @@ static void dma_read_view_copy(DMAReadViewAIOCB *r)
             return;
         }
         assert(n && n <= r->length - r->position && n <= entry_length - r->sg_byte);
+        if (!lr_doa3_cache_mapped_destination_safe(mem, n)) {
+            dma_memory_unmap(r->as, mem, n, DMA_DIRECTION_FROM_DEVICE, 0);
+            goto invalid;
+        }
         memcpy(mem, (const uint8_t *)r->data + r->position, n);
         dma_memory_unmap(r->as, mem, n, DMA_DIRECTION_FROM_DEVICE, n);
         /* Unmap may notify another owner callback that abandons this read
