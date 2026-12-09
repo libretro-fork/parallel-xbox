@@ -13,7 +13,7 @@ typedef struct { VkRenderPass pass; } RenderPassState;
 typedef struct {
     Surface *color_binding, *zeta_binding;
     Pipeline *pipeline_binding;
-    struct { bool draw, rendering; } shader_objects;
+    struct { bool enabled,draw,rendering,clear_draw;uintptr_t clear_vertex,clear_fragment; } shader_objects;
     bool in_render_pass, framebuffer_dirty;
     uintptr_t framebuffer;
     VkRenderPass render_pass;
@@ -72,7 +72,7 @@ int main(void)
     Surface color = { .initialized = true, .view = 1 };
     Surface depth = { .initialized = true, .view = 2 };
     PGRAPHVkState r = { .color_binding = &color, .zeta_binding = &depth,
-                        .framebuffer_dirty = true };
+                        .framebuffer_dirty = true, .shader_objects.enabled = true };
     PGRAPHState pg = { .vk_renderer_state = &r };
     next_dynamic = true;
     begin_pre_draw(&pg);

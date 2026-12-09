@@ -11,7 +11,9 @@ Restart RetroArch after changing it. Unsupported states and failed preparation
 keep the ordinary renderer. See [coverage and qualification](docs/cold-first-play-recovery.md).
 Video > Prepared Shaders (Vulkan, Restart) separately enables an experimental
 shader-object draw route on compatible Vulkan devices and prepares covered
-vertex, geometry and bounded float-2D fragment stages. It is also disabled by default and requires restarting
+vertex, geometry and bounded float-2D fragment stages. Two additional startup-owned
+stages serve masked color clears without creating a graphics pipeline for each
+clear mask and attachment format. It is also disabled by default and requires restarting
 RetroArch. Unsupported devices and failed startup preparation keep the ordinary
 renderer. Uncovered fragment and geometry stages can still be created on demand;
 allocation work and the broader cold-play stutter regression remain open.

@@ -31,6 +31,9 @@ static void spy_destroy(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*
 #define vkCreateShaderModule spy_create
 #define vkDestroyShaderModule spy_destroy
 #define VK_CHECK(x) assert((x)==VK_SUCCESS)
+static unsigned optional_inits,optional_finishes;
+static inline void shader_objects_clear_init(PGRAPHVkState*r){(void)r;optional_inits++;}
+static inline void shader_objects_clear_finish(PGRAPHVkState*r){(void)r;optional_finishes++;}
 /* PRODUCTION */
 #undef vkCreateShaderModule
 #undef vkDestroyShaderModule
@@ -45,7 +48,7 @@ int main(int argc,char**argv){
  quiet_test_errors();assert(argc==2);SpvStaticModule vertex=pgraph_spv_fullscreen_vertex(),fragment=pgraph_spv_solid_fragment();
  allocations=0;for(unsigned i=0;i<100000;i++){SpvStaticModule v=pgraph_spv_fullscreen_vertex(),f=pgraph_spv_solid_fragment();assert(v.words==vertex.words&&v.num_words==vertex.num_words&&f.words==fragment.words&&f.num_words==fragment.num_words);}assert(!allocations);
  save(argv[1],"static-vertex",vertex.words,vertex.num_words);save(argv[1],"static-fragment",fragment.words,fragment.num_words);layout_empty(vertex.words,vertex.num_words);layout_empty(fragment.words,fragment.num_words);
- PGRAPHVkState state={0};PGRAPHState pg={.vk_renderer_state=&state};allocations=0;init_clear_shaders(&pg);assert(!allocations&&creates==2&&!destroys);assert(state.quad_vert_module&&state.solid_frag_module);finalize_clear_shaders(&pg);assert(!allocations&&destroys==2&&!state.quad_vert_module&&!state.solid_frag_module);
+ PGRAPHVkState state={0};PGRAPHState pg={.vk_renderer_state=&state};allocations=0;init_clear_shaders(&pg);assert(!allocations&&creates==2&&!destroys);assert(state.quad_vert_module&&state.solid_frag_module);finalize_clear_shaders(&pg);assert(!allocations&&destroys==2&&!state.quad_vert_module&&!state.solid_frag_module);assert(optional_inits==SPV_CLEAR_OPTIONAL_OBJECTS&&optional_finishes==SPV_CLEAR_OPTIONAL_OBJECTS);
  for(unsigned version=0;version<2;version++){
   allocations=0;GlslcResult v=compile(GLSLC_STAGE_VERTEX,quad_glsl,version);unsigned va=allocations;allocations=0;GlslcResult f=compile(GLSLC_STAGE_FRAGMENT,solid_frag_glsl,version);unsigned fa=allocations;char name[64];snprintf(name,sizeof(name),"reference-vertex-%u",version);save(argv[1],name,v.words,v.num_words);snprintf(name,sizeof(name),"reference-fragment-%u",version);save(argv[1],name,f.words,f.num_words);layout_empty(v.words,v.num_words);layout_empty(f.words,f.num_words);
   printf("Utility SPV %u: vertex %zu words/%u allocations -> %zu words/zero payload allocations; fragment %zu words/%u allocations -> %zu words/zero payload allocations\n",version,v.num_words,va,vertex.num_words,f.num_words,fa,fragment.num_words);

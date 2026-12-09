@@ -934,6 +934,8 @@ typedef struct PGRAPHVkState {
 
     struct {
         bool enabled, failed, draw, rendering, bound;
+        bool clear_draw, clear_used;
+        VkShaderEXT clear_vertex, clear_fragment;
         bool ordinary_lookup;
         uint16_t waiting_fragment; /* demanded-record index+1, render owned */
         uint64_t generation;

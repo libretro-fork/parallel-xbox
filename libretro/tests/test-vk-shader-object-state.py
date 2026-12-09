@@ -8,6 +8,9 @@ from pathlib import Path
 import os,re,shutil,subprocess,sys,tempfile
 r=Path(sys.argv[1]).resolve();cc=sys.argv[2] if len(sys.argv)>2 else 'cc'
 draw=(r/'hw/xbox/nv2a/pgraph/vk/draw.c').read_text()
+scope_expression = ('r->shader_objects.rendering != r->shader_objects.draw'
+                    if 'shader_objects.clear_draw' in draw else
+                    'r->shader_objects.rendering != (r->shader_objects.draw && !pg->clearing)')
 inc=(r/'hw/xbox/nv2a/pgraph/vk/shader-object.inc').read_text()
 def function(text,name):
     m=re.search(r'^(?:static\s+)?(?:inline\s+)?[A-Za-z_]\w*(?:\s*\*)?\s*\b'+name+r'\([^;{]*\)\s*\{',text,re.M);assert m,name
@@ -30,7 +33,7 @@ def wiring(text):
     create=function(text,'create_pipeline');so=create[:create.index('// FIXME:')]
     assert so.index('pgraph_vk_bind_shaders(pg);')<so.index('pgraph_clear_dirty_reg_map(pg);')<so.index('return;')
     pre=function(text,'begin_pre_draw')
-    assert 'r->shader_objects.rendering != (r->shader_objects.draw && !pg->clearing)' in pre
+    assert scope_expression in pre
     assert 'r->framebuffer_dirty || render_pass_dirty || scope_changed' in pre
     descriptor=pre.index('pgraph_vk_update_descriptor_sets(pg);')
     assert 'pgraph_vk_ensure_command_buffer(pg);' in pre[descriptor:]
@@ -51,7 +54,7 @@ wiring_controls=[
  ('dirty map omitted','pgraph_clear_dirty_reg_map(pg);','/* omitted dirty map */',True),
  ('dirty map cleared before uniform consumption','pgraph_vk_bind_shaders(pg);','pgraph_clear_dirty_reg_map(pg); pgraph_vk_bind_shaders(pg);',True),
  ('identical RP handle conceals mode change','r->framebuffer_dirty || render_pass_dirty || scope_changed','r->framebuffer_dirty || render_pass_dirty',False),
- ('scope compares capability rather than active draw','r->shader_objects.rendering != (r->shader_objects.draw && !pg->clearing)','r->shader_objects.rendering != r->shader_objects.enabled',False),
+ ('scope compares capability rather than active draw',scope_expression,'r->shader_objects.rendering != r->shader_objects.enabled',False),
  ('descriptor rotation leaves command buffer absent',recording_recheck,recording_recheck.replace('pgraph_vk_ensure_command_buffer(pg);','/* omitted recording recheck */'),False),
  ('draw blend state gated by ordinary capability','r->dyn_blend || r->shader_objects.draw','r->dyn_blend',False),
  ('draw depth state gated by ordinary capability','r->dyn_cull_front || r->shader_objects.draw','r->dyn_cull_front',False),

@@ -24,7 +24,7 @@ typedef struct {
     bool host_query_reset,query_in_flight,new_query_needed,cost_recording,dyn_vertex_input;
     struct { bool valid; float line_width; } dyn_last;
     struct { bool valid; } vi_last;
-    struct { bool draw,rendering; } shader_objects;
+    struct { bool enabled,draw,rendering,clear_draw; VkShaderEXT clear_vertex,clear_fragment; } shader_objects;
 } PGRAPHVkState;
 typedef struct {
     PGRAPHVkState *vk_renderer_state;
@@ -82,6 +82,7 @@ static void push_vertex_attr_values(PGRAPHState *pg){assert(!pg->clearing);pushe
 static void shader_objects_bind_draw(PGRAPHState *pg){(void)pg;assert(false);}
 static void shader_objects_unbind(PGRAPHVkState *r){assert(!r->shader_objects.draw);}
 #endif
+static inline void shader_objects_bind_clear(PGRAPHState*p){(void)p;assert(!"absent native clear objects selected");}
 /* PRODUCTION */
 int main(void){
     unsigned cases=0;assert(NV097_CLEAR_SURFACE_COLOR==0xf0);
@@ -104,6 +105,7 @@ int main(void){
         bool partial=(surfaces&1)&&((mask>>4)&15)&&((mask>>4)&15)!=15;
         bool needs_pipeline=!clearing||partial;
 #if CLEAR_OBJECT_ROUTE
+        r.shader_objects.enabled=true;
         r.shader_objects.draw=clearing;
 #endif
         begin_pre_draw(&pg);

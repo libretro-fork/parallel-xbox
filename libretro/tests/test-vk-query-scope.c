@@ -46,6 +46,7 @@ static void vkCmdBindPipeline(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPi
 static void vkCmdSetViewport(VkCommandBuffer cmd,uint32_t first,uint32_t n,const VkViewport *v) {assert(n==1 && v->width==8 && v->height==8);}
 static void vkCmdSetScissor(VkCommandBuffer cmd,uint32_t first,uint32_t n,const VkRect2D *s) {assert(n==1);}
 static void vkCmdSetLineWidth(VkCommandBuffer cmd,float width) {}
+static inline void shader_objects_bind_clear(PGRAPHState*p){(void)p;assert(!"absent native clear objects selected");}
 /* PRODUCTION */
 #include "vk-query-workload.h"
 static void draw_triangle(PGRAPHState *pg) {

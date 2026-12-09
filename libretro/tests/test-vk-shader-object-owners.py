@@ -56,7 +56,11 @@ assert wait.index('vkWaitForFences(')<wait.index('r->settled_submit = r->submit_
 finalize=function(renderer,'pgraph_vk_finalize')
 assert finalize.index('pgraph_vk_finish(')<finalize.index('pgraph_vk_shader_objects_retire(')<finalize.index('pgraph_vk_finalize_shaders(')
 assert 'assert(!pg->vk_renderer_state->shader_objects.gpu_owners);' in finalize
-start=finalize.index('    if (pg->vk_renderer_state->shader_objects.gpu_owners) {')
+owner_guard=re.search(r'^    if \(pg->vk_renderer_state->shader_objects.gpu_owners(?:\s*\|\|\s*pg->vk_renderer_state->shader_objects.clear_used)?\) \{',finalize,re.M)
+assert owner_guard, 'unknown renderer owner lifetime guard'
+if (r/'hw/xbox/nv2a/pgraph/vk/clear-shader-object.inc').exists():
+    assert 'clear_used' in owner_guard[0], 'clear-only recording lost its renderer drain'
+start=owner_guard.start()
 end=finalize.index('{',start)+1;depth=1
 while depth:depth+=(finalize[end]=='{')-(finalize[end]=='}');end+=1
 parts['shutdown_owner_boundary']='static void shutdown_owner_boundary(PGRAPHState *pg){\n'+finalize[start:end]+'\n}'

@@ -6102,3 +6102,34 @@ owned original-native-fixed Ryu image at VA86800000 for the payload validator.
 The separate private 60-asset proof executes the original native fixup before
 validating reconstruction. These correctness tests do not qualify gameplay
 latency, allocation costs, cold shader/PSO recovery or reference-hardware timing.
+
+
+### Startup-prepared Vulkan masked clears
+
+`python3 libretro/tests/test-vk-clear-shader-object.py . cc` compiles the actual
+clear initialization, binder, ordinary-stage rebinding and renderer teardown
+with captured Vulkan calls. It checks all required dynamic-state publications,
+partial optional-startup failure, fresh command buffers and clear-only GPU
+retirement. `CLEAR_SO_CFLAGS`, `CLEAR_SO_RUNNER`, `CLEAR_SO_SKIP_MUTANTS` and
+`TEST_OUTPUT` select sanitizers, an architecture runner and retained reports.
+The default run also rejects compiled semantic faults.
+
+`python3 libretro/tests/test-vulkan-masked-clear-objects.py . cc --faults --keep /tmp/clear-objects`
+executes the actual clear/scoping/binding code on Vulkan against the original
+classic path and an independent scalar oracle. The original D32/S8 ledger has
+768 reference and 768 object-route workloads. Add `--d24` with a separate output
+directory for the additional D24/S8 domain. Undefined X8 copy padding is excluded
+only from that domain's defined-data comparison. The fixtures require shader
+objects, the applicable dynamic-state features and core/synchronization
+validation; missing capabilities are unqualified failures. They also exercise
+cached classic-PSO binds between object draws in one recording and reject legal
+numeric/route mutations. Numerical readbacks and driver-call counts do not
+qualify retail first-use latency or cold/warm performance.
+
+The earlier `test-vulkan-masked-clear.py` still runs its original 768 classic
+workloads and fault controls, with unprepared clear owners proving fallback.
+Its historical direct scope probe is retained for old source; source with the
+new clear route passes the candidate probe through actual pre-draw admission.
+Windows fatal fixture assertions terminate only their own failed standalone
+process after flushing diagnostics, avoiding native-driver DLL-detach hangs.
+The original watchdog remains in force.

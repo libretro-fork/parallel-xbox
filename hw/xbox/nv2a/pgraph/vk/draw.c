@@ -288,9 +288,12 @@ static void finalize_pipeline_cache(PGRAPHState *pg)
     vkDestroyPipelineCache(r->device, r->vk_pipeline_cache, NULL);
 }
 
+#include "clear-shader-object.inc"
+
 static void init_clear_shaders(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
+    shader_objects_clear_init(r);
     SpvStaticModule vertex = pgraph_spv_fullscreen_vertex();
     SpvStaticModule fragment = pgraph_spv_solid_fragment();
     r->quad_vert_module = pgraph_vk_create_shader_module_from_words(
@@ -303,6 +306,7 @@ static void finalize_clear_shaders(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
+    shader_objects_clear_finish(r);
     vkDestroyShaderModule(r->device, r->quad_vert_module, NULL);
     vkDestroyShaderModule(r->device, r->solid_frag_module, NULL);
     r->quad_vert_module = r->solid_frag_module = VK_NULL_HANDLE;
@@ -2864,7 +2868,7 @@ static void begin_render_pass(PGRAPHState *pg)
                  vp_height = pg->surface_binding_dim.height;
     pgraph_apply_scaling_factor(pg, &vp_width, &vp_height);
 
-    if (r->shader_objects.draw && !pg->clearing) {
+    if (r->shader_objects.draw) {
         shader_objects_begin_rendering(pg, vp_width, vp_height);
         return;
     }
@@ -3805,16 +3809,19 @@ static void begin_pre_draw(PGRAPHState *pg)
     assert(!r->color_binding || r->color_binding->initialized);
     assert(!r->zeta_binding || r->zeta_binding->initialized);
 
-    if (pg->clearing) r->shader_objects.draw = false;
+    r->shader_objects.clear_draw = pg->clearing && clear_needs_color_draw(r) &&
+        r->shader_objects.enabled && r->shader_objects.clear_vertex &&
+        r->shader_objects.clear_fragment;
+    if (pg->clearing) r->shader_objects.draw = r->shader_objects.clear_draw;
     VkRenderPass render_pass;
     if (pg->clearing && !clear_needs_color_draw(r)) {
         RenderPassState state;
         init_render_pass_state(pg, &state);
         render_pass = get_render_pass(r, &state);
     } else {
-        if (pg->clearing) {
+        if (pg->clearing && !r->shader_objects.clear_draw) {
             create_clear_pipeline(pg);
-        } else {
+        } else if (!pg->clearing) {
             create_pipeline(pg);
         }
         if (r->shader_objects.draw) {
@@ -3828,7 +3835,7 @@ static void begin_pre_draw(PGRAPHState *pg)
     bool render_pass_dirty = render_pass != r->render_pass;
 
     bool scope_changed = r->in_render_pass &&
-        r->shader_objects.rendering != (r->shader_objects.draw && !pg->clearing);
+        r->shader_objects.rendering != r->shader_objects.draw;
     if (r->framebuffer_dirty || render_pass_dirty || scope_changed) {
         pgraph_vk_ensure_not_in_render_pass(pg);
     }
@@ -3937,7 +3944,11 @@ static void begin_draw(PGRAPHState *pg)
     }
 
     if (r->shader_objects.draw) {
-        shader_objects_bind_draw(pg);
+        if (r->shader_objects.clear_draw) {
+            shader_objects_bind_clear(pg);
+        } else {
+            shader_objects_bind_draw(pg);
+        }
         r->in_draw = true;
         return;
     }
@@ -4653,7 +4664,11 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
         } else {
             float blend_constants[4];
             pgraph_get_clear_color(pg, blend_constants);
-            vkCmdSetScissor(r->command_buffer, 0, 1, &clear_rect.rect);
+            if (r->shader_objects.clear_draw) {
+                vkCmdSetScissorWithCountEXT(r->command_buffer, 1, &clear_rect.rect);
+            } else {
+                vkCmdSetScissor(r->command_buffer, 0, 1, &clear_rect.rect);
+            }
             vkCmdSetBlendConstants(r->command_buffer, blend_constants);
             vkCmdDraw(r->command_buffer, 3, 1, 0, 0);
             /* The clear set the blend constants: re-emit at the next draw. */

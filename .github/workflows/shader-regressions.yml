@@ -158,6 +158,11 @@ jobs:
             NATIVE_FRAGMENT_CFLAGS="-fsanitize=address,undefined -fno-sanitize-trap=all -fno-sanitize-recover=all" python3 driver/libretro/tests/test-vk-native-ready-adopt.py candidate clang 2>&1 | tee results/native-fragment-worker-asan.log
           fi
           python3 driver/libretro/tests/test-vk-native-fragment-seed.py candidate cc 2>&1 | tee results/native-fragment-seed.log
+          if test -f candidate/hw/xbox/nv2a/pgraph/vk/clear-shader-object.inc; then
+            TEST_OUTPUT=results/clear-object-owners python3 driver/libretro/tests/test-vk-clear-shader-object.py candidate cc 2>&1 | tee results/clear-object-owners.log
+            TEST_OUTPUT=results/clear-object-asan CLEAR_SO_CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" python3 driver/libretro/tests/test-vk-clear-shader-object.py candidate clang 2>&1 | tee results/clear-object-asan.log
+            TEST_OUTPUT=results/clear-object-arm64 CLEAR_SO_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" CLEAR_SO_SKIP_MUTANTS=1 python3 driver/libretro/tests/test-vk-clear-shader-object.py candidate aarch64-linux-gnu-gcc 2>&1 | tee results/clear-object-arm64.log
+          fi
           NATIVE_SEED_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" python3 driver/libretro/tests/test-vk-native-fragment-seed.py candidate aarch64-linux-gnu-gcc 2>&1 | tee results/native-fragment-seed-arm64.log
           NATIVE_SEED_CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" python3 driver/libretro/tests/test-vk-native-fragment-seed.py candidate clang 2>&1 | tee results/native-fragment-seed-asan.log
           python3 driver/libretro/tests/test-library-module-identity.py candidate cc 2>&1 | tee results/library-module-identity.log
@@ -341,6 +346,10 @@ jobs:
           python3 driver/libretro/tests/test-spv-clear.py candidate cc --gpu 2>&1 | tee results/clear.log
           python3 driver/libretro/tests/test-vulkan-depth-clear.py candidate cc 2>&1 | tee results/attachment-clear.log
           python3 driver/libretro/tests/test-vulkan-masked-clear.py candidate cc --keep results/masked-clear 2>&1 | tee results/masked-clear.log
+          if test -f candidate/hw/xbox/nv2a/pgraph/vk/clear-shader-object.inc; then
+            python3 driver/libretro/tests/test-vulkan-masked-clear-objects.py candidate cc --faults --keep results/masked-clear-objects 2>&1 | tee results/masked-clear-objects.log
+            python3 driver/libretro/tests/test-vulkan-masked-clear-objects.py candidate cc --d24 --faults --keep results/masked-clear-objects-d24 2>&1 | tee results/masked-clear-objects-d24.log
+          fi
           python3 driver/libretro/tests/test-spv-geom.py candidate cc --gpu 2>&1 | tee results/geometry.log
           python3 driver/libretro/tests/test-display-gamma.py candidate --cc cc --gpu --output results/display 2>&1 | tee results/display.log
           python3 driver/libretro/tests/test-vulkan-s3tc-decode.py candidate cc 2>&1 | tee results/static-s3tc.log

@@ -27,7 +27,7 @@ for label, old, new in [
     ('dynamic-null-repair', 'if (!r->shader_objects.draw && r->framebuffer == VK_NULL_HANDLE)', 'if (r->framebuffer == VK_NULL_HANDLE)'),
     ('stale-classic-repair', 'if (!r->shader_objects.draw && r->framebuffer == VK_NULL_HANDLE)', 'if (false)'),
     ('dirty-scope-not-consumed', 'r->framebuffer_dirty = false;', 'r->framebuffer_dirty = true;'),
-    ('clear-keeps-dynamic', 'if (pg->clearing) r->shader_objects.draw = false;', 'if (false) r->shader_objects.draw = false;'),
+    ('clear-keeps-dynamic', ('if (pg->clearing) r->shader_objects.draw = r->shader_objects.clear_draw;' if 'shader_objects.clear_draw' in body else 'if (pg->clearing) r->shader_objects.draw = false;'), 'if (false) r->shader_objects.draw = false;'),
 ]:
     assert body.count(old) == 1, label
     mutants.append((label, body.replace(old, new)))

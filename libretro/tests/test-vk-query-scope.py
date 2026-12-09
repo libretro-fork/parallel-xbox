@@ -26,7 +26,7 @@ if (repo/'hw/xbox/nv2a/pgraph/vk/shader-object.inc').exists():assert has_so,'cur
 header=(repo/'libretro/tests/vk-query-fixture.h').read_text()
 needle='    bool host_query_reset,in_command_buffer,in_render_pass,in_draw;'
 assert header.count(needle)==1
-header=header.replace(needle,needle+'\n    struct {bool draw,rendering,bound;} shader_objects;')
+header=header.replace(needle,needle+'\n    struct {bool draw,rendering,bound,clear_draw;} shader_objects;')
 header=header.replace('#include "../../hw/xbox/nv2a/nv2a_regs.h"','#include "'+(repo/'hw/xbox/nv2a/nv2a_regs.h').as_posix()+'"')
 code=code.replace('#include "vk-query-fixture.h"',header).replace('/* CAPABILITIES */',f'#define HAVE_SHADER_OBJECT_SCOPE {int(has_so)}')
 cc=sys.argv[2] if len(sys.argv)>2 else 'gcc'
@@ -43,5 +43,5 @@ with tempfile.TemporaryDirectory(prefix='vk-query-scope-') as directory:
         else:assert result.returncode==0,result.stdout+result.stderr;print(result.stdout,end='')
     run(code)
     if has_so:
-        for name,before,after in [('dynamic scope ends as classic','vkCmdEndRendering(r->command_buffer);','vkCmdEndRenderPass(r->command_buffer);'),('dynamic begin omitted','if (r->shader_objects.draw && !pg->clearing)','if (false)'),('SO draw binding omitted','        shader_objects_bind_draw(pg);','        /* omitted SO draw binding */')]:
+        for name,before,after in [('dynamic scope ends as classic','vkCmdEndRendering(r->command_buffer);','vkCmdEndRenderPass(r->command_buffer);'),('dynamic begin omitted',('if (r->shader_objects.draw) {\n        shader_objects_begin_rendering' if 'shader_objects.clear_draw' in source else 'if (r->shader_objects.draw && !pg->clearing)'),('if (false) {\n        shader_objects_begin_rendering' if 'shader_objects.clear_draw' in source else 'if (false)')),('SO draw binding omitted','        shader_objects_bind_draw(pg);','        /* omitted SO draw binding */')]:
             assert code.count(before)==1,(name,code.count(before));run(code.replace(before,after),True);print('Required query scope fault rejected:',name)

@@ -317,7 +317,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xemu_vk_prepared_vertex",
         "Prepared Shaders (Vulkan, Restart)",
         NULL,
-        "Prepare covered Vulkan vertex, geometry and fragment shaders before gameplay. Requires a compatible GPU. Adds startup time and can increase GPU work; uncovered shaders and effects can still stutter. Unsupported states use ordinary rendering. Restart RetroArch to apply.",
+        "Prepare covered Vulkan vertex, geometry and fragment shaders and masked color clears before gameplay. Requires a compatible GPU. Adds startup time and can increase GPU work; uncovered shaders and effects can still stutter. Unsupported states use ordinary rendering. Restart RetroArch to apply.",
         NULL,
         "video",
         {

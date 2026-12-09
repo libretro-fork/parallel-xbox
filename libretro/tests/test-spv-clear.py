@@ -16,7 +16,7 @@ def run(r,cc,folder,gpu):
  env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')
  s=(r/'hw/xbox/nv2a/pgraph/vk/glsl.c').read_text();names=['pgraph_vk_create_shader_module_from_words']
  draw=(r/'hw/xbox/nv2a/pgraph/vk/draw.c').read_text()
- code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */','\n'.join([function(s,n) for n in names]+[function(draw,n) for n in ['init_clear_shaders','finalize_clear_shaders']]))
+ code=('#define SPV_CLEAR_OPTIONAL_OBJECTS %d\n' % ('shader_objects_clear_init(r);' in draw)+Path(__file__).with_suffix('.c').read_text()).replace('/* PRODUCTION */','\n'.join([function(s,n) for n in names]+[function(draw,n) for n in ['init_clear_shaders','finalize_clear_shaders']]))
  errors=(vk_loader_root/'libretro/tests/test-spv-geom.c').read_text();a=errors.index('#ifdef _WIN32\nstatic void quiet_test_abort');b=errors.index('int line_tests(',a);code=code.replace('/* QUIET ERRORS */',errors[a:b])
  (folder/'test.c').write_text(code);exe=folder/('test.exe' if os.name=='nt' else 'test')
  cmd=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-sign-compare','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fsanitize=undefined','-fsanitize-undefined-trap-on-error','-I'+str(r),'-I'+str(vk_loader_root/'libretro/tests'),'-I'+str(r/'deps/spirv-headers/include'),'-I'+str(r/'deps/vulkan-headers'),'-I'+str(vk_loader_root/'libretro')]

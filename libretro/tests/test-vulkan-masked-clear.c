@@ -9,12 +9,31 @@
 #include <vulkan/vulkan.h>
 #include "hw/xbox/nv2a/nv2a_regs.h"
 #include "hw/xbox/nv2a/pgraph/spv/clear.h"
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+static void masked_clear_fail(void)
+{
+    fflush(stderr);
+#ifdef _WIN32
+    /* Standalone negative fixture only: avoid driver DLL-detach deadlocks.
+     * This never runs in the emulator or controls any other process. */
+    TerminateProcess(GetCurrentProcess(), 1);
+#endif
+    _Exit(1);
+}
 #undef assert
 #define assert(x)                                                             \
     do {                                                                      \
         if (!(x)) {                                                           \
             fprintf(stderr, "FAIL masked-clear line %d: %s\n", __LINE__, #x); \
-            _Exit(1);                                                         \
+            masked_clear_fail();                                              \
         }                                                                     \
     } while (0)
 #define VK_CHECK(x) assert((x) == VK_SUCCESS)
@@ -103,7 +122,8 @@ typedef struct {
         bool valid;
     } dyn_last;
     struct {
-        bool draw, bound, rendering;
+        bool enabled, draw, bound, rendering, clear_draw, clear_used;
+        VkShaderEXT clear_vertex, clear_fragment;
         unsigned unbinds;
     } shader_objects;
 } PGRAPHVkState;
@@ -259,6 +279,7 @@ static VkRenderPass get_render_pass(PGRAPHVkState *r, RenderPassState *s)
 static void prepare_object_binding(PGRAPHVkState *r)
 {
 #if VK_CLEAR_SHADER_OBJECT_ROUTE
+    r->shader_objects.enabled = true;
     r->shader_objects.draw = r->shader_objects.bound = true;
 #endif
 }
@@ -280,6 +301,17 @@ counted_create_pipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
                                      pipelines);
 }
 #define vkCreateGraphicsPipelines counted_create_pipelines
+/* This numeric oracle intentionally has no native clear shader objects.
+ * Extension dispatch is therefore forbidden, not a loader dependency. */
+#if VK_CLEAR_OPTIONAL_OBJECTS
+static void fixture_clear_scissor_count(VkCommandBuffer cmd, uint32_t n,
+                                         const VkRect2D *rect)
+{
+    (void)cmd; (void)n; (void)rect;
+    assert(!"classic fallback entered native clear objects");
+}
+#define vkCmdSetScissorWithCountEXT fixture_clear_scissor_count
+#endif
 /* PRODUCTION */
 #undef vkCreateGraphicsPipelines
 static VkDevice device;
@@ -576,12 +608,19 @@ int main(void)
                             (mask << 4) |
                             (flags & 1 ? NV097_CLEAR_SURFACE_Z : 0) |
                             (flags & 2 ? NV097_CLEAR_SURFACE_STENCIL : 0);
-                        /* Exercise begin_render_pass's defensive clear guard
-                         * directly, with stale object metadata, before the real
-                         * pre-draw reset. */
+                        /* Parent code defensively excludes clears here. With
+                         * optional clear objects, admission owns that decision:
+                         * exercise its real no-draw path with stale SO metadata.
+                         * Zero color bits create no PSO and preserve the ledger. */
                         prepare_object_binding(&r);
                         create_frame_buffer(&d.pgraph);
                         d.pgraph.clearing = true;
+#if VK_CLEAR_OPTIONAL_OBJECTS
+                        unsigned saved_clear_parameter = r.clear_parameter;
+                        r.clear_parameter = 0;
+                        begin_pre_draw(&d.pgraph);
+                        r.clear_parameter = saved_clear_parameter;
+#endif
                         begin_render_pass(&d.pgraph);
                         end_draw(&d.pgraph);
                         d.pgraph.clearing = false;

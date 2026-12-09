@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='clear-no-pso-') as d:
         ('lost clear draw scope',code.replace('        r->in_draw = true;','        r->in_draw = false;',1)),
     ]
     if objects:
-        old='if (pg->clearing) r->shader_objects.draw = false;';assert code.count(old)==1
+        old=('if (pg->clearing) r->shader_objects.draw = r->shader_objects.clear_draw;' if 'shader_objects.clear_draw' in s else 'if (pg->clearing) r->shader_objects.draw = false;');assert code.count(old)==1
         mutants.append(('stale object draw route',code.replace(old,'(void)pg;',1)))
     for name,mutant in mutants:
         assert mutant!=code,name;src.write_text(mutant);subprocess.run(cmd,check=True)

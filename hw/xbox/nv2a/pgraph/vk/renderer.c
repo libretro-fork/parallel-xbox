@@ -96,7 +96,8 @@ static void pgraph_vk_finalize(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
 
-    if (pg->vk_renderer_state->shader_objects.gpu_owners) {
+    if (pg->vk_renderer_state->shader_objects.gpu_owners ||
+        pg->vk_renderer_state->shader_objects.clear_used) {
         /* Submit any open one-time recording and reuse existing slot fences;
          * no whole-device wait or new retirement primitive is introduced. */
         pgraph_vk_finish(pg, VK_FINISH_REASON_FLUSH);

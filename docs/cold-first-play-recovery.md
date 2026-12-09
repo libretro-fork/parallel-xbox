@@ -1,5 +1,69 @@
 # Cold-first-play recovery and regression prevention
 
+## Masked color-clear coverage (2026-12-09)
+
+The experimental, default-OFF Vulkan prepared route now creates two immutable,
+descriptor-free clear shader objects at renderer startup. A masked color clear
+binds the complete vertex/fragment set, clears unused tessellation/geometry
+stages, and supplies its own complete dynamic raster, blend, depth/stencil and
+vertex-input state. It uses the existing dynamic-rendering attachment owner.
+Full-color and depth/stencil attachment clears retain their existing commands.
+Other utility and uncovered ordinary draws retain their correct classic path.
+
+This replaces the classic masked-clear graphics-pipeline lookup/creation while
+the optional clear stages are ready. Failed optional startup leaves the classic
+path available; no clear waits for preparation or creates a native object on a
+miss. The original fullscreen/solid SPIR-V words are borrowed synchronously for
+creation. The two native handles stay renderer-owned until the existing FLUSH
+and slot-fence drain completes. Clear draws invalidate cached guest state so the
+next ordinary draw restores its own bindings; no guest descriptor or uniform
+snapshot is created for a clear.
+
+This is a bounded utility correction, not evidence that the DOA3 cold-play
+regression has recovered. The retained physical DOA3 boot-through-first-fight
+probe from the preceding masked-clear checkpoint observed zero masked clears in
+both empty and persistent-cache runs. Its remaining ordinary native fragment
+creations therefore require separate current attribution. The historical
+prepared-route throughput failure and uncontrolled driver-cache status remain
+open. Default-OFF policy, cache capacity, worker budgets and guest pacing do not
+change. Native object counts are work evidence, not first-draw latency proof.
+
+The actual clear/scoping/binding code is exercised against the classic path and
+an independent pixel/depth/stencil oracle, separately from release timing. The
+original D32/S8 ledger is retained; D24/S8 is an additional labelled domain whose
+unused X8 copy padding is excluded from defined-data comparisons. The fixtures
+require core and synchronization validation and refuse unsupported shader-object
+hardware as unqualified. Source-mutation controls and failed attempts remain in
+the delivery report. The initial historical Windows negative-control run caught
+the bad color mask but timed out in `_Exit` during native DLL teardown. The
+standalone fixture now flushes that assertion and terminates only its own failed
+test process on Windows; the original watchdog and numerical controls remain.
+This changes test failure closure, not emulator shutdown.
+
+Separate llvmpipe and RTX 5090 runs passed the original D32/S8 domain and the
+additional D24/S8 domain with core and synchronization validation enabled. Each
+cohort retained 768 classic and 768 object-route workloads, 3,096,576 independent
+channel/depth/stencil comparisons and exact defined readbacks. The reference
+created 336 classic pipelines; the prepared clear route created none, using two
+startup objects. Cached classic-pipeline binds between object draws exercised
+same-recording transitions. All 28 legal numerical/route controls were rejected
+without validation errors. The captured-call CPU adapter retained 3,840 schedules
+and rejected 44 compiled mutations under GCC/Clang sanitizers; AArch64 positive
+coverage passed. Existing classic cases and controls passed separately.
+
+Fresh-process DOA3 restore smoke images matched the parent with preparation both
+disabled and enabled, with all guest RAM preserved at load and correct audio
+cadence. These are image/lifecycle checks with readbacks, not cold-play or
+presentation-latency measurements. A legacy candidate fixture initially bypassed
+pre-draw admission in its direct scope probe; its repaired candidate probe now
+executes actual admission, while the historical parent's original probe and all
+scalar cases remain intact. Failure and marker-adapter attempts are retained.
+
+The shader-object state contract follows the Vulkan
+[drawing requirements](https://docs.vulkan.org/spec/latest/chapters/drawing.html).
+Explicit host API coverage does not rule out driver-internal first-use work.
+
+
 ## Observed Vulkan render-pass scheduling, 2026-11-18 (qualification checkpoint)
 
 A private passive miss capture of `9632470d1b` reproduced all 51 cold and

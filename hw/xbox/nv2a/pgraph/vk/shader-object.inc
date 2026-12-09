@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-/* Normal draws use complete shader-object stage sets. Utilities retain their
- * classic render pass/PSO and never contribute individual mixed stages. */
+/* Normal draws and the optional masked clear bind complete stage sets.
+ * Other utilities retain their classic render pass/PSO. */
 static void emit_dynamic_state(PGRAPHState *pg, bool force);
 static void emit_dynamic_vertex_input(PGRAPHState *pg);
 static float clamp_line_width_to_device_limits(PGRAPHState *pg, float width);

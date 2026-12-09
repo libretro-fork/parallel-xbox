@@ -33,6 +33,8 @@ def main():
     parser.add_argument('checkout', type=Path)
     parser.add_argument('cc', nargs='?', default='gcc')
     parser.add_argument('--keep', type=Path)
+    parser.add_argument('--compile-only', action='store_true',
+                        help='Compile all unchanged numeric/fault workloads without using Vulkan')
     args = parser.parse_args()
     repo = args.checkout.resolve()
     source = (repo / 'hw/xbox/nv2a/pgraph/vk/draw.c').read_text()
@@ -41,10 +43,12 @@ def main():
         'create_clear_pipeline', 'clear_needs_color_draw', 'begin_pre_draw',
         'pgraph_vk_clear_surface')]
     objects = 'r->shader_objects.draw' in parts[2]
+    clear_objects = 'shader_objects.clear_draw' in parts[5]
     if (repo / 'hw/xbox/nv2a/pgraph/vk/shader-object.inc').exists():
         assert objects, 'advertised object route lost its scope consumer'
     fixture = Path(__file__).with_suffix('.c').read_text()
     code = ('#define VK_CLEAR_SHADER_OBJECT_ROUTE %d\n' % objects +
+            '#define VK_CLEAR_OPTIONAL_OBJECTS %d\n' % clear_objects +
             fixture.replace('/* PRODUCTION */', '\n'.join(parts)))
     faults = [
         ('write mask widened', '.colorWriteMask = write_mask,',
@@ -63,13 +67,14 @@ def main():
     if objects:
         faults.extend([
             ('clear entered object route',
-             'r->shader_objects.draw && !pg->clearing',
-             'r->shader_objects.draw', b'clear entered dynamic draw rendering'),
+             ('r->shader_objects.enabled && r->shader_objects.clear_vertex &&\n        r->shader_objects.clear_fragment' if clear_objects else 'r->shader_objects.draw && !pg->clearing'),
+             ('r->shader_objects.enabled' if clear_objects else 'r->shader_objects.draw'),
+             (b'!r->shader_objects.draw' if clear_objects else b'clear entered dynamic draw rendering')),
             ('clear retained object bindings', 'shader_objects_unbind(r);',
              '(void)shader_objects_unbind;', b'!r->shader_objects.bound'),
             ('pre-draw omitted clear route',
-             'if (pg->clearing) r->shader_objects.draw = false;', '(void)pg;',
-             b'!r->shader_objects.draw'),
+             ('if (pg->clearing) r->shader_objects.draw = r->shader_objects.clear_draw;' if clear_objects else 'if (pg->clearing) r->shader_objects.draw = false;'), '(void)pg;',
+             (b'clear entered dynamic draw rendering' if clear_objects else b'!r->shader_objects.draw')),
         ])
     if args.keep:
         args.keep.mkdir(parents=True, exist_ok=False)
@@ -82,7 +87,7 @@ def main():
             text = code
             if before:
                 # The direct render-pass guard precedes pre-draw's scope check.
-                expected = 2 if name == 'clear entered object route' else 1
+                expected = 2 if name == 'clear entered object route' and not clear_objects else 1
                 assert text.count(before) == expected, (name, text.count(before))
                 text = text.replace(before, after, 1)
             stem = name.replace(' ', '-')
@@ -99,6 +104,9 @@ def main():
             command += (['-LC:/Windows/System32', '-l:vulkan-1.dll', '-static']
                         if os.name == 'nt' else ['-lvulkan'])
             subprocess.run(command, check=True)
+            if args.compile_only:
+                results.append({'name': name, 'compiled': True, 'executed': False})
+                continue
             result = subprocess.run([str(binary)], capture_output=True, timeout=120)
             (folder / (stem + '.stdout')).write_bytes(result.stdout)
             (folder / (stem + '.stderr')).write_bytes(result.stderr)
@@ -125,8 +133,14 @@ def main():
             results.append({'name': name, 'returncode': result.returncode})
         (folder / 'results.json').write_text(json.dumps({
             'checkout': str(repo), 'shader_object_metadata': objects,
-            'workloads': workloads, 'exact_comparisons': comparisons,
-            'classic_graphics_pipeline_creations': pipelines,
+            'optional_clear_objects_present_in_source': clear_objects,
+            'fixture_clear_objects_allocated': False,
+            'coverage': 'Classic fallback numeric oracle; object bindings modeled, clear objects intentionally absent.',
+            'workloads': None if args.compile_only else workloads,
+            'exact_comparisons': None if args.compile_only else comparisons,
+            'classic_graphics_pipeline_creations': None if args.compile_only else pipelines,
+            'execution_requested': not args.compile_only,
+            'expected_classic_baseline': [768,1548288,336,0],
             'validation_requested': 'VK_CLEAR_NO_VALIDATION' not in os.environ,
             'native_shader_objects_executed': False, 'runs': results,
         }, indent=2) + '\n')
