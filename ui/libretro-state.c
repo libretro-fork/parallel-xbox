@@ -132,7 +132,7 @@ bool lr_state_save(void *data, size_t size, Error **errp)
         error_setg(errp,"DOA3 expansion cache still has an outstanding owner");
         bdrv_drain_all_end();vm_resume(saved_state);return false;
     }
-    bool configured=(cache.flags&LR_DOA3_CACHE_CONFIGURED)!=0;
+    bool configured=doa3_xram_uses_layout(cache.flags);
     uint32_t base,bytes;
     bool allocated=xemu_doa3_expansion_reservation(&base,&bytes);
     bool kernel_ready=xemu_doa3_kernel_ready();
@@ -235,10 +235,11 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
         error_setg(errp,"DOA3 expansion has an outstanding allocation or cache owner");
         return false;
     }
-    bool configured=(live.flags&LR_DOA3_CACHE_CONFIGURED)!=0;
-    if (!doa3_xram_state_layout(le32_to_cpu(hdr.version),le32_to_cpu(hdr.reserved),
-            len,data,size,configured,lr_state_expansion_128(),&stream_offset,&cache) ||
-        (configured && !lr_doa3_cache_compatible(&cache))) {
+    bool configured=doa3_xram_uses_layout(live.flags);
+    if (!doa3_xram_state_backend_layout(le32_to_cpu(hdr.version),le32_to_cpu(hdr.reserved),
+            len,data,size,live.flags,lr_state_expansion_128(),&stream_offset,&cache) ||
+        (le32_to_cpu(hdr.version)==LR_STATE_EXPANSION_VERSION &&
+         !lr_doa3_cache_compatible(&cache))) {
         error_setg(errp, "the state is cut short or uses another DOA3 expansion mode, disc or layout");
         return false;
     }

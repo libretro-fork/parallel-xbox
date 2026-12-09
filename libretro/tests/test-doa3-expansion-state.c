@@ -33,8 +33,49 @@ static void layout_failure(unsigned v,unsigned r,uint64_t stream,const uint8_t *
     assert(!doa3_xram_state_layout(v,r,stream,b,n,configured,ram128,&at,&out));
     assert(at==0x9876 && !memcmp(&out,&old,sizeof(out)));
 }
+static void backend_failure(unsigned version,const uint8_t *data,size_t size,
+                            uint32_t live_flags,bool ram128)
+{
+    LRDoa3CacheState out,old;memset(&out,0x68,sizeof(out));old=out;
+    size_t at=0x4567;
+    assert(!doa3_xram_state_backend_layout(version,version==2?88:0,64,data,size,
+                                          live_flags,ram128,&at,&out));
+    assert(at==0x4567&&!memcmp(&out,&old,sizeof(out)));
+}
+static void native_raw_compatibility(void)
+{
+    uint8_t data[40+88+64]={0};size_t at;
+    const uint32_t raw=LR_DOA3_CACHE_CONFIGURED|LR_DOA3_CACHE_RAW_NATIVE;
+    const uint32_t chd=LR_DOA3_CACHE_CONFIGURED|LR_DOA3_CACHE_CHD;
+    LRDoa3CacheState out,s=source(LR_DOA3_CACHE_RAW_NATIVE,false);
+    assert(!doa3_xram_uses_layout(0)&&!doa3_xram_uses_layout(raw));
+    assert(doa3_xram_uses_layout(chd));
+    assert(doa3_xram_state_backend_layout(1,0,64,data,104,raw,true,&at,&out));
+    assert(at==40&&!out.flags);
+    assert(doa3_xram_state_backend_layout(1,0,64,data,104,0,true,&at,&out));
+    backend_failure(1,data,104,chd,true);
+    /* Public f18983a RAW wrappers remain readable in their original mode. */
+    assert(doa3_xram_state_encode(data+40,88,&s));
+    assert(doa3_xram_state_backend_layout(2,88,64,data,sizeof(data),raw,true,&at,&out));
+    assert(at==128);same(&out,&s);
+    backend_failure(2,data,sizeof(data),raw,false);
+    backend_failure(2,data,sizeof(data),0,true);
+    for(size_t n=0;n<sizeof(data);n++)backend_failure(2,data,n,raw,true);
+    /* CHD/native layout boundaries remain strict, even before MM allocation. */
+    s=source(LR_DOA3_CACHE_CHD,false);
+    assert(doa3_xram_state_encode(data+40,88,&s));
+    backend_failure(2,data,sizeof(data),raw,true);
+    assert(doa3_xram_state_backend_layout(2,88,64,data,sizeof(data),chd,true,&at,&out));
+    s=source(LR_DOA3_CACHE_CHD,true);
+    assert(doa3_xram_state_encode(data+40,88,&s));
+    backend_failure(2,data,sizeof(data),raw,true);
+    assert(doa3_xram_state_backend_layout(2,88,64,data,sizeof(data),chd,true,&at,&out));
+    assert(!doa3_xram_state_backend_layout(1,0,64,data,104,raw,true,NULL,&out));
+    assert(!doa3_xram_state_backend_layout(1,0,64,data,104,raw,true,&at,NULL));
+}
 int main(void)
 {
+    native_raw_compatibility();
     uint8_t data[40+88+64],before[sizeof(data)];
     LRDoa3CacheState out;
     for(unsigned mode=0;mode<3;mode++) {
@@ -119,6 +160,6 @@ int main(void)
     assert(!doa3_xram_state_encode(data,88,NULL));
     assert(!doa3_xram_state_decode(NULL,88,&out));
     assert(!doa3_xram_state_decode(data,88,NULL));
-    puts("PASS expansion state:3 modes, nativev1, exactv2/88B, truncated/envelope/mode/128MiB refusals,20 typed faults, pre-MM and completed-MM without allocation, unchanged outputs");
+    puts("PASS expansion state: native RAW backend compatibility,3 modes, nativev1, exactv2/88B, truncated/envelope/mode/128MiB refusals,20 typed faults, pre-MM and completed-MM without allocation, unchanged outputs");
     return 0;
 }

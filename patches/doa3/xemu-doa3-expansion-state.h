@@ -5,6 +5,11 @@
 #include <limits.h>
 #include "xemu-doa3-sector-cache.h"
 enum { DOA3_EXPANSION_STATE_BYTES = 88, DOA3_STATE_HEADER_BYTES = 40 };
+static inline bool doa3_xram_uses_layout(uint32_t flags)
+{
+    return (flags & (LR_DOA3_CACHE_CONFIGURED | LR_DOA3_CACHE_CHD)) ==
+                   (LR_DOA3_CACHE_CONFIGURED | LR_DOA3_CACHE_CHD);
+}
 static inline uint64_t doa3_xram_get(const uint8_t *p, unsigned n)
 {
     uint64_t v=0; for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;
@@ -73,5 +78,23 @@ static inline bool doa3_xram_state_layout(unsigned version,unsigned reserved,
     } else return false;
     if(stream_len>size-at)return false;
     *state=v;*offset=at;return true;
+}
+/* Mapped ISO has no expansion allocation or modified MM layout. Save it as
+ * native v1, while retaining the typed, same-media RAW wrapper written by
+ * f18983a when the currently configured backend is also native RAW. */
+static inline bool doa3_xram_state_backend_layout(unsigned version,unsigned reserved,
+                                         uint64_t stream_len,const uint8_t *data,
+                                         size_t size,uint32_t live_flags,bool actual128,
+                                         size_t *offset,LRDoa3CacheState *state)
+{
+    if(!offset || !state)return false;
+    bool configured=doa3_xram_uses_layout(live_flags);
+    bool raw=live_flags==(LR_DOA3_CACHE_CONFIGURED|LR_DOA3_CACHE_RAW_NATIVE);
+    size_t at;LRDoa3CacheState v;
+    if(!doa3_xram_state_layout(version,reserved,stream_len,data,size,
+               configured||(version==2&&raw),actual128,&at,&v))return false;
+    if(version==2&&!configured&&
+       (!raw||v.flags!=(LR_DOA3_CACHE_CONFIGURED|LR_DOA3_CACHE_RAW_NATIVE)))return false;
+    *offset=at;*state=v;return true;
 }
 #endif

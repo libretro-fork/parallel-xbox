@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Raw ISO savestates use the native format with Enable Expansion RAM on Auto, so older native checkpoints remain loadable. Earlier raw-ISO expansion wrappers remain readable in their original mode. CHD expansion-memory layout checks remain strict.
+
 - **Dead or Alive 3 (original USA release) - Enable Expansion RAM:** Auto uses a bounded 16 MiB guest-owned CHD asset working set plus 64 KiB metadata when actual System Memory is 128 MB and Fast I/O is enabled. A guarded in-memory boot extension supplies a private upper-RAM allocator for the supported kernel; BIOS/disc files and ordinary MM/GPU allocation policy remain unchanged. Unsupported profiles fall back; mapped ISO reads need no extension/cache. Restart content to apply. Cache-v2 states validate mode, disc and MM ownership; older native states require OFF. Native boot/reset and RAM-exact save/load passed; cold gameplay and performance remain unqualified.
 
 - **Dead or Alive 3 (USA) - Fast I/O** defaults to ON: read the three startup archives directly from DVD instead of building large utility-HDD copies. Works with 64MB or 128MB System Memory; restart content after changing the option. OFF retains the original startup path.
