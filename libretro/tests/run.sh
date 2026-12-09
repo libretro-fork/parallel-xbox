@@ -84,6 +84,9 @@ case $core in
     ;;
 esac
 CC="$cc" python3 "$here/test-doa3-fps.py"
+$cc -O2 -Wall -Wextra -Werror -I"$here/../.." \
+    -o "$work/bin/doa3startupmapcheck" "$here/test-doa3-startup-runtime.c"
+"$work/bin/doa3startupmapcheck"
 python3 "$here/test-doa3-camera.py" "$here/../.." "$cc"
 python3 "$here/test-xd-translate.py" "$here/../.." "$cc"
 python3 "$here/test-xd-host.py" "$here/../.." "$cc"

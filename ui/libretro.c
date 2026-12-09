@@ -41,6 +41,7 @@
 #include "ui/libretro-widescreen-titles.h"
 #include "xemu-xbe.h"
 #include "hw/xbox/xbe-runtime.h"
+#include "patches/doa3/xemu-doa3-fast-io.h"
 #include "qemu/bswap.h"
 #include "data/xbox_hdd.qcow2.h"
 
@@ -1126,6 +1127,8 @@ static int opt_aspect = 0; /* 0 auto, 1 4:3, 2 16:9 */
  * guest's memory and the EEPROM device need (poll_guest_title) */
 static retro_atomic_int_t guest_title_id;
 static unsigned opt_doa3_fps;
+static bool opt_doa3_fast_io=true;
+static int doa3_fast_io_visible=-1;
 static int doa3_patch_visible = -1;
 /* Ninja Gaiden Black (USA): Patch Manager > Unlocked FPS, as DOA3's. */
 static unsigned opt_ngb_fps;
@@ -1165,6 +1168,11 @@ static void invalidate_doa3_patch(void)
 static void update_doa3_patch_visibility(void)
 {
     bool visible = retro_atomic_load_acquire_int(&doa3_supported) != 0;
+    if(doa3_fast_io_visible!=(int)visible) {
+        struct retro_core_option_display display={"xemu_doa3_fast_io",visible};
+        environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY,&display);
+        doa3_fast_io_visible=visible;
+    }
     if (doa3_patch_visible != (int)visible) {
         struct retro_core_option_display display = {"xemu_doa3_unlocked_fps", visible};
         environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
@@ -1341,6 +1349,11 @@ static void update_variables(void)
     get_option_string("xemu_bios_path", opt_bios_path, sizeof(opt_bios_path));
     get_option_string("xemu_hdd_path", opt_hdd_path, sizeof(opt_hdd_path));
     get_option_string("xemu_eeprom_path", opt_eeprom_path, sizeof(opt_eeprom_path));
+
+    opt_doa3_fast_io=true;
+    var.key="xemu_doa3_fast_io";var.value=NULL;
+    if(environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE,&var) && var.value)
+        opt_doa3_fast_io=!strcmp(var.value,"enabled");
 
     opt_doa3_fps = 0;
     var.key = "xemu_doa3_unlocked_fps";
@@ -2270,6 +2283,8 @@ static bool lr_start_machine(void)
      * another disc. */
     static bool machine_built = false;
     static char machine_image[4096]; /* the content the machine holds */
+    /* Content-start policy; live option changes apply at the next restart. */
+    xemu_doa3_fast_io_configure(opt_doa3_fast_io);
     if (!machine_built) {
         qemu_init();
         /* no JSON description of every field at the end of each state:
@@ -2379,6 +2394,7 @@ static void lr_stop_machine(void)
     lr_dma_iov_cache_clear();
     lr_aiocb_cache_clear();
     ide_buffered_read_cache_clear();
+    xemu_doa3_fast_io_configure(false);
     lr_dsp_ownership_stop();
     if (opt_hdd_trim && !xemu_chihiro_mode()) {
         hdd_trim();
@@ -2660,6 +2676,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     bool categories_supported = false;
     libretro_set_core_options(environ_cb, &categories_supported);
     doa3_patch_visible = -1;
+    doa3_fast_io_visible=-1;
     ngb_patch_visible = -1;
     update_doa3_patch_visibility();
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Dead or Alive 3 (USA) - Fast I/O** defaults to ON: read the three startup archives directly from DVD instead of building large utility-HDD copies. Works with 64MB or 128MB System Memory; restart content after changing the option. OFF retains the original startup path.
+
 - **Ninja Gaiden Black - Unlocked FPS** at 90 and 120: looking through his eyes (R3, then the right stick) turns the view as at 60. How far the look stick has come was eased an eighth of the way every run, so the view started turning twice as fast at 120 and went some 4 degrees further for the same hold. The eighth is the speed's part of it now, as is the quarter the width of the view goes by when the bow is drawn (read from the code: no state here draws the bow).
 - **Ninja Gaiden Black - Unlocked FPS** at 90 and 120: the camera in a fight goes where it goes at 60 again. What the following camera is after was worked out on whole runs only since the last change; in a fight it is after what moves by the run, so it went half as far a sixtieth and the aim was 0.75 off 60's after a second. It is worked out every run again, its eases (an eighth and a 128th of the way left) the speed's part of them: running sideways the aim stays within 0.03 of 60's, in a fight within 0.09, and the run sideways and jump to a ledge goes as at 60 at 120 too.
 - **Ninja Gaiden Black - Unlocked FPS** at 90 and 120: the camera that follows the player goes where it goes at 60. Where its eye and aim are to go is eased by an eighth of the way left each time it is worked out, and it was worked out every run, so it moved twice as fast at 120: running sideways the aim was up to 0.28 ahead of 60's, and after a run sideways and a jump to a ledge the turned camera sent the player off the ledge where at 60 he runs on. It is worked out on whole runs (0x46926); the aim is now within 0.01 of 60's at 120 and 0.02 at 90, and the run and jump go as at 60 at 90.
@@ -2722,3 +2724,5 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 ## February 2026
 
 - libretro support, by danprice142: the original port this fork builds on.
+
+- Add a guarded DOA3 entry-only DVD archive startup recipe; integration and expanded-RAM working-set qualification remain separate.

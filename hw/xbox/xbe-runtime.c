@@ -14,11 +14,14 @@
 #include "qemu/error-report.h"
 
 #include "patches/d3d8/xemu-d3d8-state.h"
+#include "patches/doa3/xemu-doa3-startup-runtime.inc"
 
 uint32_t xemu_xbe_runtime_entry;
 uint32_t xemu_xbe_runtime_entry2;
 bool xemu_xbe_runtime_enabled = true;
 bool xemu_d3d8_state_filter;
+static bool doa3_fast_io;
+void xemu_doa3_fast_io_configure(bool enabled){doa3_fast_io=enabled;}
 
 static const uint8_t *disc_bytes(BlockBackend *blk, uint64_t offset,
                                   size_t size, uint8_t *scratch)
@@ -72,6 +75,8 @@ static uint32_t disc_entry(BlockBackend *blk)
                 return 0;
             }
             XbeRuntimePlan plan;
+            uint32_t doa3_entry=doa3_startup_probe(h,sizeof(hbuf),cert,sizeof(cbuf));
+            if(doa3_entry)return doa3_entry;
             return xbe_runtime_plan(h, sizeof(hbuf), cert, sizeof(cbuf), false, &plan) ?
                    plan.entry : 0;
         }
@@ -262,6 +267,7 @@ void xemu_xbe_runtime_frame(CPUState *cpu)
 
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
 {
+    if(pc==DOA3_STARTUP_ENTRY && doa3_fast_io)doa3_startup_entry_apply(cpu);
     uint8_t h[0x178], cert[0x1dc], flags[4];
     XbeRuntimePlan plan;
     if ((pc != xemu_xbe_runtime_entry && pc != xemu_xbe_runtime_entry2) ||
