@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DOA3 Fast I/O again bypasses the bulk HDD-cache copy with Expansion RAM on Auto at 128 MB. Waiting for the motion-bank constructor no longer suppresses the one-shot startup patch; savestates still wait for construction to finish.
+
 - **Dead or Alive 3 - Enable Expansion RAM:** Auto moves four character motion buffers into 8 MiB of upper RAM, recovering 8 MiB for ordinary game allocations in the supported original USA build. This works with RAW ISO and CHD independently of Fast I/O; the additional CHD sector cache still requires Fast I/O. New motion-layout states describe both allocations and validate their ownership before resuming. No loading-time or FPS improvement is claimed.
 
 - DOA3 expansion RAM serves fully cached DMA reads across a cache-block boundary through two pinned spans with one provider completion. Generic/PIO reads retain their contiguous-source path. No gather buffer, extra request slot or guest RAM is added.

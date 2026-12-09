@@ -65,10 +65,12 @@ static void enabled(CPUState*c)
 static void allocated(CPUState*c)
 {
     assert(motion_enter(c,0x1651a5)&&!stopped);
+    assert(xemu_doa3_motion_native_pending());
     c->env.regs[R_ESP]+=24;c->env.regs[R_EAX]=0x86000000;
     actual.motion_physical=0x06000000;
     assert(motion_enter(c,0x1651a5)&&!stopped);
     assert(xemu_doa3_motion_pending()&&watch==0x81d31);
+    assert(!xemu_doa3_motion_native_pending());
     assert(!motion_enter(c,0x81d31)&&!stopped&&!xemu_doa3_motion_pending());
 }
 int main(void)

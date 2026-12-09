@@ -6,6 +6,9 @@ typedef struct CPUState CPUState;
 void xemu_doa3_motion_configure(bool requested,uint32_t actual_ram,bool source_eligible);
 bool xemu_doa3_motion_requested(void);
 bool xemu_doa3_motion_pending(void);
+/* Entry-time exclusion covers only the synthetic native allocation call.
+ * Constructor completion remains a separate savestate gate. */
+bool xemu_doa3_motion_native_pending(void);
 bool xemu_doa3_motion_begin_reset(uint32_t old_cache_physical,uint32_t old_cache_bytes);
 bool xemu_doa3_motion_unload(uint32_t old_cache_physical,uint32_t old_cache_bytes);
 uint32_t xemu_doa3_motion_watch(void);

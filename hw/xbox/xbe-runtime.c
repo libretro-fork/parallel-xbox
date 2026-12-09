@@ -359,7 +359,7 @@ void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
     doa3_kernel_runtime_entry(cpu, pc);
     xemu_doa3_motion_entry(cpu, pc);
     if (pc == DOA3_EXPANSION_ENTRY && doa3_fast_io &&
-        !xemu_doa3_expansion_pending() && !xemu_doa3_motion_pending() &&
+        !xemu_doa3_expansion_pending() && !xemu_doa3_motion_native_pending() &&
         !doa3_startup_entry_apply(cpu)) {
         xemu_doa3_expansion_set_reservation_required(false);
     }

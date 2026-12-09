@@ -62,6 +62,8 @@ bool xemu_doa3_motion_requested(void)
 bool xemu_doa3_motion_pending(void)
 {return motion_runtime.resetting || motion_runtime.inflight || motion_runtime.constructor ||
     (motion_runtime.session&&!motion_runtime.settled);}
+bool xemu_doa3_motion_native_pending(void)
+{return motion_runtime.inflight;}
 uint32_t xemu_doa3_motion_watch(void)
 {return motion_runtime.constructor?0x81d31:0;}
 bool xemu_doa3_motion_retiring(Doa3UpperOwners *owners)
