@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct x86 can translate one supported instruction that straddles two executable RAM pages, preserving ordinary TCG fetch fallback and both pages' code invalidation. Fixed targets use the existing generation-checked jump cache only when their already borrowed first-page bytes prove an incomplete instruction prefix; legal one-page and unknown targets keep their original exits. Cache misses keep the ordinary spill/lookup; frame-time and throughput gains remain unqualified.
+
 - Shader seed lifetime regression tests now cover both classic and shader-object renderers across repeated renderer shutdowns. This repairs a test compilation failure caused by missing fragment-service fixtures; runtime behavior is unchanged.
 
 - Direct x86 can reconsider an integer-context handoff promotion when a later floating-point chain reaches it through a computed lookup or a fixed-exit callback. Fault and I/O promotions remain authoritative, and the old target is retired before retrying translation. Performance gains remain unqualified.
