@@ -54,6 +54,15 @@ static bool xemu_doa3_adopt_transaction(unsigned fps,unsigned *out)
 }
 static unsigned instruction_policy;
 static void libretro_instruction_clock_set_fps(unsigned fps) { instruction_policy=fps; }
+#if HAVE_NGB_CHECKPOINT_BRANCH
+static int ngb_supported;
+static unsigned ngb_calls,ngb_requested;
+static unsigned xemu_ngb_fps_adopt(unsigned fps)
+{
+ assert(!doa3_supported&&ngb_supported&&!doa3_checkpoint.flags);
+ ngb_calls++;ngb_requested=fps;return fps;
+}
+#endif
 /* PRODUCTION */
 int main(void)
 {
@@ -86,6 +95,15 @@ int main(void)
  lr_doa3_prepare_checkpoint(&cpu);assert(!doa3_checkpoint.flags&&domain==120);
  high_refused=native_refused=false;new_owner=false;domain=90;doa3_clock_recover=true;lr_guest_candidate_fps=90;
  lr_doa3_prepare_checkpoint(&cpu);assert(!doa3_clock_recover&&lr_guest_grid_fps==90&&lr_vblank_next_vt==11111111);
+#if HAVE_NGB_CHECKPOINT_BRANCH
+ unsigned old_writes=write_count,old_domain=domain;int64_t old_deadline=lr_vblank_next_vt;
+ doa3_supported=0;ngb_supported=0;lr_doa3_prepare_checkpoint(&cpu);
+ assert(!doa3_checkpoint.flags&&!ngb_calls&&lr_guest_grid_fps==0&&instruction_policy==0);
+ ngb_supported=1;lr_guest_candidate_fps=90;lr_doa3_prepare_checkpoint(&cpu);
+ assert(ngb_calls==1&&ngb_requested==90&&lr_guest_grid_fps==90&&instruction_policy==90);
+ assert(write_count==old_writes&&domain==old_domain&&lr_vblank_next_vt==old_deadline);
+ puts("PASS checkpoint non-DOA3 branch: native fallback and actual NGB adoption call/cadence, no DOA3 writes or deadline reset");
+#endif
  puts("PASS checkpoint frontend: pending old-domain execution, wrong PC/context, re-request, load cancellation, clean special/native modes, late refusal and preserved vblank deadline");
  return 0;
 }

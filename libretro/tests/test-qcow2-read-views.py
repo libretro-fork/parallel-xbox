@@ -4,18 +4,28 @@
 from pathlib import Path
 import os,re,shlex,subprocess,sys,tempfile
 r=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 else 'cc')
+revision=os.environ.get('QCOW_READ_VIEW_REVISION')
+def source(path):
+ return subprocess.check_output(['git','-C',str(r),'show',revision+':'+path],text=True) if revision else (r/path).read_text()
 def function(source,key):
  a=source.index(key);b=source.index('{',a)+1;depth=1
  while depth:depth+=(source[b]=='{')-(source[b]=='}');b+=1
  return source[a:b]
-s=(r/'hw/ide/core.c').read_text();h=(r/'hw/ide/ide-internal.h').read_text();b=(r/'block/libretro-disk.c').read_text();q=(r/'include/qemu/iov.h').read_text()
+s=source('hw/ide/core.c');h=source('hw/ide/ide-internal.h');b=source('block/libretro-disk.c');q=source('include/qemu/iov.h')
 req=re.search(r'typedef struct IDEBufferedRequest \{.*?\} IDEBufferedRequest;',h,re.S)[0]
 iov=q[q.index('typedef struct QEMUIOVector'):q.index('void qemu_iovec_init(QEMUIOVector')]
 # Unbuffered DMA abandonment has its own state-machine fixture. Do not pull
 # that adjacent helper into this buffered-request/retained-payload model.
 a=s.index('/* One completed request per owner');z=s.index('static bool ide_abandon_dma_view(',a)
 code=Path(__file__).with_suffix('.c').read_text().replace('/* REQUEST */',req).replace('/* QIOV */',iov)
-code=code.replace('/* BLOCK */',function(b,'void lr_disk_release_read_view(')+'\n'+function(b,'BlockAIOCB *lr_disk_aio_read_view('))
+# The public entry now layers the separately-tested guest sector cache over
+# this unchanged raw/QCOW2 transport. Exercise its ACTUAL named helper and
+# route this fixture's IDE callers to that boundary, without copying/rewriting
+# its implementation or pretending to test the guest-RAM cache here.
+uncached='static BlockAIOCB *lr_disk_aio_read_view_uncached('
+transport=function(b,uncached if uncached in b else 'BlockAIOCB *lr_disk_aio_read_view(')
+alias='\n#define lr_disk_aio_read_view lr_disk_aio_read_view_uncached\n' if uncached in b else ''
+code=code.replace('/* BLOCK */',function(b,'void lr_disk_release_read_view(')+'\n'+transport+alias)
 code=code.replace('/* IDE */',s[a:z]+'\n'+function(s,'void ide_cancel_dma_sync('))
 with tempfile.TemporaryDirectory(prefix='qcow-read-views-') as tmp:
  p=Path(tmp);(p/'test.c').write_text(code)

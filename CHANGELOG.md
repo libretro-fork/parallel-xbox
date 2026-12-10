@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair QCOW2 read-view and frontend checkpoint test adapters for the current transport and non-DOA3 timing branch, and install the shader contract tests' SPIR-V headers in CI. Existing cancellation, ownership and cadence checks remain enforced; runtime behavior is unchanged.
+
 - Repair regression-test adapters for shader-cache recency, disc-media invalidation and invalid translation-block flags. Existing assertions remain enforced; runtime behavior is unchanged.
 
 - DOA3 Fast I/O extends verified Time Attack Tag motion reads to CHD using the decoder's existing request buffers. Decoding starts before the original loading yield; incomplete or failed batches use the native read path. No new asset cache or RAM reservation is added. CHD loading gains remain unqualified.

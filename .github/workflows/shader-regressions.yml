@@ -121,10 +121,10 @@ jobs:
         env:
           COMMIT: ${{ matrix.commit }}
         run: git -C driver worktree add --detach ../candidate "$COMMIT"
-      - name: Install blend-oracle header dependency
+      - name: Install contract-oracle header dependencies
         run: |
           sudo apt-get -qy update
-          sudo apt-get -qy install libgl-dev libegl-dev libgl1-mesa-dri zlib1g-dev g++ spirv-tools gcc-aarch64-linux-gnu qemu-user libubsan1-arm64-cross
+          sudo apt-get -qy install libgl-dev libegl-dev libgl1-mesa-dri zlib1g-dev g++ spirv-tools spirv-headers gcc-aarch64-linux-gnu qemu-user libubsan1-arm64-cross
       - name: PSO identity, stable jobs, output ownership and file-cache publication
         shell: bash
         run: |
