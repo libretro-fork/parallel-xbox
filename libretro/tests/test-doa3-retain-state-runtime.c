@@ -10,6 +10,7 @@
 #include <string.h>
 #include <errno.h>
 #include "patches/doa3/xemu-doa3-motion-runtime.h"
+#include "patches/doa3/xemu-doa3-ready-lifecycle.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define DIV_ROUND_UP(a,b) (((a)+(b)-1)/(b))
 #define le32_to_cpu(x) (x)
@@ -31,7 +32,7 @@ static BlockBackend disk;static DriveInfo hdd;
 static LRDoa3CacheState live_cache;
 static Doa3MotionState live_motion;
 static bool running,cache_requested,expansion_enabled,motion_requested,kernel_ready;
-static bool pending,retain_pending,compatible_ok,disable_ok,cache_restore_ok;
+static bool pending,retain_pending,ready_pending,compatible_ok,disable_ok,cache_restore_ok;
 static bool typed_ok,expansion_ok,retain_save_ok,retain_restore_ok,load_ok;
 static uint32_t reservation_base,reservation_bytes;
 static unsigned stops,starts,drain,loads,saves,errors,warnings,retained_validations;
@@ -94,6 +95,7 @@ bool xemu_doa3_kernel_restore(bool extended){(void)extended;record('K');return t
 bool xemu_doa3_expansion_restore(uint32_t p,uint32_t n)
 {assert(!running&&drain);assert((!p&&!n)||(p==0x06ff0000&&n==0x1010000));record('E');return expansion_ok;}
 bool xemu_doa3_retain_pending(void){return retain_pending;}
+bool xemu_doa3_ready_motion_pending(void){return ready_pending;}
 bool xemu_doa3_retain_save_validate(void){assert(!running&&drain);retained_validations++;return retain_save_ok;}
 bool xemu_doa3_retain_restore_validate(void){assert(!running&&drain&&loads);record('R');retained_validations++;return retain_restore_ok;}
 #include "libretro-state-actual.inc"
@@ -107,7 +109,7 @@ static void reset(unsigned version,bool chd)
  if(version==3||version==4){live_motion=(Doa3MotionState){.version=version==4?2:1,.flags=7,
   .motion_physical=0x05000000,.motion_bytes=version==4?0x9b3000:0x800000,.profile_id=0x54430001};}
  machine.ram_size=0x08000000;running=true;cache_requested=chd;expansion_enabled=motion_requested=true;
- kernel_ready=version!=1;pending=retain_pending=false;
+ kernel_ready=version!=1;pending=retain_pending=ready_pending=false;
  compatible_ok=disable_ok=cache_restore_ok=typed_ok=expansion_ok=retain_save_ok=retain_restore_ok=load_ok=true;
  reservation_base=reservation_bytes=0;stops=starts=drain=loads=saves=errors=warnings=retained_validations=0;
  order_n=0;order[0]=0;lr_session=0;lr_restoring=false;
@@ -127,6 +129,18 @@ int main(void)
   reset(v,v==2);const uint8_t*p=v==4?saved4:v==3?saved3:v==2?saved2:saved1;
   assert(lr_state_load(p,sizeof(state),&newer,&err)&&running&&loads==1&&!drain);
   assert(!strcmp(order,v==4?"NERCV":v==3?"OERCV":v==2?"LKERCV":"LKERV"));
+ }
+ /* The new transient RAW lease refuses every envelope before coordinator
+  * state, output bytes, disk_newer, migration or VM ownership can change. */
+ for(unsigned v=1;v<=4;v++) {
+  reset(v,v==2);ready_pending=true;newer=true;
+  memset(state,0x6a,sizeof(state));memcpy(before,state,sizeof(state));
+  const uint8_t*p=v==4?saved4:v==3?saved3:v==2?saved2:saved1;
+  assert(!lr_state_save(state,sizeof(state),&err));
+  assert(!lr_state_load(p,sizeof(state),&newer,&err));
+  assert(errors==2&&newer&&ready_pending&&running&&!stops&&!starts&&!drain);
+  assert(!loads&&!saves&&!retained_validations&&!order_n&&!lr_session&&!lr_restoring);
+  assert(!memcmp(state,before,sizeof(state)));
  }
  /* A failed native allocation still has a completed, empty typed MM. */
  for(unsigned v=3;v<=4;v++) {

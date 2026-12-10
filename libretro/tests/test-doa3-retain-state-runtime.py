@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory() as work:
 
     if os.environ.get('DOA3_STATE_MUTANTS')=='1':
         mutants={
+            'omit-ready-save-pending':source.replace('if (xemu_doa3_ready_motion_pending()) {','if (false) {',1),
+            'omit-ready-load-pending':source[:source.index('bool lr_state_load(')]+source[source.index('bool lr_state_load('):].replace('if (xemu_doa3_ready_motion_pending()) {','if (false) {',1),
             'omit-pending':source.replace(' || xemu_doa3_retain_pending()',''),
             'omit-save-validation':source.replace('if (!xemu_doa3_retain_save_validate())','if (false)'),
             'omit-restore-validation':source.replace('else if (!xemu_doa3_retain_restore_validate())','else if (false)'),

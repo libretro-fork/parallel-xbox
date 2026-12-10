@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <limits.h>
 #include <retro_atomic.h>
 typedef void *GLsync;typedef int GLint;
 #define GL_UNSIGNALED 1
@@ -19,9 +20,10 @@ static void glDeleteTextures(int n,const unsigned *t){assert(n==1&&t);}
 typedef struct SurfaceBinding { unsigned cpu_reads,cpu_reads_last_flip;struct {struct SurfaceBinding *next;}entry; } SurfaceBinding;
 typedef struct {SampledTexturePool sampled_texture_pool;uint64_t sampled_flip_serial,sampled_flip_wait_serial;GLsync flip_fence,flip_wait_fence;unsigned flip_scale;bool flip_failed,flip_display_queued;retro_atomic_int_t download_dirty_surfaces_pending,disp_check_pending,shader_cache_writeback_pending;bool gl_zpass_query_open;struct {SurfaceBinding *first;}surfaces;} PGRAPHGLState;
 typedef struct {PGRAPHGLState *gl_renderer_state;bool host_flip_pending,reports_pending;unsigned surface_scale_factor;retro_atomic_int_t waiting_for_flip,scanout_changed,sync_pending,flush_pending;struct {retro_atomic_int_t touched,dl_pending;}cpu;} PGRAPHState;
-typedef struct {PGRAPHState pgraph;struct {int lock;}pfifo;} NV2AState;
+typedef struct {PGRAPHState pgraph;struct {int lock;unsigned unlocked_work;}pfifo;} NV2AState;
 typedef struct {struct {void (*process_pending)(NV2AState *);void (*cpu_access_service)(NV2AState *);void (*surface_update)(NV2AState *,bool,bool,bool);void (*flip_stall)(NV2AState *);bool (*flip_stall_ready)(NV2AState *);int (*poll_pending_report)(NV2AState *);}ops;} PGRAPHRenderer;
 static PGRAPHRenderer renderer;
+static NV2AState*active;
 static PGRAPHRenderer *pgraph_renderer(PGRAPHState *p){(void)p;return &renderer;}
 static unsigned created,deleted,polls,flushes,services,closes,finishes,predownloads,refreshes,report_waits,deadlines;
 static unsigned displays,unlocks,locks,maintenance;
@@ -54,9 +56,9 @@ static bool guest_stall,intr_error,intr_context,fifo_access;
 static bool pfifo_stall_for_flip(NV2AState*d){(void)d;return guest_stall;}
 static bool pgraph_pending_bit(PGRAPHState*p,unsigned flag){(void)p;return flag==1?intr_error:intr_context;}
 static bool can_fifo_access(NV2AState*d){(void)d;return fifo_access;}
-static int mock_report_wait(NV2AState*d){(void)d;report_waits++;return false;}
-static void qemu_mutex_unlock(int*p){(void)p;unlocks++;}
-static void qemu_mutex_lock(int*p){(void)p;locks++;}
+static int mock_report_wait(NV2AState*d){assert(d==active&&d->pfifo.unlocked_work==1);report_waits++;return false;}
+static void qemu_mutex_unlock(int*p){assert(p==&active->pfifo.lock&&active->pfifo.unlocked_work==1);unlocks++;}
+static void qemu_mutex_lock(int*p){assert(p==&active->pfifo.lock&&active->pfifo.unlocked_work==1);locks++;}
 #define GL_SAMPLES_PASSED 5
 static void glEndQuery(unsigned target){assert(target==5);}
 static void pgraph_gl_drain_pending_reports(NV2AState*d){(void)d;}
@@ -66,7 +68,7 @@ static void pgraph_gl_present_scanout(NV2AState*d){assert(!d->pgraph.host_flip_p
 static void pgraph_gl_flush(NV2AState*d){d->pgraph.flush_pending=0;maintenance++;}
 static void pgraph_gl_shader_write_cache_reload_list(PGRAPHState*p){p->gl_renderer_state->shader_cache_writeback_pending=0;maintenance++;}
 /* PRODUCTION */
-static void reset(NV2AState*d,PGRAPHGLState*r,SurfaceBinding*s){
+static void reset(NV2AState*d,PGRAPHGLState*r,SurfaceBinding*s){active=d;
  memset(d,0,sizeof(*d));memset(r,0,sizeof(*r));memset(s,0,3*sizeof(*s));memset(dead,0,sizeof(dead));
  d->pgraph.gl_renderer_state=r;d->pgraph.surface_scale_factor=expected_scale=1;
  s[0].entry.next=&s[1];s[1].entry.next=&s[2];s[0].cpu_reads=3;s[2].cpu_reads=2;r->surfaces.first=s;
@@ -90,9 +92,9 @@ int main(void){
    assert(d.pgraph.host_flip_pending&&finishes==1&&predownloads==downloads);
    assert(pfifo_puller_should_stall(&d));d.pgraph.surface_scale_factor=scale+10;
    for(unsigned n=0;n<busy;n++){
-    unsigned before=polls;d.pgraph.reports_pending=true;idle_report_prefix(&d);assert(!report_waits);
+    unsigned before=polls;d.pgraph.reports_pending=true;idle_report_prefix(&d);assert(!d.pfifo.unlocked_work);assert(!report_waits);
     d.pgraph.sync_pending=d.pgraph.scanout_changed=r.disp_check_pending=1;
-    unsigned before_locks=locks;owner_dispatch(&d);
+    unsigned before_locks=locks;owner_dispatch(&d);assert(!d.pfifo.unlocked_work);
     assert(displays==1&&r.flip_display_queued);
     assert(locks==before_locks+(n==0));
     assert(d.pgraph.sync_pending==(n==0?0:1));
@@ -101,10 +103,10 @@ int main(void){
     assert(created-deleted<=2&&xemu_cost_segn==(int)cost&&predownloads==downloads);
    }
    d.pgraph.sync_pending=1;
-   d.pgraph.flush_pending=1;owner_dispatch(&d);
+   d.pgraph.flush_pending=1;owner_dispatch(&d);assert(!d.pfifo.unlocked_work);
    assert(displays==1&&maintenance==1&&r.flip_display_queued);
    d.pgraph.sync_pending=1;
-   gpu_done=created;owner_dispatch(&d);assert(displays==2&&d.pgraph.sync_pending==0);
+   gpu_done=created;owner_dispatch(&d);assert(!d.pfifo.unlocked_work);assert(displays==2&&d.pgraph.sync_pending==0);
   }
   assert(!d.pgraph.host_flip_pending&&finishes==2&&deadlines==2&&predownloads==downloads+1&&refreshes==2&&xemu_cost_segn==0);
   assert(r.sampled_texture_pool.completed==(cost?2:1));
@@ -125,7 +127,7 @@ int main(void){
  fail_fence=true;xemu_cost_segn=1;generic_flip(&d,&d.pgraph);
  assert(d.pgraph.host_flip_pending&&r.flip_failed&&finishes==1&&xemu_cost_segn==1);
  unsigned failed_polls=polls;
- for(unsigned i=0;i<100;i++){d.pgraph.sync_pending=1;owner_dispatch(&d);}
+ for(unsigned i=0;i<100;i++){d.pgraph.sync_pending=1;owner_dispatch(&d);assert(!d.pfifo.unlocked_work);}
  assert(polls==failed_polls&&finishes==1&&d.pgraph.host_flip_pending&&errors==1&&!displays);
  pgraph_gl_discard_flip(&d.pgraph);assert(!r.flip_failed&&created==deleted&&!xemu_cost_segn);cases++;
  reset(&d,&r,surfaces);
@@ -134,8 +136,8 @@ int main(void){
   required=xemu_cost_segn?created+1:(uintptr_t)r.flip_fence;
   uint64_t watermark=r.sampled_texture_pool.completed;
   generic_flip(&d,&d.pgraph);assert(created-deleted<=2);d.pgraph.sync_pending=1;
-  for(unsigned n=0;n<frame%7&&d.pgraph.host_flip_pending;n++)owner_dispatch(&d);
-  gpu_done=created;owner_dispatch(&d);assert(displays==frame+1);
+  for(unsigned n=0;n<frame%7&&d.pgraph.host_flip_pending;n++){owner_dispatch(&d);assert(!d.pfifo.unlocked_work);}
+  gpu_done=created;owner_dispatch(&d);assert(!d.pfifo.unlocked_work);assert(displays==frame+1);
   assert(!d.pgraph.host_flip_pending&&created-deleted<=1&&finishes==frame+1&&deadlines==frame+1);
   assert(r.sampled_texture_pool.completed==(watermark>required?watermark:required));
  }

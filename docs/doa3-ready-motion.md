@@ -38,3 +38,62 @@ process restore/resave passed. These were instrumented functional runs with
 an edited opponent-health fixture and a diagnostic readback. They do not
 qualify loading latency, frame pacing, FPS, audio, or cold-first-play recovery.
 Production extraction and release qualification are tracked separately.
+
+## Controlled warm loading measurements
+
+On 2026-12-10, clean release builds of parent `5eb9859aab` and motion-read
+commit `263e72e468` ran in parent/current/current/parent order, twice per build.
+Each used the same confirmed Time Attack Tag selection state, input sequence,
+private pipeline cache and shader seeds, 128 MiB memory, Direct x86, and 120 Hz.
+The private opponent-health fixture made next-opponent progression repeatable.
+All runs completed with actual-audio pacing, zero readbacks, no screenshots,
+no interactive pauses and no state writes. The user installation was untouched.
+
+| Source-proven loading portion | Parent mean | Current mean | Reduction |
+| --- | ---: | ---: | ---: |
+| Initial roster, phase 5 | 2.3780 s | 2.1946 s | 183.4 ms / 7.7% |
+| Next opponents, phase 5 | 1.0811 s | 1.0148 s | 66.3 ms / 6.1% |
+
+Within-build spreads were below 0.8 ms for these loading portions. Conservative
+callback-bracket bounds still showed reductions of at least 170.2 ms and
+60.4 ms respectively. The separate subsequent phase 0 stayed around 5.05 s,
+with a one-callback variation; it is not included in the loading improvement.
+Get Ready, winner and presentation timers were not changed.
+
+The full-route next-opponent windows had different outgoing active Tag
+fighters. They are observations of the same input sequence, not proof of
+identical file-request workloads. A second parent/current/current/parent
+series restored one shared pre-loading checkpoint, used no inputs and made no
+health edits during measurement. All four runs had matching character, arena
+and area metadata through the loading window.
+
+| Shared pre-loading checkpoint | Parent mean | Current mean | Reduction |
+| --- | ---: | ---: | ---: |
+| Next opponents, phase 5 | 1.0918 s | 0.9592 s | 132.7 ms / 12.2% |
+
+The conservative callback-bracket separation was 113.5 ms. This checkpoint was
+prepared from the controlled fight setup; it is still not natural-gameplay
+qualification. Its fresh-restore result is reported separately from the
+continuous-route result above.
+
+This small warm-fixture series measures these loading portions only. It does
+not establish whole-transition latency, backend bandwidth, natural gameplay
+FPS, audio quality or cold-first-play recovery. OS and driver caches were not
+cleared or independently controlled. The equal input seeds were partial
+coverage: each run discovered 10–15 additional shader-seed states, so this
+was not a fully primed-renderer comparison. The existing shader/PSO cold-play
+regression and missing accepted reference-hardware baseline remain open.
+
+## CHD READY-source investigation
+
+Replaying the same trace's 56 native archive completions and 255 device-read
+ranges through both existing sector-cache mapping models found no fully READY
+main-motion source at any of the seven motion entries. The four newly serviced
+RAW motion assets had no earlier source coverage at all. The repeated Kasumi
+motion already takes the retained-sharing path.
+
+This is a cache replay model, not an actual CHD residency measurement. It does
+show that a READY-only CHD cache loan cannot help the first-seen loads in this
+corpus. No such extension was added. A useful extension needs evidence from
+other loading paths or earlier asynchronous source preparation, while keeping
+bounded ownership, the original yield/fixup and native fallback.

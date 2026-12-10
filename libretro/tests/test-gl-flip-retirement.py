@@ -26,10 +26,20 @@ pool=re.search(r'typedef struct SampledTexturePool \{.*?\} SampledTexturePool;',
 pool='typedef unsigned GLuint;\n#define SAMPLED_TEXTURE_POOL_COUNT 16\n'+pool
 pool+='\n'+ '\n'.join(function(h,n) for n in ['sampled_texture_finalize','sampled_texture_rollover','sampled_texture_seal','sampled_texture_complete'])
 code=code.replace('/* POOL */',pool)
-code=code.replace('/* PRODUCTION */','\n'.join(functions))
+header=(r/'hw/xbox/nv2a/nv2a_int.h').read_text();i=header.index('static inline void pfifo_renderer_work_publish');j=header.index('/* A PFIFO register:',i)
+code=code.replace('/* PRODUCTION */',header[i:j]+'\n'+'\n'.join(functions))
 win='mingw' in cc or os.name=='nt'
 with tempfile.TemporaryDirectory(prefix='gl-flip-retirement-',dir=r.parent) as tmp:
  p=Path(tmp);(p/'test.c').write_text(code);binary=os.environ.get('GL_FLIP_BINARY',str(p/'test'))
  flags=shlex.split(os.environ.get('GL_FLIP_CFLAGS','' if win else '-fsanitize=address,undefined'))
- subprocess.run(shlex.split(cc)+['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter',*flags,'-I'+str(r/'libretro-common/include'),str(p/'test.c'),'-o',binary]+(['-static'] if win else []),check=True)
- if not os.environ.get('GL_FLIP_SKIP_RUN'):subprocess.run([binary],check=True,timeout=30)
+ command=shlex.split(cc)+['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter',*flags,'-I'+str(r/'libretro-common/include'),str(p/'test.c'),'-o',binary]+(['-static'] if win else [])
+ subprocess.run(command,check=True)
+ if not os.environ.get('GL_FLIP_SKIP_RUN'):
+  subprocess.run([binary],check=True,timeout=30)
+  before='    qemu_mutex_lock(&(d)->pfifo.lock); '+chr(92)+chr(10)+'    pfifo_renderer_work_retire(d);'
+  after='    pfifo_renderer_work_retire(d); '+chr(92)+chr(10)+'    qemu_mutex_lock(&(d)->pfifo.lock);'
+  for name,old,new in [('missing-owner-publication','d->pfifo.unlocked_work++;','(void)d;'),('premature-owner-retirement',before,after)]:
+   assert old in code; (p/'test.c').write_text(code.replace(old,new));subprocess.run(command,check=True)
+   result=subprocess.run([binary],capture_output=True,timeout=30)
+   assert result.returncode!=0,(name,result.stdout,result.stderr)
+   print('Rejected GL ownership control:',name,flush=True)

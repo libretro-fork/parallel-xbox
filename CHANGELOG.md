@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- DOA3 Fast I/O can complete verified Time Attack Tag motion reads from a mapped RAW ISO into the existing Expansion RAM banks. The native loading yield and motion fixup remain in use; other reads keep the native path. Loading-time benefits remain unqualified.
+- CI fixtures now include DOA3's transient motion-read state and the renderer's unlocked-work ownership helpers. Existing migration, FIFO notification and OpenGL flip checks remain in place; runtime code is unchanged.
+
+- Matched warm DOA3 Time Attack Tag measurements show shorter loading portions with mapped motion reads: about 183 ms initially and 66 ms for the next opponents. These are controlled-fixture results, not full-transition, FPS or cold-first-play qualification.
+
+- DOA3 Fast I/O can complete verified Time Attack Tag motion reads from a mapped RAW ISO into the existing Expansion RAM banks. The native loading yield and motion fixup remain in use; other reads keep the native path. Full-transition and cold-load benefits remain unqualified.
 
 - The Direct x86 learner regression fixture now includes the retained-motion hook state and checks that recovery preserves those callbacks. This repairs a CI test compilation failure; runtime behavior is unchanged.
 

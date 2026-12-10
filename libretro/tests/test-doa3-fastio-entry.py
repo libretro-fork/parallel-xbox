@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Exercise the actual startup dispatch prefix, including a rejected mutant."""
 from pathlib import Path
-import os, shlex, subprocess, tempfile
+import os, re, shlex, subprocess, tempfile
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+except ImportError:
+    pass
 root = Path(__file__).resolve().parents[2]
 source = (root / 'hw/xbox/xbe-runtime.c').read_text()
 start = source.index('void xemu_xbe_runtime_apply(')
@@ -12,19 +17,30 @@ fixture = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <assert.h>
+#include <setjmp.h>
+#include <string.h>
 typedef struct { int unused; } CPUState;
+typedef struct { bool valid; } Doa3ReadyMotionBefore;
+enum { READY_MOTION_PRE_NATIVE, READY_MOTION_PRE_RETRY_READ, READY_MOTION_PRE_COMMITTED_FIX };
 #define DOA3_EXPANSION_ENTRY 0x1651a5
 static bool doa3_fast_io=true,constructor,native_call,cache_call,apply_ok=true;
 static unsigned applications,disabled,cache_entries;
-static void doa3_kernel_runtime_entry(CPUState*c,uint64_t p){(void)c;(void)p;}
-static void xemu_doa3_motion_entry(CPUState*c,uint64_t p){(void)c;(void)p;}
-static void doa3_retain_entry(CPUState*c,uint64_t p){(void)c;(void)p;}
+static unsigned ready_action,after_calls,armed;static bool retained_hit,last_retry;
+static jmp_buf escaped;static char dispatch[64];static unsigned dispatch_n;
+static void record(char c){assert(dispatch_n+1<sizeof(dispatch));dispatch[dispatch_n++]=c;dispatch[dispatch_n]=0;}
+static void clear_dispatch(void){dispatch_n=0;dispatch[0]=0;}
+static unsigned ready_motion_commit_pre(CPUState*c,uint64_t p){(void)c;(void)p;record('P');return ready_action;}
+static Doa3ReadyMotionBefore ready_motion_before(CPUState*c,uint64_t p){(void)c;record('B');return (Doa3ReadyMotionBefore){p==0x7e720};}
+static void ready_motion_commit_after(CPUState*c,uint64_t p,const Doa3ReadyMotionBefore*b,bool retry){(void)c;record('A');after_calls++;last_retry=retry;if(p==0x7e720&&b->valid&&!retry)armed++;}
+static void doa3_kernel_runtime_entry(CPUState*c,uint64_t p){(void)c;(void)p;record('K');}
+static void xemu_doa3_motion_entry(CPUState*c,uint64_t p){(void)c;(void)p;record('M');}
+static void doa3_retain_entry(CPUState*c,uint64_t p){(void)c;record('R');if(p==0x7e720&&retained_hit)longjmp(escaped,1);}
 static bool xemu_doa3_expansion_pending(void){return cache_call;}
 bool xemu_doa3_motion_pending(void){return native_call||constructor;}
 static bool xemu_doa3_motion_native_pending(void){return native_call;}
 static bool doa3_startup_entry_apply(CPUState*c){(void)c;applications++;return apply_ok;}
 static void xemu_doa3_expansion_set_reservation_required(bool v){assert(!v);disabled++;}
-static void xemu_doa3_expansion_entry(CPUState*c,uint64_t p){(void)c;(void)p;cache_entries++;}
+static void xemu_doa3_expansion_entry(CPUState*c,uint64_t p){(void)c;(void)p;record('E');cache_entries++;}
 '''
 checks = r'''
 int main(void){CPUState cpu={0};constructor=true;
@@ -34,23 +50,39 @@ int main(void){CPUState cpu={0};constructor=true;
  cache_call=false;xemu_xbe_runtime_apply(&cpu,0x81d31);assert(applications==1);
  doa3_fast_io=false;xemu_xbe_runtime_apply(&cpu,DOA3_EXPANSION_ENTRY);assert(applications==1);
  doa3_fast_io=true;apply_ok=false;xemu_xbe_runtime_apply(&cpu,DOA3_EXPANSION_ENTRY);
- assert(applications==2&&disabled==1);return 0;}
+ assert(applications==2&&disabled==1);
+ clear_dispatch();xemu_xbe_runtime_apply(&cpu,0x7e720);assert(!strcmp(dispatch,"PBKMRAE"));
+ unsigned old_after=after_calls,old_armed=armed;retained_hit=true;clear_dispatch();
+ if(!setjmp(escaped))xemu_xbe_runtime_apply(&cpu,0x7e720);
+ assert(!strcmp(dispatch,"PBKMR")&&after_calls==old_after&&armed==old_armed);retained_hit=false;
+ ready_action=READY_MOTION_PRE_COMMITTED_FIX;clear_dispatch();xemu_xbe_runtime_apply(&cpu,0x7e030);
+ assert(!strcmp(dispatch,"PBKMAE")&&!last_retry&&armed==old_armed);
+ ready_action=READY_MOTION_PRE_NATIVE;clear_dispatch();xemu_xbe_runtime_apply(&cpu,0x7e030);
+ assert(!strcmp(dispatch,"PBKMRAE"));
+ ready_action=READY_MOTION_PRE_RETRY_READ;clear_dispatch();xemu_xbe_runtime_apply(&cpu,0x7e720);
+ assert(!strcmp(dispatch,"PBKMRAE")&&last_retry&&armed==old_armed);
+ return 0;}
 '''
 cc = shlex.split(os.environ.get('CC', 'cc'))
 flags = shlex.split(os.environ.get('CFLAGS', '-fsanitize=address,undefined -fno-sanitize-recover=all'))
 with tempfile.TemporaryDirectory() as work:
     work = Path(work)
-    for mutant in (False, True):
-        code = prefix.replace('!xemu_doa3_motion_native_pending()',
-                              '!xemu_doa3_motion_pending()') if mutant else prefix
-        path = work / ('mutant.c' if mutant else 'entry.c')
+    after=re.search(r'    ready_motion_commit_after\([^;]+;',prefix)[0]
+    mutants={
+        'broad-constructor-gate':prefix.replace('!xemu_doa3_motion_native_pending()','!xemu_doa3_motion_pending()'),
+        'retain-after-ready':prefix.replace(after,'').replace('    if (ready_motion_action !=',after+'\n    if (ready_motion_action !='),
+        'retained-hook-after-copy':prefix.replace('if (ready_motion_action != READY_MOTION_PRE_COMMITTED_FIX)','if (true)'),
+        'lose-retry-local-skip':prefix.replace('ready_motion_action == READY_MOTION_PRE_RETRY_READ','false')}
+    assert all(value!=prefix for value in mutants.values())
+    for name,code in [('actual',prefix)]+list(mutants.items()):
+        path = work / (name+'.c')
         path.write_text(fixture + code + checks)
         exe = path.with_suffix('')
-        subprocess.run(cc + ['-std=c11','-O2','-Wall','-Wextra',
+        subprocess.run(cc + ['-std=c11','-O2','-Wall','-Wextra','-Werror',
             '-Wno-unused-function','-I'+str(root),*flags,str(path),'-o',str(exe)],check=True)
         result = subprocess.run([str(exe)],capture_output=True,timeout=30)
-        if mutant:
+        if name!='actual':
             assert result.returncode != 0 and b'assert' in result.stderr.lower(), result
         else:
             assert result.returncode == 0, result.stderr
-print('PASS actual DOA3 startup dispatch: constructor allowed, native calls excluded; broad-gate mutant rejected')
+print('PASS actual DOA3 startup/loading dispatch: original FastIO checks, retained-first/copy-skip/retry; 4 mutants rejected')
