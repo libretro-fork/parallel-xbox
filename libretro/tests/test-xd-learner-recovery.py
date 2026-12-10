@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory(prefix='xd-learner-recovery-') as d:
   return subprocess.run([str(exe)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)
  result=run(source);assert not result.returncode,result.stdout;print(result.stdout.decode(),end='')
  for name,old,new in (
+  ('retained hook recovered','!(xemu_doa3_retain_hooks &&','!(false &&'),
   ('late strong cause lost','xd_sites[i].reasons |= reason;','if (xd_sites[i].n != XD_SITE_TCG) xd_sites[i].reasons |= reason;'),
   ('mixed cause overwritten','xd_sites[i].reasons |= reason;','xd_sites[i].reasons = reason;'),
   ('affinity not recorded','xd_sites[i].fp_affinity = 1;','/* missing affinity */'),

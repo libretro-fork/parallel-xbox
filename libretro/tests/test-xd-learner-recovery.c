@@ -38,6 +38,7 @@ struct tb_desc {TCGTBCPUState s;CPUX86State *env;const void *host_pc;};
 static TCGTBCPUState query;
 static CPUState cpu;
 static bool xemu_cpu_boost;
+static bool xemu_doa3_retain_hooks;
 static uint32_t forced_cflags;
 static TranslationBlock *found;
 static int xd_mmu_idx;
@@ -77,13 +78,24 @@ static void prepare(uint32_t pc) {
  memset(source_code,0,64);stl_le_p(source_code+60,0x76540);
  stl_le_p(source_code+40,64);found=&target;counted=hash_reads=clock_now=0;io_pc=0;
  xemu_doa3_mm_init_entry=xemu_xbe_runtime_entry=xemu_xbe_runtime_entry2=0;
- xd_mmu_idx=0;forced_cflags=0;xemu_cpu_boost=false;
+ xd_mmu_idx=0;forced_cflags=0;xemu_cpu_boost=false;xemu_doa3_retain_hooks=false;
  xd_site_hit(pc,XD_SITE_LEFT);
 }
 static bool recover(void){return xd_recover_fp_site(&cpu,&source,&target,query.pc,query.flags,query.cs_base,query.cflags);}
 static bool reuse(TranslationBlock*t){return xd_reuse_allowed(&cpu,t,query.pc,query.flags,query.cs_base,query.cflags);}
 int main(void) {
  cache_parent_tests();unsigned cases=0;
+ const uint32_t retained_hooks[]={0x7e720,0x7e7aa,0x7e030};
+ for(unsigned i=0;i<sizeof(retained_hooks)/sizeof(retained_hooks[0]);i++) {
+  for(unsigned enabled=0;enabled<2;enabled++) {
+   for(unsigned nearby=0;nearby<2;nearby++) {
+    prepare(retained_hooks[i]+nearby);xemu_doa3_retain_hooks=enabled;
+    unsigned before=removes;
+    assert(recover()==(!enabled||nearby));
+    assert(removes==before+(!enabled||nearby));cases++;
+   }
+  }
+ }
  for(uint32_t pc=0x123400;pc<0x123420;pc++) {
   prepare(pc);xd_tcg_cache_put(XD_RET_W(0),pc,xd_ret_flags[0],&target);
   uint64_t generation=XD_RET_W(0),budget=cpu.budget;
