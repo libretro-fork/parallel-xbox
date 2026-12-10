@@ -89,6 +89,7 @@ $cc -O2 -Wall -Wextra -Werror -I"$here/../.." \
 "$work/bin/doa3startupmapcheck"
 python3 "$here/test-doa3-camera.py" "$here/../.." "$cc"
 python3 "$here/test-xd-translate.py" "$here/../.." "$cc"
+python3 "$here/test-xd-fp-affinity.py" "$here/../.." "$cc"
 python3 "$here/test-xd-host.py" "$here/../.." "$cc"
 python3 "$here/test-breakpoint-direct.py" "$here/../.." "$cc"
 python3 "$here/test-invalid-block-twice.py" "$here/../.." "$cc"
