@@ -3,6 +3,20 @@
 """Actual bounded static-exit policy; original corpus stays unchanged."""
 from pathlib import Path
 import os,platform,shlex,subprocess,sys,tempfile
+def git_directory(root):
+    marker = root / '.git'
+    if marker.is_dir():
+        return str(marker)
+    text = marker.read_text().strip()
+    assert text.startswith('gitdir:'), 'invalid Git worktree marker'
+    directory = text.split(':', 1)[1].strip()
+    if os.name != 'nt' and len(directory) > 2 and directory[1] == ':':
+        directory = '/mnt/' + directory[0].lower() + directory[2:].replace('\\', '/')
+    path = Path(directory)
+    if not path.is_absolute():
+        path = root / path
+    return str(path.resolve())
+
 r=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 else 'cc')
 if platform.system()!='Linux' or platform.machine()!='x86_64':
  print('SKIP: boundary-cache native execution requires x86-64 Linux')
@@ -21,8 +35,7 @@ source=source.replace('static unsigned fp_fills, fp_spills;','static unsigned fp
 source=source.replace('    fp_spills++;','    fp_spills++;policy_have_spill=1;if(policy_final)policy_final_spills++;else policy_handoff_spills++;')
 source=source.replace('memcpy(fp_area.image, fx_init, 512);','memcpy(fp_area.image, policy_have_spill?fx_block:fx_init, 512);')
 source=source.replace('int main(int argc, char **argv)',(here/'test-xd-boundary-cache.c').read_text()+'\nint main(int argc, char **argv)')
-gd=(r/'.git').read_text().strip()[8:]
-if os.name!='nt' and len(gd)>2 and gd[1]==':':gd='/mnt/'+gd[0].lower()+gd[2:]
+gd=git_directory(r)
 baseline=subprocess.check_output(['git','--git-dir',gd,'--work-tree',str(r),'show','11cf9c1713c:target/i386/direct/xd-translate.c'],text=True)
 production=(r/'target/i386/direct/xd-translate.c').read_text()
 with tempfile.TemporaryDirectory(prefix='xd-boundary-cache-') as d:

@@ -7,6 +7,20 @@ Transport/fetch/SMC ownership is tested separately, not implied by this test.
 """
 import os,platform,shlex,subprocess,sys,tempfile
 from pathlib import Path
+def git_directory(root):
+    marker = root / '.git'
+    if marker.is_dir():
+        return str(marker)
+    text = marker.read_text().strip()
+    assert text.startswith('gitdir:'), 'invalid Git worktree marker'
+    directory = text.split(':', 1)[1].strip()
+    if os.name != 'nt' and len(directory) > 2 and directory[1] == ':':
+        directory = '/mnt/' + directory[0].lower() + directory[2:].replace('\\', '/')
+    path = Path(directory)
+    if not path.is_absolute():
+        path = root / path
+    return str(path.resolve())
+
 r=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 else 'cc')
 if platform.system()!='Linux' or platform.machine()!='x86_64':
     print('crosspage execution requires x86-64 Linux compatibility-mode oracle');sys.exit(0)
@@ -43,8 +57,7 @@ with tempfile.TemporaryDirectory(prefix='xd-crosspage-execution-') as d:
     p=Path(d);(p/'test.c').write_text(source);(p/'xd-cases.h').write_text(header)
     args=cc+['-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(r/'target/i386/direct'),'-I'+str(p)]
     args+=shlex.split(os.environ.get('XD_CFLAGS','-fsanitize=undefined'))
-    gd=(r/'.git').read_text().strip()[8:]
-    if os.name!='nt' and len(gd)>2 and gd[1]==':':gd='/mnt/'+gd[0].lower()+gd[2:]
+    gd=git_directory(r)
     baseline=subprocess.check_output(['git','--git-dir',gd,'--work-tree',str(r),'show','11cf9c1713c:target/i386/direct/xd-translate.c'],text=True)
     (p/'parent.c').write_text(baseline)
     renames=['-D'+n+'=parent_'+n for n in ('xd_translate','xd_emit_thunks','xd_insn_len','xd_fault_fix','xd_host_reg')]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct CPU cross-page regression tests now locate Git metadata in ordinary checkouts and linked worktrees, including relative gitdir paths and Windows paths under WSL. Runtime behavior is unchanged.
+
 - Direct CPU regression tests now compare only defined IMUL flags while retaining CF/OF, result and invalid-flags checks. Cross-page fetch, ownership, execution and boundary-cache fixtures run in the standard test suite; runtime behavior is unchanged.
 
 - Direct x86 can translate one supported instruction that straddles two executable RAM pages, preserving ordinary TCG fetch fallback and both pages' code invalidation. Fixed targets use the existing generation-checked jump cache only when their already borrowed first-page bytes prove an incomplete instruction prefix; legal one-page and unknown targets keep their original exits. Cache misses keep the ordinary spill/lookup; frame-time and throughput gains remain unqualified.
