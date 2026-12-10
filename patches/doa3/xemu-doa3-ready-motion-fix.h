@@ -98,20 +98,73 @@ static inline bool doa3_ready_motion_fix_frame(
     return true;
 }
 
-static inline bool doa3_ready_motion_fix_attest(
+/* A local receipt is valid only inside the same held no-wait domain and
+ * epoch. It snapshots metadata, never guest mappings or source payloads.
+ * Only frame_attest may mint it; never store it in pending across a yield. */
+typedef struct Doa3ReadyMotionFrameReceipt {
+    const struct Doa3ReadyMotionFrameReceipt *self;
+    const void *domain;
+    Doa3ReadyFileRead read;
+    void *opaque;
+    Doa3ReadyMotionProof initial;
+    Doa3ReadyMotionFixContext actual;
+    uint32_t paired_word;
+    Doa3ReadyMotionFixProof frame;
+} Doa3ReadyMotionFrameReceipt;
+
+static inline bool doa3_ready_motion_fix_frame_attest(
     Doa3ReadyFileRead read, void *opaque, const Doa3ReadyMotionProof *initial,
     uint32_t paired_word, const Doa3ReadyMotionFixContext *actual,
+    const void *domain, Doa3ReadyMotionFrameReceipt *receipt,
+    Doa3ReadyMotionFixProof *out)
+{
+    Doa3ReadyMotionFixProof frame;
+    if (!domain || !receipt || !out ||
+        !doa3_ready_motion_fix_frame(read, opaque, initial, paired_word,
+                                    actual, &frame)) return false;
+    Doa3ReadyMotionFrameReceipt value = {0};
+    value.self = receipt; value.domain = domain;
+    value.read = read; value.opaque = opaque;
+    memcpy(&value.initial, initial, sizeof(value.initial));
+    memcpy(&value.actual, actual, sizeof(value.actual));
+    value.paired_word = paired_word; value.frame = frame;
+    *receipt = value; *out = frame;
+    return true;
+}
+
+static inline bool doa3_ready_motion_fix_loading(
+    Doa3ReadyFileRead read, void *opaque, const Doa3ReadyMotionProof *initial,
+    uint32_t paired_word, const Doa3ReadyMotionFixContext *actual,
+    const void *domain, const Doa3ReadyMotionFrameReceipt *receipt,
     Doa3ReadyMotionFixProof *out)
 {
     Doa3ReadyMotionFixProof value;
     Doa3ReadyMotionProof loading;
-    if (!out || !doa3_ready_motion_fix_frame(read, opaque, initial, paired_word,
-                                            actual, &value)) { return false; }
+    if (!out || !read || !initial || !actual || !domain || !receipt ||
+        receipt->self != receipt || receipt->domain != domain ||
+        receipt->read != read || receipt->opaque != opaque ||
+        receipt->paired_word != paired_word ||
+        memcmp(&receipt->initial, initial, sizeof(*initial)) ||
+        memcmp(&receipt->actual, actual, sizeof(*actual))) return false;
+    value = receipt->frame;
     loading = *initial;
     if (!doa3_ready_motion_loading(read, opaque, &loading)) { return false; }
     value.main_fiber = loading.main_fiber; value.main_sp = loading.main_sp;
     value.loading_profile = loading.loading_profile;
     *out = value;
     return true;
+}
+
+static inline bool doa3_ready_motion_fix_attest(
+    Doa3ReadyFileRead read, void *opaque, const Doa3ReadyMotionProof *initial,
+    uint32_t paired_word, const Doa3ReadyMotionFixContext *actual,
+    Doa3ReadyMotionFixProof *out)
+{
+    Doa3ReadyMotionFrameReceipt receipt;
+    Doa3ReadyMotionFixProof frame;
+    return out && doa3_ready_motion_fix_frame_attest(read, opaque, initial,
+        paired_word, actual, &receipt, &receipt, &frame) &&
+        doa3_ready_motion_fix_loading(read, opaque, initial, paired_word,
+            actual, &receipt, &receipt, out);
 }
 #endif

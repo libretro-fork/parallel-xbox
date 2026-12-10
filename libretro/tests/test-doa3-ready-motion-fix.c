@@ -10,6 +10,15 @@
 #include READY_MOTION_FIX_HEADER
 static unsigned fix_checks;
 static Doa3ReadyMotionProof initial;
+static unsigned receipt_reads,receipt_code_reads,receipt_frame_reads;
+static bool receipt_rd(void*o,uint32_t a,void*out,unsigned n)
+{
+    receipt_reads++;if(a<0x100000)receipt_code_reads++;
+    if(a==initial.context.sp+8)receipt_frame_reads++;
+    return rd(o,a,out,n);
+}
+static bool foreign_rd(void*o,uint32_t a,void*out,unsigned n)
+{return receipt_rd(o,a,out,n);}
 static Doa3ReadyMotionFixContext fix_setup(unsigned bank, unsigned cat, unsigned ch)
 {
     Doa3ReadyMotionContext c = setup(bank, cat, ch);
@@ -105,5 +114,41 @@ int main(void)
      put(f.sp+8,initial.asset,4);
      assert(!doa3_ready_motion_fix_frame(rd,NULL,&initial,0x100fe,&f,&p));
      fix_checks+=3;}
-    free(ram);printf("MOT fix: %u exact continuation/refusal controls PASS\n",fix_checks);
+    f=fix_setup(1,0,4);
+    Doa3ReadyMotionFrameReceipt receipt;
+    Doa3ReadyMotionFixProof frame,loaded,legacy;
+    int domain,foreign_domain,opaque,foreign_opaque;
+    assert(doa3_ready_motion_fix_frame_attest(receipt_rd,&opaque,&initial,
+        0xfe,&f,&domain,&receipt,&frame));
+    unsigned code_reads=receipt_code_reads,frame_reads=receipt_frame_reads;
+    assert(doa3_ready_motion_fix_loading(receipt_rd,&opaque,&initial,
+        0xfe,&f,&domain,&receipt,&loaded));
+    assert(code_reads==receipt_code_reads&&frame_reads==receipt_frame_reads);
+    assert(doa3_ready_motion_fix_attest(rd,NULL,&initial,0xfe,&f,&legacy));
+    assert(!memcmp(&legacy,&loaded,sizeof(legacy)));fix_checks++;
+    for(unsigned bad=0;bad<12;bad++){
+        Doa3ReadyMotionFrameReceipt foreign=receipt,zero={0};
+        Doa3ReadyMotionProof changed=initial;
+        Doa3ReadyMotionFixContext actual=f;
+        const void*d=&domain;void*o=&opaque;Doa3ReadyFileRead read=receipt_rd;
+        const Doa3ReadyMotionFrameReceipt*r=&receipt;uint32_t pair=0xfe;
+        switch(bad){
+        case 0:d=&foreign_domain;break;case 1:actual.epoch++;break;
+        case 2:actual.request_epoch++;break;case 3:actual.cr3+=4096;break;
+        case 4:changed.file_bytes++;break;case 5:pair++;break;
+        case 6:read=foreign_rd;break;case 7:o=&foreign_opaque;break;
+        case 8:r=&foreign;break;case 9:r=&zero;break;
+        case 10:changed.keys[0][0]^=1;break;case 11:changed.frame[0]^=1;break;}
+        Doa3ReadyMotionFixProof old;memset(&loaded,0xa5,sizeof(loaded));memcpy(&old,&loaded,sizeof(old));
+        unsigned before=receipt_reads;
+        assert(!doa3_ready_motion_fix_loading(read,o,&changed,pair,&actual,d,r,&loaded));
+        assert(!memcmp(&loaded,&old,sizeof(old))&&receipt_reads==before);fix_checks++;
+    }
+    /* A receipt never bypasses fresh loading state or transport failures. */
+    put(0x4a0474,4,4);
+    assert(!doa3_ready_motion_fix_loading(receipt_rd,&opaque,&initial,0xfe,&f,&domain,&receipt,&loaded));
+    put(0x4a0474,5,4);fail_at=0x5e5c4c;
+    assert(!doa3_ready_motion_fix_loading(receipt_rd,&opaque,&initial,0xfe,&f,&domain,&receipt,&loaded));fail_at=UINT32_MAX;
+    fix_checks+=2;
+    free(ram);printf("MOT fix: %u exact continuation/receipt/refusal controls PASS\n",fix_checks);
 }

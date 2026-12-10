@@ -2,7 +2,7 @@ import os,pathlib,subprocess,shlex,tempfile
 root=pathlib.Path(__file__).resolve().parents[2]
 header=root/'patches/doa3/xemu-doa3-ready-motion-map.h';source=header.read_text()
 mutants={
- 'omit-kernel-proof':('!doa3_kernel_layout_attest(doa3_ready_motion_upper_size_read,t,o)','(doa3_kernel_layout_attest(doa3_ready_motion_upper_size_read,t,o),false)'),
+ 'omit-kernel-proof':('!doa3_kernel_layout_attest(doa3_ready_motion_pfn_read,&reader,o)','(doa3_kernel_layout_attest(doa3_ready_motion_pfn_read,&reader,o),false)'),
  'omit-recipe-proof':('recipe.count','false'),
  'omit-bank-binding':('v!=0x80000000u+o->motion_physical+i*0x200000','false'),
  'omit-native-PFN-terminal':('!!(v&0x200)!=(k==0x297)','false'),

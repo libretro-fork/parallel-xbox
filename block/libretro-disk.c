@@ -219,6 +219,94 @@ bool lr_disk_retain_ready_raw_view(BlockBackend *blk, uint64_t media_id,
     return *data != NULL;
 }
 
+static bool lr_disk_chd_batch_empty(const LRDiskCHDBatch *b)
+{
+    static const uint8_t zero[20];
+    return b && !b->decoded.count && !b->decoded.length && !b->decoded.offset &&
+        !b->decoded.request[0] && !b->decoded.request[1] &&
+        !b->backend_identity && !b->decoder_identity && !b->media_id &&
+        !b->image_base && !b->disc_bytes && !b->offset && !b->length &&
+        !memcmp(b->raw_sha1,zero,20) && !memcmp(b->sha1,zero,20);
+}
+static bool lr_disk_chd_source_backend(BlockBackend *blk,uint64_t media)
+{
+    if (!bql_locked() || !blk || !media) return false;
+    /* A caller may carry only a numeric identity across a notified read.
+     * Compare with the live registry before dereferencing that old pointer. */
+    DriveInfo *disc=drive_get(IF_IDE,0,1);
+    if (!disc || blk_by_legacy_dinfo(disc)!=blk) return false;
+    if (blk->media_id!=media || blk->dinfo!=disc ||
+        blk->dinfo->type!=IF_IDE || blk->dinfo->bus ||
+        blk->dinfo->unit!=1 || !blk->dinfo->media_cd ||
+        blk->m.kind!=LR_MEDIUM_CHD || !blk->m.chd ||
+        blk->m.writable || !blk->m.xbox_disc || blk->m.length<=0 ||
+        blk->m.base>INT64_MAX) return false;
+    uint64_t bytes=lr_chd_size(blk->m.chd);
+    return blk->m.base<=bytes && (uint64_t)blk->m.length<=bytes-blk->m.base;
+}
+int lr_disk_submit_chd_batch(BlockBackend *blk,uint64_t media,
+    uint64_t offset,size_t length,LRDiskCHDBatch *out)
+{
+    if (!out) return -EINVAL;
+    if (!lr_disk_chd_batch_empty(out)) return -EBUSY;
+    if (!lr_disk_chd_source_backend(blk,media) || !length ||
+        length>(size_t)LR_CHD_MAX_READ*2 || offset>(uint64_t)blk->m.length ||
+        length>(uint64_t)blk->m.length-offset ||
+        offset>INT64_MAX-blk->m.base || length>INT64_MAX-blk->m.base-offset)
+        return -EINVAL;
+    LRDiskCHDBatch b={0};
+    if (!lr_chd_identity(blk->m.chd,b.raw_sha1,b.sha1)) return -ENOTSUP;
+    b.backend_identity=(uintptr_t)blk;b.decoder_identity=(uintptr_t)blk->m.chd;
+    b.media_id=media;b.image_base=blk->m.base;b.disc_bytes=blk->m.length;
+    b.offset=offset;b.length=length;
+    int result=lr_chd_submit_batch(blk->m.chd,b.image_base+offset,length,&b.decoded);
+    if (result) return result;
+    *out=b;return 0;
+}
+static bool lr_disk_chd_batch_descriptor(const LRDiskCHDBatch *b)
+{
+    return b && b->backend_identity && b->decoder_identity && b->media_id &&
+        b->length && b->length<=(size_t)LR_CHD_MAX_READ*2 &&
+        b->offset<=b->disc_bytes && b->length<=b->disc_bytes-b->offset &&
+        b->image_base<=INT64_MAX && b->offset<=INT64_MAX-b->image_base &&
+        b->length<=INT64_MAX-b->image_base-b->offset &&
+        b->decoded.offset==b->image_base+b->offset &&
+        b->decoded.length==b->length &&
+        b->decoded.count==(b->length>LR_CHD_MAX_READ?2u:1u);
+}
+bool lr_disk_chd_batch_matches(BlockBackend *blk,const LRDiskCHDBatch *b)
+{
+    uint8_t raw[20],sha[20];
+    return lr_disk_chd_batch_descriptor(b) &&
+        lr_disk_chd_source_backend(blk,b->media_id) &&
+        (uintptr_t)blk==b->backend_identity &&
+        (uintptr_t)blk->m.chd==b->decoder_identity &&
+        blk->m.base==b->image_base && (uint64_t)blk->m.length==b->disc_bytes &&
+        lr_chd_identity(blk->m.chd,raw,sha) &&
+        !memcmp(raw,b->raw_sha1,20) && !memcmp(sha,b->sha1,20);
+}
+int lr_disk_poll_chd_batch(const LRDiskCHDBatch *b,LRCHDSpan spans[2])
+{
+    LRCHDSpan ready[2]={{0}};
+    if (!spans) return -EINVAL;
+    memset(spans,0,sizeof(ready));
+    if (!bql_locked() || !lr_disk_chd_batch_descriptor(b)) return -EINVAL;
+    int result=lr_chd_poll_batch(&b->decoded,ready);
+    if (result!=1) return result;
+    for (unsigned i=0;i<b->decoded.count;i++) {
+        if (ready[i].offset<b->image_base) return -EIO;
+        ready[i].offset-=b->image_base;
+    }
+    memcpy(spans,ready,sizeof(ready));return 1;
+}
+void lr_disk_release_chd_batch(LRDiskCHDBatch *b)
+{
+    if (!b) return;
+    LRCHDBatch owned=b->decoded;
+    memset(b,0,sizeof(*b));
+    lr_chd_release_batch(&owned);
+}
+
 QEMU_BUILD_BUG_ON(sizeof(struct iovec) != sizeof(LRFileIOV));
 
 /* ---- the media ---------------------------------------------------------- */

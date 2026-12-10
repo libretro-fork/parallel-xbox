@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include "doa3-ready-chd-batch-types.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define DOA3_EXPANSION_ENTRY 0x1651a5u
 #define R_ESP 4
@@ -52,6 +53,18 @@ static uint64_t lr_disk_read_identity(BlockBackend*b){return b->media;}
 static uint8_t payload[0x200000];
 static bool lr_disk_retain_ready_raw_view(BlockBackend*b,uint64_t media,uint64_t off,unsigned n,const uint8_t**data,void**owner){assert(b==&blk&&media==7&&off==100&&n&&n<=0x200000);if(!raw_ok)return false;loans++;*data=payload;*owner=&blk;return true;}
 static void lr_disk_release_read_view(void*owner){assert(owner==&blk);releases++;}
+static unsigned batch_submits,batch_releases;static int batch_ready=1,submit_result;
+static bool batch_matches=true;static uint8_t decoded[2][0x100000];static int decoded_owner[2];
+static int lr_disk_submit_chd_batch(BlockBackend*b,uint64_t media,uint64_t off,unsigned n,LRDiskCHDBatch*out){
+ assert(b==&blk&&media==7&&off==100&&n<=0x200000);if(submit_result)return submit_result;
+ *out=(LRDiskCHDBatch){.decoded={.request={&decoded_owner[0],n>0x100000?&decoded_owner[1]:NULL},.count=n>0x100000?2:1,.offset=off,.length=n},.media_id=media,.offset=off,.length=n};batch_submits++;return 0;
+}
+static bool lr_disk_chd_batch_matches(BlockBackend*b,const LRDiskCHDBatch*p){assert(b==&blk&&p->media_id==7);return batch_matches;}
+static int lr_disk_poll_chd_batch(const LRDiskCHDBatch*p,LRCHDSpan out[2]){
+ memset(out,0,sizeof(LRCHDSpan)*2);if(batch_ready!=1)return batch_ready;
+ size_t covered=0;for(unsigned i=0;i<p->decoded.count;i++){size_t n=MIN(p->length-covered,0x100000);out[i]=(LRCHDSpan){decoded[i],n,p->offset+covered};covered+=n;}return 1;
+}
+static void lr_disk_release_chd_batch(LRDiskCHDBatch*p){if(p->decoded.count)batch_releases++;memset(p,0,sizeof(*p));}
 
 typedef struct {int unused;}MemoryRegion;
 typedef struct {MemoryRegion*mr;uint64_t offset_within_region,size;bool readonly;}MemoryRegionSection;
@@ -151,11 +164,12 @@ static void put(unsigned at,uint32_t x){memcpy(input+at,&x,4);}
 static uint64_t synthetic_hash;
 #include "xemu-doa3-retain-profiles.h"
 typedef struct {uint32_t cache_physical,motion_physical,motion_bytes;}Doa3UpperLayout;
+typedef struct {const Doa3ReadyMapTracker*tracker;uint64_t epoch;Doa3UpperLayout owners;uintptr_t ram_host;uint32_t cr3;}Doa3ReadyMotionOwnerReceipt;
 typedef struct {uint32_t pc,sp,cr3,worker_item,motion_physical,motion_bytes;uint64_t epoch;}Doa3ReadyMotionContext;
 typedef struct {Doa3ReadyMotionContext context;uint32_t asset,bank,character,category,destination,bank_word,file_bytes,rounded_bytes,index_bytes,main_fiber,main_sp,loading_profile;uint64_t source_fnv64;uint8_t frame[48],keys[4][8];}Doa3ReadyMotionProof;
 typedef struct {uint64_t source_offset,source_fnv64;uint32_t file_bytes,rounded_bytes,index_bytes,profile_id,asset_id,archive,cdrom,mounted_device;}Doa3ReadyMotionSource;
 static bool mot_pending,mot_caller=true,mot_source=true,mot_map=true;
-static unsigned mot_map_calls,mot_caller_calls;
+static unsigned mot_map_calls,mot_caller_calls,mot_fix_frame_calls;
 static bool xemu_doa3_retain_pending(void){return mot_pending;}
 static bool xemu_doa3_kernel_ready(void){return true;}
 static bool doa3_ready_motion_caller(bool(*rd)(void*,uint32_t,void*,unsigned),void*m,const Doa3ReadyMotionContext*c,Doa3ReadyMotionProof*p){
@@ -171,6 +185,24 @@ static bool doa3_ready_motion_map_plan(Doa3ReadyMapTracker*t,const Doa3UpperLayo
  assert(o->motion_physical==0x6000000&&o->motion_bytes==0x9b3000&&bank<4&&doa3_retain_profile(id));
  assert(loans>releases&&l->owner==&blk&&l->snapshot==t->cpu.epoch&&l->media_id==media&&offset==100);mot_map_calls++;
  if(!mot_map)return false;*p=(Doa3ReadyMapPlan){.count=1,.size_value=l->bytes};p->segments[0].physical=0x6000000+bank*0x200000;p->segments[0].bytes=l->bytes;p->size_store.physical=0x4a10c0;return true;
+}
+static bool doa3_ready_motion_destination_plan(Doa3ReadyMapTracker*t,const Doa3UpperLayout*o,unsigned bank,unsigned id,Doa3ReadyMapPlan*p){
+ (void)t;assert(o->motion_physical==0x6000000&&bank<4);if(!mot_map)return false;
+ *p=(Doa3ReadyMapPlan){.count=1,.size_value=(doa3_retain_profile(id)->bytes+2047u)&~2047u};p->segments[0].physical=0x6000000+bank*0x200000;p->segments[0].bytes=p->size_value;p->size_store.physical=0x4a10c0;return true;
+}
+typedef struct {uintptr_t host,owner_host;void*owner;uint32_t owner_bytes;uint64_t media_id,snapshot,offset,owner_source_offset;uint32_t bytes;}Doa3ReadyDecodedSpan;
+typedef struct {uint32_t physical,bytes,logical_offset;uintptr_t destination_host,source_host;}Doa3ReadyMotionCopyWrite;
+typedef struct {Doa3ReadyMapPlan destination;unsigned count,asset;uint32_t logical_bytes;uint64_t source_fnv64;Doa3ReadyDecodedSpan sources[2];Doa3ReadyMotionCopyWrite writes[2];}Doa3ReadyMotionCopyPlan;
+static bool doa3_ready_motion_copy_plan(Doa3ReadyMapTracker*t,const Doa3UpperLayout*o,unsigned bank,unsigned id,uint64_t media,uint64_t offset,const Doa3ReadyDecodedSpan*s,unsigned n,Doa3ReadyMotionCopyPlan*p){
+ memset(p,0,sizeof(*p));if(!doa3_ready_motion_destination_plan(t,o,bank,id,&p->destination))return false;p->count=n;uint32_t covered=0;
+ for(unsigned i=0;i<n;i++){assert(s[i].owner==&decoded_owner[i]&&s[i].host==(uintptr_t)decoded[i]&&s[i].media_id==media&&s[i].snapshot==t->cpu.epoch&&s[i].offset==offset+covered&&s[i].owner_source_offset==s[i].offset);p->sources[i]=s[i];p->writes[i]=(Doa3ReadyMotionCopyWrite){p->destination.segments[0].physical+covered,s[i].bytes,covered,0,s[i].host};covered+=s[i].bytes;}
+ assert(covered==p->destination.size_value);return true;
+}
+static bool doa3_ready_motion_copy_plan_owned(Doa3ReadyMapTracker*t,const Doa3UpperLayout*o,const Doa3ReadyMotionOwnerReceipt*r,unsigned bank,unsigned id,uint64_t media,uint64_t offset,const Doa3ReadyDecodedSpan*s,unsigned n,Doa3ReadyMotionCopyPlan*p){
+ assert(r->tracker==t&&r->epoch==t->cpu.epoch&&!memcmp(&r->owners,o,sizeof(*o)));return doa3_ready_motion_copy_plan(t,o,bank,id,media,offset,s,n,p);
+}
+static bool doa3_ready_motion_map_plan_owned(Doa3ReadyMapTracker*t,const Doa3UpperLayout*o,const Doa3ReadyMotionOwnerReceipt*r,unsigned bank,unsigned id,uint64_t media,uint64_t offset,const Doa3ReadyMapLoan*l,Doa3ReadyMapPlan*p){
+ assert(r->tracker==t&&r->epoch==t->cpu.epoch&&!memcmp(&r->owners,o,sizeof(*o)));return doa3_ready_motion_map_plan(t,o,bank,id,media,offset,l,p);
 }
 
 static void setup_mot(unsigned id,unsigned bank)
@@ -189,7 +221,7 @@ static void setup_mot(unsigned id,unsigned bank)
 #define MEMTX_OK 0
 static int address_space_memory;
 static bool self_cpu=true,lock_busy,owner_ok=true,fix_ok=true,loading_ok=true;
-static bool cancel_on_read,source_controls=true;
+static bool cancel_on_read,cancel_on_write,cancel_preserve_cpu,mutate_count_cpu,source_controls=true;
 static unsigned physical_calls,cancelled,stops,exits,write_fail;
 static uint64_t generation=42;
 static uint8_t copied[0x200000];static uint32_t copied_count;
@@ -206,7 +238,7 @@ static void stl_le_p(void*p,uint32_t v){memcpy(p,&v,4);}
 static void cpu_loop_exit_noexc(CPUState*c){assert(c==&cpu);exits++;longjmp(escaped,1);}
 static void retain_stop(CPUState*c,const char*why){(void)why;stops++;cpu_loop_exit_noexc(c);}
 static bool physical_read(uint32_t a,void*out,unsigned n){
- physical_calls++;if(cancel_on_read){cancel_on_read=false;xemu_doa3_ready_motion_cancel();cancelled++;cpu.env.eip=0x123456;cpu.env.regs[R_ESP]=0x654320;}
+ physical_calls++;if(cancel_on_read){cancel_on_read=false;xemu_doa3_ready_motion_cancel();cancelled++;if(!cancel_preserve_cpu){cpu.env.eip=0x123456;cpu.env.regs[R_ESP]=0x654320;}}
  memset(out,0,n);uint32_t v=0;
  if(a==0x48a528)v=3;else if(a==0x480b70)v=1;else if(a==0x4a0474)v=5;
  else if(a==0x5e5c4c)v=17;else if(a==0x5e5a08+17*32)v=1;
@@ -219,16 +251,33 @@ typedef struct {uint32_t pc,sp,cr3,worker_item,bank_word,motion_physical,motion_
 typedef struct {uint32_t asset,bank,destination,bank_word,fix_sp,retry_pc,retry_sp,main_fiber,main_sp,loading_profile;uint8_t frame[44];}Doa3ReadyMotionFixProof;
 static bool doa3_ready_motion_call_guards(bool(*rd)(void*,uint32_t,void*,unsigned),void*m){uint32_t b;return source_controls&&rd(m,0x10000,&b,4);}
 static bool doa3_ready_motion_owner(Doa3ReadyMapTracker*t,const Doa3UpperLayout*o){(void)o;uint32_t b;return owner_ok&&doa3_ready_map_physical(t,0x3ff0000,&b,4);}
+static bool doa3_ready_motion_owner_attest(Doa3ReadyMapTracker*t,const Doa3UpperLayout*o,Doa3ReadyMotionOwnerReceipt*r){
+ if(!doa3_ready_motion_owner(t,o))return false;*r=(Doa3ReadyMotionOwnerReceipt){.tracker=t,.epoch=t->cpu.epoch,.owners=*o,.cr3=t->cpu.cr3};return true;
+}
 static bool doa3_ready_motion_fix_frame(bool(*rd)(void*,uint32_t,void*,unsigned),void*m,const Doa3ReadyMotionProof*i,uint32_t pair,const Doa3ReadyMotionFixContext*c,Doa3ReadyMotionFixProof*p){
- (void)pair;uint32_t b;if(!fix_ok||!rd(m,0x10000,&b,4))return false;
+ mot_fix_frame_calls++;(void)pair;uint32_t b;if(!fix_ok||!rd(m,0x10000,&b,4))return false;
  assert(c->sp==i->context.sp+8&&c->bank_word==i->bank_word&&c->epoch>i->context.epoch&&c->request_epoch==i->context.epoch);
  *p=(Doa3ReadyMotionFixProof){.asset=i->asset,.bank=i->bank,.fix_sp=c->sp,.retry_sp=c->sp+8,.retry_pc=0x800b3};return true;
 }
 static bool doa3_ready_motion_fix_attest(bool(*rd)(void*,uint32_t,void*,unsigned),void*m,const Doa3ReadyMotionProof*i,uint32_t pair,const Doa3ReadyMotionFixContext*c,Doa3ReadyMotionFixProof*p){return loading_ok&&doa3_ready_motion_fix_frame(rd,m,i,pair,c,p);}
+typedef struct {const void*domain;Doa3ReadyMotionFixContext actual;Doa3ReadyMotionFixProof frame;}Doa3ReadyMotionFrameReceipt;
+static bool doa3_ready_motion_fix_frame_attest(bool(*rd)(void*,uint32_t,void*,unsigned),void*m,const Doa3ReadyMotionProof*i,uint32_t pair,const Doa3ReadyMotionFixContext*c,const void*domain,Doa3ReadyMotionFrameReceipt*r,Doa3ReadyMotionFixProof*p){
+ if(!doa3_ready_motion_fix_frame(rd,m,i,pair,c,p))return false;*r=(Doa3ReadyMotionFrameReceipt){domain,*c,*p};return true;
+}
+static bool doa3_ready_motion_fix_loading(bool(*rd)(void*,uint32_t,void*,unsigned),void*m,const Doa3ReadyMotionProof*i,uint32_t pair,const Doa3ReadyMotionFixContext*c,const void*domain,const Doa3ReadyMotionFrameReceipt*r,Doa3ReadyMotionFixProof*p){
+ (void)i;(void)pair;assert(r->domain==domain&&!memcmp(&r->actual,c,sizeof(*c)));uint32_t b;if(!loading_ok||!rd(m,0x4a0474,&b,4))return false;*p=r->frame;return true;
+}
 static int address_space_write(void*as,uint32_t pa,int attrs,const void*data,unsigned n){
  (void)as;(void)attrs;assert(gpu_held&&self_cpu&&!dsp_watched&&!protected_ahead&&!global_ahead);writes++;
  if(write_fail==writes)return 1;
- if(n==4){assert(pa==0x4a10c0);memcpy(&copied_count,data,4);}else{assert(pa==0x6400000&&n<=sizeof(copied));memcpy(copied,data,n);}return MEMTX_OK;
+ /* Real notified callbacks precede the source memmove. Global cancellation
+  * must not release the locally held source while this call still uses it. */
+ if(cancel_on_write){cancel_on_write=false;unsigned r=releases,b=batch_releases;
+  xemu_doa3_ready_motion_cancel();assert(releases==r&&batch_releases==b);
+  cpu.env.eip=0x123456;cpu.env.regs[R_ESP]=0x654320;}
+ if(n==4){assert(pa==0x4a10c0);memcpy(&copied_count,data,4);}else{assert(pa>=0x6400000&&(uint64_t)pa+n<=0x6600000);memcpy(copied+(pa-0x6400000),data,n);}
+ if(n==4&&mutate_count_cpu)cpu.env.eip=0x654321;
+ return MEMTX_OK;
 }
 #include "domain.inc"
 #include "commit.inc"
@@ -242,6 +291,7 @@ static void doa3_retain_entry(CPUState*c,uint64_t pc){
 
 #include "parent.inc"
 static void setup(void){
+ raw_ok=true;batch_ready=1;batch_matches=true;submit_result=0;cancel_on_write=mutate_count_cpu=false;
  setup_mot(262,2);cpu.env.eip=0x7e720;cpu.env.regs[R_EBX]=ldl_le_p(input+40);
  nv2a.vram=&ram_region;nv2a.pgraph.renderer=&renderer;nv2a.pgraph.vk_renderer_state=&vk;vk.device=1;nv2a.pfifo.thread_running=1;
  self_cpu=true;lock_busy=false;owner_ok=fix_ok=loading_ok=mot_caller=mot_source=mot_map=read_ok=true;
@@ -254,13 +304,22 @@ static void arm(void){
  assert(loans==releases+1&&!ram_refs&&!gpu_held&&!memcmp(&saved,&cpu,sizeof(cpu))&&!writes);
  cpu.env.eip=0x7e030;cpu.env.regs[R_ESP]+=8;
 }
+static void arm_chd(void){
+ setup();raw_ok=false;unsigned submits=batch_submits;
+ Doa3ReadyMotionBefore b=ready_motion_before(&cpu,0x7e720);
+ assert(ready_motion_commit_prepare(&cpu,&b)&&batch_submits==submits+1);
+ assert(ready_motion_pending.source_kind==READY_MOTION_CHD&&xemu_doa3_ready_motion_pending()&&!writes&&!gpu_held&&!ram_refs);
+ cpu.env.eip=0x7e030;cpu.env.regs[R_ESP]+=8;
+}
 int main(void){
- memset(payload,0x5a,sizeof(payload));
- arm();CPUState atfix=cpu;unsigned old_retained=retained_calls;
+ for(unsigned i=0;i<sizeof(payload);i++)payload[i]=(uint8_t)(i*13+(i>>17));
+ memcpy(decoded[0],payload,0x100000);memcpy(decoded[1],payload+0x100000,0x100000);
+ arm();CPUState atfix=cpu;unsigned old_retained=retained_calls,old_frames=mot_fix_frame_calls;
  if(!setjmp(escaped))xemu_xbe_runtime_apply(&cpu,0x7e030);
  assert(retained_calls==old_retained);
  assert(!stops&&!xemu_doa3_ready_motion_pending()&&loans==releases&&!ram_refs&&!gpu_held);
  assert(writes==2&&copied_count==((doa3_retain_profile(262)->bytes+2047u)&~2047u));
+ assert(mot_fix_frame_calls==old_frames+1);
  assert(!memcmp(copied,payload,copied_count)&&!memcmp(&atfix,&cpu,sizeof(cpu)));
  for(unsigned n=0;n<6;n++){
   arm();unsigned oldstops=stops;lock_busy=n==0;generation+=n==1;mot_source=n!=2;dsp_watched=n==3;protected_ahead=n==4;if(protected_ahead)memset(nv2a.pgraph.cpu.ahead,255,sizeof(nv2a.pgraph.cpu.ahead));loading_ok=n!=5;
@@ -279,6 +338,9 @@ int main(void){
  arm();lock_busy=true;cancel_on_read=true;old=stops;
  if(!setjmp(escaped))ready_motion_commit_fix(&cpu);
  assert(cancelled==1&&stops==old&&cpu.env.eip==0x123456&&cpu.env.regs[R_ESP]==0x654320&&loans==releases&&!writes);
+ arm();lock_busy=true;cancel_on_read=cancel_preserve_cpu=true;old=stops;
+ if(!setjmp(escaped))ready_motion_commit_fix(&cpu);
+ assert(stops==old&&!writes&&!xemu_doa3_ready_motion_pending()&&loans==releases);cancel_preserve_cpu=false;
  for(unsigned n=1;n<=2;n++){arm();write_fail=n;old=stops;if(!setjmp(escaped))ready_motion_commit_fix(&cpu);assert(stops==old+1&&loans==releases&&!xemu_doa3_ready_motion_pending());}
  setup();self_cpu=false;unsigned before=physical_calls;Doa3ReadyMotionBefore b=ready_motion_before(&cpu,0x7e720);
  assert(!ready_motion_commit_prepare(&cpu,&b)&&physical_calls==before&&!xemu_doa3_ready_motion_pending());
@@ -293,5 +355,33 @@ int main(void){
  self_cpu=false;assert(!ready_domain_backend_read(&guarded,0xf000,&word,4)&&physical_calls==calls);self_cpu=true;
  ready_domain_memory_close(&guarded);
  assert(!writes&&!queues&&!ram_refs&&!gpu_held&&loans==releases);
- puts("Actual deferred adapter: publication, six native fallbacks, owner/source precedence, cancellation, partial-write, priority and retry skip PASS");
+ arm_chd();unsigned br=batch_releases;
+ /* Sector padding is copied but is not part of original logical-file FNV. */
+ unsigned logical=doa3_retain_profile(262)->bytes,rounded=(logical+2047u)&~2047u;
+ memset(decoded[1]+(logical-0x100000),0xe3,rounded-logical);
+ assert(ready_motion_commit_fix(&cpu));
+ assert(writes==3&&copied_count==rounded&&batch_releases==br+1&&!xemu_doa3_ready_motion_pending());
+ assert(!memcmp(copied,decoded[0],0x100000)&&!memcmp(copied+0x100000,decoded[1],rounded-0x100000));
+ for(unsigned n=0;n<5;n++){
+  arm_chd();br=batch_releases;old=stops;
+  if(n<2)batch_ready=n?-5:0;else if(n==2)batch_matches=false;else if(n==3)decoded[1][17]^=1;else mot_source=false;
+  if(!setjmp(escaped))ready_motion_commit_fix(&cpu);
+  assert(stops==old&&!writes&&batch_releases==br+1&&ready_motion_pending.state==READY_MOTION_RETRY&&cpu.env.eip==0x800b3);
+  if(n==3)decoded[1][17]^=1;
+  xemu_doa3_ready_motion_cancel();
+ }
+ for(unsigned kind=0;kind<2;kind++){
+  if(kind)arm_chd();else arm();cancel_on_write=true;br=batch_releases;old=stops;
+  if(!setjmp(escaped))ready_motion_commit_fix(&cpu);
+  assert(stops==old&&writes==1&&!copied_count&&!xemu_doa3_ready_motion_pending()&&cpu.env.eip==0x123456&&cpu.env.regs[R_ESP]==0x654320);
+  assert(!gpu_held&&!ram_refs&&batch_releases==br+kind);
+ }
+ assert(batch_submits==batch_releases&&loans==releases);
+ arm_chd();mutate_count_cpu=true;
+ if(!setjmp(escaped)){ready_motion_commit_fix(&cpu);assert(false);}
+ assert(cpu.env.eip==0x654321&&batch_submits==batch_releases);xemu_doa3_ready_motion_cancel();
+ arm_chd();cancel_on_read=true;old=stops;
+ if(!setjmp(escaped))ready_motion_commit_fix(&cpu);
+ assert(stops==old&&!writes&&!xemu_doa3_ready_motion_pending()&&batch_submits==batch_releases);
+ puts("Actual RAW/CHD adapter: publication, separate spans/logical FNV, pending/error/source retry, cancellation between writes, ownership and retained priority PASS");
 }

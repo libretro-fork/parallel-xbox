@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DOA3 Fast I/O extends verified Time Attack Tag motion reads to CHD using the decoder's existing request buffers. Decoding starts before the original loading yield; incomplete or failed batches use the native read path. No new asset cache or RAM reservation is added. CHD loading gains remain unqualified.
+
 - CI fixtures now include DOA3's transient motion-read state and the renderer's unlocked-work ownership helpers. Existing migration, FIFO notification and OpenGL flip checks remain in place; runtime code is unchanged.
 
 - Matched warm DOA3 Time Attack Tag measurements show shorter loading portions with mapped motion reads: about 183 ms initially and 66 ms for the next opponents. These are controlled-fixture results, not full-transition, FPS or cold-first-play qualification.

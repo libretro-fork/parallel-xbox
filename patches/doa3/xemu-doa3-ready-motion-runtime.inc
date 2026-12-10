@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Bounded RAW main-motion read replacement. Original yield, native fixup and
+/* Bounded RAW/CHD main-motion read replacement. Original yield, native fixup and
  * publication remain guest instructions. No new payload buffer or cache. */
 #include "xemu-doa3-ready-lifecycle.h"
 #include "xemu-doa3-ready-motion.h"
 #include "xemu-doa3-ready-motion-source.h"
 #include "xemu-doa3-ready-motion-map.h"
+#include "xemu-doa3-ready-motion-copy.h"
 #include "xemu-doa3-ready-motion-fix.h"
 #include "xemu-doa3-ready-memory-runtime.inc"
 #include "xemu-doa3-ready-domain.inc"
@@ -19,6 +20,18 @@ static Doa3ReadyMotionBefore ready_motion_before(CPUState *cpu,uint64_t pc)
     return (Doa3ReadyMotionBefore){true,e->regs[R_ESP],e->eip,e->cr[3],e->regs[R_ESI]};
 }
 static uint64_t ready_motion_commit_epoch;
+static bool ready_motion_commit_same(const Doa3ReadyMotionPending *p);
+static bool ready_motion_commit_fix_tuple(CPUState *cpu,
+                                          const Doa3ReadyMotionPending *p)
+{
+    CPUX86State *e = &X86_CPU(cpu)->env;
+    return ready_motion_commit_same(p) && bql_locked() && current_cpu == cpu &&
+        qemu_cpu_is_self(cpu) && doa3_mm_context(e) && !protected.collect &&
+        e->eip == 0x7e030 && e->regs[R_ESP] == p->fix_sp &&
+        e->cr[3] == p->request.context.cr3 &&
+        e->regs[R_ESI] == p->request.context.worker_item &&
+        e->regs[R_EBX] == p->saved_ebx && !xemu_doa3_retain_pending();
+}
 static bool ready_motion_commit_scope(CPUState *cpu, Doa3ReadyMemory *m)
 {
     CPUX86State *e = &X86_CPU(cpu)->env;
@@ -154,20 +167,45 @@ static bool ready_motion_commit_prepare(CPUState *cpu,
         goto done;
     }
     const uint8_t *data = NULL; void *owner = NULL;
+    Doa3ReadyMapPlan map;
     if (!lr_disk_retain_ready_raw_view(dvd, pending.media,
             pending.source.source_offset, pending.source.rounded_bytes,
             &data, &owner)) {
+        /* No decoder bytes exist yet. Prove only destination ownership;
+         * all acceptance proof is rebuilt after the original native yield. */
+        uint64_t fresh_dvd, fresh_hdd, fresh_write; BlockBackend *fresh_backend;
+        if (!doa3_ready_motion_destination_plan(&m->tracker, &pending.owners,
+                pending.request.bank, pending.request.asset, &map) ||
+            !ready_motion_commit_dsp(m, &map) ||
+            !ready_domain_plan_clear(&c, &map) ||
+            e->eip != before->pc || e->regs[R_ESP] != before->sp ||
+            e->cr[3] != before->cr3 || e->regs[R_ESI] != before->esi ||
+            e->regs[R_EBX] != pending.saved_ebx ||
+            xemu_doa3_ready_motion_pending() || xemu_doa3_retain_pending() ||
+            !ready_motion_commit_media(&fresh_dvd, &fresh_hdd, &fresh_write,
+                                       &fresh_backend) ||
+            fresh_dvd != pending.media || fresh_hdd != pending.hdd_media ||
+            fresh_write != pending.hdd_write || fresh_backend != dvd ||
+            lr_disk_submit_chd_batch(dvd, pending.media,
+                pending.source.source_offset, pending.source.rounded_bytes,
+                &pending.batch) != 0) goto done;
+        pending.source_kind = READY_MOTION_CHD;
+        ok = ready_motion_pending_arm(&pending);
+        if (!ok) ready_motion_pending_source_release(&pending);
         goto done;
     }
     m->loan = (Doa3ReadyMapLoan){.host = (uintptr_t)data, .owner = owner,
         .media_id = pending.media, .snapshot = epoch,
         .offset = pending.source.source_offset,
         .bytes = pending.source.rounded_bytes};
-    Doa3ReadyMapPlan map;
     if (!doa3_ready_motion_map_plan(&m->tracker, &pending.owners,
             pending.request.bank, pending.request.asset, pending.media,
             pending.source.source_offset, &m->loan, &map) ||
         !ready_motion_commit_dsp(m, &map) ||
+        e->eip != before->pc || e->regs[R_ESP] != before->sp ||
+        e->cr[3] != before->cr3 || e->regs[R_ESI] != before->esi ||
+        e->regs[R_EBX] != pending.saved_ebx ||
+        xemu_doa3_ready_motion_pending() || xemu_doa3_retain_pending() ||
         ready_motion_commit_hash(data, pending.source.file_bytes) !=
             pending.source.source_fnv64) {
         goto done;
@@ -189,12 +227,12 @@ enum { READY_MOTION_FIX_STOP, READY_MOTION_FIX_RETRY,
  * until that same instruction boundary ends. Never save this map for later. */
 static unsigned ready_motion_commit_fix_prepare(CPUState *cpu,
     Doa3ReadyDomainMemory *c, Doa3ReadyMapPlan *map,
-    Doa3ReadyMotionFixProof *frame)
+    Doa3ReadyMotionCopyPlan *vector, Doa3ReadyMotionFixProof *frame,
+    const Doa3ReadyMotionPending *p)
 {
     Doa3ReadyMemory *m = &c->memory;
-    Doa3ReadyMotionPending *p = &ready_motion_pending;
     CPUX86State *e = &X86_CPU(cpu)->env;
-    if (p->state != READY_MOTION_ARMED || !p->owner || !p->data ||
+    if (p->state != READY_MOTION_ARMED || !ready_motion_pending_source(p) ||
         !bql_locked() || current_cpu != cpu || !qemu_cpu_is_self(cpu) || !doa3_mm_context(e) ||
         protected.collect || e->eip != 0x7e030 ||
         e->regs[R_ESP] != p->fix_sp || e->cr[3] != p->request.context.cr3) {
@@ -212,17 +250,19 @@ static unsigned ready_motion_commit_fix_prepare(CPUState *cpu,
         .motion_physical = p->owners.motion_physical,
         .motion_bytes = p->owners.motion_bytes,
         .epoch = epoch, .request_epoch = p->request.context.epoch};
-    if (!doa3_ready_motion_fix_frame(ready_memory_read, m, &p->request,
-                                    p->paired_word, &actual, frame)) {
+    Doa3ReadyMotionFrameReceipt frame_receipt;
+    if (!doa3_ready_motion_fix_frame_attest(ready_memory_read, m, &p->request,
+                                    p->paired_word, &actual, c,
+                                    &frame_receipt, frame)) {
         return READY_MOTION_FIX_STOP;
     }
-    Doa3UpperLayout owners;
+    Doa3UpperLayout owners; Doa3ReadyMotionOwnerReceipt owner_receipt;
     if (!ready_motion_commit_owners(&owners) ||
         owners.motion_physical != p->owners.motion_physical ||
         owners.motion_bytes != p->owners.motion_bytes ||
         owners.cache_physical != p->owners.cache_physical ||
         xemu_doa3_retain_pending() ||
-        !doa3_ready_motion_owner(&m->tracker, &owners)) {
+        !doa3_ready_motion_owner_attest(&m->tracker, &owners, &owner_receipt)) {
         return READY_MOTION_FIX_STOP;
     }
     uint32_t task, flags, entry;
@@ -233,8 +273,9 @@ static unsigned ready_motion_commit_fix_prepare(CPUState *cpu,
         return READY_MOTION_FIX_STOP;
     }
     if (!ready_motion_commit_scope(cpu, m) ||
-        !doa3_ready_motion_fix_attest(ready_memory_read, m, &p->request,
-                                     p->paired_word, &actual, frame)) {
+        !doa3_ready_motion_fix_loading(ready_memory_read, m, &p->request,
+                                     p->paired_word, &actual, c,
+                                     &frame_receipt, frame)) {
         return READY_MOTION_FIX_RETRY;
     }
     uint64_t dvd_id, hdd_id, hdd_write; BlockBackend *dvd;
@@ -255,15 +296,58 @@ static unsigned ready_motion_commit_fix_prepare(CPUState *cpu,
         source.mounted_device != p->source.mounted_device) {
         return READY_MOTION_FIX_RETRY;
     }
+    if (!ready_motion_commit_fix_tuple(cpu, p)) return READY_MOTION_FIX_STOP;
+    if (p->source_kind == READY_MOTION_CHD) {
+        LRCHDSpan ready[2];
+        if (!lr_disk_chd_batch_matches(dvd, &p->batch) ||
+            lr_disk_poll_chd_batch(&p->batch, ready) != 1) {
+            return READY_MOTION_FIX_RETRY;
+        }
+        Doa3ReadyDecodedSpan spans[2] = {0};
+        for (unsigned i = 0; i < p->batch.decoded.count; i++) {
+            if (ready[i].length > UINT32_MAX) return READY_MOTION_FIX_RETRY;
+            spans[i] = (Doa3ReadyDecodedSpan){
+                .host = (uintptr_t)ready[i].data,
+                .owner_host = (uintptr_t)ready[i].data,
+                .owner = p->batch.decoded.request[i],
+                .owner_bytes = ready[i].length, .media_id = p->media,
+                .snapshot = epoch, .offset = ready[i].offset,
+                .owner_source_offset = ready[i].offset,
+                .bytes = ready[i].length};
+        }
+        if (!doa3_ready_motion_copy_plan_owned(&m->tracker, &owners, &owner_receipt,
+                p->request.bank, p->request.asset, p->media,
+                p->source.source_offset, spans, p->batch.decoded.count, vector)) {
+            return READY_MOTION_FIX_STOP;
+        }
+        *map = vector->destination;
+        if (!ready_motion_commit_dsp(m, map) || !ready_domain_plan_clear(c, map))
+            return READY_MOTION_FIX_RETRY;
+        /* No lease dereference before all notified proofs and a fresh
+         * pending-token/CPU check. Rounded sector padding is not hashed. */
+        if (!ready_motion_commit_fix_tuple(cpu, p)) return READY_MOTION_FIX_STOP;
+        uint64_t hash = UINT64_C(14695981039346656037);
+        uint32_t remaining = p->source.file_bytes;
+        for (unsigned i = 0; i < vector->count; i++) {
+            const uint8_t *bytes = (const uint8_t *)vector->sources[i].host;
+            uint32_t n = MIN(remaining, vector->sources[i].bytes);
+            remaining -= n;
+            while (n--) hash = (hash ^ *bytes++) * UINT64_C(1099511628211);
+        }
+        if (remaining || hash != p->source.source_fnv64)
+            return READY_MOTION_FIX_RETRY;
+        return READY_MOTION_FIX_PLANNED;
+    }
     Doa3ReadyMapLoan loan = {.host = (uintptr_t)p->data, .owner = p->owner,
         .media_id = p->media, .snapshot = epoch,
         .offset = p->source.source_offset, .bytes = p->source.rounded_bytes};
-    if (!doa3_ready_motion_map_plan(&m->tracker, &owners, p->request.bank,
+    if (!doa3_ready_motion_map_plan_owned(&m->tracker, &owners, &owner_receipt, p->request.bank,
             p->request.asset, p->media, p->source.source_offset, &loan, map)) {
         return READY_MOTION_FIX_STOP;
     }
     if (!ready_motion_commit_dsp(m, map) ||
         !ready_domain_plan_clear(c, map) ||
+        !ready_motion_commit_fix_tuple(cpu, p) ||
         ready_motion_commit_hash(p->data, p->source.file_bytes) !=
             p->source.source_fnv64) {
         return READY_MOTION_FIX_RETRY;
@@ -274,6 +358,7 @@ static unsigned ready_motion_commit_fix_prepare(CPUState *cpu,
 static bool ready_motion_commit_same(const Doa3ReadyMotionPending *p)
 {
     return ready_motion_pending.state == p->state &&
+        ready_motion_pending.source_kind == p->source_kind &&
         ready_motion_pending.request.context.epoch == p->request.context.epoch &&
         ready_motion_pending.request.context.sp == p->request.context.sp &&
         ready_motion_pending.request.context.cr3 == p->request.context.cr3 &&
@@ -337,21 +422,59 @@ static void ready_motion_commit_stop(CPUState *cpu, const char *why)
 
 static bool ready_motion_commit_fix(CPUState *cpu)
 {
-    const Doa3ReadyMotionPending origin = ready_motion_pending;
+    Doa3ReadyMotionPending origin = ready_motion_pending;
     Doa3ReadyDomainMemory c = {0}; Doa3ReadyMapPlan map = {0};
+    Doa3ReadyMotionCopyPlan vector = {0};
     Doa3ReadyMotionFixProof frame = {0};
-    unsigned result = ready_motion_commit_fix_prepare(cpu, &c, &map, &frame);
+    unsigned result = ready_motion_commit_fix_prepare(cpu, &c, &map, &vector,
+                                                      &frame, &origin);
     if (result == READY_MOTION_FIX_PLANNED) {
+        if (!ready_motion_commit_fix_tuple(cpu, &origin)) {
+            ready_domain_memory_close(&c);
+            cpu_loop_exit_noexc(cpu);
+            return false;
+        }
+        if (!ready_motion_pending_detach(&origin)) {
+            ready_domain_memory_close(&c);
+            ready_motion_commit_stop(cpu, "ready motion source transfer");
+            return false;
+        }
         uint8_t count[4]; stl_le_p(count, map.size_value);
         bool ok = map.count == 1 && map.segments[0].source_offset == 0 &&
-            map.segments[0].bytes == origin.source.rounded_bytes &&
-            address_space_write(&address_space_memory, map.segments[0].physical,
+            map.segments[0].bytes == origin.source.rounded_bytes;
+        if (origin.source_kind == READY_MOTION_CHD) {
+            for (unsigned i = 0; ok && i < vector.count; i++) {
+                ok = address_space_write(&address_space_memory,
+                    vector.writes[i].physical, MEMTXATTRS_UNSPECIFIED,
+                    (const void *)vector.writes[i].source_host,
+                    vector.writes[i].bytes) == MEMTX_OK;
+                if (!ready_motion_commit_fix_tuple(cpu, &origin)) {
+                    ready_motion_pending_source_release(&origin);
+                    ready_domain_memory_close(&c);
+                    cpu_loop_exit_noexc(cpu);
+                    return false;
+                }
+            }
+        } else if (ok) {
+            ok = address_space_write(&address_space_memory, map.segments[0].physical,
                 MEMTXATTRS_UNSPECIFIED, origin.data, map.segments[0].bytes) == MEMTX_OK;
+        }
+        if (!ready_motion_commit_fix_tuple(cpu, &origin)) {
+            ready_motion_pending_source_release(&origin);
+            ready_domain_memory_close(&c);
+            cpu_loop_exit_noexc(cpu);
+            return false;
+        }
         if (ok) {
             ok = address_space_write(&address_space_memory, map.size_store.physical,
                 MEMTXATTRS_UNSPECIFIED, count, sizeof(count)) == MEMTX_OK;
         }
         ready_domain_memory_close(&c);
+        ready_motion_pending_source_release(&origin);
+        if (!ready_motion_commit_fix_tuple(cpu, &origin)) {
+            cpu_loop_exit_noexc(cpu);
+            return false; /* Never release a replacement transaction. */
+        }
         if (!ok) {
             ready_motion_commit_stop(cpu, "ready motion partial publication");
             return false;

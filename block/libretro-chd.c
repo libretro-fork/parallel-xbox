@@ -252,6 +252,86 @@ int lr_chd_submit(LRCHD *c, uint64_t offset, size_t length, LRCHDRequest **out)
     return -EAGAIN;
 }
 
+int lr_chd_submit_batch(LRCHD *c,uint64_t offset,size_t length,LRCHDBatch *out)
+{
+    LRCHDRequest *selected[LR_CHD_BATCH_MAX] = {0};
+    if (!out) return -EINVAL;
+    /* A dedicated zero-initialized descriptor is required. Never discard
+     * existing request ownership, including on an otherwise invalid call. */
+    if (out->count || out->length || out->offset ||
+        out->request[0] || out->request[1]) return -EBUSY;
+    if (!c || !length || length > (size_t)LR_CHD_MAX_READ*LR_CHD_BATCH_MAX ||
+        offset > c->length || length > c->length-offset ||
+        retro_atomic_load_acquire_int(&c->stop)) return -EINVAL;
+    unsigned count = length > LR_CHD_MAX_READ ? 2 : 1,found = 0;
+    /* Do not reap or otherwise change candidates until the COMPLETE batch
+     * and queue capacity are available. Worker only frees queue capacity;
+     * this one serialized producer owns every slot's used/abandoned flags. */
+    for (unsigned i=0;i<LR_CHD_SLOTS && found<count;i++) {
+        LRCHDRequest *r=c->slot[i];
+        if (!r->used || (r->abandoned &&
+            retro_atomic_load_acquire_int(&r->ready))) selected[found++]=r;
+    }
+    size_t queued=count*sizeof(selected[0]);
+    if (found!=count || retro_spsc_write_avail(&c->queue)<queued) return -EAGAIN;
+    for (unsigned i=0;i<count;i++) {
+        LRCHDRequest *r=selected[i];
+        size_t consumed=(size_t)i*LR_CHD_MAX_READ;
+        r->used=true;r->abandoned=false;
+        r->offset=offset+consumed;
+        r->length=length-consumed;
+        if (r->length>LR_CHD_MAX_READ) r->length=LR_CHD_MAX_READ;
+        retro_atomic_store_relaxed_int(&r->ready,0);
+        retro_atomic_store_relaxed_int(&r->cancel,0);
+    }
+    size_t wrote=retro_spsc_write(&c->queue,selected,queued);
+    assert(wrote==queued);(void)wrote;
+    out->count=count;out->offset=offset;out->length=length;
+    for (unsigned i=0;i<count;i++) out->request[i]=selected[i];
+    retro_eventcount_notify(&c->wake);
+    return 0;
+}
+
+int lr_chd_poll_batch(const LRCHDBatch *b,LRCHDSpan spans[LR_CHD_BATCH_MAX])
+{
+    LRCHDSpan complete[LR_CHD_BATCH_MAX] = {{0}};
+    if (!spans) return -EINVAL;
+    memset(spans,0,sizeof(complete));
+    if (!b || !b->length || b->length>(size_t)LR_CHD_MAX_READ*LR_CHD_BATCH_MAX ||
+        b->offset>UINT64_MAX-b->length ||
+        b->count!=(b->length>LR_CHD_MAX_READ?2u:1u) || !b->request[0] ||
+        (b->count==2 && (!b->request[1] || b->request[1]==b->request[0])) ||
+        (b->count==1 && b->request[1])) return -EINVAL;
+    bool pending=false;
+    for (unsigned i=0;i<b->count;i++) {
+        LRCHDRequest *r=b->request[i];
+        size_t consumed=(size_t)i*LR_CHD_MAX_READ;
+        size_t expected=b->length-consumed;
+        if (expected>LR_CHD_MAX_READ) expected=LR_CHD_MAX_READ;
+        if (!r->used || r->abandoned || r->offset!=b->offset+consumed ||
+            r->length!=expected) return -EINVAL;
+        const void *data;size_t length;
+        int result=lr_chd_poll(r,&data,&length);
+        if (result<0) return result;
+        if (!result) {pending=true;continue;}
+        if (result!=1 || !data || length!=expected) return -EIO;
+        complete[i]=(LRCHDSpan){data,length,r->offset};
+    }
+    if (pending) return 0;
+    memcpy(spans,complete,sizeof(complete));
+    return 1;
+}
+
+void lr_chd_release_batch(LRCHDBatch *b)
+{
+    if (!b) return;
+    LRCHDRequest *owned[LR_CHD_BATCH_MAX]={b->request[0],b->request[1]};
+    unsigned count=b->count;
+    assert(count<=LR_CHD_BATCH_MAX && (count<2 || owned[0]!=owned[1]));
+    memset(b,0,sizeof(*b));
+    for (unsigned i=0;i<count;i++) lr_chd_release(owned[i]);
+}
+
 int lr_chd_poll(LRCHDRequest *r, const void **data, size_t *len)
 {
     *data = NULL; *len = 0;

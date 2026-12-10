@@ -4,16 +4,20 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "doa3-ready-chd-batch-types.h"
 /* Only transport identities are modeled here. The included ownership state
  * machine is the actual runtime source; caller/source/map proofs have their
  * independent actual-header fixtures. */
-typedef struct { uint32_t sp; } Context;
+typedef struct { uint32_t sp; uint64_t epoch; } Context;
 typedef struct { Context context; uint32_t asset,file_bytes,rounded_bytes;
     uint64_t source_fnv64; } Doa3ReadyMotionProof;
 typedef struct { uint32_t cache_physical,motion_physical,motion_bytes; } Doa3UpperLayout;
-typedef struct { uint32_t asset_id,file_bytes,rounded_bytes;uint64_t source_fnv64; } Doa3ReadyMotionSource;
+typedef struct { uint32_t asset_id,file_bytes,rounded_bytes;uint64_t source_fnv64,source_offset; } Doa3ReadyMotionSource;
 static unsigned releases;
 static int token;
+static unsigned batch_releases;
+static void lr_disk_release_chd_batch(LRDiskCHDBatch *b)
+{ if(b->decoded.count){assert(b->decoded.count<=2);batch_releases++;}memset(b,0,sizeof(*b)); }
 static void lr_disk_release_read_view(void *owner)
 { assert(owner==&token);releases++; }
 #include "pending.inc"
@@ -64,5 +68,30 @@ int main(void)
     assert(ready_motion_pending_arm(&p));assert(ready_motion_pending_retry());
     xemu_doa3_ready_motion_cancel();assert(releases==3);
     assert(!memcmp(&ready_motion_pending,&zero,sizeof(zero)));
-    puts("pending lease transfer/refusal/retry/cancel/longjmp-boundary PASS");
+    p=valid();p.source_kind=READY_MOTION_CHD;p.owner=NULL;p.data=NULL;
+    p.batch=(LRDiskCHDBatch){.decoded={.request={&token,&releases},.count=2,.length=2048},
+        .media_id=7,.length=2048};
+    for(unsigned n=0;n<8;n++){
+        Doa3ReadyMotionPending b=p;
+        switch(n){case 0:b.source_kind=88;break;case 1:b.owner=&token;break;
+        case 2:b.data=(const uint8_t*)&token;break;case 3:b.batch.decoded.count=3;break;
+        case 4:b.batch.decoded.request[0]=NULL;break;
+        case 5:b.batch.decoded.request[1]=b.batch.decoded.request[0];break;
+        case 6:b.batch.offset++;break;case 7:b.batch.decoded.length--;break;}
+        assert(!ready_motion_pending_arm(&b)&&!xemu_doa3_ready_motion_pending()&&!batch_releases);
+    }
+    Doa3ReadyMotionPending mixed=valid();mixed.batch=p.batch;
+    assert(!ready_motion_pending_arm(&mixed));
+    mixed=valid();mixed.batch.decoded.count=1;
+    assert(!ready_motion_pending_arm(&mixed));
+    assert(ready_motion_pending_arm(&p));assert(ready_motion_pending_retry());
+    assert(batch_releases==1&&releases==3&&xemu_doa3_ready_motion_pending());
+    assert(ready_motion_pending_consume_retry());
+    assert(ready_motion_pending_arm(&p));xemu_doa3_ready_motion_cancel();
+    assert(batch_releases==2&&releases==3&&!xemu_doa3_ready_motion_pending());
+    assert(ready_motion_pending_arm(&p));Doa3ReadyMotionPending local=ready_motion_pending;
+    assert(ready_motion_pending_detach(&local)&&xemu_doa3_ready_motion_pending());
+    xemu_doa3_ready_motion_cancel();assert(batch_releases==2);
+    ready_motion_pending_source_release(&local);assert(batch_releases==3);
+    puts("RAW/CHD pending transfer/refusal/retry/cancel/longjmp-boundary PASS");
 }

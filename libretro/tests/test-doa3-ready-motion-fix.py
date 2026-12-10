@@ -21,6 +21,13 @@ mutants={
  'wrong-retry-stack':('value.retry_sp = actual->sp + 8','value.retry_sp = actual->sp + 4'),
  'omit-fresh-boundary':('actual->epoch <= initial->context.epoch','false'),
  'omit-origin-identity':('actual->request_epoch != initial->context.epoch','false'),
+ 'omit-receipt-domain':('receipt->domain != domain','false'),
+ 'omit-receipt-self':('receipt->self != receipt','false'),
+ 'omit-receipt-transport':('receipt->read != read','false'),
+ 'omit-receipt-opaque':('receipt->opaque != opaque','false'),
+ 'omit-receipt-context':('memcmp(&receipt->actual, actual, sizeof(*actual))','false'),
+ 'omit-receipt-request':('memcmp(&receipt->initial, initial, sizeof(*initial))','false'),
+ 'omit-receipt-pair':('receipt->paired_word != paired_word','((void)paired_word, false)'),
 }
 with tempfile.TemporaryDirectory(prefix='doa3-motion-fix-') as name:
  t=Path(name)

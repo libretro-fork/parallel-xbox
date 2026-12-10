@@ -70,13 +70,21 @@ jobs:
           python3 libretro/tests/test-doa3-retain-source-guards.py
           python3 libretro/tests/test-doa3-retain-state-runtime.py
           python3 libretro/tests/test-doa3-fastio-entry.py
-      - name: DOA3 mapped motion loading and ownership
+      - name: Install reference compressor for synthetic CHD fixtures
+        # Independent CHD fixtures use the reference compressor, not game data.
+        # The decoder itself remains the bundled implementation.
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: DOA3 mapped and asynchronous motion ownership
         run: |
+          python3 libretro/tests/test-chd-batch.py . cc
+          python3 libretro/tests/test-chd-block-batch.py . cc
           python3 libretro/tests/test-doa3-ready-memory.py
           python3 libretro/tests/test-doa3-ready-flow.py
           python3 libretro/tests/test-doa3-ready-motion.py
           python3 libretro/tests/test-doa3-ready-motion-source.py
           python3 libretro/tests/test-doa3-ready-motion-map.py
+          python3 libretro/tests/test-doa3-ready-motion-owner.py
+          python3 libretro/tests/test-doa3-ready-motion-copy.py
           python3 libretro/tests/test-doa3-ready-motion-fix.py
           python3 libretro/tests/test-doa3-ready-domain.py
           python3 libretro/tests/test-ready-unlocked-work.py

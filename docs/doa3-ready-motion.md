@@ -2,13 +2,16 @@
 
 Fast I/O can service guarded main-motion reads during the original USA game's
 Time Attack Tag loading path when Expansion RAM owns the 128 MiB layout and
-the optical source is a mapped, read-only RAW ISO. Existing retained-motion
-hits take priority. CHD and unsupported callers retain their native path.
+the optical source is a mapped, read-only RAW ISO or a supported cooked CHD.
+Existing retained-motion hits take priority. Unsupported callers retain their
+native path.
 
 The read boundary validates the original caller, loading worker, source
 namespace, immutable motion profile, media identity and native upper-memory
-owner. A retained file view owns the source through the original wrapper's
-yield. No guest mapping or memory preflight survives that yield. The old bank
+owner. A retained RAW file view or at most two existing CHD decoder requests
+own the source through the original wrapper's yield. CHD batch submission is
+atomic and nonblocking: insufficient request or queue capacity leaves native
+I/O unchanged. No guest mapping or memory preflight survives that yield. The old bank
 remains intact until the original motion-fixup entry.
 
 At that entry, the adapter repeats the proofs against the live frame. It copies
@@ -16,6 +19,23 @@ the rounded source directly into the same native bank and publishes the byte
 count using ordinary RAM writes, preserving device, dirty-page and translated
 code notifications. The original guest fixup executes afterward. This path
 adds no asset cache, memory reservation or payload staging buffer.
+
+CHD acceptance requires every request to be ready and successful, with exact
+ordered coverage and a continuous checksum over the logical file bytes. Sector
+padding is copied but excluded from that checksum. Each decoded span is copied
+separately; the first buffer is never treated as contiguous with the second.
+The current optical identity is checked again before acceptance. At publication,
+source ownership moves to a local lease while the global pending token still
+blocks serialization. A cancellation inside a notified write cannot free the
+source being consumed or release a replacement transaction.
+
+Ownership validation batches PFN metadata through the existing canonical,
+notified reader: one page-aligned, interval-clipped 4 KiB local chunk for the
+upper-pool walk and a 2,656-byte local span for each lower bank. All original word, free-list,
+terminal, mapping and alias checks remain. These are bounded proof metadata,
+not an asset cache. Frame and owner results are reused only inside the same
+held FIX domain and epoch; READ admission and native-retry proofs remain in
+place. No proof receipt or metadata chunk survives the native yield.
 
 The copy boundary holds the CPU owner and a nonblocking GPU ownership loan.
 Every proof read and write span must be outside DSP ownership and GPU surface
@@ -30,6 +50,16 @@ retirement. No persistent state schema is added. Get Ready, winner, replay,
 voices and authored scene timers are outside this loading path.
 
 ## Qualification
+
+The CHD extension has sanitizer and mutation coverage for atomic admission,
+source lifetimes, refusal, cancellation, separate decoded spans, checksums,
+native retry, frame and ownership validation. Native Tag loading and fresh
+process restoration were exercised in private fixtures. Final CHD loading
+latency and callback-tail qualification remain open: competing host work
+invalidated the final timing corpus. No CHD speedup or tail-latency pass is
+claimed. Earlier private prototypes showed unacceptable callback tails; their
+results are not an accepted baseline or evidence that the final revision
+passed. Physical-hardware cold-first-play recovery also remains unqualified.
 
 The private prototype completed four motion reads in a confirmed Time Attack
 Tag fixture at 120 Hz, including the next opponents. Each passed source checksum

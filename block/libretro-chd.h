@@ -45,6 +45,32 @@ void lr_chd_close(LRCHD *chd);
  * -EAGAIN immediately. Queue capacity and payload storage are fixed at open.
  * Request lengths must be 1..LR_CHD_MAX_READ; larger I/O must be chunked. */
 int lr_chd_submit(LRCHD *chd, uint64_t offset, size_t len, LRCHDRequest **out);
+/* Fixed caller-owned batch, using the existing request slots and decoder.
+ * Submit accepts1..2MiB, split at LR_CHD_MAX_READ. All slots and queue space
+ * are admitted before one atomic pointer-array publication. A dedicated
+ * zero-initialized out remains empty on refusal; nonempty out returns-EBUSY
+ * untouched. No slot/queue/notification changes on refusal, and no payload
+ * allocation/copy or decode on the submitting owner. */
+#define LR_CHD_BATCH_MAX 2u
+typedef struct LRCHDBatch {
+    LRCHDRequest *request[LR_CHD_BATCH_MAX];
+    uint64_t offset;
+    size_t length;
+    unsigned count;
+} LRCHDBatch;
+typedef struct LRCHDSpan {
+    const void *data;
+    size_t length;
+    uint64_t offset;
+} LRCHDSpan;
+int lr_chd_submit_batch(LRCHD *chd,uint64_t offset,size_t length,LRCHDBatch *out);
+/* Nonblocking all-or-zero publication:0 pending,1 all-ready,-errno on error.
+ * Both span outputs stay zero unless the entire exact batch succeeded.
+ * Poll/release need no live LRCHD handle and remain valid after source close. */
+int lr_chd_poll_batch(const LRCHDBatch *batch,LRCHDSpan spans[LR_CHD_BATCH_MAX]);
+/* Exactly once per request; empty release is harmless. Pending requests are
+ * abandoned/cancelled through the existing worker path, never reused early. */
+void lr_chd_release_batch(LRCHDBatch *batch);
 /* 0 pending; 1 ready success; negative errno on completed error. Successful
  * bytes are 64-byte-aligned and immutable until release. The caller dispatches guest completion. */
 int lr_chd_poll(LRCHDRequest *request, const void **data, size_t *len);
