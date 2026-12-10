@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- DOA3 retained-motion validation now allows the existing Blink fix in unused loader padding, while preserving all loader instructions and owner checks. This fixes a save-state refusal after that helper is installed.
+
+- DOA3 Expansion RAM can retain the first player's verified main motion in TimeAttack Tag for later roster reuse, using the existing single slot. Other admission rules, memory usage and save-state formats are unchanged; loading-time benefits remain unqualified.
+
 - Vulkan sampler reuse now distinguishes cubemap and texture-border shapes, preserving their LOD/filtering exclusions when other settings match. Only an in-memory key changes; persistent formats and cache capacity are unchanged. Rendered-image qualification remains pending.
 
 - Vulkan reuses the current graphics pipeline across texture-image or sampler-only changes while still refreshing descriptors and validating shader, attachment and vertex state. Native performance qualification is pending.

@@ -12,7 +12,7 @@ here=Path(__file__).resolve().parent
 root=here.parent.parent
 inc=root/'patches/doa3/xemu-doa3-retain-runtime.inc'
 source=inc.read_text()
-cases=['positive','late','retry','generation','faults','restore','legacy','reset','owner','tables','continuation']
+cases=['bank0-mode','positive','late','retry','generation','faults','restore','legacy','reset','owner','tables','continuation']
 report={'source_sha256':hashlib.sha256(inc.read_bytes()).hexdigest(),'asset_free':True,'gpu_used':False,'performance_claim':False,'cases':[],'mutants':[]}
 flags=['-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-fno-sanitize-recover=all']
 compilers=shlex.split(os.environ.get('TEST_COMPILERS','gcc clang'))
@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as temporary:
             execute(runner+[str(exe),case]);report['cases'].append({'compiler':cc,'case':case,'pass':True})
     if not os.environ.get('SKIP_MUTANTS'):
         mutants={
+            'omit-late-mode-read':('retain_admit(cpu, bank, f->profile->id, keys) != f->profile','false','bank0-mode'),
             'save-reenables-failed-slot':('if (restore) {\n        retain_runtime.claimed = meta.state == DOA3_RETAIN_META_READY;', 'if (true) {\n        retain_runtime.claimed = meta.state == DOA3_RETAIN_META_READY;', 'retry'),
             'omit-late-stack-table-proof':('!retain_tables_outside(cpu, va, 4, retain_runtime.physical,\n                              DOA3_RETAIN_BYTES) ||','false ||','late'),
             'omit-directory-owner-check':('(pd >= physical && pd - physical < bytes)', 'false', 'tables'),

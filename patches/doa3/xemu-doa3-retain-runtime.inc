@@ -104,11 +104,16 @@ static bool retain_context(Doa3RetainContext *out)
 }
 static const struct { uint32_t address; unsigned bytes; uint64_t hash; }
 retain_loader_sources[] = {
+    /* Original actual game-mode consumer, distinct from motion category. */
+    {0x79b1a, 34, UINT64_C(0x7d9bc92ff60735cf)},
     {0x7e030, 55, UINT64_C(0xdf06960e52475051)},
     {0x7e720, 128, UINT64_C(0xce03fa0f0ce39b22)},
     {0x7e7a0, 46, UINT64_C(0x278ee4b32df55c2c)},
     {0x7e860, 88, UINT64_C(0x968dde9879643667)},
-    {0x80020, 128, UINT64_C(0x3743359593877cc7)},
+    /* Keep the complete80020 body through RET80065. Blink owns only the
+     * following10 padding bytes;80070..8009f retain their original guards. */
+    {0x80020, 70, UINT64_C(0x25f0bb64ec49a65b)},
+    {0x80070, 48, UINT64_C(0xd88e61107b38f559)},
     {0x800a0, 128, UINT64_C(0x894d606f4b089fd6)},
     {0x80120, 8, UINT64_C(0xf24b78b62b70f4b6)},
 };
@@ -358,6 +363,17 @@ static bool retain_current(unsigned bank, unsigned id, const uint8_t keys[4][8])
         keys[bank][3] < 4 &&
         doa3_retain_ids[keys[bank][3]][keys[bank][1]] == id;
 }
+static const Doa3RetainProfile *retain_admit(
+    CPUState *cpu, unsigned bank, unsigned id, const uint8_t keys[4][8])
+{
+    uint8_t actual_mode;
+    /* Fresh at both original entry and late-size continuation. Failed reads
+     * cannot enable the new preference; old queued admission remains valid. */
+    if (!retain_read(cpu, 0x48a528, &actual_mode, sizeof(actual_mode))) {
+        return doa3_retain_admit(bank, id, keys);
+    }
+    return doa3_retain_admit_mode(bank, id, keys, actual_mode);
+}
 /* Prove the exact still-live 80090 frame. No allocator context is synthesized.
  * T+8/T+12 remain the original ID/native destination even after7E720's COPY
  * of the destination argument has been redirected. */
@@ -587,7 +603,7 @@ static void doa3_retain_entry(CPUState *cpu, uint64_t pc)
             retain_return(cpu, ret, 5);
         }
         if (!retain_runtime.claimed &&
-            doa3_retain_admit(bank, id, keys) == p) {
+            retain_admit(cpu, bank, id, keys) == p) {
             f->pending = true;
         } else {
             memset(f, 0, sizeof(*f));
@@ -616,7 +632,7 @@ static void doa3_retain_entry(CPUState *cpu, uint64_t pc)
                 transfer > DOA3_RETAIN_SLOT_BYTES || !retain_context(&current) ||
                 !doa3_retain_context_matches(&current, &f->context) ||
                 !retain_read(cpu, 0x4a1062, keys, sizeof(keys)) ||
-                doa3_retain_admit(bank, f->profile->id, keys) != f->profile ||
+                retain_admit(cpu, bank, f->profile->id, keys) != f->profile ||
                 !retain_extent(cpu, retain_origin(), transfer) ||
                 !retain_stack_target(cpu, original_sp + 8, &pa)) {
                 memset(f, 0, sizeof(*f));

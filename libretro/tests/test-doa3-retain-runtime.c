@@ -20,7 +20,7 @@ typedef struct {
     uint64_t source_fnv64;
 } Doa3RetainProfile;
 static Doa3RetainProfile doa3_retain_profiles[1];
-static bool sources_ok = true, admit_ok = true;
+static bool sources_ok = true, admit_ok = true, bank0_prefer;
 static const uint16_t doa3_retain_ids[4][26] = { { 262 } };
 static const struct {
     uint32_t address;
@@ -36,6 +36,12 @@ static const Doa3RetainProfile *doa3_retain_admit(unsigned bank, unsigned id,
 {
     (void)keys;
     return admit_ok && bank < 4 ? doa3_retain_profile(id) : NULL;
+}
+static const Doa3RetainProfile *doa3_retain_admit_mode(unsigned bank, unsigned id,
+    const uint8_t keys[4][8], unsigned mode)
+{
+    return bank0_prefer && bank == 0 && mode == 3 && keys[0][0] == 2 ? doa3_retain_profile(id) :
+        doa3_retain_admit(bank, id, keys);
 }
 static bool doa3_retain_sources(Doa3RetainRead r, void *p)
 {
@@ -344,6 +350,7 @@ static void setup(void)
     blocks[0] = (BlockBackend){ 22, 23 };
     blocks[1] = (BlockBackend){ 11, 0 };
     sources_ok = admit_ok = media_ok = context_ok = true;
+    bank0_prefer = false;
     fail_map = fail_read = fail_write = UINT32_MAX;
     alias_page = UINT32_MAX;
     stopped = false;
@@ -404,6 +411,23 @@ int main(int argc, char **argv)
             fixframe(0, sp, false);
             assert(!event(0x7e030));
             assert(!memcmp(keep, arena + 0x800000, 512));
+        }
+    } else if (!strcmp(argv[1], "bank0-mode")) {
+        for (unsigned async=0;async<2;async++) {
+            setup(); admit_ok=false;bank0_prefer=true;low[0x48a528]=3;
+            ready(0,sp,async);
+            for(unsigned failure=0;failure<3;failure++) {
+                setup();admit_ok=false;bank0_prefer=true;low[0x48a528]=3;
+                readframe(0,sp,async);assert(!event(0x7e720)&&xemu_doa3_retain_pending());
+                cpu.env.regs[R_ESP]=sp-76;cpu.env.regs[R_EAX]=1;
+                if(failure==0)low[0x48a528]=2;
+                if(failure==1)fail_read=0x48a528;
+                if(failure==2)low[0x4a1062]=0;
+                unsigned before=writes;assert(!event(0x7e7aa)&&!stopped&&writes==before);
+                assert(ldl_le_p(low+sp+8)==0x86000000&&!xemu_doa3_retain_pending());
+            }
+            setup();admit_ok=false;bank0_prefer=true;low[0x48a528]=1;
+            readframe(0,sp,async);assert(!event(0x7e720)&&!xemu_doa3_retain_pending());
         }
     } else if (!strcmp(argv[1], "late")) {
         for (unsigned failure = 0; failure < 9; failure++) {

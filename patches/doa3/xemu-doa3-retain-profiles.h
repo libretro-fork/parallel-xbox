@@ -132,6 +132,20 @@ static inline const Doa3RetainProfile *doa3_retain_admit(
     }
     return NULL;
 }
+/* Bank0 is the first player main-motion owner, not the character-select
+ * category4 preload. Prefer it only in actual game mode3; other modes/banks
+ * retain the existing queued-duplicate policy and its complete guards. */
+static inline const Doa3RetainProfile *doa3_retain_admit_mode(
+    unsigned bank, unsigned id, const uint8_t keys[4][8], unsigned actual_mode)
+{
+    if (actual_mode != 3 || bank != 0) {
+        return doa3_retain_admit(bank, id, keys);
+    }
+    const Doa3RetainProfile *profile = doa3_retain_profile(id);
+    return keys && profile && keys[0][0] == 2 && keys[0][1] < 26 &&
+        keys[0][3] < 4 && doa3_retain_ids[keys[0][3]][keys[0][1]] == id
+        ? profile : NULL;
+}
 static inline bool doa3_retain_sources(Doa3RetainRead read, void *opaque)
 {
     uint8_t buffer[128];

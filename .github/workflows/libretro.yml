@@ -62,9 +62,11 @@ jobs:
           python3 libretro/tests/test-doa3-motion-runtime.py
           python3 libretro/tests/test-doa3-retain-state.py
           python3 libretro/tests/test-doa3-retain-profiles.py
+          python3 libretro/tests/test-doa3-retain-bank0.py
           python3 libretro/tests/test-doa3-retain-payload.py
           python3 libretro/tests/test-doa3-retain-meta.py
           python3 libretro/tests/test-doa3-retain-runtime.py
+          python3 libretro/tests/test-doa3-retain-source-guards.py
           python3 libretro/tests/test-doa3-retain-state-runtime.py
           python3 libretro/tests/test-doa3-fastio-entry.py
       - name: TLB dirty promotion preserves unrelated physical mappings
