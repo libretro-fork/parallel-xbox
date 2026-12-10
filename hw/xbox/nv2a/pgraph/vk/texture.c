@@ -2316,6 +2316,10 @@ static VkSampler sampler_cache_get(PGRAPHState *pg, const TextureShape *state,
     k.levels = state->levels;
     k.min_mip = state->min_mipmap_level;
     k.max_mip = state->max_mipmap_level;
+    /* Shape exclusions affect LOD0 filtering and the AF override too.
+     * This renderer-local cache has no persisted key format. */
+    k.cubemap = state->cubemap;
+    k.border = state->border;
     unsigned h = (unsigned)(xxh3_64((const uint8_t *)&k, sizeof(k), 0) %
                             VK_SAMPLER_CACHE_SIZE);
     for (unsigned i = 0; i < VK_SAMPLER_CACHE_SIZE; i++) {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Vulkan sampler reuse now distinguishes cubemap and texture-border shapes, preserving their LOD/filtering exclusions when other settings match. Only an in-memory key changes; persistent formats and cache capacity are unchanged. Rendered-image qualification remains pending.
+
 - Vulkan reuses the current graphics pipeline across texture-image or sampler-only changes while still refreshing descriptors and validating shader, attachment and vertex state. Native performance qualification is pending.
 
 - Direct CPU cross-page regression tests now locate Git metadata in ordinary checkouts and linked worktrees, including relative gitdir paths and Windows paths under WSL. Runtime behavior is unchanged.
