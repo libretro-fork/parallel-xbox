@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct x86 retires cached TCG targets when their translated code is invalidated. This fixes stale computed-jump targets after self-modifying code with CPU Boost enabled; Direct-owned entries keep their existing exact retirement path. Only TCG blocks that have published a computed target retire its generation; never-published blocks leave the cache warm. Publication and invalidation use paired checks to reject racing stale targets.
+
 - Prepared Shaders (Vulkan) prepares two fixed shader objects for masked color clears, avoiding per-mask graphics-pipeline creation while drawing. Clear colors, channel masks, depth/stencil operations and attachment synchronization retain the classic path's behavior. Failed optional preparation keeps the classic renderer. The option remains disabled by default; this closes a utility coverage gap and does not establish DOA3 cold-play recovery or a frame-time improvement.
 
 - DOA3 Expansion RAM can retain one verified motion asset for another character bank requesting the same source. Eligible DVD reads go directly to final upper storage; each bank keeps a separate mutable index. The additional slot is bounded to the largest supported asset and is never evicted during a session. New v4 states validate the retained source before resuming; earlier v3 states keep their original 8 MiB layout. Avoided reads and fixups are verified; loading-time, FPS and cold-play improvements remain unqualified.
