@@ -53,13 +53,32 @@ with tempfile.TemporaryDirectory(prefix='surface-blend-') as directory:
     exe=Path(os.environ.get('SURFACE_BLEND_BINARY',str(folder/'test')))
     subprocess.run([cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror',
                     '-Wno-unused-parameter','-Wno-sign-compare','-Wno-unused-variable',
-                    *shlex.split(os.environ.get('SURFACE_BLEND_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error')),'-I'+str(repo),
+                    *shlex.split(os.environ.get('SURFACE_BLEND_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error')),'-I'+str(repo),'-I'+str(repo/'include'),'-I'+str(repo/'libretro-common/include'),
                     '-I'+str(repo/'deps/vulkan-headers'),str(folder/'test.c'),'-o',str(exe)],check=True)
     if not os.environ.get('SURFACE_BLEND_SKIP_RUN'):subprocess.run([str(exe)],check=True,timeout=30)
+    if '--gl' not in sys.argv and not os.environ.get('SURFACE_BLEND_SKIP_RUN'):
+        for name, old, new in (
+            ('restore descriptor-only dirty trigger', 'if (!r->pipeline_binding || r->pipeline_binding->key.clear ||', 'if (r->texture_bindings_changed || !r->pipeline_binding || r->pipeline_binding->key.clear ||'),
+            ('omit binding-hit reset', 'r->pipeline_binding_changed = false;', 'r->pipeline_binding_changed = true;'),
+            ('omit sibling retry reset', 'r->sibling_retry = false;', 'r->sibling_retry = true;'),
+            ('omit LRU hit recency', 'lru_lookup(&r->pipeline_cache, bound->hash,\n                                           &binding->key)', 'bound'),
+        ):
+            assert old in code, name
+            (folder/'test.c').write_text(code.replace(old,new))
+            mutant_exe=folder/'test-mutant'
+            subprocess.run([cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror',
+                '-Wno-unused-parameter','-Wno-sign-compare','-Wno-unused-variable',
+                *shlex.split(os.environ.get('SURFACE_BLEND_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error')),
+                '-I'+str(repo),'-I'+str(repo/'include'),'-I'+str(repo/'libretro-common/include'),
+                '-I'+str(repo/'deps/vulkan-headers'),str(folder/'test.c'),'-o',str(mutant_exe)],check=True)
+            result=subprocess.run([str(mutant_exe)],capture_output=True,timeout=30)
+            assert result.returncode and b'assert' in result.stderr.lower(),(name,result.stderr)
+            print('Required negative control rejected:',name)
+        (folder/'test.c').write_text(code)
     if '--gl' in sys.argv:
         subprocess.run([cc,
                         '-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter',
                         '-Wno-sign-compare','-Wno-unused-variable','-Wno-unused-function','-DREAL_GL',
-                        '-I'+str(repo),'-I'+str(repo/'libretro/tests'),'-I'+str(repo/'deps/vulkan-headers'),
+                        '-I'+str(repo),'-I'+str(repo/'include'),'-I'+str(repo/'libretro-common/include'),'-I'+str(repo/'libretro/tests'),'-I'+str(repo/'deps/vulkan-headers'),
                         str(folder/'test.c'),'-lEGL','-lGL','-lm','-o',str(exe)],check=True)
         subprocess.run([str(exe)],check=True,timeout=30,env=dict(os.environ,EGL_PLATFORM='surfaceless'))

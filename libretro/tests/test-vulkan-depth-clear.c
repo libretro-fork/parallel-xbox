@@ -19,6 +19,11 @@
 #define nv2a_profile_inc_counter(...) ((void)0)
 #define pgraph_vk_begin_debug_marker(...) ((void)0)
 #define pgraph_vk_end_debug_marker(...) ((void)0)
+/* Dynamic-clear execution belongs to its separate numerical corpus. A classic
+ * clear reaching this extension is a failure, not a loader-link dependency. */
+static void fixture_scissor_with_count(VkCommandBuffer command,uint32_t count,const VkRect2D *rect)
+{ (void)command;(void)count;(void)rect;assert(!"classic clear used dynamic scissor"); }
+#define vkCmdSetScissorWithCountEXT fixture_scissor_with_count
 typedef struct { VkFormat color_format,zeta_format; } RenderPassState;
 typedef struct {
     unsigned width,height;
@@ -35,7 +40,7 @@ typedef struct {
     bool in_command_buffer,in_render_pass;unsigned clear_parameter,framebuffer_use_counter;
     int framebuffer_cache_n;struct XemuVkFramebufferEntry framebuffer_cache[4];
     struct { bool valid; } dyn_last;
-    struct { bool draw,bound;unsigned unbinds; } shader_objects;
+    struct { bool draw,clear_draw,bound;unsigned unbinds; } shader_objects;
 } PGRAPHVkState;
 typedef struct {
     PGRAPHVkState *vk_renderer_state;unsigned scale;bool clearing;
@@ -61,7 +66,13 @@ static void pgraph_get_clear_depth_stencil_value(PGRAPHState *pg,float *depth,in
 static void pgraph_vk_set_surface_dirty(PGRAPHState *pg,bool color,bool zeta) { assert(pg->clearing && zeta); }
 static void create_frame_buffer(PGRAPHState *pg);
 static void begin_render_pass(PGRAPHState *pg);
-static void begin_pre_draw(PGRAPHState *pg) { create_frame_buffer(pg); }
+static void begin_pre_draw(PGRAPHState *pg) {
+    /* Model current route selection: this oracle exercises classic clears;
+     * the dedicated shader-object clear corpus owns dynamic execution. */
+    assert(pg->clearing&&!pg->vk_renderer_state->shader_objects.clear_draw);
+    pg->vk_renderer_state->shader_objects.draw=false;
+    create_frame_buffer(pg);
+}
 static void begin_draw(PGRAPHState *pg) { begin_render_pass(pg); }
 static void end_draw(PGRAPHState *pg) { vkCmdEndRenderPass(pg->vk_renderer_state->command_buffer);pg->vk_renderer_state->in_render_pass=false; }
 #if VK_CLEAR_SHADER_OBJECT_ROUTE

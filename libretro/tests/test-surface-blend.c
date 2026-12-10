@@ -16,7 +16,7 @@
 typedef struct {unsigned value;} ShaderState;
 typedef struct {unsigned format;} RenderPassState;
 typedef struct {bool clear;RenderPassState render_pass_state;ShaderState shader_state;VkVertexInputBindingDescription binding_descriptions[16];VkVertexInputAttributeDescription attribute_descriptions[16];uint32_t regs[9];unsigned prepared_vertex;} PipelineKey;
-typedef struct {unsigned unused;} Lru, LruNode;
+#include "qemu/lru.h"
 typedef struct {LruNode node;PipelineKey key;VkPipelineLayout layout;VkPipeline pipeline;unsigned draw_time;bool has_dynamic_line_width;} PipelineBinding;
 typedef struct {unsigned index;} ShaderModuleInfo;
 typedef struct {bool shader_object_route;ShaderState state;struct {const ShaderModuleInfo *module_info;}vsh;} ShaderBinding;
@@ -24,7 +24,8 @@ typedef struct {bool shader_object_route;ShaderState state;struct {const ShaderM
  * identities are checked independently by test-pipeline-key-clear. */
 static inline unsigned pgraph_vk_ready_vertex_identity(const ShaderModuleInfo*m){return m?m->index:0;}
 typedef struct {
-    PipelineBinding *pipeline_binding;ShaderBinding *shader_binding;bool shader_bindings_changed,texture_bindings_changed,ahead_valid,pipeline_binding_changed;
+    PipelineBinding *pipeline_binding;ShaderBinding *shader_binding;bool shader_bindings_changed,texture_bindings_changed,ahead_valid,pipeline_binding_changed,sibling_retry;
+    Lru pipeline_cache;
     struct {bool enabled,draw;VkPhysicalDeviceFeatures features;} shader_objects;
     bool dyn_blend,dyn_cull_front,dyn_vertex_input;VkCommandBuffer command_buffer;
     unsigned num_active_vertex_binding_descriptions,num_active_vertex_attribute_descriptions;
@@ -73,6 +74,11 @@ static unsigned key_rebuilds;
 static void pgraph_vk_bind_textures(NV2AState*d){(void)d;}
 static void pgraph_vk_bind_shaders(PGRAPHState*pg){(void)pg;}
 static void pgraph_clear_dirty_reg_map(PGRAPHState*pg){memset(pg->dirty,0,sizeof(pg->dirty));}
+static void fixture_pipeline_init(Lru*lru,LruNode*node,const void*key)
+{ (void)lru;memmove(&((PipelineBinding*)node)->key,key,sizeof(PipelineKey)); }
+static unsigned fixture_lru_compares;
+static bool fixture_pipeline_compare(Lru*lru,LruNode*node,const void*key)
+{ (void)lru;fixture_lru_compares++;return memcmp(&((PipelineBinding*)node)->key,key,sizeof(PipelineKey))!=0; }
 /* PRODUCTION */
 static unsigned gl_emissions;static GLenum gl_src,gl_dst;
 #ifndef REAL_GL
@@ -155,7 +161,11 @@ static unsigned oracle(unsigned factor,unsigned format,bool enabled) {
 }
 #ifndef REAL_GL
 int main(void) {
-    static PGRAPHState pg;PGRAPHVkState r={0};PipelineBinding binding={0};ShaderBinding shader={0};
+    /* The CPU transport intentionally stubs depth/stencil commands; these
+     * maps and the real-GL-only equation table remain part of the extraction. */
+    (void)pgraph_depth_func_vk_map;(void)pgraph_stencil_func_vk_map;
+    (void)pgraph_stencil_op_vk_map;(void)pgraph_blend_equation_gl_map;
+    static PGRAPHState pg;static PGRAPHVkState r;PipelineBinding binding={0};ShaderBinding shader={0};
     pg.vk_renderer_state=&r;r.pipeline_binding=&binding;r.shader_binding=&shader;r.dyn_vertex_input=true;
     /* Fresh allocations are not zeroed, and recycled line entries may carry
      * true metadata into a clear, which has no dynamic line-width state. */
@@ -228,7 +238,10 @@ int main(void) {
     pg.regs[NV_PGRAPH_BLEND]=0x128;pg.dirty[NV_PGRAPH_BLEND]=true;assert(!check_pipeline_dirty(&pg));
     memset(pg.dirty,0,sizeof(pg.dirty));emit_dynamic_state(&pg,false);assert(emissions==2&&emitted.srcColorBlendFactor==pgraph_blend_factor_vk_map[2]);
     r.shader_bindings_changed=true;assert(check_pipeline_dirty(&pg));r.shader_bindings_changed=false;
-    r.texture_bindings_changed=true;assert(check_pipeline_dirty(&pg));r.texture_bindings_changed=false;
+    /* Descriptor-only changes do not alter an already refreshed shader/key. */
+    r.texture_bindings_changed=true;assert(!check_pipeline_dirty(&pg));
+    r.shader_bindings_changed=true;assert(check_pipeline_dirty(&pg));r.shader_bindings_changed=false;
+    r.texture_bindings_changed=false;
     binding.key.clear=true;assert(check_pipeline_dirty(&pg));binding.key.clear=false;
     pg.host_format=1;assert(check_pipeline_dirty(&pg));pg.host_format=0;
     r.dyn_vertex_input=false;r.num_active_vertex_binding_descriptions=1;r.num_active_vertex_attribute_descriptions=1;
@@ -259,6 +272,40 @@ int main(void) {
     r.dyn_vertex_input=true;r.num_active_vertex_binding_descriptions=r.num_active_vertex_attribute_descriptions=0;
     r.dyn_blend=r.dyn_cull_front=true;init_pipeline_key(&pg,&binding.key);key_rebuilds=0;
     pg.regs[NV_PGRAPH_BLENDCOLOR]^=1;pg.dirty[NV_PGRAPH_BLENDCOLOR]=true;pipeline_prefix(&pg);assert(!key_rebuilds&&!pg.dirty[NV_PGRAPH_BLENDCOLOR]);
+    /* Exercise the production LRU fast hit with actual queue ownership. */
+    PipelineBinding collision={0};
+    lru_init(&r.pipeline_cache);
+    r.pipeline_cache.compare_nodes=fixture_pipeline_compare;
+    r.pipeline_cache.init_node=fixture_pipeline_init;
+    lru_add_free(&r.pipeline_cache,&binding.node);
+    lru_add_free(&r.pipeline_cache,&collision.node);
+    assert(lru_lookup(&r.pipeline_cache,17,&binding.key)==&collision.node);
+    /* The chosen free node is implementation-owned; use the actual result. */
+    PipelineBinding *selected=(PipelineBinding*)lru_lookup(&r.pipeline_cache,17,&binding.key);
+    r.pipeline_binding=selected;
+    PipelineBinding *other=(PipelineBinding*)lru_lookup(&r.pipeline_cache,17+LRU_NUM_BINS,&binding.key);
+    assert(other!=selected);
+    for(unsigned schedule=0;schedule<4;schedule++) {
+        if(schedule==2) {
+            /* Global-only displacement, retaining the bound bin head. */
+            QTAILQ_REMOVE(&r.pipeline_cache.global,&other->node,next_global);
+            QTAILQ_INSERT_HEAD(&r.pipeline_cache.global,&other->node,next_global);
+        }
+        if(schedule==3) {
+            /* Bin-only displacement while global head remains selected. */
+            QTAILQ_REMOVE(&r.pipeline_cache.bins[17],&other->node,next_bin);
+            QTAILQ_INSERT_HEAD(&r.pipeline_cache.bins[17],&other->node,next_bin);
+        }
+        unsigned before_compare=fixture_lru_compares;
+        r.texture_bindings_changed=r.pipeline_binding_changed=r.sibling_retry=true;
+        pipeline_prefix(&pg);
+        assert(!key_rebuilds&&!r.pipeline_binding_changed&&!r.sibling_retry);
+        assert(fixture_lru_compares-before_compare==(schedule==1?0u:1u));
+        assert(QTAILQ_FIRST(&r.pipeline_cache.global)==&selected->node);
+        assert(QTAILQ_FIRST(&r.pipeline_cache.bins[17])==&selected->node);
+        assert(r.pipeline_cache.num_used==2&&r.pipeline_cache.num_free==0);
+    }
+    r.texture_bindings_changed=false;r.pipeline_binding=&binding;
     r.ahead_valid=true;pipeline_prefix(&pg);assert(key_rebuilds==1);r.ahead_valid=false;
     r.shader_bindings_changed=true;pipeline_prefix(&pg);assert(key_rebuilds==2);r.shader_bindings_changed=false;
     r.dyn_blend=false;init_pipeline_key(&pg,&binding.key);

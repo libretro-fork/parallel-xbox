@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='vulkan-depth-clear-') as directory:
     subprocess.run([str(exe)], check=True, timeout=30)
     if objects:
         for name, old, new in (
-            ('clear enters dynamic draw route', 'r->shader_objects.draw && !pg->clearing', 'r->shader_objects.draw'),
+            ('clear enters dynamic draw route', 'if (r->shader_objects.draw) {', 'if (r->shader_objects.draw || pg->clearing) {'),
             ('clear keeps object bindings', 'shader_objects_unbind(r);', '(void)shader_objects_unbind;'),
         ):
             assert code.count(old) == 1, name

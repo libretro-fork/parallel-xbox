@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI fixtures now follow the current Vulkan pipeline-reuse/clear routing and DOA3 reset fields. Existing numerical checks remain, with real LRU recency and complete reset-state assertions; runtime behavior is unchanged.
+
 - DOA3 retained-motion validation now allows the existing Blink fix in unused loader padding, while preserving all loader instructions and owner checks. This fixes a save-state refusal after that helper is installed.
 
 - DOA3 Expansion RAM can retain the first player's verified main motion in TimeAttack Tag for later roster reuse, using the existing single slot. Other admission rules, memory usage and save-state formats are unchanged; loading-time benefits remain unqualified.

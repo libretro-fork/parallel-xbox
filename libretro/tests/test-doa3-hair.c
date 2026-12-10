@@ -69,6 +69,9 @@ static MemTxResult address_space_write(int *space, hwaddr physical, int attrs,
     return MEMTX_OK;
 }
 static unsigned doa3_hair_key = UINT_MAX, doa3_ambient_key = UINT_MAX;
+static bool doa3_checkpoint_identity_validated;
+static unsigned doa3_follow_key,doa3_reticle_key,doa3_crowd_key,doa3_wind_key;
+static unsigned doa3_wind_scene_key,doa3_snow_ambient_key,doa3_wind_wisps_key;
 /* DECLARATIONS */
 /* PRODUCTION */
 static bool read_memory(void *opaque, uint32_t address, void *data, unsigned n)
@@ -169,7 +172,13 @@ int main(int argc, char **argv)
         assert(!xemu_doa3_set_hair_rate(rate) && stores == 0);
         initialize();
         assert(xemu_doa3_set_hair_rate(rate));
+        doa3_checkpoint_identity_validated=true;
+        doa3_follow_key=doa3_reticle_key=doa3_crowd_key=doa3_wind_key=7;
+        doa3_wind_scene_key=doa3_snow_ambient_key=doa3_wind_wisps_key=7;
         xemu_doa3_fps_invalidate();
+        assert(!doa3_checkpoint_identity_validated&&doa3_ambient_key==UINT_MAX);
+        assert(doa3_follow_key==UINT_MAX&&doa3_reticle_key==UINT_MAX&&doa3_crowd_key==UINT_MAX&&doa3_wind_key==UINT_MAX);
+        assert(doa3_wind_scene_key==UINT_MAX&&doa3_snow_ambient_key==UINT_MAX&&doa3_wind_wisps_key==UINT_MAX);
         assert(doa3_hair_key == UINT_MAX && !doa3_fps_validated);
         doa3_fps_validated = true;
         assert(xemu_doa3_set_hair_rate(0));
