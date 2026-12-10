@@ -21,7 +21,8 @@ prefix+='    sync_calls++;sync_key=key;snode->pipeline=(VkPipeline)(uintptr_t)0x
 assert create.index('pipeline_use_ready_sibling(pg, &key, hash)')<create.index('vkCreateGraphicsPipelines(')
 assert create.index('memcpy(&snode->key, &key, sizeof(key));')<create.index('pipeline_use_ready_sibling(pg, &key, hash)')
 assert 'pgraph_vk_ref_state_modules(' not in fn(draw,'pipeline_use_ready_sibling')
-code=('#define HAVE_OBSERVED_PASS_REGISTRY '+str(int(registered))+'\n')+Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',types).replace('/* PRODUCTION */',parts+'\n'+prefix)
+recency='QTAILQ_FIRST(&r->pipeline_cache.global)' in prefix
+code=('#define HAVE_OBSERVED_PASS_REGISTRY '+str(int(registered))+'\n#define HAVE_TEXTURE_RECENCY '+str(int(recency))+'\n')+Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',types).replace('/* PRODUCTION */',parts+'\n'+prefix)
 env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')
 with tempfile.TemporaryDirectory(prefix='ready-pipeline-sibling-') as d:
  p=Path(d);(p/'qemu').mkdir();(p/'qemu/osdep.h').write_text('#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n');(p/'qemu/mstring.h').write_text('typedef struct MString MString;\n')
@@ -40,6 +41,8 @@ with tempfile.TemporaryDirectory(prefix='ready-pipeline-sibling-') as d:
   ('retry not requested',code.replace('pg->program_data_dirty = true;','(void)pg;',1)),
   ('duplicate job queued',code.replace('if (!pump_full_in_flight(full_hash, key)) {','if (true) {',1)),
  ]
+ if recency:
+  controls += [('texture-only recency omitted',code.replace('lru_lookup(&r->pipeline_cache, bound->hash,','(bound); /* omitted actual lookup */ (void)(',1))]
  if registered:
   controls += [
    ('ordinary pass not forwarded to registry',code.replace('    pump_register_render_pass(r, &key.render_pass_state);','    (void)pump_register_render_pass;',1)),

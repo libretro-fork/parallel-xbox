@@ -14,10 +14,14 @@ static void failed(const char *what, unsigned line)
 #define LR_QUIET_INSNS 8192
 #define LR_QUIET_EXITS 16
 #define TB_EXIT_REQUESTED 2
-#define CF_COUNT_MASK 0xFFFF
+/* TB FLAGS */
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 typedef uint64_t vaddr;
 typedef struct TranslationBlock { int icount, cflags; } TranslationBlock;
+typedef int retro_atomic_int_t;
+static unsigned cflag_reads;
+static int retro_atomic_load_relaxed_int(retro_atomic_int_t*p){cflag_reads++;return *p;}
+/* TB ACCESSOR */
 typedef struct CPUState {
     struct { int lr_quiet; struct { struct { uint16_t low; } u16; } icount_decr; } neg;
     int lr_quiet_at_exit, lr_quiet_exits, icount_budget, icount_extra, cflags_next_tb;
@@ -91,6 +95,17 @@ int main(void)
         cpu_loop_exec_tb(&cpu, &block, i, &last, &exit);
     }
     assert(useful_work == 10000 && refills == 10000 && waits == 0);
+    /* A retired TB cannot seed CF_INVALID into the next query; policy bits
+     * outside the real nine-bit count field must survive exact-count refill. */
+    for(unsigned invalid=0;invalid<2;invalid++){
+        block.cflags=0x13e00|CF_COUNT_MASK|(invalid?CF_INVALID:0);
+        cpu=(CPUState){.icount_budget=20};returned_exit=TB_EXIT_REQUESTED;
+        cflag_reads=0;int exit;cpu_loop_exec_tb(&cpu,&block,0,&last,&exit);
+        assert(cflag_reads==1&&cpu.cflags_next_tb==0x13e14);
+        assert(!(cpu.cflags_next_tb&CF_INVALID));
+    }
+    cpu=(CPUState){.icount_budget=block.icount};cflag_reads=0;
+    int exit;cpu_loop_exec_tb(&cpu,&block,0,&last,&exit);assert(!cflag_reads);
     puts("quiet progress: active computation, verified waits and interrupt release passed");
     return 0;
 }

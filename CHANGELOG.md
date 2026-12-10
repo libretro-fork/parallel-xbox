@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair regression-test adapters for shader-cache recency, disc-media invalidation and invalid translation-block flags. Existing assertions remain enforced; runtime behavior is unchanged.
+
 - DOA3 Fast I/O extends verified Time Attack Tag motion reads to CHD using the decoder's existing request buffers. Decoding starts before the original loading yield; incomplete or failed batches use the native read path. No new asset cache or RAM reservation is added. CHD loading gains remain unqualified.
 
 - CI fixtures now include DOA3's transient motion-read state and the renderer's unlocked-work ownership helpers. Existing migration, FIFO notification and OpenGL flip checks remain in place; runtime code is unchanged.

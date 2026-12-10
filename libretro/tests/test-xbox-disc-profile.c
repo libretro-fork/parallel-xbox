@@ -41,6 +41,20 @@ static int lr_disk_probe_chd(const char*p,Error**e){(void)p;(void)e;return 0;}
 typedef struct {bool open,locked;} Tray;
 typedef struct {bool(*is_tray_open)(void*);bool(*is_medium_locked)(void*);void(*eject_request_cb)(void*,bool);void(*change_media_cb)(void*,bool,Error**);} Ops;
 typedef struct {uint64_t media_id;LRMedium m;bool error_logged;Ops *dev_ops;void *dev_opaque;} BlockBackend;
+static struct {BlockBackend *blk;struct {bool active;}core;uint64_t epoch;}doa3_cache;
+static struct {BlockBackend *blk;uint64_t media;unsigned kind;}media_events[16];
+static unsigned media_event_count;
+/* CACHE MEDIA */
+static void doa3_cache_media_changed(BlockBackend *blk)
+{
+ assert(media_event_count<ARRAY_SIZE(media_events));
+ media_events[media_event_count].blk=blk;media_events[media_event_count].media=blk->media_id;
+ media_events[media_event_count++].kind=blk->m.kind;
+ uint64_t epoch=doa3_cache.epoch;bool active=doa3_cache.core.active;
+ actual_cache_media_changed(blk);
+ assert(doa3_cache.epoch==epoch+(blk==doa3_cache.blk));
+ assert(doa3_cache.core.active==(blk==doa3_cache.blk?false:active));
+}
 static Error *error_abort;
 static void error_propagate(Error **e,Error *x){assert(!x);}
 static void lr_qcow2_flush(void *q){}
@@ -82,11 +96,17 @@ int main(void){
   assert(io_calls==before);
  }
  Tray tray={false,true};Ops ops={tray_open,tray_locked,eject_request,change_media};b=(BlockBackend){.dev_ops=&ops,.dev_opaque=&tray};
+ doa3_cache.blk=&b;doa3_cache.core.active=true;doa3_cache.epoch=10;
  assert(lr_disk_open(&b,"disc",0,false,NULL));lr_disk_set_xbox_disc(&b,true);
  assert(lr_disk_is_xbox_disc(&b));assert(!lr_disk_change(&b,"missing",0,NULL)&&lr_disk_is_xbox_disc(&b)&&!tray.open);
  assert(lr_disk_change(&b,"other",0,NULL)&&!lr_disk_is_xbox_disc(&b)&&!tray.open);
  lr_disk_set_xbox_disc(&b,true);assert(lr_disk_change(&b,"",0,NULL)&&tray.open&&!lr_disk_is_xbox_disc(&b));
  assert(lr_disk_change(&b,"disc",0,NULL));lr_disk_set_xbox_disc(&b,true);lr_disk_open_memory(&b,NULL,4096);assert(!lr_disk_is_xbox_disc(&b));
  lr_medium_close(&b.m);assert(!lr_disk_is_xbox_disc(&b));assert(!lr_disk_is_xbox_disc(NULL));lr_disk_set_xbox_disc(NULL,true);
+ assert(media_event_count==7&&b.media_id==7&&doa3_cache.epoch==17&&!doa3_cache.core.active);
+ const unsigned kinds[]={LR_MEDIUM_FILE,LR_MEDIUM_NONE,LR_MEDIUM_FILE,LR_MEDIUM_NONE,LR_MEDIUM_NONE,LR_MEDIUM_FILE,LR_MEDIUM_NONE};
+ for(unsigned i=0;i<7;i++)assert(media_events[i].blk==&b&&media_events[i].media==i+1&&media_events[i].kind==kinds[i]);
+ BlockBackend other={.media_id=99};doa3_cache.core.active=true;doa3_cache_media_changed(&other);
+ assert(doa3_cache.epoch==17&&doa3_cache.core.active&&media_events[7].blk==&other);
  printf("PASS: %u file/VFS partition probes and %u cached ATAPI profiles; no command I/O, failed swaps, replacement/eject and memory-medium cleanup\n",probes,profiles);
 }
