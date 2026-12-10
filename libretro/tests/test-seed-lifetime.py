@@ -25,11 +25,14 @@ typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
 static struct {struct {bool shader_seeding;} perf;} g_config;
 static bool vk_seed_done,tag,quiesced,pipeline_quiesced;
 static GArray *vk_pump_states,bank;
-static unsigned initialized,steps,freed;
+static unsigned initialized,steps,freed,fragment_seeds,fragment_services;
+static bool native_enabled;
 static const char *pgraph_seed_game_tag(void){CHECK(g_config.perf.shader_seeding);return tag?"fixture":NULL;}
 static void vk_seed_siblings(void){CHECK(!vk_pump_states);initialized++;bank.generation=initialized;vk_pump_states=&bank;}
 static void vk_seed_step(void){CHECK(g_config.perf.shader_seeding);steps++;}
 static void vk_pre_service(PGRAPHState *pg){CHECK(pg&&pg->vk_renderer_state);}
+static void vk_fragment_seed(void){CHECK(native_enabled&&vk_seed_done&&vk_pump_states&&g_config.perf.shader_seeding);fragment_seeds++;}
+static void vk_fragment_service(PGRAPHState *pg){CHECK(pg&&pg->vk_renderer_state&&g_config.perf.shader_seeding);fragment_services++;}
 static void vk_seed_write(PGRAPHState *pg){(void)pg;}
 static void retro_eventcount_free(unsigned *p){(void)p;}
 static void shader_cache_finalize(PGRAPHState *pg){(void)pg;CHECK(pipeline_quiesced);}
@@ -40,22 +43,25 @@ static void vk_spec_quiesce(PGRAPHVkState *r){CHECK(r);quiesced=true;}
 static void g_array_free(GArray *p,bool all){CHECK(quiesced&&pipeline_quiesced&&p==&bank&&all);freed++;}
 /* PRODUCTION */
 int main(void){
+ (void)vk_fragment_seed;(void)vk_fragment_service;
  PGRAPHVkState r={0};PGRAPHState pg={&r};
- for(unsigned generation=0;generation<3;generation++){
+ for(unsigned generation=0;generation<6;generation++){
+  native_enabled=generation>=3;r.shader_objects.enabled=native_enabled;
   CHECK(!vk_pump_states&&!vk_seed_done);
   quiesced=pipeline_quiesced=false;g_config.perf.shader_seeding=false;tag=true;
-  unsigned old_steps=steps;
-  pgraph_vk_seed_service();CHECK(initialized==generation&&steps==old_steps&&!vk_seed_done);
+  unsigned old_steps=steps,old_fragment_seeds=fragment_seeds,old_fragment_services=fragment_services;
+  pgraph_vk_seed_service();CHECK(initialized==generation&&steps==old_steps&&!vk_seed_done&&fragment_services==old_fragment_services);
   g_config.perf.shader_seeding=true;tag=false;
-  pgraph_vk_seed_service();CHECK(initialized==generation&&!vk_seed_done);
+  pgraph_vk_seed_service();CHECK(initialized==generation&&!vk_seed_done&&fragment_seeds==old_fragment_seeds&&fragment_services==old_fragment_services+1);
   tag=true;pgraph_vk_seed_service();pgraph_vk_seed_service();
   CHECK(initialized==generation+1&&vk_seed_done&&vk_pump_states==&bank);
+  CHECK(fragment_seeds==old_fragment_seeds+(unsigned)native_enabled&&fragment_services==old_fragment_services+3);
   g_config.perf.shader_seeding=false;old_steps=steps;
-  pgraph_vk_seed_service();CHECK(steps==old_steps&&initialized==generation+1);
+  pgraph_vk_seed_service();CHECK(steps==old_steps&&initialized==generation+1&&fragment_services==old_fragment_services+3);
   pipeline_quiesced=true;pgraph_vk_finalize_shaders(&pg);
   CHECK(!vk_pump_states&&!vk_seed_done&&freed==generation+1);
  }
- puts("Seed lifetime: Off/late-title/enable/disable and three renderer generations; no stale bank, early free or repeated initialization PASS");
+ puts("Seed lifetime: Off/late-title/enable/disable, three classic and three shader-object renderer generations; no stale bank, early free or repeated initialization PASS");
 }
 '''.replace('/* PRODUCTION */',service+'\n'+finalize).replace('pgraph_vk_seed_service();','pgraph_vk_seed_service(&pg);')
 with tempfile.TemporaryDirectory(prefix='seed-lifetime-') as folder:
@@ -64,6 +70,9 @@ with tempfile.TemporaryDirectory(prefix='seed-lifetime-') as folder:
  c.write_text(code);subprocess.run(command,check=True);subprocess.run([str(exe)],check=True)
  for label,old,new in [
   ('stale one-shot flag','vk_seed_done = false;','/* missing flag reset */'),
+  ('native seed omitted','if (pg->vk_renderer_state->shader_objects.enabled) vk_fragment_seed();','/* native seed omitted */'),
+  ('native seed on classic renderer','if (pg->vk_renderer_state->shader_objects.enabled) vk_fragment_seed();','vk_fragment_seed();'),
+  ('fragment service omitted','        vk_fragment_service(pg);','        /* fragment service omitted */'),
   ('bank released before worker quiescence','    vk_spec_quiesce(pg->vk_renderer_state);','    if(vk_pump_states){g_array_free(vk_pump_states,TRUE);vk_pump_states=NULL;}\n    vk_spec_quiesce(pg->vk_renderer_state);')]:
   assert old in code
   c.write_text(code.replace(old,new,1));subprocess.run(command,check=True)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Shader seed lifetime regression tests now cover both classic and shader-object renderers across repeated renderer shutdowns. This repairs a test compilation failure caused by missing fragment-service fixtures; runtime behavior is unchanged.
+
 - Direct x86 can reconsider an integer-context handoff promotion when a later floating-point chain reaches it through a computed lookup or a fixed-exit callback. Fault and I/O promotions remain authoritative, and the old target is retired before retrying translation. Performance gains remain unqualified.
 
 - Direct x86 remembers when an integer block runs in a floating-point chain, so a later integer-only visit does not move that block to the recompiler merely for frequent handoffs. Integer-only and fault-based learning remain unchanged. Frame-time improvements remain unqualified.
