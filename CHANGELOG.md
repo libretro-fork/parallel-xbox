@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct x86 now reaches DOA3's retained-motion read and fixup hooks when Expansion RAM owns that layout. These three entry points use the existing recompiler callbacks; other code keeps its normal execution path.
+
 - CI fixtures now follow the current Vulkan pipeline-reuse/clear routing and DOA3 reset fields. Existing numerical checks remain, with real LRU recency and complete reset-state assertions; runtime behavior is unchanged.
 
 - DOA3 retained-motion validation now allows the existing Blink fix in unused loader padding, while preserving all loader instructions and owner checks. This fixes a save-state refusal after that helper is installed.

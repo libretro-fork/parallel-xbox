@@ -177,6 +177,8 @@ static bool xd_site_context(CPUState *cpu, vaddr pc, uint32_t flags,
            QTAILQ_EMPTY(&cpu->breakpoints) && (flags & need) == need &&
            !(flags & deny) && !(cflags & cdeny) &&
            cpu_mmu_index(cpu, false) == xd_mmu_idx &&
+           !(xemu_doa3_retain_hooks &&
+             (pc == 0x7e720 || pc == 0x7e7aa || pc == 0x7e030)) &&
            !(xemu_doa3_mm_init_entry && pc == xemu_doa3_mm_init_entry) &&
            !(xemu_xbe_runtime_entry && pc == xemu_xbe_runtime_entry) &&
            !(xemu_xbe_runtime_entry2 && pc == xemu_xbe_runtime_entry2);
@@ -1257,9 +1259,11 @@ bool xd_block_prepare(CPUState *cpu, const TranslationBlock *tb, vaddr pc,
         cs_base != 0 || phys_pc == -1 || !host_pc) {
         return false;
     }
-    /* the block at an XBE's entry point is TCG's: it calls the helper
-     * that changes the loaded image (xbe-runtime.c) */
-    if ((xemu_doa3_mm_init_entry && pc == xemu_doa3_mm_init_entry) ||
+    /* Entry and retained-motion boundaries are TCG's: its helper owns the
+     * exact guest continuation. Hook toggles flush previously emitted TBs. */
+    if ((xemu_doa3_retain_hooks &&
+         (pc == 0x7e720 || pc == 0x7e7aa || pc == 0x7e030)) ||
+        (xemu_doa3_mm_init_entry && pc == xemu_doa3_mm_init_entry) ||
         (xemu_xbe_runtime_entry && pc == xemu_xbe_runtime_entry) ||
         (xemu_xbe_runtime_entry2 && pc == xemu_xbe_runtime_entry2)) {
         return false;

@@ -66,6 +66,7 @@ jobs:
           python3 libretro/tests/test-doa3-retain-payload.py
           python3 libretro/tests/test-doa3-retain-meta.py
           python3 libretro/tests/test-doa3-retain-runtime.py
+          python3 libretro/tests/test-xd-retained-hooks.py
           python3 libretro/tests/test-doa3-retain-source-guards.py
           python3 libretro/tests/test-doa3-retain-state-runtime.py
           python3 libretro/tests/test-doa3-fastio-entry.py
