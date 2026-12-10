@@ -44,6 +44,7 @@
 #include "hw/xbox/xbe-runtime.h"
 #include "patches/doa3/xemu-doa3-expansion-reservation.h"
 #include "patches/doa3/xemu-doa3-motion-runtime.h"
+#include "patches/doa3/xemu-doa3-ready-lifecycle.h"
 #include "patches/doa3/xemu-doa3-sector-cache.h"
 #include "qemu/bswap.h"
 #include "data/xbox_hdd.qcow2.h"
@@ -2308,6 +2309,9 @@ bool lr_doa3_cache_requested(void)
 static void lr_doa3_expansion_reset(void *opaque)
 {
     if (lr_state_restoring()) return;
+    /* Reset abandoned the continuation; release its RAW lease before media
+     * draining and native upper-owner retirement. */
+    xemu_doa3_ready_motion_cancel();
     DriveInfo *dvd = drive_get(IF_IDE, 0, 1);
     uint64_t ram = MACHINE(qdev_get_machine())->ram_size;
     bool requested = doa3_expansion_latched &&
@@ -2477,6 +2481,7 @@ static bool lr_state(bool save)
 static void lr_stop_machine(void)
 {
     vm_shutdown();
+    xemu_doa3_ready_motion_cancel();
     lr_disk_close_async_media();
     lr_dma_iov_cache_clear();
     lr_aiocb_cache_clear();
@@ -2535,6 +2540,12 @@ static bool lr_command(int cmd)
     case LR_CMD_SAVE:
     case LR_CMD_LOAD:
         bql_lock();
+        /* Refuse before LOAD invalidates patches or changes audio/title state. */
+        if (xemu_doa3_ready_motion_pending()) {
+            ok = false;
+            bql_unlock();
+            break;
+        }
         if (cmd == LR_CMD_LOAD)
             invalidate_doa3_patch();
         ok = lr_state(cmd == LR_CMD_SAVE);

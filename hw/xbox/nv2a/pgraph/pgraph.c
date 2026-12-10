@@ -3693,7 +3693,7 @@ void pgraph_process_pending(NV2AState *d)
             retro_atomic_store_relaxed_int(&pg->flush_pending, 1);
             pgraph_renderer(pg)->ops.process_pending(d);
         }
-        qemu_mutex_unlock(&d->pfifo.lock);
+        pfifo_renderer_work_unlock(d);
 
         if (pgraph_renderer(pg)) {
             /* the frontend's thread done with the old renderer's
@@ -3720,7 +3720,7 @@ void pgraph_process_pending(NV2AState *d)
             retro_atomic_store_relaxed_int(&pg->cpu.ahead[w], -1);
         }
 
-        qemu_mutex_lock(&d->pfifo.lock);
+        pfifo_renderer_work_lock(d);
 
         retro_atomic_store_release_int(&pg->renderer_switch_phase,
                                        PGRAPH_RENDERER_SWITCH_PHASE_IDLE);

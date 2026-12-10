@@ -193,6 +193,32 @@ const uint8_t *lr_disk_view(BlockBackend *blk, int64_t offset, size_t size)
     return lr_file_view(blk->m.file, blk->m.base + offset, size);
 }
 
+bool lr_disk_retain_ready_raw_view(BlockBackend *blk, uint64_t media_id,
+                                   uint64_t offset, size_t size,
+                                   const uint8_t **data, void **owner)
+{
+    if (data) {
+        *data = NULL;
+    }
+    if (owner) {
+        *owner = NULL;
+    }
+    if (!data || !owner || (void *)data == (void *)owner ||
+        !bql_locked() || !blk || !media_id ||
+        blk->media_id != media_id || !blk->dinfo ||
+        blk->dinfo->type != IF_IDE || blk->dinfo->bus != 0 ||
+        blk->dinfo->unit != 1 || blk->m.kind != LR_MEDIUM_FILE ||
+        !blk->m.file || blk->m.writable || !blk->m.xbox_disc ||
+        blk->m.length < 0 || !size || offset > (uint64_t)blk->m.length ||
+        size > (uint64_t)blk->m.length - offset ||
+        blk->m.base > INT64_MAX || offset > INT64_MAX - blk->m.base) {
+        return false;
+    }
+    *data = lr_file_retain_read_view(blk->m.file, blk->m.base + offset,
+                                     size, owner);
+    return *data != NULL;
+}
+
 QEMU_BUILD_BUG_ON(sizeof(struct iovec) != sizeof(LRFileIOV));
 
 /* ---- the media ---------------------------------------------------------- */

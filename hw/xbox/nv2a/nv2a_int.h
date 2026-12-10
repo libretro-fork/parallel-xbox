@@ -107,6 +107,9 @@ typedef struct NV2AState {
          * (pfifo_read/write, user.c): word-atomic, pfifo_reg_r/w */
         retro_atomic_int_t regs[0x2000];
         QemuMutex lock;
+        /* PFIFO-protected count of GPU-owner work with this lock released.
+         * Never serialized or reset mid-life; lifecycle first parks owner. */
+        unsigned unlocked_work;
         sthread_t *thread;
         /* The thread's sleep, with nothing to do: an eventcount, so a kick
          * from any thread (the guest's PUT write, the vblank, the display,
@@ -200,6 +203,33 @@ typedef struct NV2AState {
 #include "hw/xbox/nv2a/ramin.h"
 
 void nv2a_update_irq(NV2AState *d);
+
+/* Caller holds PFIFO on entry to unlock and on return from lock. Publish
+ * before releasing ownership and retire only after reacquiring it. All
+ * accesses to unlocked_work (including READY refusal) use this mutex; no
+ * atomics, fences, driver calls or new waits. Nesting remains conservative.
+ * Do not reset this counter during reset/load: those operations first park
+ * the owner. Zero construction plus thread_running protects initial init. */
+static inline void pfifo_renderer_work_publish(NV2AState *d)
+{
+    assert(d->pfifo.unlocked_work != UINT_MAX);
+    d->pfifo.unlocked_work++;
+}
+static inline void pfifo_renderer_work_retire(NV2AState *d)
+{
+    assert(d->pfifo.unlocked_work);
+    d->pfifo.unlocked_work--;
+}
+/* Keep qemu_mutex_* at the original callsite: their debug/profiling macros
+ * carry __FILE__/__LINE__. Arguments here are stable owner identifiers. */
+#define pfifo_renderer_work_unlock(d) do { \
+    pfifo_renderer_work_publish(d); \
+    qemu_mutex_unlock(&(d)->pfifo.lock); \
+} while (0)
+#define pfifo_renderer_work_lock(d) do { \
+    qemu_mutex_lock(&(d)->pfifo.lock); \
+    pfifo_renderer_work_retire(d); \
+} while (0)
 
 /* A PFIFO register: relaxed, a plain load or store; the pusher's and the
  * guest's accesses are each one word */

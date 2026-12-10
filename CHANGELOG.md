@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DOA3 Fast I/O can complete verified Time Attack Tag motion reads from a mapped RAW ISO into the existing Expansion RAM banks. The native loading yield and motion fixup remain in use; other reads keep the native path. Loading-time benefits remain unqualified.
+
 - The Direct x86 learner regression fixture now includes the retained-motion hook state and checks that recovery preserves those callbacks. This repairs a CI test compilation failure; runtime behavior is unchanged.
 
 - Direct x86 now reaches DOA3's retained-motion read and fixup hooks when Expansion RAM owns that layout. These three entry points use the existing recompiler callbacks; other code keeps its normal execution path.

@@ -175,7 +175,7 @@ static void pgraph_vk_process_pending(NV2AState *d)
         retro_atomic_load_relaxed_int(&d->pgraph.flush_pending) ||
         retro_atomic_load_relaxed_int(&r->seed_writeback_pending)
     ) {
-        qemu_mutex_unlock(&d->pfifo.lock);
+        pfifo_renderer_work_unlock(d);
         if (retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending)) {
             pgraph_materialize_inline_array(&d->pgraph);
             pgraph_vk_settle_reports(&d->pgraph);
@@ -196,7 +196,7 @@ static void pgraph_vk_process_pending(NV2AState *d)
         if (retro_atomic_load_relaxed_int(&r->seed_writeback_pending)) {
             pgraph_vk_shader_seed_writeback(&d->pgraph);
         }
-        qemu_mutex_lock(&d->pfifo.lock);
+        pfifo_renderer_work_lock(d);
     }
 }
 

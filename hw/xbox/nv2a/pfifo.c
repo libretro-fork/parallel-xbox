@@ -170,9 +170,9 @@ static inline void pfifo_idle_wait(NV2AState *d)
         renderer->ops.poll_pending_report) {
         int status;
 
-        qemu_mutex_unlock(&d->pfifo.lock);
+        pfifo_renderer_work_unlock(d);
         status = renderer->ops.poll_pending_report(d);
-        qemu_mutex_lock(&d->pfifo.lock);
+        pfifo_renderer_work_lock(d);
         if (status > 0) {
             return;
         }

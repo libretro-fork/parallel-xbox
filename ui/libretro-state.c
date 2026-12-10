@@ -36,6 +36,7 @@
 #include "patches/doa3/xemu-doa3-expansion-state.h"
 #include "patches/doa3/xemu-doa3-expansion-reservation.h"
 #include "patches/doa3/xemu-doa3-motion-runtime.h"
+#include "patches/doa3/xemu-doa3-ready-lifecycle.h"
 
 /*
  * The state: a header, then the migration stream. Little-endian.
@@ -103,6 +104,10 @@ static uint64_t lr_state_hdd_writes(void)
 /* The frontend thread, under the BQL, the guest between frames */
 bool lr_state_save(void *data, size_t size, Error **errp)
 {
+    if (xemu_doa3_ready_motion_pending()) {
+        error_setg(errp, "DOA3 native motion completion is pending; retry the state");
+        return false;
+    }
     LRStateHeader hdr;
     QEMUFile file;
     QEMUFile *f = &file;
@@ -226,6 +231,10 @@ bool lr_state_save(void *data, size_t size, Error **errp)
 bool lr_state_load(const void *data, size_t size, bool *disk_newer,
                    Error **errp)
 {
+    if (xemu_doa3_ready_motion_pending()) {
+        error_setg(errp, "DOA3 native motion completion is pending; retry the state");
+        return false;
+    }
     MigrationIncomingState *mis = migration_incoming_get_current();
     LRStateHeader hdr;
     QEMUFile file;

@@ -106,6 +106,7 @@ static bool doa3_retain_owner_ready(CPUState *, uint32_t, uint32_t);
 bool xemu_xbe_runtime_enabled = true;
 bool xemu_d3d8_state_filter;
 static bool doa3_fast_io;
+#include "patches/doa3/xemu-doa3-ready-motion-runtime.inc"
 
 void xemu_doa3_fast_io_configure(bool enabled)
 {
@@ -372,9 +373,14 @@ void xemu_xbe_runtime_frame(CPUState *cpu)
 
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
 {
+    unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);
+    Doa3ReadyMotionBefore ready_motion_entry = ready_motion_before(cpu, pc);
     doa3_kernel_runtime_entry(cpu, pc);
     xemu_doa3_motion_entry(cpu, pc);
-    doa3_retain_entry(cpu, pc);
+    if (ready_motion_action != READY_MOTION_PRE_COMMITTED_FIX)
+        doa3_retain_entry(cpu, pc);
+    ready_motion_commit_after(cpu, pc, &ready_motion_entry,
+        ready_motion_action == READY_MOTION_PRE_RETRY_READ);
     if (pc == DOA3_EXPANSION_ENTRY && doa3_fast_io &&
         !xemu_doa3_expansion_pending() && !xemu_doa3_motion_native_pending() &&
         !doa3_startup_entry_apply(cpu)) {

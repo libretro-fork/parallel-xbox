@@ -70,6 +70,20 @@ jobs:
           python3 libretro/tests/test-doa3-retain-source-guards.py
           python3 libretro/tests/test-doa3-retain-state-runtime.py
           python3 libretro/tests/test-doa3-fastio-entry.py
+      - name: DOA3 mapped motion loading and ownership
+        run: |
+          python3 libretro/tests/test-doa3-ready-memory.py
+          python3 libretro/tests/test-doa3-ready-flow.py
+          python3 libretro/tests/test-doa3-ready-motion.py
+          python3 libretro/tests/test-doa3-ready-motion-source.py
+          python3 libretro/tests/test-doa3-ready-motion-map.py
+          python3 libretro/tests/test-doa3-ready-motion-fix.py
+          python3 libretro/tests/test-doa3-ready-domain.py
+          python3 libretro/tests/test-ready-unlocked-work.py
+          python3 libretro/tests/test-ready-view.py . cc
+          python3 libretro/tests/test-doa3-ready-motion-pending.py
+          python3 libretro/tests/test-doa3-ready-motion-transaction.py
+          python3 libretro/tests/test-doa3-ready-lifecycle.py
       - name: TLB dirty promotion preserves unrelated physical mappings
         run: |
           python3 libretro/tests/test-tlb-dirty.py . cc

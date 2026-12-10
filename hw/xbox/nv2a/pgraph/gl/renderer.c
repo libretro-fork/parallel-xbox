@@ -253,7 +253,7 @@ static void pgraph_gl_process_pending(NV2AState *d)
         scanout ||
         retro_atomic_load_relaxed_int(&d->pgraph.flush_pending) ||
         retro_atomic_load_relaxed_int(&r->shader_cache_writeback_pending)) {
-        qemu_mutex_unlock(&d->pfifo.lock);
+        pfifo_renderer_work_unlock(d);
         if (retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending)) {
             /* pre-savevm: close the open visibility-test interval and serve
              * every queued report, so each GET_REPORT result is in guest
@@ -286,7 +286,7 @@ static void pgraph_gl_process_pending(NV2AState *d)
         if (retro_atomic_load_relaxed_int(&r->shader_cache_writeback_pending)) {
             pgraph_gl_shader_write_cache_reload_list(&d->pgraph);
         }
-        qemu_mutex_lock(&d->pfifo.lock);
+        pfifo_renderer_work_lock(d);
     }
 }
 

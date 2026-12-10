@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+from pathlib import Path
+import subprocess,tempfile,os,shlex,re
+r=Path(__file__).resolve().parents[2]
+parent=(r/'hw/xbox/xbe-runtime.c').read_text().split('void xemu_xbe_runtime_apply(',1)[1]
+parent='void xemu_xbe_runtime_apply('+parent.split('    if (pc == DOA3_EXPANSION_ENTRY',1)[0]+'}\n'
+with tempfile.TemporaryDirectory() as td:
+ t=Path(td)
+ modules={}
+ for name,file in [('memory-runtime','xemu-doa3-ready-memory-runtime.inc'),('domain','xemu-doa3-ready-domain.inc'),('commit','xemu-doa3-ready-motion-runtime.inc')]:
+  s=(r/'patches/doa3'/file).read_text()
+  if name=='commit':s=(r/'patches/doa3/xemu-doa3-ready-motion-pending.inc').read_text()+'\n'+s
+  modules[name]='\n'.join(x for x in s.splitlines() if not x.startswith('#include'))
+ (t/'test.c').write_text(Path(__file__).with_suffix('.c').read_text())
+ original=modules['commit'];domain=modules['domain']
+ changes={
+  'parent-empty-retain':('parent',parent.replace('if (ready_motion_action != READY_MOTION_PRE_COMMITTED_FIX)','if (1)')),
+  'stale-fix-epoch':('commit',original.replace('.epoch = epoch, .request_epoch = p->request.context.epoch','.epoch = p->request.context.epoch, .request_epoch = p->request.context.epoch')),
+  'retry-without-owner':('commit',original.replace('doa3_ready_motion_owner(&m.tracker, &owners)','true')),
+  'ignore-cancelled-token':('commit',re.sub(r'(static bool ready_motion_commit_same\([^}]+)\n}',lambda m:m[0][:m[0].index('{')+1]+' return true;\n}',original,count=1)),
+  'read-before-DSP':('domain',domain.replace('lr_dsp_ownership_match(m->ram, pa, n)','false')),
+  'read-before-AHEAD':('domain',domain.replace('!ready_domain_ahead_clear(&c->domain.owner->pgraph, pa, n)','false')),
+  'wrong-CPU-backend':('domain',domain.replace('!qemu_cpu_is_self(m->cpu)','false')),
+  'retry-rearms':('commit',original.replace('pc == 0x7e720 && !native_retry && ready_motion_commit_prepare','pc == 0x7e720 && ready_motion_commit_prepare')),
+  'partial-write-continues':('commit',original.replace('if (!ok) {','if (false) {')),
+ }
+ assert all(v!=(parent if k=='parent' else domain if k=='domain' else original) for k,v in changes.values())
+ for cc in shlex.split(os.environ.get('CCS','gcc clang')):
+  for name,change in [('actual',None)]+list(changes.items()):
+   current=dict(modules);current['parent']=parent
+   if change:current[change[0]]=change[1]
+   for key,value in current.items():(t/(key+'.inc')).write_text(value)
+   subprocess.run([cc,'-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(t),'-I'+str(r/'patches/doa3'),str(t/'test.c'),'-o',str(t/'test')],check=True)
+   p=subprocess.run([str(t/'test')],capture_output=True,text=True,timeout=10)
+   assert (p.returncode==0)==(name=='actual'),(cc,name,p.stdout,p.stderr)
+  print(cc,'actual production memory/domain/adapter/parent +9 compiled mutants PASS',flush=True)
