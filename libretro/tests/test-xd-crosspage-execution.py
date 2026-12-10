@@ -37,8 +37,8 @@ source=source.replace('unsigned n, total = 0, skipped = 0, fp_total = 0, bailed 
 rows=[]
 for n in range(8):
     code=[0x89,0x50,0x24] if n<2 else [0xd8,0x0c,0x85,0x48,0xf5,0x1b,0]
-    rows.append('{"hot%d",\'%s\',1,%d,0,0,{%s}}'%(n,'m' if n<2 else 'f',len(code),','.join(map(str,code))))
-header='typedef struct XDCase {const char*name;char profile;unsigned char insns,len,leaves,rep;unsigned char code[48];} XDCase;\nstatic const XDCase xd_cases[]={'+','.join(rows)+'};\n'
+    rows.append('{"hot%d",\'%s\',1,%d,0,0,0x8d5,{%s}}'%(n,'m' if n<2 else 'f',len(code),','.join(map(str,code))))
+header='typedef struct XDCase {const char*name;char profile;unsigned char insns,len,leaves,rep;unsigned flags_mask;unsigned char code[48];} XDCase;\nstatic const XDCase xd_cases[]={'+','.join(rows)+'};\n'
 with tempfile.TemporaryDirectory(prefix='xd-crosspage-execution-') as d:
     p=Path(d);(p/'test.c').write_text(source);(p/'xd-cases.h').write_text(header)
     args=cc+['-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(r/'target/i386/direct'),'-I'+str(p)]

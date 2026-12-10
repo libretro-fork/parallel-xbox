@@ -487,7 +487,7 @@ def main():
         tab = blob[len(blob) - 2 * len(cs):]
         out = ['typedef struct XDCase { const char *name; char profile; '
                'unsigned char insns, len, leaves, rep; '
-               'unsigned char code[48]; } XDCase;',
+               'unsigned flags_mask; unsigned char code[48]; } XDCase;',
                'static const XDCase xd_cases[] = {']
         pos = 0
         for i, (profile, text, n) in enumerate(cs):
@@ -495,13 +495,16 @@ def main():
             code = blob[pos:pos + ln]
             pos += ln
             assert 0 < ln <= 48, text
-            out.append('    { "%s", \'%s\', %d, %d, %d, %d, { %s } },' % (
+            out.append('    { "%s", \'%s\', %d, %d, %d, %d, 0x%x, { %s } },' % (
                 text.replace('\n', '; '), profile, n, ln,
                 # may leave at an FLDCW, or at a REP going backwards
                 1 if 'fldcw' in text or ('std' in text and 'rep' in text)
                 else 0,
                 # a REP MOVS or REP STOS of the ECX the case starts with
                 1 if 'rep' in text and n and 'xor ecx' not in text else 0,
+                # IMUL defines CF/OF only (Intel SDM); every current IMUL
+                # case is a single instruction. No other case is relaxed.
+                0x801 if text.startswith('imul ') and '\n' not in text else 0x8d5,
                 ', '.join('0x%02x' % b for b in code)))
         assert pos == len(blob) - 2 * len(cs)
         out.append('};')

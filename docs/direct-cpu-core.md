@@ -348,13 +348,15 @@ On an integer workload (calls, loads, stores, shifts, conditional jumps)
 the direct core took about 0.58 of the recompiler's time on the same host
 when it was first made; that has not been measured again.
 
-What is left, largest first:
+The original measurement identified these remaining costs. Later changes
+above add bounded cross-page execution; the figures below are historical,
+not a ranking of the current build:
 
 - the transcendental instructions' helpers: the whole state goes through
   the image for one register's sake. Moving the registers a helper uses
   alone would do, if the status word can be had and set as cheaply;
-- instructions that cross a page (830 a frame in the fight end a block
-  with floating-point state in the host's): a direct block is of one
-  page;
+- instructions that crossed a page (830 a frame in that fight ended a
+  block with floating-point state in the host's); eligible first
+  instructions can now use the bounded two-page path described above;
 - the per-block budget check, which saves and restores the flags around
   it.

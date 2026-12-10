@@ -79,6 +79,30 @@ typedef char env_budget_at_52[offsetof(Env, budget_low) == 52 ? 1 : -1];
 
 #define FLAGS 0x8D5u
 
+static int flags_equal(uint32_t reference, uint32_t actual, unsigned mask)
+{
+    return !(actual & ~FLAGS) && ((reference ^ actual) & mask) == 0;
+}
+
+static void check_imul_flag_oracle(void)
+{
+    unsigned bit, initial;
+    /* https://intel.github.io/SDM/instruction/IMUL.html
+     * Intel SDM IMUL: SF/ZF/AF/PF undefined; CF/OF remain mandatory.
+     * Exercise both set and clear states, including the reported 815/845. */
+    if (!flags_equal(0x815, 0x845, 0x801)) abort();
+    if (flags_equal(0, 0x200, FLAGS) || flags_equal(0, 0x80000000u, 0x801)) abort();
+    for (initial = 0; initial <= 1; initial++) {
+        uint32_t f = initial ? FLAGS : 0;
+        for (bit = 1; bit <= 0x800; bit <<= 1) {
+            if (!(bit & FLAGS)) continue;
+            if (flags_equal(f, f ^ bit, 0x801) != !(bit & 0x801)) abort();
+            /* Ordinary cases must still reject every tested flag error. */
+            if (flags_equal(f, f ^ bit, FLAGS)) abort();
+        }
+    }
+}
+
 static uint8_t *low, *high;
 static uint8_t *jit;
 static uint8_t *snap_low, *snap_high;
@@ -543,6 +567,7 @@ static void fail(const XDCase *c, int iter, const char *what, uint32_t want,
 
 int main(int argc, char **argv)
 {
+    check_imul_flag_oracle();
     XDConfig cfg;
     unsigned n, total = 0, skipped = 0, fp_total = 0, bailed = 0;
     int host_daz;
@@ -962,7 +987,7 @@ int main(int argc, char **argv)
                         fail(c, it, names[r], s->regs[r], env.regs[r]);
                     }
                 }
-                if ((s->eflags & FLAGS) != env.cc_src) {
+                if (!flags_equal(s->eflags, env.cc_src, c->flags_mask)) {
                     fail(c, it, "flags", s->eflags & FLAGS, env.cc_src);
                 }
                 if (((s->eflags >> 10) & 1) != (env.df == 1 ? 0u : 1u)) {

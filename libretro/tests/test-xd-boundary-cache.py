@@ -4,7 +4,9 @@
 from pathlib import Path
 import os,platform,shlex,subprocess,sys,tempfile
 r=Path(sys.argv[1]).resolve();cc=shlex.split(sys.argv[2] if len(sys.argv)>2 else 'cc')
-if platform.system()!='Linux' or platform.machine()!='x86_64':sys.exit('requires x86-64 Linux')
+if platform.system()!='Linux' or platform.machine()!='x86_64':
+ print('SKIP: boundary-cache native execution requires x86-64 Linux')
+ sys.exit(0)
 import resource
 resource.setrlimit(resource.RLIMIT_CORE,(0,0))
 here=r/'libretro/tests';source=(here/'test-xd-translate.c').read_text()
