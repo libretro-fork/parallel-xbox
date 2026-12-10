@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct x86 can reconsider an integer-context handoff promotion when a later floating-point chain reaches it through a computed lookup or a fixed-exit callback. Fault and I/O promotions remain authoritative, and the old target is retired before retrying translation. Performance gains remain unqualified.
+
 - Direct x86 remembers when an integer block runs in a floating-point chain, so a later integer-only visit does not move that block to the recompiler merely for frequent handoffs. Integer-only and fault-based learning remain unchanged. Frame-time improvements remain unqualified.
 
 - Direct x86 retires cached TCG targets when their translated code is invalidated. This fixes stale computed-jump targets after self-modifying code with CPU Boost enabled; Direct-owned entries keep their existing exact retirement path. Only TCG blocks that have published a computed target retire its generation; never-published blocks leave the cache warm. Publication and invalidation use paired checks to reject racing stale targets.

@@ -8,6 +8,7 @@
 #define XD_META_SIZE 32
 #define XD_LEAVES 64
 #define XD_LEAVE_EVERY 2000
+#define XD_LEFT_COMPUTED 2u
 #define CF_INVALID 1
 #define CF_COUNT_MASK 0xff00
 #define CF_XD_OFF 0x10000
@@ -40,6 +41,10 @@ static bool tb_io_insn_known(uint32_t pc) { return pc==io_pc; }
 static void tb_phys_invalidate_recompile(TranslationBlock *t) { invalidations++; t->flags|=CF_INVALID; }
 static unsigned curr_cflags(CPUState *c) { (void)c; return 0x123400; }
 static void cpu_loop_exit(CPUState *c) { (void)c; longjmp(bailout,1); }
+/* Historical corpus covers only the computed caller. Fixed-link ownership
+ * is executed by the separate actual invalidator/native callback fixtures. */
+static bool xd_recover_fp_link(CPUX86State *e,TranslationBlock*t,unsigned slot)
+{(void)e;(void)t;assert(slot>=XD_LEFT_COMPUTED);return false;}
 /* PRODUCTION */
 static void invoke_bail(CPUState *c,TranslationBlock *t) {
     if(!setjmp(bailout)) xd_bail(c,t);
@@ -56,6 +61,7 @@ int main(void) {
     current_cpu=&c;
     for(unsigned pc=0x1234;pc<0x1274;pc++) {
         setup(&t,m,pc); c.neg.xd_fp_left=1;
+        assert(!xd_site_fp_affinity(pc));
         xd_left_by_lookup(&c,&t);
         assert(t.xd_fp==1 && t.xd_ret==0x5a && !invalidations);
         for(unsigned j=0;j<3;j++) assert(ldl_le_p(m+32+4*j)==64);
@@ -63,17 +69,17 @@ int main(void) {
         for(unsigned j=0;j<130;j++) xd_left_by_lookup(&c,&t);
         assert(!invalidations && !xd_site_stop(NULL,pc));
         /* Affinity does not override the independent fault/IO learners. */
-        assert(!xd_site_hit(pc,false)); assert(!xd_site_hit(pc,false));
-        assert(xd_site_hit(pc,false)); assert(xd_site_stop(NULL,pc));
+        assert(!xd_site_hit(pc,XD_SITE_FAULT)); assert(!xd_site_hit(pc,XD_SITE_FAULT));
+        assert(xd_site_hit(pc,XD_SITE_FAULT)); assert(xd_site_stop(NULL,pc));
         setup(&t,m,pc); c.neg.xd_fp_left=0;
         xd_left_by_lookup(&c,&t);
         assert(invalidations==1 && !t.xd_fp && xd_site_stop(NULL,pc));
-        setup(&t,m,pc); now=128000; xd_left(&c,&t);
+        setup(&t,m,pc); now=128000; xd_left(&c,&t,XD_LEFT_COMPUTED);
         assert(!invalidations && !t.xd_fp && ldq_le_p(m+44)==now);
         setup(&t,m,pc); t.flags=CF_INVALID; c.neg.xd_fp_left=1;
-        memcpy(before,m,64); xd_left(&c,&t);
+        memcpy(before,m,64); xd_left(&c,&t,XD_LEFT_COMPUTED);
         assert(!t.xd_fp && !memcmp(before,m,64) && !invalidations);
-        setup(&t,m,pc); t.xd_fp=1; c.neg.xd_fp_left=0; xd_left(&c,&t);
+        setup(&t,m,pc); t.xd_fp=1; c.neg.xd_fp_left=0; xd_left(&c,&t,XD_LEFT_COMPUTED);
         assert(t.xd_fp && !invalidations);
         setup(&t,m,pc); io_pc=pc; assert(xd_site_stop(NULL,pc));
         /* Execute the real bailout path: affinity must not inhibit faults. */

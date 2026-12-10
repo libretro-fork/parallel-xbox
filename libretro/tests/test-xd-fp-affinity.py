@@ -14,11 +14,12 @@ def fn(name):
   depth+=(s[end]=='{')-(s[end]=='}'); end+=1
  return s[m.start():end]
 body=s[s.index('#define XD_SITES'):s.index('static unsigned xd_site_slot')]
-body+='\n'+'\n'.join(fn(n) for n in ('xd_site_slot','xd_site_stop','xd_site_hit','xd_block_pc','xd_left','xd_left_by_lookup','xd_bail','xd_block_done'))
+body+='\n'+'\n'.join(fn(n) for n in ('xd_site_slot','xd_site_stop','xd_site_hit','xd_site_fp_affinity','xd_block_pc','xd_left','xd_left_by_lookup','xd_bail','xd_block_done'))
 # Bind recycling/translation provenance to the actual production initializers.
 assert 'tb->xd_fp = b->has_fp;' in s
 assert 'tb->xd_fp = 0;' in (r/'accel/tcg/translate-all.c').read_text()
 code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */',body)
+guard='if (tb->xd_fp || env_cpu(env)->neg.xd_fp_left ||\n        xd_site_fp_affinity(xd_block_pc(tb)))'
 with tempfile.TemporaryDirectory(prefix='xd-fp-affinity-') as d:
  p=Path(d); src=p/'test.c'; exe=p/'test'
  args=cc+['-O1','-g','-Wall','-Wextra','-Werror']+shlex.split(os.environ.get('XD_CFLAGS','-fsanitize=address,undefined -fno-sanitize-recover=all'))
@@ -28,9 +29,9 @@ with tempfile.TemporaryDirectory(prefix='xd-fp-affinity-') as d:
  result=run(code); assert result.returncode==0,result.stdout; print(result.stdout.decode(),end='')
  for name,old,new in (
   ('lost affinity','tb->xd_fp = 1;','/* lost affinity */'),
-  ('all integer blocks sticky','if (tb->xd_fp || env_cpu(env)->neg.xd_fp_left)', 'if (1)'),
+  ('all integer blocks sticky',guard, 'if (1)'),
   ('invalid block learns','if (tb_cflags(tb) & CF_INVALID)', 'if (0)'),
-  ('integer revisit clears','if (tb->xd_fp || env_cpu(env)->neg.xd_fp_left)', 'if ((tb->xd_fp = 0) || env_cpu(env)->neg.xd_fp_left)'),
+  ('integer revisit clears',guard, 'if ((tb->xd_fp = 0) || env_cpu(env)->neg.xd_fp_left)'),
   ('countdown not replenished','stl_le_p(meta + 8, XD_LEAVES);','stl_le_p(meta + 8, 0);'),
   ('fault threshold bypass','++xd_sites[i].n >= XD_SITE_MAX','++xd_sites[i].n >= XD_SITE_MAX + 1')):
   assert old in code,name
