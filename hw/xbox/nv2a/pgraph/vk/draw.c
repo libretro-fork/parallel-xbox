@@ -861,11 +861,13 @@ static bool check_pipeline_dirty(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
+    /* Fresh texture/shader binding precedes this check. Image and sampler
+     * changes require descriptors, but only their shader-visible state can
+     * change the pipeline key; shader adoption marks that independently. */
     /* The pipeline bound last is the clear's (create_clear_pipeline): not
      * one a draw can use, whatever else is unchanged */
     if (!r->pipeline_binding || r->pipeline_binding->key.clear ||
-        r->shader_bindings_changed || r->texture_bindings_changed ||
-        check_render_pass_dirty(pg)) {
+        r->shader_bindings_changed || check_render_pass_dirty(pg)) {
         return true;
     }
 
@@ -2571,6 +2573,24 @@ static void create_pipeline(PGRAPHState *pg)
     // FIXME: We could clear less
 
     if (r->pipeline_binding && !pipeline_dirty && !r->ahead_valid) {
+        if (r->texture_bindings_changed) {
+            PipelineBinding *binding = r->pipeline_binding;
+            LruNode *bound = &binding->node;
+            unsigned bin = lru_hash_to_bin(&r->pipeline_cache, bound->hash);
+            /* Keep the old hit's global and collision-bin recency. Already
+             * first in both lists, lookup would leave both unchanged. */
+            if (QTAILQ_FIRST(&r->pipeline_cache.global) != bound ||
+                QTAILQ_FIRST(&r->pipeline_cache.bins[bin]) != bound) {
+                LruNode *node = lru_lookup(&r->pipeline_cache, bound->hash,
+                                           &binding->key);
+                assert(node == bound);
+            }
+            /* This shortcut replaces the identical-key LRU hit below,
+             * including its binding/adoption state. New passes force their
+             * own bind in begin_draw; old unchanged draws stay unchanged. */
+            r->pipeline_binding_changed = false;
+            r->sibling_retry = false;
+        }
         NV2A_VK_DPRINTF("Cache hit");
         NV2A_VK_DGROUP_END();
         return;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Vulkan reuses the current graphics pipeline across texture-image or sampler-only changes while still refreshing descriptors and validating shader, attachment and vertex state. Native performance qualification is pending.
+
 - Direct CPU cross-page regression tests now locate Git metadata in ordinary checkouts and linked worktrees, including relative gitdir paths and Windows paths under WSL. Runtime behavior is unchanged.
 
 - Direct CPU regression tests now compare only defined IMUL flags while retaining CF/OF, result and invalid-flags checks. Cross-page fetch, ownership, execution and boundary-cache fixtures run in the standard test suite; runtime behavior is unchanged.

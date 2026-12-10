@@ -470,6 +470,7 @@ python3 "$here/test-vk-pcache-worker.py" "$here/../.." "$cc"
 python3 "$here/test-pipeline-cache-export.py" "$here/../.." "$cc"
 python3 "$here/test-pipeline-job-view.py" "$here/../.." "$cc"
 python3 "$here/test-pipeline-ahead-key.py" "$here/../.." "$cc"
+python3 "$here/test-vk-texture-pipeline.py" "$here/../.." "$cc"
 python3 "$here/test-gpl-lookup-cache.py" "$here/../.." "$cc"
 python3 "$here/test-wgl-context-versions.py" "$here/../.." "$cc"
 

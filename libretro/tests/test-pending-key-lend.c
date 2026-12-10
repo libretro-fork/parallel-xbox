@@ -19,7 +19,7 @@ typedef struct {LruNode *bins[8];} Lru;
 typedef struct {unsigned refs;} ShaderModuleInfo;
 typedef struct ShaderBinding {LruNode node;bool ready_vertex_route,ready_fragment_route,shader_object_route;ShaderState state;struct{ShaderModuleInfo *module_info;}vsh,geom,psh;} ShaderBinding;
 typedef struct {bool compute,full;struct{ShaderState shader_state;}key;uint64_t state_hash;} LibJob;
-typedef struct PGRAPHVkState {struct{bool route;}ready_vertex,ready_fragment;struct{bool enabled;}shader_objects;Lru shader_cache;ShaderBinding *shader_binding;bool shader_bindings_changed,sibling_retry;unsigned sibling_ticket,sibling_generation;} PGRAPHVkState;
+typedef struct PGRAPHVkState {struct{bool route;}ready_vertex,ready_fragment;struct{bool enabled,ordinary_lookup;}shader_objects;Lru shader_cache;ShaderBinding *shader_binding;bool shader_bindings_changed,sibling_retry;unsigned sibling_ticket,sibling_generation;} PGRAPHVkState;
 struct PGRAPHState {
  PGRAPHVkState *vk_renderer_state;bool program_data_dirty,two_side_light_en;
  uint16_t uniform_attrs,swizzle_attrs,compressed_attrs;unsigned primitive_mode,surface_scale_factor;
@@ -88,6 +88,9 @@ int main(void){
   bool selected=vk_try_pending_binding(&pg);assert(selected==ok&&promotions==ok);
   if(ok){assert(r.shader_binding==&binding&&r.shader_bindings_changed&&r.sibling_retry&&!pg.program_data_dirty);borrowed++;}
   else{assert(!r.sibling_retry&&pg.program_data_dirty&&!r.shader_bindings_changed&&!r.shader_binding);}
+  r.shader_objects.ordinary_lookup=true;r.sibling_retry=true;pg.program_data_dirty=false;
+  assert(!pending_dispatch(&pg)&&r.sibling_retry&&!pg.program_data_dirty);
+  r.shader_objects.ordinary_lookup=false;
   r.sibling_retry=cases&1;r.shader_binding=&binding;pg.program_data_dirty=false;
   flush_retry(&pg);pg.program_data_dirty=false; /* restored serialized guest bit */
   assert(!r.sibling_retry&&!r.shader_binding);
