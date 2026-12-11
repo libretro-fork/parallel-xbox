@@ -13,7 +13,11 @@ def fn(name):
  while depth:
   depth+=(s[end]=='{')-(s[end]=='}'); end+=1
  return s[m.start():end]
+header=(r/'hw/xbox/xbe-runtime.h').read_text()
+a=header.index('static inline bool xemu_doa3_file_pc(');b=header.index('\n}',a)+2
+file_predicate=header[a:b]
 body=s[s.index('#define XD_SITES'):s.index('static unsigned xd_site_slot')]
+body=file_predicate+'\n'+body
 body+='\n'+'\n'.join(fn(n) for n in ('xd_site_slot','xd_site_stop','xd_site_hit','xd_site_fp_affinity','xd_block_pc','xd_left','xd_left_by_lookup','xd_bail','xd_block_done'))
 # Bind recycling/translation provenance to the actual production initializers.
 assert 'tb->xd_fp = b->has_fp;' in s

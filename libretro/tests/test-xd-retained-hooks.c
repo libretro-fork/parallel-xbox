@@ -19,6 +19,15 @@ static bool xd_active=true,xemu_doa3_retain_hooks;
 static uint32_t xemu_doa3_mm_init_entry,xemu_xbe_runtime_entry,xemu_xbe_runtime_entry2;
 static int xd_mmu_idx=3,live_mmu=3;
 static int cpu_mmu_index(CPUState*c,bool data){(void)c;(void)data;return live_mmu;}
+#define XD_SITES 65536
+#define XD_SITE_TCG 255
+static struct {uint32_t pc;unsigned char n;}xd_sites[XD_SITES];
+static bool tb_io_insn_known(uint32_t pc){(void)pc;return false;}
+enum {DISAS_NEXT=0,DISAS_TOO_MANY=1};
+static unsigned helper_count;
+static void gen_helper_xemu_xbe_runtime(void*env,uint64_t pc){(void)env;(void)pc;helper_count++;}
+#define tcg_env NULL
+#define tcg_constant_tl(pc) (pc)
 #include "retained-hook-policies.inc"
 static unsigned checks;
 static void check(CPUState*c,uint64_t pc,bool want)
@@ -26,7 +35,8 @@ static void check(CPUState*c,uint64_t pc,bool want)
  XDBlock b;
  assert(xd_site_context(c,pc,7,0,0)==want);
  assert(xd_block_prepare_admission(c,NULL,pc,7,0,0,1,(void*)1,1,&b)==want);
- checks+=2;
+ assert(!!xd_site_stop(NULL,(unsigned)pc)==xemu_doa3_file_pc(pc));
+ checks+=3;
 }
 int main(void)
 {
@@ -35,10 +45,22 @@ int main(void)
  for(unsigned pass=0;pass<4;pass++){
   xemu_doa3_retain_hooks=pass&1;
   for(unsigned i=0;i<3;i++){
-   check(&c,hooks[i],!xemu_doa3_retain_hooks);
+   check(&c,hooks[i],!xemu_doa3_retain_hooks&&!xemu_doa3_file_pc(hooks[i]));
    check(&c,hooks[i]-1,true);check(&c,hooks[i]+1,true);
   }
   check(&c,0x123456,true);check(&c,0x7e860,true);
+ }
+ static const uint32_t file_hooks[]={0x7e720,0x7e7c7,0x7e88f,0x7e8b5,0x169bd4,0x16bb00};
+ for(unsigned enabled=0;enabled<2;enabled++){
+  xemu_doa3_retain_hooks=enabled;
+  for(unsigned i=0;i<6;i++){
+   check(&c,file_hooks[i],false);check(&c,file_hooks[i]-1,true);check(&c,file_hooks[i]+1,true);
+   helper_count=0;actual_tb_start(file_hooks[i]);assert(helper_count==1);
+   assert(actual_split(file_hooks[i],DISAS_NEXT)==DISAS_TOO_MANY);
+   helper_count=0;actual_tb_start(file_hooks[i]+1);assert(!helper_count);
+   assert(actual_split(file_hooks[i]+1,DISAS_NEXT)==DISAS_NEXT);
+  }
+  for(unsigned i=1;i<3;i++){helper_count=0;actual_tb_start(hooks[i]);assert(helper_count==enabled);}
  }
  xemu_doa3_retain_hooks=true;
  for(unsigned i=0;i<3;i++){

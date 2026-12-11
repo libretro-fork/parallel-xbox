@@ -4635,7 +4635,8 @@ static void i386_tr_tb_start(DisasContextBase *db, CPUState *cpu)
         gen_helper_xemu_memory_wait(wait, tcg_env, tcg_constant_ptr(db->tb));
         tcg_gen_brcondi_i32(TCG_COND_NE, wait, 0, tcg_ctx->exitreq_label);
     }
-    if ((xemu_doa3_retain_hooks &&
+    if (xemu_doa3_file_pc(db->pc_first) ||
+        (xemu_doa3_retain_hooks &&
          (db->pc_first == 0x7e720 || db->pc_first == 0x7e7aa ||
           db->pc_first == 0x7e030)) ||
         (xemu_doa3_mm_init_entry && db->pc_first == xemu_doa3_mm_init_entry) ||
@@ -4702,6 +4703,9 @@ static void i386_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
     }
 
     dc->base.pc_next = dc->pc;
+    if (dc->base.is_jmp == DISAS_NEXT && xemu_doa3_file_pc(dc->base.pc_next)) {
+        dc->base.is_jmp = DISAS_TOO_MANY;
+    }
     if (dc->base.is_jmp == DISAS_NEXT) {
         if (dc->flags & (HF_TF_MASK | HF_INHIBIT_IRQ_MASK)) {
             /*

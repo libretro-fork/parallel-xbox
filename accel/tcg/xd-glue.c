@@ -120,6 +120,7 @@ static unsigned xd_site_slot(uint32_t pc)
 
 static int xd_site_stop(void *opaque, unsigned int pc)
 {
+    if (xemu_doa3_file_pc(pc)) return 1;
     unsigned i = xd_site_slot(pc);
 
     (void)opaque;
@@ -172,7 +173,7 @@ static bool xd_site_context(CPUState *cpu, vaddr pc, uint32_t flags,
                            CF_SINGLE_STEP | CF_MEMI_ONLY | CF_NOIRQ |
                            CF_BP_PAGE;
 
-    return xd_active && pc <= UINT32_MAX && cs_base == 0 &&
+    return !xemu_doa3_file_pc(pc) && xd_active && pc <= UINT32_MAX && cs_base == 0 &&
            cflags == cpu->tcg_cflags && cpu->cflags_next_tb == (uint32_t)-1 &&
            QTAILQ_EMPTY(&cpu->breakpoints) && (flags & need) == need &&
            !(flags & deny) && !(cflags & cdeny) &&
@@ -1259,6 +1260,7 @@ bool xd_block_prepare(CPUState *cpu, const TranslationBlock *tb, vaddr pc,
         cs_base != 0 || phys_pc == -1 || !host_pc) {
         return false;
     }
+    if (xemu_doa3_file_pc(pc)) return false;
     /* Entry and retained-motion boundaries are TCG's: its helper owns the
      * exact guest continuation. Hook toggles flush previously emitted TBs. */
     if ((xemu_doa3_retain_hooks &&

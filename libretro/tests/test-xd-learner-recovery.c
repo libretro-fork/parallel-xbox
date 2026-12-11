@@ -91,8 +91,9 @@ int main(void) {
    for(unsigned nearby=0;nearby<2;nearby++) {
     prepare(retained_hooks[i]+nearby);xemu_doa3_retain_hooks=enabled;
     unsigned before=removes;
-    assert(recover()==(!enabled||nearby));
-    assert(removes==before+(!enabled||nearby));cases++;
+    bool allowed=(!enabled||nearby)&&!xemu_doa3_file_pc(retained_hooks[i]+nearby);
+    assert(recover()==allowed);
+    assert(removes==before+allowed);cases++;
    }
   }
  }

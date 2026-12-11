@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DOA3 Fast I/O can service two verified small archive completions earlier in the native loading worker on the supported 128 MiB USA layout. Original reads, completion code and final yield remain in use. RAW functional checks passed; positive CHD coverage and loading-latency benefits remain unqualified.
+
 - Repair QCOW2 read-view and frontend checkpoint test adapters for the current transport and non-DOA3 timing branch, and install the shader contract tests' SPIR-V headers in CI. Existing cancellation, ownership and cadence checks remain enforced; runtime behavior is unchanged.
 
 - Repair regression-test adapters for shader-cache recency, disc-media invalidation and invalid translation-block flags. Existing assertions remain enforced; runtime behavior is unchanged.

@@ -23,7 +23,11 @@ static void tb_lock_pages(TranslationBlock*t){(void)t;} static void tb_unlock_pa
 parent=parent.replace('/* PRODUCTION */',transport+cache)
 source=Path(__file__).with_suffix('.c').read_text().replace('#include "test-xd-tcg-cache-invalidation.c"',parent)
 s=(r/g).read_text();decl=s[s.index('#define XD_SITES'):s.index('static unsigned xd_site_slot')]
+header=(r/'hw/xbox/xbe-runtime.h').read_text()
+a=header.index('static inline bool xemu_doa3_file_pc(');b=header.index('\n}',a)+2
+file_predicate=header[a:b]
 body=decl+'\n'+'\n'.join(fn(g,n) for n in ('xd_site_slot','xd_site_stop','xd_site_hit','xd_site_fp_affinity','xd_site_context','xd_recover_fp_site','xd_reuse_allowed','xd_recover_fp_link','xd_left','xd_left_by_lookup'))
+body=file_predicate+'\n'+body
 body+='\n'+fn(c,'xd_lookup_tb_ptr')+'\n'+fn(c,'inv_tb_lookup_cmp')
 source=source.replace('/* RECOVERY */',body)
 # Shared context masks must remain identical to native Direct admission.

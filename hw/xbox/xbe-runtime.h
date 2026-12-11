@@ -65,6 +65,15 @@ extern uint32_t xemu_xbe_runtime_entry2;
 extern bool xemu_xbe_runtime_enabled;
 /* Only the qualified retained-motion layout instruments these read boundaries. */
 extern bool xemu_doa3_retain_hooks;
+/* Stable file-service boundaries: never depend on a transient pending state. */
+static inline bool xemu_doa3_file_pc(uint64_t pc)
+{
+ return pc==0x7e720||pc==0x7e7c7||pc==0x7e88f||pc==0x7e8b5||pc==0x169bd4||pc==0x16bb00;
+}
+bool xemu_doa3_file_pending(void);
+bool xemu_doa3_fast_io_pending(void);
+/* Only after reset/stop/load abandoned the old guest continuation. */
+void xemu_doa3_file_cancel(void);
 bool xemu_doa3_retain_pending(void);
 bool xemu_doa3_retain_save_validate(void);
 bool xemu_doa3_retain_restore_validate(void);

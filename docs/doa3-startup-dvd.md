@@ -5,6 +5,11 @@ archives: `voice.afs`, `bgm.afs`, and `loadfile.afs`. It neither fits the whole
 DVD into RAM nor changes archive contents or decoding. Extra-RAM allocation and
 a bounded working-set cache are separate owners and are not implemented here.
 
+Fast I/O also has a separately guarded 128 MiB path for two small native file
+completions during loading. It preserves their original reads and completion
+routine; it does not extend this startup mount recipe or cache those assets.
+See [native completion ownership and qualification](doa3-fast-io-native-completion.md).
+
 The original `9D940` cache check still opens the DVD and existing utility file,
 queries metadata and utility free space, and closes its handles. A five-byte
 CALL at `9DAFE` replaces the final flag load. Its nine-byte immutable helper at

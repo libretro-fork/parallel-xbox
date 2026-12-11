@@ -6,6 +6,9 @@ def brace(src,start):
  while depth:
   depth+=(src[i]=='{')-(src[i]=='}');i+=1
  return src[b+1:i-1]
+runtime=(root/'patches/doa3/xemu-doa3-file-runtime.inc').read_text()
+aggregate=brace(runtime,'bool xemu_doa3_fast_io_pending(')
+
 def generate(u,s):
  save=brace(s,'bool lr_state_save(');load=brace(s,'bool lr_state_load(')
  save=save[:save.index('    LRStateHeader hdr;')];load=load[:load.index('    MigrationIncomingState *mis')]
@@ -20,33 +23,44 @@ def generate(u,s):
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
-static bool pending,restoring;static unsigned mutations,errors,locks,step,closed,retired,cancelled;
+static bool pending,file_pending,restoring;static unsigned mutations,errors,locks,step,closed,retired,cancelled,file_cancelled;
 static bool xemu_doa3_ready_motion_pending(void){return pending;}
-static void xemu_doa3_ready_motion_cancel(void){assert(step==1||step==0);pending=false;cancelled++;step=2;}
+static bool xemu_doa3_file_pending(void){return file_pending;}
+static bool xemu_doa3_retain_pending(void){return false;}
+static bool xemu_doa3_motion_pending(void){return false;}
+static bool xemu_doa3_expansion_pending(void){return false;}
+static bool xemu_doa3_fast_io_pending(void){''' + aggregate + r'''}
+static void xemu_doa3_file_cancel(void){assert(step==0||step==1);file_pending=false;file_cancelled++;step=2;}
+static void xemu_doa3_ready_motion_cancel(void){assert(step==2);pending=false;cancelled++;step=3;}
 static bool lr_state_restoring(void){return restoring;}
 static void error_setg(void*p,const char*s){(void)p;(void)s;errors++;}
 static void bql_lock(void){locks++;}static void bql_unlock(void){assert(locks);locks--;}
 static void invalidate_doa3_patch(void){mutations++;}static void poll_guest_title(void){mutations++;}
 static void vm_shutdown(void){step=1;}
-static void lr_disk_close_async_media(void){assert(!pending&&step==2);closed++;step=3;}
+static void lr_disk_close_async_media(void){assert(!pending&&!file_pending&&step==3);closed++;step=4;}
 static bool lr_state(bool save){(void)save;mutations++;return true;}
 enum{LR_CMD_SAVE,LR_CMD_LOAD};
 static bool save_state(void*errp){''' + save + r''' mutations++;return true;}
 static bool load_state(void*errp,bool*disk_newer){''' + load + r''' *disk_newer=false;mutations++;return true;}
-static void reset(void){void*opaque=NULL;(void)opaque;''' + reset + r''' assert(!pending);retired++;}
-static void stop(void){''' + stop + r''' assert(!pending&&closed);retired++;}
+static void reset(void){void*opaque=NULL;(void)opaque;''' + reset + r''' assert(!pending&&!file_pending);retired++;}
+static void stop(void){''' + stop + r''' assert(!pending&&!file_pending&&closed);retired++;}
 static bool command(int cmd){bool ok=true;switch(cmd){''' + command + r'''default:assert(0);}return ok;}
 int main(void){
- bool newer=true;pending=true;assert(!save_state(NULL)&&errors==1&&!mutations&&pending);assert(!load_state(NULL,&newer)&&errors==2&&newer&&!mutations&&pending);
- assert(!command(LR_CMD_SAVE)&&!locks&&!mutations&&pending);assert(!command(LR_CMD_LOAD)&&!locks&&!mutations&&pending);
- pending=false;assert(save_state(NULL)&&mutations==1);assert(load_state(NULL,&newer)&&!newer&&mutations==2);assert(command(LR_CMD_LOAD)&&mutations==6&&!locks);
- pending=true;restoring=true;reset();assert(pending&&!cancelled&&!retired);restoring=false;reset();assert(!pending&&cancelled==1&&retired==1);
- pending=true;step=0;stop();assert(!pending&&cancelled==2&&closed==1&&retired==2);
+ bool newer=true;
+ for(unsigned domain=0;domain<2;domain++){
+  pending=domain==0;file_pending=domain==1;
+  assert(!save_state(NULL)&&errors==domain*2+1&&!mutations);assert(!load_state(NULL,&newer)&&errors==domain*2+2&&newer&&!mutations);
+  assert(!command(LR_CMD_SAVE)&&!locks&&!mutations);assert(!command(LR_CMD_LOAD)&&!locks&&!mutations);
+  assert((domain==0?pending:file_pending)&&!cancelled&&!file_cancelled);
+ }
+ pending=file_pending=false;assert(save_state(NULL)&&mutations==1);assert(load_state(NULL,&newer)&&!newer&&mutations==2);assert(command(LR_CMD_LOAD)&&mutations==6&&!locks&&file_cancelled==1);
+ pending=file_pending=true;restoring=true;step=0;file_cancelled=0;reset();assert(pending&&file_pending&&!cancelled&&!file_cancelled&&!retired);restoring=false;reset();assert(!pending&&!file_pending&&cancelled==1&&file_cancelled==1&&retired==1);
+ pending=file_pending=true;step=0;stop();assert(!pending&&!file_pending&&cancelled==2&&file_cancelled==2&&closed==1&&retired==2);
  return 0;
 }
 '''
 base=generate(u,s)
-mutants=[('save-guard',u,s.replace('if (xemu_doa3_ready_motion_pending()) {','if (false) {',1)),('load-guard',u,s[:s.index('bool lr_state_load(')]+s[s.index('bool lr_state_load('):].replace('if (xemu_doa3_ready_motion_pending()) {','if (false) {',1)),('command-guard',u.replace('if (xemu_doa3_ready_motion_pending()) {','if (false) {'),s),('stop-cancel',u.replace('vm_shutdown();\n    xemu_doa3_ready_motion_cancel();','vm_shutdown();'),s)]
+mutants=[('save-guard',u,s.replace('if (xemu_doa3_fast_io_pending()) {','if (false) {',1)),('load-guard',u,s[:s.index('bool lr_state_load(')]+s[s.index('bool lr_state_load('):].replace('if (xemu_doa3_fast_io_pending()) {','if (false) {',1)),('command-guard',u.replace('if (xemu_doa3_fast_io_pending()) {','if (false) {'),s),('stop-cancel',u.replace('vm_shutdown();\n    xemu_doa3_file_cancel();\n    xemu_doa3_ready_motion_cancel();','vm_shutdown();\n    xemu_doa3_file_cancel();'),s),('stop-file-cancel',u.replace('vm_shutdown();\n    xemu_doa3_file_cancel();','vm_shutdown();'),s)]
 for cc in shlex.split(os.environ.get('TEST_COMPILERS','gcc clang')):
  with tempfile.TemporaryDirectory() as d:
   d=pathlib.Path(d)

@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef XEMU_DOA3_FILE_SOURCE_H
+#define XEMU_DOA3_FILE_SOURCE_H
+#include <stdint.h>
+typedef struct {uint32_t address,bytes;uint64_t hash;} Doa3FileSource;
+static const Doa3FileSource file_sources[]={
+{0x7e720,174,UINT64_C(0xce5bff4cdedf1357)},
+{0x7e860,88,UINT64_C(0x968dde9879643667)},
+{0x80070,28,UINT64_C(0x7e601d1c109b980c)},
+{0x1b1130,36,UINT64_C(0xc6d717f65a2f9ef0)},
+{0x1bab22,16,UINT64_C(0x119b13dcfed881ba)},
+{0x170710,37,UINT64_C(0x2f15a06ab17bd0db)},
+{0x169bc0,101,UINT64_C(0xa6fd37fb3be23a9f)},
+{0x170640,24,UINT64_C(0x8e2f2ad0cdbe1216)},
+{0x16a570,100,UINT64_C(0x4b082d55677b6406)},
+{0x16de70,121,UINT64_C(0x3d9f915b361811a1)},
+{0x9dda0,6,UINT64_C(0x7061f0175eae3f3a)},
+{0x9dd5f,35,UINT64_C(0x5f5eb91fcd2a8e31)},
+{0x9e1a7,59,UINT64_C(0x8c5b0edd81779277)},
+{0x9e24e,49,UINT64_C(0xda416734e7383302)},
+{0x9e340,59,UINT64_C(0x6d8fc2582731a88f)},
+{0x163134,81,UINT64_C(0xa55850b98a05200a)},
+{0x171080,60,UINT64_C(0x720a8f53e1e44cf1)},
+{0x1719e0,136,UINT64_C(0x9b8bfe81d4d9b51a)},
+{0x168cf0,165,UINT64_C(0xd6899df926793031)},
+};
+
+#endif

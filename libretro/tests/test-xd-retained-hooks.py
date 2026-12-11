@@ -13,6 +13,10 @@ prepare=function('bool xd_block_prepare(')
 # is intentionally outside this fixture, not modeled as a successful block.
 prepare=prepare[:prepare.index('    /* the mirror has one set')]
 prepare=prepare.replace('xd_block_prepare(','xd_block_prepare_admission(',1)+'    (void)idx; return true;\n}'
+header=(r/'hw/xbox/xbe-runtime.h').read_text()
+a=header.index('static inline bool xemu_doa3_file_pc(');b=header.index('\n}',a)+2
+predicate=header[a:b]
+stop=function('static unsigned xd_site_slot(')+'\n'+function('static int xd_site_stop(')
 guard='xemu_doa3_retain_hooks &&'
 assert guard in context and guard in prepare
 # The runtime helper being preserved must still cover these exact three PCs.
@@ -20,9 +24,22 @@ t=(r/'target/i386/tcg/translate.c').read_text()
 for pc in ['0x7e720','0x7e7aa','0x7e030']:assert 'db->pc_first == '+pc in t
 runtime=(r/'hw/xbox/xbe-runtime.c').read_text();start=runtime.index('static void doa3_retain_set_hooks(bool enabled)\n{');end=runtime.index('\n}',start)
 assert 'tb_flush__exclusive_or_serial()' in runtime[start:end]
-variants=[('positive',context+'\n'+prepare,False),
- ('remove-recovery-gate',context.replace(guard,'false &&',1)+'\n'+prepare,True),
- ('remove-prepare-gate',context+'\n'+prepare.replace(guard,'false &&',1),True)]
+# Execute the actual TCG start OR-condition and actual split operation.
+a=t.index('    if (xemu_doa3_file_pc(db->pc_first) ||');b=t.index('\n    }',a)+6
+start=t[a:b]
+a=t.index('    if (dc->base.is_jmp == DISAS_NEXT && xemu_doa3_file_pc(dc->base.pc_next))');b=t.index('\n    }',a)+6
+split=t[a:b]
+tcg='static void actual_tb_start(uint64_t pc) { struct {uint64_t pc_first;} value={pc},*db=&value;\n'+start+'\n}\n'
+tcg+='static int actual_split(uint64_t pc,int state) { struct {struct {int is_jmp;uint64_t pc_next;}base;}value={{state,pc}},*dc=&value;\n'+split+'\nreturn dc->base.is_jmp;\n}\n'
+body=predicate+'\n'+stop+'\n'+context+'\n'+prepare+'\n'+tcg
+variants=[('positive',body,False),
+ ('remove-recovery-gate',body.replace(guard,'false &&',1),True),
+ ('remove-prepare-gate',body.replace(prepare,prepare.replace(guard,'false &&',1),1),True),
+ ('remove-file-recovery-gate',body.replace('!xemu_doa3_file_pc(pc) && xd_active','xd_active',1),True),
+ ('remove-file-prepare-gate',body.replace('if (xemu_doa3_file_pc(pc)) return false;','if (false) return false;',1),True),
+ ('remove-file-stop-gate',body.replace('if (xemu_doa3_file_pc(pc)) return 1;','if (false) return 1;',1),True),
+ ('duplicate-tcg-helper',body.replace('gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first));','gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first)); gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first));',1),True),
+ ('remove-tcg-split',body.replace('dc->base.is_jmp = DISAS_TOO_MANY;','dc->base.is_jmp = DISAS_NEXT;',1),True)]
 with tempfile.TemporaryDirectory() as td:
  p=Path(td)
  for cc in shlex.split(os.environ.get('TEST_COMPILERS','gcc clang')):

@@ -92,6 +92,16 @@ jobs:
           python3 libretro/tests/test-doa3-ready-motion-pending.py
           python3 libretro/tests/test-doa3-ready-motion-transaction.py
           python3 libretro/tests/test-doa3-ready-lifecycle.py
+      - name: DOA3 native file completion guards and runtime adapter
+        env:
+          CCS: gcc clang
+        run: |
+          python3 libretro/tests/test-doa3-file-objects.py
+          python3 libretro/tests/test-doa3-file-conditions.py
+          python3 libretro/tests/test-doa3-file-memory.py
+          python3 libretro/tests/test-doa3-file-return.py
+          python3 libretro/tests/test-doa3-file-post.py
+          python3 libretro/tests/test-doa3-file-runtime.py
       - name: TLB dirty promotion preserves unrelated physical mappings
         run: |
           python3 libretro/tests/test-tlb-dirty.py . cc
