@@ -8,6 +8,9 @@ static const uint32_t B=0xc09530;
 static void terminal_setup(void){
  setup();fail=UINT32_MAX;fmv=(NonmotionFmvState){true,false};
  for(unsigned i=0;i<sizeof(nmt_sources)/sizeof(*nmt_sources);i++)for(unsigned j=0;j<nmt_sources[i].bytes;j++){uint32_t a=nmt_sources[i].address+j;ram[a]=(uint8_t)(a*17+29);}
+ for(unsigned i=0;i<sizeof(doa3_file_asset_guards)/sizeof(*doa3_file_asset_guards);i++)for(unsigned j=0;j<doa3_file_asset_guards[i].bytes;j++){uint32_t a=doa3_file_asset_guards[i].address+j;ram[a]=(uint8_t)(a*17+29);}
+ put(0x301618,0x3015c4);put(0x30161c,0x3015e0);
+ for(unsigned i=0;i<sizeof(doa3_file_assets)/sizeof(*doa3_file_assets);i++){const Doa3FileAsset*p=&doa3_file_assets[i];ram[(p->kind?0x3015e0:0x3015c4)+p->character]=(uint8_t)p->descriptor;}
  uint32_t n=expected.bytes/2048,sector=(uint32_t)(expected.offset/2048);
  put(U,0x201);put(U+8,B);put(U+0x14,0);put(U+0x18,sector);put(U+0x1c,n);put(U+0x20,0);put(U+0x24,expected.dest);put(U+0x28,expected.bytes);put(U+0x30,sector);
  put(M,0x10201);put(M+4,B);put(M+0x10,sector);put(M+0x14,expected.bytes);put(M+0x1c,expected.bytes);put(M+0x20,n);put(M+0x24,expected.dest);put(M+0x28,expected.bytes);put(M+0x2c,n);put(M+0x30,n);put(M+0x34,0);put(M+0x38,0);

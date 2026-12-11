@@ -19,8 +19,9 @@ static bool read_fixture(void *opaque,uint32_t a,void *out,unsigned n)
 int main(void)
 {
     unsigned mutations = 0;
-    for (unsigned run = 0; run < 2; run++) {
-        uint32_t bytes = run ? 69632 : 8192;
+    for (unsigned run = 0; run < 3; run++) {
+        const uint32_t sizes[]={6144,8192,69632};
+        uint32_t bytes = sizes[run];
         NmTerminalMetadata before, after;
         uint8_t *raw = (uint8_t *)&before;
         for (unsigned i = 0; i < sizeof(before); i++) raw[i] = (uint8_t)(i * 37 + 19);
@@ -63,6 +64,6 @@ int main(void)
     assert(!memcmp(&captured,&sentinel,sizeof(captured)));
     f.data.U[4]^=1;f.chain.M=UINT32_MAX;f.calls=0;
     assert(!nm_terminal_capture(read_fixture,&f,&f.chain,&captured)&&!f.calls);
-    printf("PASS native metadata oracle: two sizes, %u changed-byte refusals, admission/frontier controls\n", mutations);
+    printf("PASS native metadata oracle: three sizes, %u changed-byte refusals, admission/frontier controls\n", mutations);
     return 0;
 }

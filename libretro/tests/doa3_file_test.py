@@ -6,7 +6,7 @@ from pathlib import Path
 import hashlib,json,os,re,shlex,struct,subprocess,tempfile
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[1]
-PAT=r'\{0x([0-9a-f]+),(\d+),UINT64_C\(0x([0-9a-f]+)\)\}'
+PAT=r'\{0x([0-9a-f]+)u?,(\d+)u?,UINT64_C\(0x([0-9a-f]+)\)\}'
 def fnv(data):
  h=14695981039346656037
  for b in data:h=((h^b)*1099511628211)&0xffffffffffffffff
@@ -19,6 +19,10 @@ def headers():
   xbe=Path(os.environ['DOA3_TEST_XBE']).read_bytes()
   u=lambda a:struct.unpack_from('<I',xbe,a)[0]
   sections=[struct.unpack_from('<5I',xbe,u(0x120)-u(0x104)+i*56) for i in range(u(0x11c))]
+ profiles=json.loads((HERE/'doa3-file-asset-profiles.json').read_text())
+ asset_source=(ROOT/'patches/doa3/xemu-doa3-file-assets.h').read_text()
+ actual_rows=[[int(v) for v in m[:6]]+[int(m[6],16)] for m in re.findall(r'\{(\d+)u,(\d+)u,(\d+)u,(\d+)u,(\d+)u,UINT64_C\((\d+)\),0x([0-9a-f]+)u\}',asset_source)]
+ assert actual_rows==profiles,'Exact 35 asset metadata changed'
  for name,expected in pin.items():
   source=(ROOT/'patches/doa3'/name).read_text()
   assert [list(x) for x in re.findall(PAT,source)]==expected,('frozen profile changed',name)
@@ -33,6 +37,11 @@ def headers():
    data=bytearray(((a+j)*17+29)&255 for j in range(n))
    for p,v in [(0x3bef68+0x2c,0x1713f0),(0x3bef68+0x10,0x1717e0)]:
     if a<=p and p+4<=a+n:struct.pack_into('<I',data,p-a,v)
+   for p,v in [(0x301618,0x3015c4),(0x30161c,0x3015e0)]:
+    if a<=p and p+4<=a+n:struct.pack_into('<I',data,p-a,v)
+   for row in profiles:
+    p=(0x3015e0 if row[2] else 0x3015c4)+row[1]
+    if a<=p<a+n:data[p-a]=row[3]
    return '{0x%x,%d,UINT64_C(0x%016x)}'%(a,n,fnv(data))
   out[name]=re.sub(PAT,synthetic,source)
  for name in ['xemu-doa3-ready-memory.h','xemu-doa3-ready-read.h']:out[name]=(ROOT/'patches/doa3'/name).read_text()
@@ -54,6 +63,14 @@ def mutations(stage,base):
    'wrong-capacity':actual.replace('v.upper_capacity=nmc_u32(u+0x28)','v.upper_capacity=nmc_u32(u+0x1c)'),
    'wrong-high-offset':actual.replace('nmc_u32(f+0x138)<<32','nmc_u32(f+0x134)<<32'),
   }
+ elif stage=='assets':
+  mutants={'omit-source':base.replace('!doa3_file_asset_sources(read,o)', 'false'),
+   'wrong-caller':base.replace('p->caller==caller','(p->caller==caller||true)'),
+   'omit-kind':base.replace('v[8]!=p->kind','false'),
+   'omit-bank-bound':base.replace('bank>=4','false'),
+   'omit-char':base.replace('character!=p->character','false'),
+   'omit-dest-binding':base.replace('destination!=dest','false'),
+   'omit-output-ID':base.replace('((uint32_t)id[0]|(uint32_t)id[1]<<8)!=p->asset','false')}
  elif stage=='conditions':
   mutants={'omit-FMV':base.replace('!fmv->verified||fmv->active','false'),
    'omit-callback':base.replace('if(v.middle[14])','if(false)'),
@@ -86,9 +103,9 @@ def run(stage):
   with tempfile.TemporaryDirectory(prefix='doa3-file-') as td:
    tmp=Path(td)
    for n,source in allheaders.items():(tmp/n).write_text(source)
-   for n in ['objects','conditions','memory','return','post']:
+   for n in ['objects','conditions','memory','return','post','assets']:
     source=(HERE/('test-doa3-file-'+n+'.c')).read_text()
-    if n=='conditions' and stage in ['memory','return']:source=source.replace('int main(void)','int terminal_fixture_main(void)')
+    if n=='conditions' and stage in ['memory','return','assets']:source=source.replace('int main(void)','int terminal_fixture_main(void)')
     if n=='memory' and stage=='return':source=source.replace('int main(void)','int memory_fixture_main(void)')
     (tmp/('test-doa3-file-'+n+'.c')).write_text(source)
    mutants=mutations(stage,base)

@@ -6,6 +6,7 @@
 #include "xemu-doa3-file-return.h"
 #include "xemu-doa3-file-post.h"
 #include "xemu-doa3-file-source.h"
+#include "xemu-doa3-file-assets.h"
 #include "xemu-doa3-fps.h"
 typedef struct {
  bool used,submitted,closed;uint64_t id;uint32_t cr3,sp,asset,asset_word,dest,caller,slot,U;
@@ -123,7 +124,7 @@ static bool file_sources_hash(Doa3ReadyMapTracker*t)
  for(unsigned i=0;i<sizeof(file_sources)/sizeof(*file_sources);i++)if(!file_hash(t,file_sources[i].address,file_sources[i].bytes,file_sources[i].hash))return false;
  for(unsigned i=0;i<sizeof(nmc_sources)/sizeof(*nmc_sources);i++)if(!file_hash(t,nmc_sources[i].address,nmc_sources[i].bytes,nmc_sources[i].hash))return false;
  for(unsigned i=0;i<sizeof(nmt_sources)/sizeof(*nmt_sources);i++)if(!file_hash(t,nmt_sources[i].address,nmt_sources[i].bytes,nmt_sources[i].hash))return false;
- return !t->failed;
+ return !t->failed&&doa3_file_asset_sources(doa3_ready_map_virtual,t);
 }
 static bool file_frame(Doa3ReadyMapTracker*t,uint32_t S)
 {
@@ -138,6 +139,7 @@ static bool file_frame(Doa3ReadyMapTracker*t,uint32_t S)
 static bool file_extra_memory(Doa3ReadyMapTracker*t,NonmotionMemoryProof*p,uint32_t U)
 {
  for(unsigned i=0;i<sizeof(file_sources)/sizeof(*file_sources);i++)if(!nmm_range(t,p,file_sources[i].address,file_sources[i].bytes,1,false,true))return false;
+
  if(!nmm_range(t,p,U,0x138,2,false,false)||!nmm_range(t,p,0xb254f0,8,12,false,false))return false;
  for(unsigned i=0;i<p->count;i++)if(p->segments[i].write){
   NonmotionMemorySegment*a=&p->segments[i];
@@ -327,6 +329,12 @@ static bool file_receipt_sources(CPUState*c,uint64_t epoch)
 }
 static bool file_receipt_tuple(CPUState*c,const Doa3FileFlight*f)
 {uint32_t ret;return f->sp<=UINT32_MAX-16&&file_word(c,f->sp+12,&ret)&&ret==f->caller&&X86_CPU(c)->env.cr[3]==f->cr3;}
+static bool file_receipt_asset(CPUState*c,uint64_t epoch,uint32_t S,uint32_t raw_id,uint32_t dest,uint32_t caller,const Doa3FileAsset**out)
+{
+ Doa3ReadyMemory m={0};const Doa3FileAsset*p=NULL;
+ bool ok=ready_memory_init(&m,c,epoch)&&doa3_file_asset_bind(doa3_ready_map_virtual,&m.tracker,S,raw_id,dest,caller,&p);
+ ready_memory_close(&m);if(!ok||file_epoch!=epoch)return false;*out=p;return true;
+}
 static void file_receipts(CPUState*c,uint32_t pc)
 {
  if(pc!=0x7e720&&pc!=0x7e7c7&&pc!=0x7e88f&&pc!=0x7e8b5)return;
@@ -337,8 +345,8 @@ static void file_receipts(CPUState*c,uint32_t pc)
   if(sp>UINT32_MAX-96||!file_read(c,sp,frame,sizeof(frame)))return;
   for(unsigned i=0;i<4;i++)w[i]=doa3_ready_u32(frame+i*4);
   if(w[0]!=0x8007f)return;
-  uint32_t asset=w[1]&65535u;if(asset!=295&&asset!=89)return;
-  if(w[3]!=(asset==295?0x806b1u:0x80719u)||!file_read(c,0x48a528,&mode,1)||mode!=3||
+  uint32_t asset=w[1]&65535u;const Doa3FileAsset*profile=doa3_file_asset(asset,w[3]);if(!profile)return;
+  if(!file_receipt_asset(c,epoch,sp,w[1],w[2],w[3],&profile)||!file_read(c,0x48a528,&mode,1)||mode!=3||
     !file_read(c,0x480b70,&state,1)||state!=1||!file_word(c,0x4a0474,&phase)||phase!=5||
     !file_word(c,0x5e5c4c,&task)||task!=17||!file_receipt_sources(c,epoch)||!DOA3_RETAIN_RUNTIME_SOURCES(c)||
     !file_receipt_boundary(c,epoch,pc,sp,cr3))return;
@@ -347,7 +355,7 @@ static void file_receipts(CPUState*c,uint32_t pc)
    if(!file_flights[i].used)slot=i;
   }if(slot==2)return;
   file_flights[slot]=(Doa3FileFlight){.used=true,.id=++file_next_flight,.cr3=cr3,.sp=sp,.asset=asset,.asset_word=w[1],.dest=w[2],.caller=w[3],.slot=UINT32_MAX,
-   .expected_offset=asset==295?UINT64_C(60473344):UINT64_C(15147008),.expected_bytes=asset==295?8192:69632};return;
+   .expected_offset=profile->offset,.expected_bytes=profile->bytes};return;
  }
  unsigned found=2;
  for(unsigned i=0;i<2;i++){

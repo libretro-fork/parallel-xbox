@@ -102,6 +102,7 @@ jobs:
           python3 libretro/tests/test-doa3-file-return.py
           python3 libretro/tests/test-doa3-file-post.py
           python3 libretro/tests/test-doa3-file-runtime.py
+          python3 libretro/tests/test-doa3-file-assets.py
       - name: TLB dirty promotion preserves unrelated physical mappings
         run: |
           python3 libretro/tests/test-tlb-dirty.py . cc

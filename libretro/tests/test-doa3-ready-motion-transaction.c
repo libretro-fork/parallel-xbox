@@ -283,13 +283,27 @@ static int address_space_write(void*as,uint32_t pa,int attrs,const void*data,uns
 #include "commit.inc"
 
 static unsigned retained_calls,native_fix_entries;static bool retained_hit;
-static void doa3_kernel_runtime_entry(CPUState*c,uint64_t pc){(void)c;(void)pc;}
-static void xemu_doa3_motion_entry(CPUState*c,uint64_t pc){(void)c;(void)pc;}
+static bool parent_file_seen,parent_file_preempt;
+static unsigned parent_start_reads,parent_start_writes,parent_start_plans;
+/* Explicit external-file-hook seam: the actual dispatcher must invoke it
+ * before ANY ready-motion proof/publication, and its VM exit must preempt
+ * every subsequent dispatch stage. Its own callee is tested separately. */
+static void doa3_file_entry(CPUState*c,uint64_t pc){
+ (void)pc;assert(!parent_file_seen&&reads==parent_start_reads&&writes==parent_start_writes&&plans==parent_start_plans);
+ parent_file_seen=true;if(parent_file_preempt)cpu_loop_exit_noexc(c);
+}
+static void doa3_kernel_runtime_entry(CPUState*c,uint64_t pc){(void)c;(void)pc;assert(parent_file_seen);}
+static void xemu_doa3_motion_entry(CPUState*c,uint64_t pc){(void)c;(void)pc;assert(parent_file_seen);}
 static void doa3_retain_entry(CPUState*c,uint64_t pc){
+ assert(parent_file_seen);
  retained_calls++;if(pc==0x7e720&&retained_hit){c->env.eip=0x8007f;c->env.regs[R_ESP]+=4;c->env.regs[R_EAX]=5;cpu_loop_exit_noexc(c);}
 }
 
 #include "parent.inc"
+static void parent_apply(CPUState*c,uint64_t pc){
+ parent_file_seen=false;parent_start_reads=reads;parent_start_writes=writes;parent_start_plans=plans;
+ xemu_xbe_runtime_apply(c,pc);assert(parent_file_seen);
+}
 static void setup(void){
  raw_ok=true;batch_ready=1;batch_matches=true;submit_result=0;cancel_on_write=mutate_count_cpu=false;
  setup_mot(262,2);cpu.env.eip=0x7e720;cpu.env.regs[R_EBX]=ldl_le_p(input+40);
@@ -314,8 +328,14 @@ static void arm_chd(void){
 int main(void){
  for(unsigned i=0;i<sizeof(payload);i++)payload[i]=(uint8_t)(i*13+(i>>17));
  memcpy(decoded[0],payload,0x100000);memcpy(decoded[1],payload+0x100000,0x100000);
+ arm();unsigned preempt_retained=retained_calls,preempt_releases=releases;
+ parent_file_preempt=true;
+ if(!setjmp(escaped))parent_apply(&cpu,0x7e030);
+ assert(parent_file_seen&&!writes&&retained_calls==preempt_retained&&releases==preempt_releases&&xemu_doa3_ready_motion_pending());
+ parent_file_preempt=false;xemu_doa3_ready_motion_cancel();
  arm();CPUState atfix=cpu;unsigned old_retained=retained_calls,old_frames=mot_fix_frame_calls;
- if(!setjmp(escaped))xemu_xbe_runtime_apply(&cpu,0x7e030);
+ if(!setjmp(escaped))parent_apply(&cpu,0x7e030);
+ assert(parent_file_seen);
  assert(retained_calls==old_retained);
  assert(!stops&&!xemu_doa3_ready_motion_pending()&&loans==releases&&!ram_refs&&!gpu_held);
  assert(writes==2&&copied_count==((doa3_retain_profile(262)->bytes+2047u)&~2047u));
@@ -346,7 +366,8 @@ int main(void){
  assert(!ready_motion_commit_prepare(&cpu,&b)&&physical_calls==before&&!xemu_doa3_ready_motion_pending());
  setup();mot_pending=true;b=ready_motion_before(&cpu,0x7e720);assert(!ready_motion_commit_prepare(&cpu,&b));mot_pending=false;
  setup();retained_hit=true;unsigned oldloans=loans;
- if(!setjmp(escaped))xemu_xbe_runtime_apply(&cpu,0x7e720);
+ if(!setjmp(escaped))parent_apply(&cpu,0x7e720);
+ assert(parent_file_seen);
  assert(!xemu_doa3_ready_motion_pending()&&loans==oldloans&&cpu.env.eip==0x8007f&&cpu.env.regs[R_EAX]==5);retained_hit=false;
  setup();Doa3ReadyDomainMemory guarded;assert(ready_domain_memory_init(&guarded,&cpu,++ready_motion_commit_epoch));
  unsigned calls=physical_calls;uint32_t word;

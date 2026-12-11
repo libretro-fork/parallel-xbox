@@ -5,6 +5,7 @@
 #ifndef NONMOTION_TERMINAL_CONTRACT_H
 #define NONMOTION_TERMINAL_CONTRACT_H
 #include "xemu-doa3-file-objects.h"
+#include "xemu-doa3-file-assets.h"
 typedef struct {uint32_t asset,dest,bytes;uint64_t offset;} NonmotionCandidateExpected;
 typedef struct {bool verified,active;} NonmotionFmvState;
 enum {NMC_TARGET=1,NMC_SCOPE=2,NMC_COUNTERS=4,NMC_TERMINAL=8,
@@ -56,8 +57,9 @@ static inline bool nonmotion_candidate_conditions(NonmotionRead read,void*o,uint
     !nmt_word(read,o,0xb24fd8,4,&v.sdk_depth)||!nmt_word(read,o,0xb2562c,4,&v.buffer_depth)||
     !nmt_word(read,o,0xb2561c,4,&v.lower_busy)||!nmt_word(read,o,0xb25618,4,&v.apc_pending)||
     !nmt_word(read,o,0xb255f4,4,&v.reentry)||!nmt_word(read,o,v.chain.F+0x148,4,&v.submit_needed))return false;
- if(!((e->asset==295&&e->bytes==8192&&e->offset==UINT64_C(60473344))||
-      (e->asset==89&&e->bytes==69632&&e->offset==UINT64_C(15147008)))||
+ if(!doa3_file_asset_sources(read,o))return false;
+ const Doa3FileAsset*profile=doa3_file_asset_id(e->asset);
+ if(!profile||e->bytes!=profile->bytes||e->offset!=profile->offset||
     !e->dest||(uint64_t)e->dest+e->bytes>UINT32_MAX)v.refusal_mask|=NMC_TARGET;
  if(mode!=3||state!=1||phase!=5||group!=1||!fmv->verified||fmv->active)v.refusal_mask|=NMC_SCOPE;
  for(unsigned task=5;task<=14;task++){uint32_t flags;if(!nmt_word(read,o,0x5e5a08+task*32,4,&flags))return false;if((flags&1)&&!(flags&32))v.refusal_mask|=NMC_SCOPE;}

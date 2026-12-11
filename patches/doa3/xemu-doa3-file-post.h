@@ -47,11 +47,12 @@ static inline void nm_post_u32(uint8_t *p, uint32_t value)
 
 /* Source-proven INTEGER-ONLY terminal route: buffer ready publication comes
  * first, then middle completion. Upper publication/release has not run yet.
+ * Caller separately binds an exact known asset profile; size alone grants no authority.
  * This validates final metadata, not instruction ordering or call authority. */
 static inline bool nm_terminal_post_matches(const NmTerminalMetadata *before,
     const NmTerminalMetadata *after, uint32_t bytes)
 {
-    if (!before || !after || (bytes != 8192 && bytes != 69632) ||
+    if (!before || !after || (bytes != 6144 && bytes != 8192 && bytes != 69632) ||
         before->M[0] != 1 || before->M[1] != 2 || before->M[2] != 1 ||
         before->M[3] || nmc_u32(before->M + 0x34) ||
         nmc_u32(before->M + 0x38) || nmc_u32(before->B + 0xc) ||

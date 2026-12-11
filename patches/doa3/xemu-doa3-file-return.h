@@ -24,6 +24,9 @@ static inline bool nonmotion_return_stack(Doa3ReadyMapTracker*t,const NonmotionM
  const uint32_t pe_at[]={0x80010000,0x8001003c,0x80010100,0x80010134,0x80010178,0x800102d0,0x80010484};
  const unsigned pe_n[]={4,4,4,4,4,16,4};
  for(unsigned i=0;i<7;i++)if(!nmm_range(t,&p,pe_at[i],pe_n[i],1,false,true))return false;
+ if(!doa3_file_asset_sources(doa3_ready_map_virtual,t))return false;
+ for(unsigned i=0;i<sizeof(doa3_file_asset_guards)/sizeof(*doa3_file_asset_guards);i++)
+  if(!nmm_range(t,&p,doa3_file_asset_guards[i].address,doa3_file_asset_guards[i].bytes,1,false,true))return false;
  for(unsigned i=0;i<sizeof(nmm_kernel)/sizeof(*nmm_kernel);i++){
   uint64_t h=UINT64_C(14695981039346656037);unsigned done=0;
   while(done<nmm_kernel[i].bytes){uint8_t b[128];unsigned k=nmm_kernel[i].bytes-done;if(k>128)k=128;

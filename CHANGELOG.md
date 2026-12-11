@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extend DOA3's guarded native file completion to 35 source-table-qualified fighter-sprite entries, including the verified 6 KiB class. Exact selector and destination bindings remain required. Live coverage is limited to the documented profiles; no general loading-time or FPS gain is claimed.
+
 - Repair the Fast I/O entry regression fixture for native file-completion dispatch, with explicit ordering and early-exit checks. Existing startup and motion controls remain; runtime behavior is unchanged.
 
 - DOA3 Fast I/O can service two verified small archive completions earlier in the native loading worker on the supported 128 MiB USA layout. Original reads, completion code and final yield remain in use. RAW functional checks passed; positive CHD coverage and loading-latency benefits remain unqualified.

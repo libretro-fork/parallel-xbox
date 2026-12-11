@@ -171,5 +171,37 @@
     ]
   ],
   "xemu-doa3-file-return.h": [],
-  "xemu-doa3-file-post.h": []
+  "xemu-doa3-file-post.h": [],
+  "xemu-doa3-file-assets.h": [
+    [
+      "517c0",
+      "38",
+      "3fa32ad94bee0e07"
+    ],
+    [
+      "6a9e0",
+      "180",
+      "fca18b1a45be180f"
+    ],
+    [
+      "8066c",
+      "208",
+      "cd7b9f1084de5913"
+    ],
+    [
+      "301618",
+      "8",
+      "5dae598e7c004ab1"
+    ],
+    [
+      "3015c4",
+      "25",
+      "a2d5afe9a0933c9b"
+    ],
+    [
+      "3015e0",
+      "25",
+      "de322a6fced7cf87"
+    ]
+  ]
 }
