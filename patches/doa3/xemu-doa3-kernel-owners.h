@@ -41,21 +41,34 @@ static inline bool doa3_kernel_layout_pool(Doa3UpperRead read,void *p,const uint
        allocated>DOA3_MM_BOOT_CAPACITY||freecount+allocated!=DOA3_MM_BOOT_CAPACITY||
        !doa3_boot_zero(read,p,DOA3_UPPER_META+0x90,4096-0x90))return false;
     memset(seen,0,sizeof(seen));unsigned linked=0;
+    /* Interleave independent lists so the bounded PFN reader can reuse each
+     * metadata page. Native list order need not be sorted: every link, tail,
+     * duplicate and allocation predicate remains mandatory. Call-local only. */
+    uint32_t next[32],prev[32],tail[32];
     for(unsigned color=0;color<32;color++) {
-        uint32_t head=doa3_boot_u32(heads+color*4),link=head&0xffff,prev=0xfffe;
-        if(link==0xfffe) {if(head>>16!=0xfffe)return false;continue;}
-        while(link!=0xfffe) {
+        uint32_t head=doa3_boot_u32(heads+color*4);
+        next[color]=head&0xffff;prev[color]=0xfffe;tail[color]=head>>16;
+        if(next[color]==0xfffe&&tail[color]!=0xfffe)return false;
+    }
+    bool active;
+    do {
+        active=false;
+        for(unsigned color=0;color<32;color++) {
+            uint32_t link=next[color];
+            if(link==0xfffe)continue;
+            active=true;
+            if(link&1)return false;
             uint32_t pfn=(link<<4)+color;
-            if((link&1)||pfn<DOA3_UPPER_FIRST_PFN||pfn>=DOA3_UPPER_END_PFN)return false;
+            if(pfn<DOA3_UPPER_FIRST_PFN||pfn>=DOA3_UPPER_END_PFN)return false;
             unsigned index=pfn-DOA3_UPPER_FIRST_PFN;
             if(seen[index/8]&(1u<<(index%8)))return false;
             seen[index/8]|=(uint8_t)(1u<<(index%8));
-            if(!doa3_boot_word(read,p,0x83ff0000+pfn*4,&v)||v&1||v>>16!=prev)return false;
-            prev=link;link=v&0xffff;
+            if(!doa3_boot_word(read,p,0x83ff0000+pfn*4,&v)||v&1||v>>16!=prev[color])return false;
+            prev[color]=link;next[color]=v&0xffff;
             if(++linked>freecount)return false;
         }
-        if(prev!=head>>16)return false;
-    }
+    } while(active);
+    for(unsigned color=0;color<32;color++)if(prev[color]!=tail[color])return false;
     if(linked!=freecount)return false;
     if(allocated!=expected)return false;
     unsigned busy=0,terminal=0,run=0;uint32_t run_first=0;

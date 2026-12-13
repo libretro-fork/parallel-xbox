@@ -57,6 +57,7 @@ jobs:
       - name: DOA3 retained motion ownership and state compatibility
         run: |
           python3 libretro/tests/test-doa3-kernel-layout.py
+          python3 libretro/tests/test-doa3-pfn-walk.py --run
           cc -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -I. libretro/tests/test-doa3-kernel-runtime.c -o /tmp/doa3-kernel-runtime
           /tmp/doa3-kernel-runtime
           python3 libretro/tests/test-doa3-motion-runtime.py
