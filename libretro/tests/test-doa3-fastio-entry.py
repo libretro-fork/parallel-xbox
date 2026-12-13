@@ -16,6 +16,9 @@ start = source.index('void xemu_xbe_runtime_apply(')
 end = source.index('    uint8_t h[0x178]', start)
 prefix = source[start:end] + '}\n'
 has_file_entry = 'doa3_file_entry(cpu, pc);' in prefix
+has_ngb_entry = 'ngb_fast_io_entry_apply(cpu);' in prefix
+if not revision:
+    assert has_ngb_entry, 'Current dispatcher must retain NGB Fast I/O hook'
 def require_current_file_entry(candidate, historical_revision):
     assert historical_revision or 'doa3_file_entry(cpu, pc);' in candidate, 'Current dispatcher must retain native file hook'
 require_current_file_entry(prefix, revision)
@@ -36,6 +39,12 @@ typedef struct { int unused; } CPUState;
 typedef struct { bool valid; } Doa3ReadyMotionBefore;
 enum { READY_MOTION_PRE_NATIVE, READY_MOTION_PRE_RETRY_READ, READY_MOTION_PRE_COMMITTED_FIX };
 #define DOA3_EXPANSION_ENTRY 0x1651a5
+#define NGB_FAST_IO_ENTRY 0x32b385
+#if HAVE_NGB_ENTRY
+static bool ngb_fast_io=true,ngb_fast_io_media=true,ngb_supported=true;
+static unsigned ngb_applications,ngb_writes;
+static bool ngb_fast_io_entry_apply(CPUState*c){(void)c;ngb_applications++;if(ngb_supported)ngb_writes++;return ngb_supported;}
+#endif
 static bool doa3_fast_io=true,constructor,native_call,cache_call,apply_ok=true;
 static unsigned applications,disabled,cache_entries;
 static unsigned ready_action,after_calls,armed;static bool retained_hit,last_retry,file_hit;
@@ -58,6 +67,14 @@ static void xemu_doa3_expansion_entry(CPUState*c,uint64_t p){(void)c;(void)p;rec
 '''
 checks = r'''
 int main(void){CPUState cpu={0};constructor=true;
+#if HAVE_NGB_ENTRY
+ ngb_fast_io=false;xemu_xbe_runtime_apply(&cpu,NGB_FAST_IO_ENTRY);assert(!ngb_applications&&!ngb_writes);
+ ngb_fast_io=true;ngb_fast_io_media=false;xemu_xbe_runtime_apply(&cpu,NGB_FAST_IO_ENTRY);assert(!ngb_applications&&!ngb_writes);
+ ngb_fast_io_media=true;xemu_xbe_runtime_apply(&cpu,NGB_FAST_IO_ENTRY+1);assert(!ngb_applications&&!ngb_writes);
+ ngb_supported=false;xemu_xbe_runtime_apply(&cpu,NGB_FAST_IO_ENTRY);assert(ngb_applications==1&&!ngb_writes);
+ ngb_supported=true;xemu_xbe_runtime_apply(&cpu,NGB_FAST_IO_ENTRY);assert(ngb_applications==2&&ngb_writes==1);
+ ngb_applications=ngb_writes=applications=disabled=cache_entries=0;clear_dispatch();
+#endif
  xemu_xbe_runtime_apply(&cpu,DOA3_EXPANSION_ENTRY);assert(applications==1&&cache_entries==1);
  native_call=true;xemu_xbe_runtime_apply(&cpu,DOA3_EXPANSION_ENTRY);assert(applications==1);
  native_call=false;cache_call=true;xemu_xbe_runtime_apply(&cpu,DOA3_EXPANSION_ENTRY);assert(applications==1);
@@ -82,11 +99,14 @@ int main(void){CPUState cpu={0};constructor=true;
  file_hit=false;ready_action=READY_MOTION_PRE_NATIVE;clear_dispatch();
  xemu_xbe_runtime_apply(&cpu,0x169bd4);assert(!strcmp(dispatch,"FPBKMRAE"));
 #endif
+#if HAVE_NGB_ENTRY
+ assert(!ngb_applications&&!ngb_writes);
+#endif
  return 0;}
 '''
 cc = shlex.split(os.environ.get('CC', 'cc'))
 flags = shlex.split(os.environ.get('CFLAGS', '-fsanitize=address,undefined -fno-sanitize-recover=all'))
-fixture = ('#define HAVE_FILE_ENTRY ' + str(int(has_file_entry)) +
+fixture = ('#define HAVE_NGB_ENTRY ' + str(int(has_ngb_entry)) + '\n#define HAVE_FILE_ENTRY ' + str(int(has_file_entry)) +
     '\n#define FILE_PREFIX "' + ('F' if has_file_entry else '') + '"\n') + fixture
 with tempfile.TemporaryDirectory() as work:
     work = Path(work)
@@ -101,6 +121,13 @@ with tempfile.TemporaryDirectory() as work:
         mutants['file-hook-after-ready'] = prefix.replace('    doa3_file_entry(cpu, pc);', '').replace(
             '    unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);',
             '    unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);\n    doa3_file_entry(cpu, pc);')
+    if has_ngb_entry:
+        gate = 'pc == NGB_FAST_IO_ENTRY && ngb_fast_io && ngb_fast_io_media'
+        assert gate in prefix
+        mutants['ngb-gate-omitted'] = prefix.replace('if ('+gate+')', 'if (true)')
+        mutants['ngb-wrong-entry'] = prefix.replace('pc == NGB_FAST_IO_ENTRY', 'pc == DOA3_EXPANSION_ENTRY')
+        mutants['ngb-media-bypassed'] = prefix.replace(' && ngb_fast_io_media', '')
+        mutants['ngb-off-bypassed'] = prefix.replace(' && ngb_fast_io &&', ' &&')
     assert all(value!=prefix for value in mutants.values())
     for name,code in [('actual',prefix)]+list(mutants.items()):
         path = work / (name+'.c')
@@ -113,4 +140,6 @@ with tempfile.TemporaryDirectory() as work:
             assert result.returncode != 0 and b'assert' in result.stderr.lower(), result
         else:
             assert result.returncode == 0, result.stderr
-print('PASS actual DOA3 startup/loading dispatch: original FastIO checks, file-hook precedence/exit, retained-first/copy-skip/retry; '+str(len(mutants))+' assertion mutants rejected')
+ngb_note = 'NGB OFF/media/entry/source exclusion, ' if has_ngb_entry else 'legacy revision excludes NGB checks, '
+print('PASS actual startup/loading dispatch: original DOA3 FastIO checks, '+ngb_note+
+      'file-hook precedence/exit, retained-first/copy-skip/retry; '+str(len(mutants))+' assertion mutants rejected')

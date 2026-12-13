@@ -147,6 +147,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "disabled"
     },
     {
+        "xemu_ngb_fast_io",
+        "Ninja Gaiden Black - Fast I/O Enhancements (Restart Content)",
+        "Fast I/O Enhancements (Restart Content)",
+        "Use the original DVD archive readers instead of bulk HDD installation in the qualified USA release of Ninja Gaiden Black. Enabled by default after executable and media checks; unsupported or unsafe layouts keep native behavior. Start skips supported story, gallery and scripted FMVs through their native exit paths, including first-view story movies after the original input delay. OFF restores native caching and movie controls on a fresh boot. Restart content after changing it.",
+        NULL,
+        "patch_manager",
+        {
+            { "enabled", "ON" },
+            { "disabled", "OFF" },
+            { NULL, NULL },
+        },
+        "enabled" /* Qualified native readers need no additional guest RAM. */
+    },
+    {
         "xemu_ngb_unlocked_fps",
         "Ninja Gaiden Black - Unlocked FPS (Experimental)",
         "Unlocked FPS (Experimental)",

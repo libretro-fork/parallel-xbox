@@ -19,6 +19,14 @@
 #include "patches/doa3/xemu-doa3-motion-disc.h"
 #include "patches/doa3/xemu-doa3-expansion-reservation.inc"
 #include "patches/doa3/xemu-doa3-startup-runtime.inc"
+#include "patches/ngb/xemu-ngb-fast-io-disc.h"
+#include "patches/ngb/xemu-ngb-fast-io-runtime.inc"
+static bool ngb_fast_io, ngb_fast_io_media;
+void xemu_ngb_fast_io_configure(bool enabled)
+{
+    ngb_fast_io = enabled;
+    ngb_fast_io_media = false;
+}
 
 static bool doa3_motion_entry_publish(CPUState *cpu, uint32_t upper_virtual)
 {
@@ -178,6 +186,8 @@ static uint32_t disc_entry(BlockBackend *blk)
                 !(cert = disc_bytes(blk, file + c - 0x10000, sizeof(cbuf), cbuf))) {
                 return 0;
             }
+            if (ngb_fast_io_probe(h, sizeof(hbuf), cert, sizeof(cbuf)))
+                return NGB_FAST_IO_ENTRY;
             XbeRuntimePlan plan;
             uint32_t doa3_entry = xemu_doa3_expansion_probe(h, sizeof(hbuf),
                                                           cert, sizeof(cbuf));
@@ -199,6 +209,9 @@ static uint32_t disc_entry(BlockBackend *blk)
 void xemu_xbe_runtime_disc(BlockBackend *blk)
 {
     uint32_t entry = disc_entry(blk);
+    int64_t bytes = blk ? blk_getlength(blk) : -1;
+    ngb_fast_io_media = ngb_fast_io && entry == NGB_FAST_IO_ENTRY && bytes > 0 &&
+        ngb_fast_io_disc_eligible(doa3_motion_source_read, blk, (uint64_t)bytes);
     if (entry != xemu_xbe_runtime_entry) {
         xemu_xbe_runtime_entry = entry;
         /* TBs with this entry always get the helper, even if the header is
@@ -389,6 +402,8 @@ void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
         xemu_doa3_expansion_set_reservation_required(false);
     }
     xemu_doa3_expansion_entry(cpu, pc);
+    if (pc == NGB_FAST_IO_ENTRY && ngb_fast_io && ngb_fast_io_media)
+        ngb_fast_io_entry_apply(cpu);
     uint8_t h[0x178], cert[0x1dc], flags[4];
     XbeRuntimePlan plan;
     if ((pc != xemu_xbe_runtime_entry && pc != xemu_xbe_runtime_entry2) ||

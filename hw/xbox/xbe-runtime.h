@@ -82,6 +82,8 @@ void xemu_doa3_retain_reset(void);
 extern bool xemu_d3d8_state_filter;
 void xemu_xbe_runtime_frame(CPUState *cpu);
 void xemu_xbe_runtime_disc(BlockBackend *blk);
+/* Restart-content policy; no host payload owners or asynchronous work. */
+void xemu_ngb_fast_io_configure(bool enabled);
 /* Bounded source-build qualification before enabling the upper RAM kernel. */
 bool xemu_doa3_motion_disc_eligible(BlockBackend *blk);
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc);
