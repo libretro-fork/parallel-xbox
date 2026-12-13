@@ -1,8 +1,9 @@
 # DOA3 native file completion
 
 Fast I/O has a separate, bounded completion path for 35 source-table-qualified
-fighter-sprite archive entries in the original USA build: 18 kind0 entries of
-6 or 8 KiB and 17 kind1 entries of 68 KiB. It requires 128 MiB System Memory,
+fighter-sprite archive entries and two character-data BIN entries in the original
+USA build. Sprites comprise 18 kind0 entries of 6 or 8 KiB and 17 kind1 entries
+of 68 KiB. It requires 128 MiB System Memory,
 the supported kernel owner already initialized, and the exact verified loading
 worker and file-object state. It is not a general file-read replacement or a
 resident HUD/texture cache. OFF and unsupported requests keep native behavior.
@@ -44,6 +45,45 @@ Current lazy-FPU ownership and pending interrupts are preserved. No new RAM
 reservation, asset cache, persistent state schema or host completion signal is
 introduced. This path is independent of the existing main-motion RAW/CHD
 transport described in [motion loading ownership](doa3-ready-motion.md).
+
+## Character-data completion
+
+Only `kasumi.bin` (asset 292, 77,824 requested bytes) and `koryu.bin`
+(asset 612, 75,776 requested bytes) are added. These are the game's original
+sector-rounded reads, selected by category zero at `7E8C0` and caller `8062C`.
+They use a separate binding contract from the sprite descriptors. At READ entry
+the actual ESI, full ID, duplicate arguments and native bank pointer must match.
+During the wait, `7E860` reuses the first twelve entry-stack bytes; later checks
+use only the surviving caller, original arguments and bank word, together with
+the live native handle/object receipt and fresh item/table bindings. The saved
+request tuple does not authorize a call on the loading task's stack.
+
+Before native entry and again on return, the adapter proves the current owned
+allocation recipe, four native lower-memory PFN runs and the entire 96 KiB BIN
+slice's canonical mappings and aliases. It reads no BIN payload to establish
+this evidence and allocates no new asset storage. Only the missing tail map
+segments are appended to the existing requested-range proof. The 128-segment
+bound stays fixed; contexts that exceed it use the native path before entry.
+The original `7DD40` in-place resource fixup and all later publication remain
+native. The postcondition oracle admits only the two additional exact lengths.
+
+An initial private attempt used an overly strict entry-stack recheck and
+recorded zero new calls; it is fallback evidence, not an optimization positive.
+The corrected RAW diagnostic recorded one native entry and successful return
+for each BIN. A separate plain build passed a Direct next-opponent transition
+and save, fresh Vulkan and OpenGL restores with zero RAM bytes differing, and
+a requested-recompiler transition. An OFF diagnostic recorded zero BIN calls.
+These are private restored-checkpoint functional checks, with diagnostic
+health-fixture ancestry, not fresh-boot combat, full audio/video or timing
+qualification. Positive CHD BIN coverage remains unqualified.
+
+The added portable binder and owner suites retain all 35 sprite controls and
+exercise corrupted frames, source/ID/bank bindings, native PFNs, all BIN mapping
+pages, byte aliases, bounded-proof exhaustion, unchanged refusal outputs and
+compiled omission mutants with GCC and Clang sanitizers. The owner composition
+fixture names its existing kernel/recipe seams; a separate private saved-state
+fixture also exercises the unmodified kernel and allocation helpers. CPU
+contracts do not replace reference-hardware first-play qualification.
 
 ## Evidence and limits
 

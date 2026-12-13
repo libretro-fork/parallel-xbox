@@ -52,7 +52,7 @@ static inline void nm_post_u32(uint8_t *p, uint32_t value)
 static inline bool nm_terminal_post_matches(const NmTerminalMetadata *before,
     const NmTerminalMetadata *after, uint32_t bytes)
 {
-    if (!before || !after || (bytes != 6144 && bytes != 8192 && bytes != 69632) ||
+    if (!before || !after || (bytes != 6144 && bytes != 8192 && bytes != 69632 && bytes != 77824 && bytes != 75776) ||
         before->M[0] != 1 || before->M[1] != 2 || before->M[2] != 1 ||
         before->M[3] || nmc_u32(before->M + 0x34) ||
         nmc_u32(before->M + 0x38) || nmc_u32(before->B + 0xc) ||

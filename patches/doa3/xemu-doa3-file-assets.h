@@ -4,8 +4,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
-/* Exact USA sprite rows selected by original517C0/6A9E0. No wildcard IDs,
- * arbitrary length, kind2, streaming, or payload data are admitted. */
+/* Exact USA sprite rows selected by original517C0/6A9E0 and two separately
+ * bound category-zero BIN rows. No wildcard IDs, arbitrary lengths, streaming,
+ * or payload data are admitted. */
 typedef bool (*Doa3FileAssetRead)(void*,uint32_t,void*,unsigned);
 typedef struct {
  uint32_t asset,character,kind,descriptor,bytes;uint64_t offset;uint32_t caller;
@@ -46,6 +47,8 @@ static const Doa3FileAsset doa3_file_assets[]={
  {98u,19u,1u,56u,69632u,UINT64_C(15773696),0x80719u},
  {99u,20u,1u,57u,69632u,UINT64_C(15843328),0x80719u},
  {100u,24u,1u,58u,69632u,UINT64_C(15912960),0x80719u},
+ {292u,5u,2u,0u,77824u,UINT64_C(58552320),0x8062cu},
+ {612u,14u,2u,0u,75776u,UINT64_C(139171840),0x8062cu},
 };
 static const struct {uint32_t address,bytes;uint64_t hash;} doa3_file_asset_guards[]={
  {0x517c0u,38u,UINT64_C(0x3fa32ad94bee0e07)},
@@ -54,6 +57,21 @@ static const struct {uint32_t address,bytes;uint64_t hash;} doa3_file_asset_guar
  {0x301618u,8u,UINT64_C(0x5dae598e7c004ab1)},
  {0x3015c4u,25u,UINT64_C(0xa2d5afe9a0933c9b)},
  {0x3015e0u,25u,UINT64_C(0xde322a6fced7cf87)},
+
+};
+static const struct {uint32_t address,bytes;uint64_t hash;} doa3_file_bin_asset_guards[]={
+ {0x7e8c0u,101u,UINT64_C(0x9d0754bfa086c1a3)},
+ {0x7e928u,20u,UINT64_C(0xd877a23c95493ee8)},
+ {0x308568u,104u,UINT64_C(0x39a8be0dc685aa9c)},
+ {0x7e9c0u,187u,UINT64_C(0xe9599c6d516fcadc)},
+ {0x80500u,39u,UINT64_C(0x4b081f0dde1ed65c)},
+ {0x805d1u,155u,UINT64_C(0x815e49e39e455579)},
+ {0x80070u,28u,UINT64_C(0x7e601d1c109b980c)},
+ {0x7dd20u,30u,UINT64_C(0x5d272d762353ab41)},
+ {0x7dd40u,555u,UINT64_C(0x8c6aff1054e2e6cf)},
+ {0x7df6cu,75u,UINT64_C(0xbffbf46612272199)},
+ {0x7e860u,88u,UINT64_C(0x968dde9879643667)},
+ {0x9e552u,74u,UINT64_C(0xb3925a4f58d477be)},
 };
 static inline const Doa3FileAsset*doa3_file_asset_id(uint32_t id)
 {
@@ -86,7 +104,7 @@ static inline bool doa3_file_asset_bind(Doa3FileAssetRead read,void*o,uint32_t S
  uint32_t raw_id,uint32_t dest,uint32_t caller,const Doa3FileAsset**out)
 {
  const Doa3FileAsset*p=doa3_file_asset(raw_id&65535u,caller);uint8_t b[44],id[2],flag,index;uint32_t v[11],ptr,destination;
- if(!read||!out||!p||S>UINT32_MAX-96||!dest||!doa3_file_asset_sources(read,o)||!read(o,S,b,sizeof(b)))return false;
+ if(!read||!out||!p||p->kind>=2||S>UINT32_MAX-96||!dest||!doa3_file_asset_sources(read,o)||!read(o,S,b,sizeof(b)))return false;
  for(unsigned i=0;i<11;i++)v[i]=doa3_file_asset_u32(b+i*4);
  unsigned bank=v[6]&255u,character=v[7]&255u;
  if(v[0]!=0x8007f||(v[1]&65535u)!=p->asset||v[2]!=dest||v[3]!=caller||(v[4]&65535u)!=p->asset||v[5]!=dest||
@@ -98,4 +116,71 @@ static inline bool doa3_file_asset_bind(Doa3FileAssetRead read,void*o,uint32_t S
  if(p->kind&&(!read(o,0x487c9e,&flag,1)||!flag))return false;
  *out=p;return true;
 }
+static inline bool doa3_file_bin_asset_sources(Doa3FileAssetRead read,void*o)
+{
+ if(!doa3_file_asset_sources(read,o))return false;
+ for(unsigned i=0;i<sizeof(doa3_file_bin_asset_guards)/sizeof(*doa3_file_bin_asset_guards);i++){
+  uint64_t h=UINT64_C(14695981039346656037);unsigned done=0;
+  while(done<doa3_file_bin_asset_guards[i].bytes){uint8_t b[128];unsigned n=doa3_file_bin_asset_guards[i].bytes-done;if(n>sizeof(b))n=sizeof(b);
+   if(!read(o,doa3_file_bin_asset_guards[i].address+done,b,n))return false;
+   for(unsigned j=0;j<n;j++)h=(h^b[j])*UINT64_C(1099511628211);
+   done+=n;
+  }if(h!=doa3_file_bin_asset_guards[i].hash)return false;
+ }return true;
+}
+
+/* Bin READ is a distinct original selector path. `worker_item` MUST be the
+ * actual entry ESI, never reconstructed from stackbank. No owner authority:
+ * caller separately proves current allocation/PFN/maps/alias/thread/transaction.
+ * bytes is the original rounded AFS extent, not logical .bin file length. */
+typedef struct {
+ uint32_t read_sp,raw_id,destination,caller,worker_item;
+} Doa3FileBinContext;
+static inline bool doa3_file_bin_asset_bind(Doa3FileAssetRead read,void*o,
+ const Doa3FileBinContext*c,const Doa3FileAsset**out)
+{
+ if(!read||!c||!out||!c->destination||c->read_sp>UINT32_MAX-48)return false;
+ const Doa3FileAsset*p=doa3_file_asset(c->raw_id,c->caller);
+ if(!p||p->kind!=2||p->descriptor||!doa3_file_bin_asset_sources(read,o))return false;
+ uint8_t b[48],item[3],id[2];uint32_t v[12],dest;
+ if(!read(o,c->read_sp,b,sizeof(b)))return false;
+ for(unsigned i=0;i<12;i++)v[i]=doa3_file_asset_u32(b+i*4);
+ unsigned bank=v[11]&255u;
+ if(v[0]!=0x8007f||v[1]!=c->raw_id||v[2]!=c->destination||v[3]!=0x8062c||
+    v[4]!=c->raw_id||v[5]!=c->destination||bank>=4||
+    c->worker_item!=0x4a104a+bank*6)return false;
+ if(!read(o,c->worker_item,item,sizeof(item))||item[0]!=2||item[1]!=p->character||
+    !read(o,0x308568+p->character*4,id,2)||
+    ((uint32_t)id[0]|(uint32_t)id[1]<<8)!=c->raw_id||
+    !doa3_file_asset_word(read,o,0x4889bc+bank*28,&dest)||dest!=c->destination)return false;
+ /* item[2] is costume/category used by earlier7E9C0, not this category0 bin
+  * selector. Do not equate it with profile.kind or invent a zero constraint. */
+ *out=p;return true;
+}
+
+/* The original8007F cleanup and7E860 PUSH EBX/PUSH ESI/PUSH1 overwrite
+ * READ S+0/+4/+8. Only the original caller/arguments and workerbank survive.
+ * This validates a captured request association, NOT current-thread/fiber or
+ * native-call authority. The live native request chain and the file-service
+ * worker's fresh ownership, mappings and call protocol supply that authority.
+ * `worker_item` is the numeric actual ESI captured at READ, never synthesized. */
+static inline bool doa3_file_bin_asset_continue(Doa3FileAssetRead read,void*o,
+ const Doa3FileBinContext*c,const Doa3FileAsset**out)
+{
+ if(!read||!c||!out||!c->destination||c->read_sp>UINT32_MAX-48)return false;
+ const Doa3FileAsset*p=doa3_file_asset(c->raw_id,c->caller);
+ if(!p||p->kind!=2||p->descriptor||!doa3_file_bin_asset_sources(read,o))return false;
+ uint8_t b[36],item[3],id[2];uint32_t v[9],dest;
+ if(!read(o,c->read_sp+12,b,sizeof(b)))return false;
+ for(unsigned i=0;i<9;i++)v[i]=doa3_file_asset_u32(b+i*4);
+ unsigned bank=v[8]&255u;
+ if(v[0]!=0x8062c||v[1]!=c->raw_id||v[2]!=c->destination||bank>=4||
+    c->worker_item!=0x4a104a+bank*6)return false;
+ if(!read(o,c->worker_item,item,sizeof(item))||item[0]!=2||item[1]!=p->character||
+    !read(o,0x308568+p->character*4,id,2)||
+    ((uint32_t)id[0]|(uint32_t)id[1]<<8)!=c->raw_id||
+    !doa3_file_asset_word(read,o,0x4889bc+bank*28,&dest)||dest!=c->destination)return false;
+ *out=p;return true;
+}
+
 #endif

@@ -22,7 +22,7 @@ def headers():
  profiles=json.loads((HERE/'doa3-file-asset-profiles.json').read_text())
  asset_source=(ROOT/'patches/doa3/xemu-doa3-file-assets.h').read_text()
  actual_rows=[[int(v) for v in m[:6]]+[int(m[6],16)] for m in re.findall(r'\{(\d+)u,(\d+)u,(\d+)u,(\d+)u,(\d+)u,UINT64_C\((\d+)\),0x([0-9a-f]+)u\}',asset_source)]
- assert actual_rows==profiles,'Exact 35 asset metadata changed'
+ assert actual_rows==profiles,'Exact 37 asset metadata changed'
  for name,expected in pin.items():
   source=(ROOT/'patches/doa3'/name).read_text()
   assert [list(x) for x in re.findall(PAT,source)]==expected,('frozen profile changed',name)
@@ -40,8 +40,12 @@ def headers():
    for p,v in [(0x301618,0x3015c4),(0x30161c,0x3015e0)]:
     if a<=p and p+4<=a+n:struct.pack_into('<I',data,p-a,v)
    for row in profiles:
-    p=(0x3015e0 if row[2] else 0x3015c4)+row[1]
-    if a<=p<a+n:data[p-a]=row[3]
+    if row[2]<2:
+     p=(0x3015e0 if row[2] else 0x3015c4)+row[1]
+     if a<=p<a+n:data[p-a]=row[3]
+    else:
+     p=0x308568+row[1]*4
+     if a<=p and p+2<=a+n:struct.pack_into('<H',data,p-a,row[0])
    return '{0x%x,%d,UINT64_C(0x%016x)}'%(a,n,fnv(data))
   out[name]=re.sub(PAT,synthetic,source)
  for name in ['xemu-doa3-ready-memory.h','xemu-doa3-ready-read.h']:out[name]=(ROOT/'patches/doa3'/name).read_text()

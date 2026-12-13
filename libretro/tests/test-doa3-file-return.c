@@ -5,6 +5,12 @@ static void entered(void){memory_setup(originalS);assert(nonmotion_terminal_memo
 static void return_denied(void){NonmotionReturnStack p,old;memset(&p,0xa5,sizeof(p));old=p;assert(!nonmotion_return_stack(&tracker,&admission,originalS,&p));assert(!memcmp(&p,&old,sizeof(p)));checks++;}
 int main(void){ram=calloc(1,0xc10000);assert(ram);NonmotionReturnStack p;
  entered();assert(nonmotion_return_stack(&tracker,&admission,originalS,&p));assert(p.epoch==2&&p.thread==admission.thread);checks++;
+ const NonmotionCandidateExpected bins[]={{292,0x81d40000,77824,58552320},{612,0x81d40000,75776,139171840}};
+ for(unsigned i=0;i<2;i++){
+  memory_setup_for(originalS,bins[i]);assert(nonmotion_terminal_memory(&tracker,U,&expected,&fmv,originalS,&admission));
+  ram[M+1]=3;ram[M+2]=ram[M+3]=0;put(M+0x34,expected.bytes);put(B+0xc,expected.bytes);tracker.cpu.epoch=2;
+  assert(nonmotion_return_stack(&tracker,&admission,originalS,&p));checks++;
+ }
  entered();put(0xa0011c,admission.base);put(0xa00120,admission.limit);put(0x35c04,0xa00100);return_denied();
  entered();put(0xa0001c,originalS+25);return_denied();
  entered();put(0xa00020,originalS-89);return_denied();

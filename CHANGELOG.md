@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extend DOA3 Fast I/O's guarded native completion to the verified Kasumi and Koryu character-data reads during Time Attack Tag loading. Original reads, resource processing and loading yields remain intact, with fresh ownership checks for each native buffer. RAW functional, OFF and fresh-process restore checks passed; loading-time gains remain unqualified.
+
 - Add Ninja Gaiden Black > Fast I/O Enhancements, enabled by default for the guarded USA executable and validated archive media. Native DVD readers and explicit installation bypasses replace bulk HDD installation; OFF after restart keeps native caching. Custom Z/T paths retain their original semantics. Start can skip supported story, gallery and scripted FMVs, including first-view story movies after the original input delay, using native cleanup. CPU source and ownership tests and a limited fresh-boot chapter-one smoke passed; full-game and loading-time improvements remain unqualified.
 
 - Extend DOA3's guarded native file completion to 35 source-table-qualified fighter-sprite entries, including the verified 6 KiB class. Exact selector and destination bindings remain required. Live coverage is limited to the documented profiles; no general loading-time or FPS gain is claimed.

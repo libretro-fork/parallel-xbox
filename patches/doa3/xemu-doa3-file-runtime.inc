@@ -7,9 +7,10 @@
 #include "xemu-doa3-file-post.h"
 #include "xemu-doa3-file-source.h"
 #include "xemu-doa3-file-assets.h"
+#include "xemu-doa3-file-bin-owner.h"
 #include "xemu-doa3-fps.h"
 typedef struct {
- bool used,submitted,closed;uint64_t id;uint32_t cr3,sp,asset,asset_word,dest,caller,slot,U;
+ bool used,submitted,closed;uint64_t id;uint32_t cr3,sp,asset,asset_word,dest,caller,slot,U,worker_item;
  uint64_t expected_offset;uint32_t expected_bytes;
 } Doa3FileFlight;
 static Doa3FileFlight file_flights[2];
@@ -21,7 +22,7 @@ static bool file_word(CPUState*c,uint32_t a,uint32_t*out)
 enum Doa3FileContextMode {FILE_CONTEXT_STRICT,FILE_CONTEXT_RF_DECLINE,FILE_CONTEXT_POST_RETURN};
 enum Doa3FilePhase {DOA3_FILE_IDLE,DOA3_FILE_ENTRY,DOA3_FILE_RUNNING,DOA3_FILE_CONSUMED,DOA3_FILE_BAD};
 typedef struct {
- CPUState *cpu;uint64_t epoch,flight,serial;uint32_t U,M,S,thread,limit,base;
+ CPUState *cpu;uint64_t epoch,flight,serial;uint32_t U,M,S,thread,limit,base,read_sp,raw_id,worker_item;
  target_ulong regs[CPU_NB_REGS];uint32_t flags,hflags,hflags2;
  target_ulong cr[5];uint64_t efer;SegmentCache segs[6],ldt,tr,gdt,idt;
  uint8_t stack_old[8];uint32_t stack_pa[8];
@@ -136,11 +137,8 @@ static bool file_frame(Doa3ReadyMapTracker*t,uint32_t S)
 }
 /* Extend the frozen entry proof with adapter-consumed worker source and full
  * metadata oracle U footprint. These additions participate in byte aliases. */
-static bool file_extra_memory(Doa3ReadyMapTracker*t,NonmotionMemoryProof*p,uint32_t U)
+static bool file_memory_aliases(Doa3ReadyMapTracker*t,NonmotionMemoryProof*p)
 {
- for(unsigned i=0;i<sizeof(file_sources)/sizeof(*file_sources);i++)if(!nmm_range(t,p,file_sources[i].address,file_sources[i].bytes,1,false,true))return false;
-
- if(!nmm_range(t,p,U,0x138,2,false,false)||!nmm_range(t,p,0xb254f0,8,12,false,false))return false;
  for(unsigned i=0;i<p->count;i++)if(p->segments[i].write){
   NonmotionMemorySegment*a=&p->segments[i];
   for(unsigned j=0;j<p->count;j++)if(p->segments[j].owner!=a->owner&&doa3_ready_map_overlap(a->pa,a->bytes,p->segments[j].pa,p->segments[j].bytes))return false;
@@ -148,6 +146,31 @@ static bool file_extra_memory(Doa3ReadyMapTracker*t,NonmotionMemoryProof*p,uint3
  }
  uint32_t thread,base,limit;
  return nmm_word(t,0x80035c04,&thread)&&thread==p->thread&&nmm_word(t,thread+0x1c,&base)&&base==p->base&&nmm_word(t,thread+0x20,&limit)&&limit==p->limit&&!t->failed;
+}
+static bool file_extra_memory(Doa3ReadyMapTracker*t,NonmotionMemoryProof*p,uint32_t U)
+{
+ for(unsigned i=0;i<sizeof(file_sources)/sizeof(*file_sources);i++)if(!nmm_range(t,p,file_sources[i].address,file_sources[i].bytes,1,false,true))return false;
+ return nmm_range(t,p,U,0x138,2,false,false)&&nmm_range(t,p,0xb254f0,8,12,false,false)&&file_memory_aliases(t,p);
+}
+/* BIN receipts bind the original suspended loading worker, independently of
+ * the file-service worker whose registers the native transaction preserves. */
+static bool file_bin_memory(Doa3ReadyMapTracker*t,const Doa3FileSaved*s,NonmotionMemoryProof*p,bool append)
+{
+ const Doa3FileAsset*profile=doa3_file_asset_id(s->expected.asset);
+ if(!profile)return false;
+ if(profile->kind!=2)return true;
+ const Doa3FileAsset*bound=NULL;Doa3UpperLayout owners;uint32_t bank_word;
+ Doa3FileBinContext context={s->read_sp,s->raw_id,s->expected.dest,profile->caller,s->worker_item};
+ if(!doa3_file_bin_asset_continue(doa3_ready_map_virtual,t,&context,&bound)||bound!=profile||
+    !nmm_word(t,s->read_sp+44,&bank_word)||!ready_motion_commit_owners(&owners))return false;
+ unsigned bank=bank_word&255u;
+ if(append){
+  for(unsigned i=0;i<sizeof(doa3_file_bin_asset_guards)/sizeof(*doa3_file_bin_asset_guards);i++)
+   if(!nmm_range(t,p,doa3_file_bin_asset_guards[i].address,doa3_file_bin_asset_guards[i].bytes,1,false,true))return false;
+  if(!nmm_range(t,p,s->read_sp,48,13,false,false)||!nmm_range(t,p,s->worker_item,3,14,false,false)||
+     !nmm_range(t,p,0x4889bc+bank*28,4,14,false,false))return false;
+ }
+ return doa3_file_bin_owner(t,&owners,bank,profile->asset,s->expected.dest,p,append)&&file_memory_aliases(t,p);
 }
 static void file_snapshot(CPUState*c,Doa3FileSaved*s)
 {
@@ -168,12 +191,13 @@ static bool file_initial(CPUState*c,Doa3FileSaved*out)
   if(ready_memory_init(&m,c,s.epoch)){
    fmv.verified=doa3_fmv_active_verified(doa3_ready_map_virtual,&m.tracker,&fmv.active);
    s.expected=(NonmotionCandidateExpected){f.asset,f.dest,f.expected_bytes,f.expected_offset};
+   s.read_sp=f.sp;s.raw_id=f.asset_word;s.worker_item=f.worker_item;
    ok=fmv.verified&&!fmv.active&&file_frame(&m.tracker,s.S)&&file_sources_hash(&m.tracker)&&
     nmm_word(&m.tracker,0x4a10a8+f.slot*4,&handle)&&handle==f.U&&
     nonmotion_terminal_memory(&m.tracker,f.U,&s.expected,&fmv,s.S,&s.memory);
    if(ok){s.U=f.U;s.M=s.memory.candidate.chain.M;s.chain=s.memory.candidate.chain;s.flight=f.id;
     s.thread=s.memory.thread;s.limit=s.memory.limit;s.base=s.memory.base;
-    ok=file_extra_memory(&m.tracker,&s.memory,s.U)&&nm_terminal_capture(doa3_ready_map_virtual,&m.tracker,&s.chain,&s.before)&&
+    ok=file_extra_memory(&m.tracker,&s.memory,s.U)&&file_bin_memory(&m.tracker,&s,&s.memory,true)&&nm_terminal_capture(doa3_ready_map_virtual,&m.tracker,&s.chain,&s.before)&&
        doa3_ready_map_virtual(&m.tracker,s.S-8,s.stack_old,8);
     for(unsigned j=0;ok&&j<8;j++)ok=doa3_ready_map_translate(&m.tracker,s.S-8+j,true,&s.stack_pa[j]);
    }
@@ -192,7 +216,7 @@ static bool file_entry_proof(CPUState*c,const Doa3FileSaved*local,enum Doa3FileC
  if(ready_memory_init(&m,c,s.epoch)){
   fmv.verified=doa3_fmv_active_verified(doa3_ready_map_virtual,&m.tracker,&fmv.active);
   ok=file_frame(&m.tracker,s.S)&&file_sources_hash(&m.tracker)&&
-    nonmotion_terminal_memory(&m.tracker,s.U,&s.expected,&fmv,s.S,&p)&&file_extra_memory(&m.tracker,&p,s.U)&&
+    nonmotion_terminal_memory(&m.tracker,s.U,&s.expected,&fmv,s.S,&p)&&file_extra_memory(&m.tracker,&p,s.U)&&file_bin_memory(&m.tracker,&s,&p,true)&&
     p.thread==s.thread&&p.base==s.base&&p.limit==s.limit&&p.count==s.memory.count&&
     nm_terminal_capture(doa3_ready_map_virtual,&m.tracker,&s.chain,&now)&&!memcmp(&now,&s.before,sizeof(now));
   for(unsigned i=0;ok&&i<p.count;i++){
@@ -219,11 +243,11 @@ static bool file_maps_match(Doa3ReadyMapTracker*t,const NonmotionMemoryProof*p)
 }
 static bool file_return(CPUState*c,const Doa3FileSaved*local)
 {
- Doa3FileSaved s=*local;Doa3ReadyMemory m={0};NonmotionReturnStack stack;NmTerminalMetadata now;bool ok=false;
+ Doa3FileSaved s=*local;Doa3ReadyMemory m={0};NonmotionReturnStack stack;NmTerminalMetadata now;NonmotionMemoryProof p=s.memory;bool ok=false;
  if(ready_memory_init(&m,c,s.epoch))ok=file_sources_hash(&m.tracker)&&file_frame(&m.tracker,s.S)&&
    nonmotion_return_stack(&m.tracker,&s.memory,s.S,&stack)&&file_maps_match(&m.tracker,&s.memory)&&
    nm_terminal_capture(doa3_ready_map_virtual,&m.tracker,&s.chain,&now)&&
-   nm_terminal_post_matches(&s.before,&now,s.expected.bytes)&&!m.tracker.failed;
+   nm_terminal_post_matches(&s.before,&now,s.expected.bytes)&&file_bin_memory(&m.tracker,&s,&p,false)&&!m.tracker.failed;
  ready_memory_close(&m);return ok&&file_alive(&s)&&file_context_mode(c,&s,FILE_CONTEXT_POST_RETURN);
 }
 /* Result -1 abandoned: caller exits current TB, NEVER stops replacement VM.
@@ -329,10 +353,15 @@ static bool file_receipt_sources(CPUState*c,uint64_t epoch)
 }
 static bool file_receipt_tuple(CPUState*c,const Doa3FileFlight*f)
 {uint32_t ret;return f->sp<=UINT32_MAX-16&&file_word(c,f->sp+12,&ret)&&ret==f->caller&&X86_CPU(c)->env.cr[3]==f->cr3;}
-static bool file_receipt_asset(CPUState*c,uint64_t epoch,uint32_t S,uint32_t raw_id,uint32_t dest,uint32_t caller,const Doa3FileAsset**out)
+static bool file_receipt_asset(CPUState*c,uint64_t epoch,uint32_t S,uint32_t raw_id,uint32_t dest,uint32_t caller,uint32_t worker_item,const Doa3FileAsset**out)
 {
  Doa3ReadyMemory m={0};const Doa3FileAsset*p=NULL;
- bool ok=ready_memory_init(&m,c,epoch)&&doa3_file_asset_bind(doa3_ready_map_virtual,&m.tracker,S,raw_id,dest,caller,&p);
+ bool ok=ready_memory_init(&m,c,epoch);
+ if(ok){
+  const Doa3FileAsset*profile=doa3_file_asset(raw_id&65535u,caller);
+  if(profile&&profile->kind==2){Doa3FileBinContext context={S,raw_id,dest,caller,worker_item};ok=doa3_file_bin_asset_bind(doa3_ready_map_virtual,&m.tracker,&context,&p);}
+  else ok=doa3_file_asset_bind(doa3_ready_map_virtual,&m.tracker,S,raw_id,dest,caller,&p);
+ }
  ready_memory_close(&m);if(!ok||file_epoch!=epoch)return false;*out=p;return true;
 }
 static void file_receipts(CPUState*c,uint32_t pc)
@@ -346,7 +375,8 @@ static void file_receipts(CPUState*c,uint32_t pc)
   for(unsigned i=0;i<4;i++)w[i]=doa3_ready_u32(frame+i*4);
   if(w[0]!=0x8007f)return;
   uint32_t asset=w[1]&65535u;const Doa3FileAsset*profile=doa3_file_asset(asset,w[3]);if(!profile)return;
-  if(!file_receipt_asset(c,epoch,sp,w[1],w[2],w[3],&profile)||!file_read(c,0x48a528,&mode,1)||mode!=3||
+  uint32_t worker_item=e->regs[R_ESI];
+  if(!file_receipt_asset(c,epoch,sp,w[1],w[2],w[3],worker_item,&profile)||!file_read(c,0x48a528,&mode,1)||mode!=3||
     !file_read(c,0x480b70,&state,1)||state!=1||!file_word(c,0x4a0474,&phase)||phase!=5||
     !file_word(c,0x5e5c4c,&task)||task!=17||!file_receipt_sources(c,epoch)||!DOA3_RETAIN_RUNTIME_SOURCES(c)||
     !file_receipt_boundary(c,epoch,pc,sp,cr3))return;
@@ -355,7 +385,7 @@ static void file_receipts(CPUState*c,uint32_t pc)
    if(!file_flights[i].used)slot=i;
   }if(slot==2)return;
   file_flights[slot]=(Doa3FileFlight){.used=true,.id=++file_next_flight,.cr3=cr3,.sp=sp,.asset=asset,.asset_word=w[1],.dest=w[2],.caller=w[3],.slot=UINT32_MAX,
-   .expected_offset=profile->offset,.expected_bytes=profile->bytes};return;
+   .expected_offset=profile->offset,.expected_bytes=profile->bytes,.worker_item=worker_item};return;
  }
  unsigned found=2;
  for(unsigned i=0;i<2;i++){

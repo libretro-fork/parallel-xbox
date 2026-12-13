@@ -79,6 +79,9 @@ static bool nmm_word(Doa3ReadyMapTracker*t,uint32_t a,uint32_t*v){(void)t;(void)
 static bool file_entry_proof(CPUState*c,const Doa3FileSaved*s,enum Doa3FileContextMode mode){proof_calls++;if(cancel_proof)xemu_doa3_file_cancel();return entry_ok&&file_context_mode(c,s,mode);}
 static bool file_entry(CPUState*c,const Doa3FileSaved*s){return file_entry_proof(c,s,FILE_CONTEXT_STRICT);}
 static bool file_initial(CPUState*c,Doa3FileSaved*s){(void)c;initial_calls++;*s=file_call.saved;return initial_ok;}
+static bool bin_ok=true;static unsigned bin_calls;
+/* Explicit proof seam; extracted actual file_return must invoke it. */
+static bool file_bin_memory(Doa3ReadyMapTracker*t,const Doa3FileSaved*s,NonmotionMemoryProof*p,bool append){(void)t;(void)s;(void)p;assert(!append);bin_calls++;return bin_ok;}
 static bool file_maps_match(Doa3ReadyMapTracker*t,const NonmotionMemoryProof*p){(void)t;(void)p;return proof_ok;}
 static bool file_sources_hash(Doa3ReadyMapTracker*t){(void)t;return proof_ok;}
 static bool file_frame(Doa3ReadyMapTracker*t,uint32_t S){(void)t;(void)S;return proof_ok;}
@@ -94,6 +97,7 @@ static int address_space_memory;
 static MemTxResult address_space_write(void*as,uint32_t pa,int attr,const void*data,unsigned n){(void)as;(void)attr;assert(n==1);uint32_t offset=pa-(file_call.saved.S-8);assert(offset<8);stores++;if(stores==cancel_at)xemu_doa3_file_cancel();if(stores==change_at)flags=change_flags;stack_bytes[offset]=*(const uint8_t*)data;return MEMTX_OK;}
 /* ACTUAL FUNCTIONS */
 static void reset(void){
+ bin_ok=true;bin_calls=0;
  memset(&cpu,0,sizeof(cpu));memset(&file_call,0,sizeof(file_call));memset(pending,0,sizeof(pending));memset(stack_bytes,0x55,8);
  bql=self=doa3_fast_io=kernel_ok=mm_ok=entry_ok=return_ok=proof_ok=true;initial_ok=false;current_cpu=&cpu;machine.ram_size=0x8000000;protected.collect=false;
  flags=0x202|CC_C|CC_Z;file_epoch=9;file_call.phase=DOA3_FILE_ENTRY;file_call.serial=7;
@@ -107,6 +111,9 @@ static void reset(void){
 static void running(void){reset();file_call.phase=DOA3_FILE_RUNNING;cpu.env.eip=0x169bd4;cpu.env.regs[R_ESP]=file_call.saved.S-4;token[0]=file_call.saved.M;}
 static int invoke(uint32_t pc){int r=setjmp(escaped);if(!r)file_hook(&cpu,pc);return r;}
 int main(void){unsigned checks=0;
+ running();bin_ok=false;assert(invoke(0x169bd4)==2&&bads==1&&bin_calls==1&&!stores);checks++;
+ running();assert(invoke(0x169bd4)==1&&!bads&&bin_calls==1&&stores==8);checks++;
+
  reset();file_hook(&cpu,0x16bb00);assert(file_call.phase==DOA3_FILE_RUNNING&&!stores&&!bads);checks++;
  reset();flags|=RF_MASK;uint32_t wanted=flags;assert(invoke(0x16bb00));assert(!bads&&stores==8&&file_call.phase==DOA3_FILE_CONSUMED&&file_call.completed_flight==1&&flags==wanted&&cpu.env.eip==0x169bd4&&cpu.env.regs[R_ESP]==file_call.saved.S);assert(!memcmp(stack_bytes,file_call.saved.stack_old,8));checks++;
  for(unsigned rf=0;rf<2;rf++){running();uint32_t saved=file_call.saved.flags;flags=0x202|CC_O|(rf?RF_MASK:0);cpu.env.regs[0]=999;cpu.env.cr[0]|=CR0_TS_MASK;uint32_t cr0=cpu.env.cr[0];assert(invoke(0x169bd4));assert(!bads&&stores==8&&return_calls==1&&flags==((saved&~RF_MASK)|(rf?RF_MASK:0))&&cpu.env.regs[0]==100&&cpu.env.cr[0]==cr0);checks++;}
