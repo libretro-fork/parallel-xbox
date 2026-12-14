@@ -284,12 +284,15 @@ static int address_space_write(void*as,uint32_t pa,int attrs,const void*data,uns
 
 static unsigned retained_calls,native_fix_entries;static bool retained_hit;
 static bool parent_file_seen,parent_file_preempt;
+static bool parent_ngb_seen;
+/* NGB handler transport is adapted; actual dispatcher ordering is executed. */
+static void xemu_ngb_ram_apply(CPUState*c,uint64_t pc){(void)c;(void)pc;assert(!parent_ngb_seen&&!parent_file_seen);parent_ngb_seen=true;}
 static unsigned parent_start_reads,parent_start_writes,parent_start_plans;
 /* Explicit external-file-hook seam: the actual dispatcher must invoke it
  * before ANY ready-motion proof/publication, and its VM exit must preempt
  * every subsequent dispatch stage. Its own callee is tested separately. */
 static void doa3_file_entry(CPUState*c,uint64_t pc){
- (void)pc;assert(!parent_file_seen&&reads==parent_start_reads&&writes==parent_start_writes&&plans==parent_start_plans);
+ (void)pc;assert(parent_ngb_seen&&!parent_file_seen&&reads==parent_start_reads&&writes==parent_start_writes&&plans==parent_start_plans);
  parent_file_seen=true;if(parent_file_preempt)cpu_loop_exit_noexc(c);
 }
 static void doa3_kernel_runtime_entry(CPUState*c,uint64_t pc){(void)c;(void)pc;assert(parent_file_seen);}
@@ -301,7 +304,7 @@ static void doa3_retain_entry(CPUState*c,uint64_t pc){
 
 #include "parent.inc"
 static void parent_apply(CPUState*c,uint64_t pc){
- parent_file_seen=false;parent_start_reads=reads;parent_start_writes=writes;parent_start_plans=plans;
+ parent_ngb_seen=parent_file_seen=false;parent_start_reads=reads;parent_start_writes=writes;parent_start_plans=plans;
  xemu_xbe_runtime_apply(c,pc);assert(parent_file_seen);
 }
 static void setup(void){

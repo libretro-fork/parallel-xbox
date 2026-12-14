@@ -6,6 +6,7 @@ r=Path(__file__).resolve().parents[2]
 parent=(r/'hw/xbox/xbe-runtime.c').read_text().split('void xemu_xbe_runtime_apply(',1)[1]
 parent='void xemu_xbe_runtime_apply('+parent.split('    if (pc == DOA3_EXPANSION_ENTRY',1)[0]+'}\n'
 assert 'doa3_file_entry(cpu, pc);' in parent, 'Current dispatcher must retain native file hook'
+assert 'xemu_ngb_ram_apply(cpu,pc);' in parent, 'Current dispatcher must retain NGB RAM hook'
 with tempfile.TemporaryDirectory() as td:
  t=Path(td)
  modules={}
@@ -16,6 +17,8 @@ with tempfile.TemporaryDirectory() as td:
  (t/'test.c').write_text(Path(__file__).with_suffix('.c').read_text())
  original=modules['commit'];domain=modules['domain']
  changes={
+  'parent-ngb-hook-omitted':('parent',parent.replace('    xemu_ngb_ram_apply(cpu,pc);','')),
+  'parent-ngb-hook-after-file':('parent',parent.replace('    xemu_ngb_ram_apply(cpu,pc);','').replace('    doa3_file_entry(cpu, pc);','    doa3_file_entry(cpu, pc);\n    xemu_ngb_ram_apply(cpu,pc);')),
   'parent-empty-retain':('parent',parent.replace('if (ready_motion_action != READY_MOTION_PRE_COMMITTED_FIX)','if (1)')),
   'parent-file-hook-omitted':('parent',parent.replace('    doa3_file_entry(cpu, pc);','')),
   'parent-file-hook-after-ready':('parent',parent.replace('    doa3_file_entry(cpu, pc);','').replace('    unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);','    unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);\n    doa3_file_entry(cpu, pc);')),
@@ -43,5 +46,5 @@ with tempfile.TemporaryDirectory() as td:
    subprocess.run([cc,'-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(t),'-I'+str(r/'patches/doa3'),'-I'+str(r/'libretro/tests/data'),str(t/'test.c'),'-o',str(t/'test')],check=True)
    p=subprocess.run([str(t/'test')],capture_output=True,text=True,timeout=10)
    assert (p.returncode==0)==(name=='actual'),(cc,name,p.stdout,p.stderr)
-   if name.startswith('parent-file-hook-'):assert p.returncode and 'assert' in p.stderr.lower(),(cc,name,p.stderr)
+   if change:assert p.returncode and 'assert' in p.stderr.lower(),(cc,name,p.stderr)
   print(cc,'actual production RAW/CHD memory/domain/adapter/parent +'+str(len(changes))+' compiled mutants PASS',flush=True)

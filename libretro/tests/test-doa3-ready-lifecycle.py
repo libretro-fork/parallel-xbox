@@ -23,6 +23,9 @@ def generate(u,s):
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
+enum{NGB_EMPTY_RESTORE_IDLE};static struct{unsigned phase;}lr_empty_restore;
+/* NGB pending/transaction state are explicit preflight transport adapters. */
+static bool ngb_pending;static bool ngb_ram_state_pending(void){return ngb_pending;}
 static bool pending,file_pending,restoring;static unsigned mutations,errors,locks,step,closed,retired,cancelled,file_cancelled;
 static bool xemu_doa3_ready_motion_pending(void){return pending;}
 static bool xemu_doa3_file_pending(void){return file_pending;}
@@ -53,21 +56,24 @@ int main(void){
   assert(!command(LR_CMD_SAVE)&&!locks&&!mutations);assert(!command(LR_CMD_LOAD)&&!locks&&!mutations);
   assert((domain==0?pending:file_pending)&&!cancelled&&!file_cancelled);
  }
- pending=file_pending=false;assert(save_state(NULL)&&mutations==1);assert(load_state(NULL,&newer)&&!newer&&mutations==2);assert(command(LR_CMD_LOAD)&&mutations==6&&!locks&&file_cancelled==1);
+ pending=file_pending=false;
+ ngb_pending=true;assert(!save_state(NULL)&&!load_state(NULL,&newer)&&newer&&!mutations);ngb_pending=false;
+ lr_empty_restore.phase=1;assert(!save_state(NULL)&&!load_state(NULL,&newer)&&newer&&!mutations);lr_empty_restore.phase=NGB_EMPTY_RESTORE_IDLE;
+ assert(save_state(NULL)&&mutations==1);assert(load_state(NULL,&newer)&&!newer&&mutations==2);assert(command(LR_CMD_LOAD)&&mutations==6&&!locks&&file_cancelled==1);
  pending=file_pending=true;restoring=true;step=0;file_cancelled=0;reset();assert(pending&&file_pending&&!cancelled&&!file_cancelled&&!retired);restoring=false;reset();assert(!pending&&!file_pending&&cancelled==1&&file_cancelled==1&&retired==1);
  pending=file_pending=true;step=0;stop();assert(!pending&&!file_pending&&cancelled==2&&file_cancelled==2&&closed==1&&retired==2);
  return 0;
 }
 '''
 base=generate(u,s)
-mutants=[('save-guard',u,s.replace('if (xemu_doa3_fast_io_pending()) {','if (false) {',1)),('load-guard',u,s[:s.index('bool lr_state_load(')]+s[s.index('bool lr_state_load('):].replace('if (xemu_doa3_fast_io_pending()) {','if (false) {',1)),('command-guard',u.replace('if (xemu_doa3_fast_io_pending()) {','if (false) {'),s),('stop-cancel',u.replace('vm_shutdown();\n    xemu_doa3_file_cancel();\n    xemu_doa3_ready_motion_cancel();','vm_shutdown();\n    xemu_doa3_file_cancel();'),s),('stop-file-cancel',u.replace('vm_shutdown();\n    xemu_doa3_file_cancel();','vm_shutdown();'),s)]
+mutants=[('ngb-save-guard',u,s.replace('if (ngb_ram_state_pending()) {','if (false) {',1)),('ngb-load-guard',u,s[:s.index('bool lr_state_load(')]+s[s.index('bool lr_state_load('):].replace('if (ngb_ram_state_pending()) {','if (false) {',1)),('ngb-transaction-guard',u,s.replace('if(lr_empty_restore.phase!=NGB_EMPTY_RESTORE_IDLE)','if(false)')),('save-guard',u,s.replace('if (xemu_doa3_fast_io_pending()) {','if (false) {',1)),('load-guard',u,s[:s.index('bool lr_state_load(')]+s[s.index('bool lr_state_load('):].replace('if (xemu_doa3_fast_io_pending()) {','if (false) {',1)),('command-guard',u.replace('if (xemu_doa3_fast_io_pending()) {','if (false) {'),s),('stop-cancel',u.replace('vm_shutdown();\n    xemu_doa3_file_cancel();\n    xemu_doa3_ready_motion_cancel();','vm_shutdown();\n    xemu_doa3_file_cancel();'),s),('stop-file-cancel',u.replace('vm_shutdown();\n    xemu_doa3_file_cancel();','vm_shutdown();'),s)]
 for cc in shlex.split(os.environ.get('TEST_COMPILERS','gcc clang')):
  with tempfile.TemporaryDirectory() as d:
   d=pathlib.Path(d)
   def run(text,negative=False):
    f=d/'test.c';f.write_text(text);exe=d/'test'
    subprocess.run([cc,'-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-Wall','-Wextra','-Werror',str(f),'-o',str(exe)],check=True)
-   x=subprocess.run([str(exe)],capture_output=True);assert (x.returncode!=0)==negative,(cc,x.returncode,x.stderr)
+   x=subprocess.run([str(exe)],capture_output=True);assert (x.returncode!=0 and b'assert' in x.stderr.lower()) if negative else x.returncode==0,(cc,x.returncode,x.stderr)
   run(base);print(cc,'actual lifecycle/state guards PASS',flush=True)
   for name,mu,ms in mutants:run(generate(mu,ms),True);print(cc,'killed',name,flush=True)
   for enabled in [0,1]:

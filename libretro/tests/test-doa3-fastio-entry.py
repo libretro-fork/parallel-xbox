@@ -17,6 +17,8 @@ end = source.index('    uint8_t h[0x178]', start)
 prefix = source[start:end] + '}\n'
 has_file_entry = 'doa3_file_entry(cpu, pc);' in prefix
 has_ngb_entry = 'ngb_fast_io_entry_apply(cpu);' in prefix
+has_ngb_ram_entry = 'xemu_ngb_ram_apply(cpu,pc);' in prefix
+if not revision:assert has_ngb_ram_entry, 'Current dispatcher must retain NGB RAM hook'
 if not revision:
     assert has_ngb_entry, 'Current dispatcher must retain NGB Fast I/O hook'
 def require_current_file_entry(candidate, historical_revision):
@@ -51,6 +53,12 @@ static unsigned ready_action,after_calls,armed;static bool retained_hit,last_ret
 static jmp_buf escaped;static char dispatch[64];static unsigned dispatch_n;
 static void record(char c){assert(dispatch_n+1<sizeof(dispatch));dispatch[dispatch_n++]=c;dispatch[dispatch_n]=0;}
 static void clear_dispatch(void){dispatch_n=0;dispatch[0]=0;}
+/* Explicit external NGB handler seam; native ownership is tested elsewhere. */
+#if HAVE_NGB_RAM_ENTRY
+static bool ngb_ram_hit;
+static void xemu_ngb_ram_apply(CPUState*c,uint64_t p){(void)c;(void)p;record('N');if(ngb_ram_hit)longjmp(escaped,1);}
+#endif
+
 static void doa3_file_entry(CPUState*c,uint64_t p){(void)c;(void)p;record('F');if(file_hit)longjmp(escaped,1);}
 static unsigned ready_motion_commit_pre(CPUState*c,uint64_t p){(void)c;(void)p;record('P');return ready_action;}
 static Doa3ReadyMotionBefore ready_motion_before(CPUState*c,uint64_t p){(void)c;record('B');return (Doa3ReadyMotionBefore){p==0x7e720};}
@@ -104,8 +112,17 @@ int main(void){CPUState cpu={0};constructor=true;
 #endif
  return 0;}
 '''
+checks=checks.replace('FILE_PREFIX "','RAM_PREFIX FILE_PREFIX "').replace('strcmp(dispatch,"F")','strcmp(dispatch,RAM_PREFIX "F")').replace('strcmp(dispatch,"FPBKMRAE")','strcmp(dispatch,RAM_PREFIX "FPBKMRAE")')
+checks=checks.replace(' return 0;}','''
+#if HAVE_NGB_RAM_ENTRY
+ clear_dispatch();ngb_ram_hit=true;old_after=after_calls;
+ if(!setjmp(escaped))xemu_xbe_runtime_apply(&cpu,0x16c4f0);
+ assert(!strcmp(dispatch,"N")&&after_calls==old_after);ngb_ram_hit=false;
+#endif
+ return 0;}''')
 cc = shlex.split(os.environ.get('CC', 'cc'))
 flags = shlex.split(os.environ.get('CFLAGS', '-fsanitize=address,undefined -fno-sanitize-recover=all'))
+fixture = '#define HAVE_NGB_RAM_ENTRY '+str(int(has_ngb_ram_entry))+'\n#define RAM_PREFIX "'+('N' if has_ngb_ram_entry else '')+'"\n'+fixture
 fixture = ('#define HAVE_NGB_ENTRY ' + str(int(has_ngb_entry)) + '\n#define HAVE_FILE_ENTRY ' + str(int(has_file_entry)) +
     '\n#define FILE_PREFIX "' + ('F' if has_file_entry else '') + '"\n') + fixture
 with tempfile.TemporaryDirectory() as work:
@@ -121,6 +138,10 @@ with tempfile.TemporaryDirectory() as work:
         mutants['file-hook-after-ready'] = prefix.replace('    doa3_file_entry(cpu, pc);', '').replace(
             '    unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);',
             '    unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);\n    doa3_file_entry(cpu, pc);')
+    if has_ngb_ram_entry:
+        call='    xemu_ngb_ram_apply(cpu,pc);'
+        mutants['ngb-ram-hook-omitted']=prefix.replace(call,'')
+        mutants['ngb-ram-hook-after-file']=prefix.replace(call,'').replace('    doa3_file_entry(cpu, pc);','    doa3_file_entry(cpu, pc);\n'+call)
     if has_ngb_entry:
         gate = 'pc == NGB_FAST_IO_ENTRY && ngb_fast_io && ngb_fast_io_media'
         assert gate in prefix
