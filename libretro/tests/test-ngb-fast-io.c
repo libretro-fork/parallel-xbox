@@ -126,6 +126,6 @@ int main(int argc,char **argv)
     assert(ngb_fps_current(fps_read,NULL)==90);
     assert(ngb_fast_io_plan(readmem,NULL,true,&plan)&&!plan.count);
     assert(ngb_fps_set(fps_read,fps_write,NULL,0));
-    free(ram);printf("PASS NGB actual planner: probe, OFF/owned/reset, 8190 mixed states, source/site mutations, active worker, %u read faults per state\n",total_reads);
+    free(ram);printf("PASS NGB actual planner: probe, OFF/owned/reset, %u mixed states, source/site mutations, active worker, %u read faults per state\n",(1u<<SITES)-2,total_reads);
     return 0;
 }

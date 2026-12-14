@@ -7,7 +7,7 @@
 #include <string.h>
 #define NGB_FAST_IO_ENTRY UINT32_C(0x32b385)
 #define NGB_FAST_IO_PATH UINT32_C(0x414460)
-enum { NGB_FAST_IO_SITES = 13, NGB_FAST_IO_BYTES = 16 };
+enum { NGB_FAST_IO_SITES = 14, NGB_FAST_IO_BYTES = 16 };
 typedef bool (*NgbFastIoRead)(void *, uint32_t, void *, unsigned);
 typedef struct { uint32_t address; unsigned size; uint8_t bytes[NGB_FAST_IO_BYTES]; } NgbFastIoIntent;
 typedef struct { unsigned count; NgbFastIoIntent writes[NGB_FAST_IO_SITES]; } NgbFastIoPlan;
@@ -56,9 +56,20 @@ ngb_fast_io_sites[] = {
     {0x16b013, 1, {0x25}, {0x0f}},
     {0x17b3ff, 1, {0x20}, {0x30}},
     {0x188397, 5, {0xe8,0x44,0x4a,0xff,0xff}, {0xe8,0xd6,0xc3,0x1a,0x00}},
+    /* Native boot warning starts inactive (ESI=0), preserving all resource
+     * setup and the original completion path. Options uses a separate page. */
+    {0x16b58b, 1, {0x1d}, {0x35}},
 };
 static const struct { uint32_t address; unsigned size; uint64_t hash; }
 ngb_fast_io_sources[] = {
+    /* Complete boot initializer/waiter and inactive warning return. */
+    {0x16b4c0, 128, UINT64_C(0xa59425fcc8a62399)},
+    {0x16b540, 128, UINT64_C(0x231174d6b386be5c)},
+    {0x16b5c0, 71, UINT64_C(0x75b7fbf6089b443d)},
+    {0x1680e0, 128, UINT64_C(0x4430386ee05fd41a)},
+    {0x168160, 128, UINT64_C(0xd5b0498a917244d0)},
+    {0x1681e0, 92, UINT64_C(0xf67fa3f5e80beb9d)},
+    {0x1f60c0, 40, UINT64_C(0xb4634f92c41af971)},
     {0x302a00, 128, UINT64_C(0xeb1885bf640b001f)},
     {0x302a80, 128, UINT64_C(0xf8e0308f29c5b16e)},
     {0x302b00, 128, UINT64_C(0x64a394c4991aa924)},

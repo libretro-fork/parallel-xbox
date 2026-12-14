@@ -74,6 +74,8 @@ with tempfile.TemporaryDirectory() as temporary:
     independent = z_copy+z_pointer+z_pointer+done+done+done+b'd'
     if published.read_bytes()[:len(independent)] != independent:
         raise AssertionError('Production Fast I/O recipe differs from independently assembled guest fixture')
+    assert get(0x16b58a,6) == bytes.fromhex('89 1d 60 af 8d 00')
+    assert published.read_bytes()[-1:] == b'\x35', 'Boot warning must store ESI, not EBX'
     fixture = p/'fixture.h'
     arrays = [('done', done),('query', get(0x31d420,0x7a)),
               ('archive_name',get(0x31c4f0,0x18)),('register_path',get(0x31fab0,0x55)),
@@ -85,6 +87,9 @@ with tempfile.TemporaryDirectory() as temporary:
               ('demo_controller',get(0x302b20,0xb4)),('controller_a',get(0x302d60,0xb2)),
               ('controller_b',get(0x3031b0,0x140)),('lazy_read',get(0x31d010,0x2aa)),
               ('lazy_poll',get(0x31d2c0,0x155)),('direct_size',get(0x31cda0,0x16c)),('z_padding',get(0x31fb05,10)),
+              ('warning_init',get(0x16b56f,0x3d)),
+              ('warning_gate',get(0x1f60c0,0x23)),
+              ('one_float',get(0x4148c8,4)),
               ('z_format',get(0x414460,11)),('root_format',get(0x414848,8)),
               ('z_file_format',get(0x414870,8)),('load_img',metadata)]
     fixture.write_text('\n'.join('static const unsigned char '+name+'[]={'+
@@ -92,7 +97,7 @@ with tempfile.TemporaryDirectory() as temporary:
                        for name, data in arrays))
     guest = p/'guest'
     cc = shlex.split(os.environ.get('NGB_GUEST_CC', 'cc'))
-    subprocess.run(cc+['-m32','-O2','-Wall','-Wextra','-Werror','-nostdlib',
+    subprocess.run(cc+['-m32','-msse2','-O2','-Wall','-Wextra','-Werror','-nostdlib',
                       '-static','-fno-pie','-no-pie','-fno-builtin',
                       '-fno-stack-protector',
                       '-DNGB_FAST_IO_FIXTURE="'+str(fixture)+'"',

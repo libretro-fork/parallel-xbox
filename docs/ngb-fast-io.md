@@ -10,6 +10,16 @@ restart content is required, including after loading an older savestate.
 
 ## Source qualification
 
+Fast I/O also suppresses the startup copyright/warnings page on this qualified
+source. At `16B58A`, the original boot initializer stores zero from ESI instead
+of one from EBX into the warning state (`8DAF60`). Resource loading, worker
+barriers, timers and opacity initialization still execute. The original warning
+routine's inactive return lets the original startup waiter finish normally.
+The separate Options warning page and its text remain available. OFF retains
+the original boot page on a fresh content boot; loading a state already past
+startup does not replay it. The complete initializer/waiter and inactive-return
+instructions are source guarded before the one-byte instruction change.
+
 The inspected original `default.xbe` is 4,571,136 bytes, SHA-256
 `5fa3997b0d518a9db3867ca6ae2942c99e5349fd138f536ff56772e1a0202200`.
 Title is `5443000D`, certificate timestamp `43175C14`, region 1, certificate

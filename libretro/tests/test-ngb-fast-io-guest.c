@@ -69,6 +69,26 @@ static u32 direct_member_size(void){u32 out;const char *member="member.bin";__as
 static u32 lazy_finish(u32 slot){u32 out;__asm__ volatile("call *%2":"=a"(out),"+c"(slot):"r"(0x31d2c0):"edx","memory","cc");return out&255;}
 void run(void){
  install_bodies();dvd_present=1;
+ /* Execute original boot initialization stores. Only the warning-state MOV
+  * source changes, EBX=1 to ESI=0; unrelated timers/opacity stay identical.
+  * Explicit adapter returns at the next external call boundary. */
+ copy(0x4148c8,one_float,sizeof one_float);
+ for(u32 enabled=0;enabled<2;enabled++){
+  copy(0x16b56f,warning_init,sizeof warning_init);
+  *(u8*)0x16b5ac=0xc3;
+  if(enabled)*(u8*)0x16b58b=0x35;
+  u32 s=0,b=1;
+  __asm__ volatile("call *%2":"+S"(s),"+b"(b):"r"(0x16b56f):"eax","ecx","edx","xmm0","memory","cc");
+  CHECK(s==0&&b==1&&*(u32*)0x8daf60==!enabled);
+  CHECK(!*(u32*)0x8daf20&&!*(u32*)0xbcdf54&&!*(unsigned short*)0xbcdf50);
+  CHECK(*(u32*)0x8daf18==0x3f800000&&*(u32*)0x8daf70==30&&*(u32*)0x8daef4==2);
+  /* The unchanged original inactive-return branch is exercised natively.
+   * Active-path rendering has an explicit sentinel adapter, not a fake pass. */
+  copy(0x1f60c0,warning_gate,sizeof warning_gate);
+  const u8 active[]={0xb8,0x7b,0,0,0,0x5f,0x5e,0x5b,0x8b,0xe5,0x5d,0xc3};
+  copy(0x1f60e3,active,sizeof active);
+  CHECK(((u32(*)(void))0x1f60c0)()==(enabled?0:123));
+ }
  /* Query and deletion retain native HDD meaning in both recipes. */
  for(u32 enabled=0;enabled<2;enabled++)for(cache_present=0;cache_present<2;cache_present++){
   recipe(enabled);
