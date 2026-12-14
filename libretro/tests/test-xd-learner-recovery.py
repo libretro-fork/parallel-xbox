@@ -27,7 +27,9 @@ header=(r/'hw/xbox/xbe-runtime.h').read_text()
 a=header.index('static inline bool xemu_doa3_file_pc(');b=header.index('\n}',a)+2
 file_predicate=header[a:b]
 body=decl+'\n'+'\n'.join(fn(g,n) for n in ('xd_site_slot','xd_site_stop','xd_site_hit','xd_site_fp_affinity','xd_site_context','xd_recover_fp_site','xd_reuse_allowed','xd_recover_fp_link','xd_left','xd_left_by_lookup'))
-body=file_predicate+'\n'+body
+# Execute actual NGB hook predicates; host ownership state is an explicit fixture adapter.
+ngb='patches/ngb/xemu-ngb-ram-runtime.inc'
+body='\n'.join(fn(ngb,n) for n in ('xemu_ngb_ram_hook_pc','xemu_ngb_ram_direct_block'))+'\n'+file_predicate+'\n'+body
 body+='\n'+fn(c,'xd_lookup_tb_ptr')+'\n'+fn(c,'inv_tb_lookup_cmp')
 source=source.replace('/* RECOVERY */',body)
 # Shared context masks must remain identical to native Direct admission.
@@ -42,6 +44,7 @@ with tempfile.TemporaryDirectory(prefix='xd-learner-recovery-') as d:
   return subprocess.run([str(exe)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)
  result=run(source);assert not result.returncode,result.stdout;print(result.stdout.decode(),end='')
  for name,old,new in (
+  ('NGB block recovered','!xemu_ngb_ram_direct_block(pc) && ',' '),
   ('retained hook recovered','!(xemu_doa3_retain_hooks &&','!(false &&'),
   ('late strong cause lost','xd_sites[i].reasons |= reason;','if (xd_sites[i].n != XD_SITE_TCG) xd_sites[i].reasons |= reason;'),
   ('mixed cause overwritten','xd_sites[i].reasons |= reason;','xd_sites[i].reasons = reason;'),

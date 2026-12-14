@@ -39,6 +39,10 @@ static TCGTBCPUState query;
 static CPUState cpu;
 static bool xemu_cpu_boost;
 static bool xemu_doa3_retain_hooks;
+/* Native owner state is adapted; the hook predicates below are actual source. */
+static bool ngb_fixture_live,ngb_mm_empty_installed;
+static uint32_t xemu_ngb_mm_init_entry;
+static bool ngb_ram_live_layout(void){return ngb_fixture_live;}
 static uint32_t forced_cflags;
 static TranslationBlock *found;
 static int xd_mmu_idx;
@@ -79,12 +83,22 @@ static void prepare(uint32_t pc) {
  stl_le_p(source_code+40,64);found=&target;counted=hash_reads=clock_now=0;io_pc=0;
  xemu_doa3_mm_init_entry=xemu_xbe_runtime_entry=xemu_xbe_runtime_entry2=0;
  xd_mmu_idx=0;forced_cflags=0;xemu_cpu_boost=false;xemu_doa3_retain_hooks=false;
+ ngb_fixture_live=ngb_mm_empty_installed=false;xemu_ngb_mm_init_entry=0;
  xd_site_hit(pc,XD_SITE_LEFT);
 }
 static bool recover(void){return xd_recover_fp_site(&cpu,&source,&target,query.pc,query.flags,query.cs_base,query.cflags);}
 static bool reuse(TranslationBlock*t){return xd_reuse_allowed(&cpu,t,query.pc,query.flags,query.cs_base,query.cflags);}
 int main(void) {
  cache_parent_tests();unsigned cases=0;
+ const uint32_t ngb_pcs[]={0x32b385,0x32a14c,0x32a152,0x16c4f0,0x16c60e,0x16f9b4,
+   0x32a122,0x32a123,0x32a165,0x32a166,0x16c5ef,0x16c5f0,0x16c61f,0x16c620,0x16efff,0x16f000,0x16ffff,0x170000};
+ for(unsigned live=0;live<2;live++)for(unsigned empty=0;empty<2;empty++)for(unsigned i=0;i<sizeof(ngb_pcs)/sizeof(ngb_pcs[0]);i++) {
+  uint32_t pc=ngb_pcs[i];prepare(pc);ngb_fixture_live=live;ngb_mm_empty_installed=empty;
+  bool covered=i<6||(pc>=0x32a123&&pc<0x32a166)||(pc>=0x16c5f0&&pc<0x16c620)||(pc>=0x16f000&&pc<0x170000);
+  assert(recover()==!(live&&!empty&&covered));cases++;
+ }
+ prepare(0x123800);xemu_ngb_mm_init_entry=query.pc;assert(!recover());cases++;
+
  const uint32_t retained_hooks[]={0x7e720,0x7e7aa,0x7e030};
  for(unsigned i=0;i<sizeof(retained_hooks)/sizeof(retained_hooks[0]);i++) {
   for(unsigned enabled=0;enabled<2;enabled++) {

@@ -16,6 +16,10 @@ typedef struct {int unused;} TranslationBlock;
 typedef struct {int unused;} XDBlock;
 #define QTAILQ_EMPTY(p) (!*(p))
 static bool xd_active=true,xemu_doa3_retain_hooks;
+/* Actual predicates consume explicit host-owner adapters in this fixture. */
+static bool ngb_fixture_live,ngb_mm_empty_installed;
+static uint32_t xemu_ngb_mm_init_entry;
+static bool ngb_ram_live_layout(void){return ngb_fixture_live;}
 static uint32_t xemu_doa3_mm_init_entry,xemu_xbe_runtime_entry,xemu_xbe_runtime_entry2;
 static int xd_mmu_idx=3,live_mmu=3;
 static int cpu_mmu_index(CPUState*c,bool data){(void)c;(void)data;return live_mmu;}
@@ -62,6 +66,27 @@ int main(void)
   }
   for(unsigned i=1;i<3;i++){helper_count=0;actual_tb_start(hooks[i]);assert(helper_count==enabled);}
  }
+
+ static const uint32_t ngb_hooks[]={0x32b385,0x32a14c,0x32a152,0x16c4f0,0x16c60e,0x16f9b4};
+ for(unsigned live=0;live<2;live++)for(unsigned empty=0;empty<2;empty++) {
+  ngb_fixture_live=live;ngb_mm_empty_installed=empty;
+  static const uint32_t range_pcs[]={0x32a122,0x32a123,0x32a165,0x32a166,0x16c5ef,0x16c5f0,0x16c61f,0x16c620,0x16efff,0x16f000,0x16ffff,0x170000};
+  for(unsigned i=0;i<sizeof(range_pcs)/sizeof(range_pcs[0]);i++) {
+   uint32_t pc=range_pcs[i];bool covered=(pc>=0x32a123&&pc<0x32a166)||(pc>=0x16c5f0&&pc<0x16c620)||(pc>=0x16f000&&pc<0x170000);
+   check(&c,pc,!(live&&!empty&&covered));
+   helper_count=0;actual_tb_start(pc);assert(!helper_count);
+   assert(actual_split(pc,DISAS_NEXT)==DISAS_NEXT);
+  }
+  for(unsigned i=0;i<6;i++) {
+   check(&c,ngb_hooks[i],!(live&&!empty));helper_count=0;actual_tb_start(ngb_hooks[i]);assert(helper_count==(live&&!empty));
+   assert(actual_split(ngb_hooks[i],DISAS_NEXT)==(live&&!empty?DISAS_TOO_MANY:DISAS_NEXT));
+   assert(actual_split(ngb_hooks[i],7)==7);
+  }
+ }
+ ngb_fixture_live=false;ngb_mm_empty_installed=true;xemu_ngb_mm_init_entry=0x123800;
+ check(&c,0x123800,false);helper_count=0;actual_tb_start(0x123800);assert(helper_count==1);
+ assert(actual_split(0x123800,DISAS_NEXT)==DISAS_TOO_MANY);
+ xemu_ngb_mm_init_entry=0;ngb_mm_empty_installed=false;
  xemu_doa3_retain_hooks=true;
  for(unsigned i=0;i<3;i++){
   xemu_doa3_mm_init_entry=i==0?0x123400:0;

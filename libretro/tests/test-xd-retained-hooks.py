@@ -27,16 +27,25 @@ assert 'tb_flush__exclusive_or_serial()' in runtime[start:end]
 # Execute the actual TCG start OR-condition and actual split operation.
 a=t.index('    if (xemu_doa3_file_pc(db->pc_first) ||');b=t.index('\n    }',a)+6
 start=t[a:b]
-a=t.index('    if (dc->base.is_jmp == DISAS_NEXT && xemu_doa3_file_pc(dc->base.pc_next))');b=t.index('\n    }',a)+6
+a=t.index('    if (dc->base.is_jmp == DISAS_NEXT && (xemu_doa3_file_pc(dc->base.pc_next) || xemu_ngb_ram_hook_pc(dc->base.pc_next)))');b=t.index('\n    }',a)+6
 split=t[a:b]
 tcg='static void actual_tb_start(uint64_t pc) { struct {uint64_t pc_first;} value={pc},*db=&value;\n'+start+'\n}\n'
 tcg+='static int actual_split(uint64_t pc,int state) { struct {struct {int is_jmp;uint64_t pc_next;}base;}value={{state,pc}},*dc=&value;\n'+split+'\nreturn dc->base.is_jmp;\n}\n'
-body=predicate+'\n'+stop+'\n'+context+'\n'+prepare+'\n'+tcg
+ngb_source=(r/'patches/ngb/xemu-ngb-ram-runtime.inc').read_text()
+original_source=s;s=ngb_source
+ngb_predicates=function('bool xemu_ngb_ram_hook_pc(')+'\n'+function('bool xemu_ngb_ram_direct_block(')
+s=original_source
+body=ngb_predicates+'\n'+predicate+'\n'+stop+'\n'+context+'\n'+prepare+'\n'+tcg
+positive_body=body
 variants=[('positive',body,False),
+ ('remove-ngb-recovery-gate',body.replace('!xemu_ngb_ram_direct_block(pc) && ','',1),True),
+ ('remove-ngb-prepare-gate',body.replace('xemu_ngb_ram_direct_block(pc) || ','',1),True),
+ ('remove-ngb-tcg-start',body.replace(' || xemu_ngb_ram_hook_pc(db->pc_first)','',1),True),
+ ('remove-ngb-tcg-split',body.replace(' || xemu_ngb_ram_hook_pc(dc->base.pc_next)','',1),True),
  ('remove-recovery-gate',body.replace(guard,'false &&',1),True),
  ('remove-prepare-gate',body.replace(prepare,prepare.replace(guard,'false &&',1),1),True),
  ('remove-file-recovery-gate',body.replace('!xemu_doa3_file_pc(pc) && xd_active','xd_active',1),True),
- ('remove-file-prepare-gate',body.replace('if (xemu_doa3_file_pc(pc)) return false;','if (false) return false;',1),True),
+ ('remove-file-prepare-gate',body.replace('if (xemu_ngb_ram_direct_block(pc) || xemu_doa3_file_pc(pc)) return false;','if (xemu_ngb_ram_direct_block(pc)) return false;',1),True),
  ('remove-file-stop-gate',body.replace('if (xemu_doa3_file_pc(pc)) return 1;','if (false) return 1;',1),True),
  ('duplicate-tcg-helper',body.replace('gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first));','gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first)); gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first));',1),True),
  ('remove-tcg-split',body.replace('dc->base.is_jmp = DISAS_TOO_MANY;','dc->base.is_jmp = DISAS_NEXT;',1),True)]
@@ -44,7 +53,9 @@ with tempfile.TemporaryDirectory() as td:
  p=Path(td)
  for cc in shlex.split(os.environ.get('TEST_COMPILERS','gcc clang')):
   for name,body,negative in variants:
+   if negative:assert body!=positive_body,('mutant did not alter source',name)
    (p/'retained-hook-policies.inc').write_text(body);exe=p/'test'
    subprocess.run([cc,'-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(p),str(r/'libretro/tests/test-xd-retained-hooks.c'),'-o',str(exe)],check=True)
-   z=subprocess.run([str(exe)],capture_output=True,text=True);assert (z.returncode!=0)==negative,(name,z.returncode,z.stdout,z.stderr)
+   z=subprocess.run([str(exe)],capture_output=True,text=True)
+   assert (z.returncode!=0 and 'Assertion' in z.stdout+z.stderr) if negative else z.returncode==0,(name,z.returncode,z.stdout,z.stderr)
    print(cc,name,'killed' if negative else z.stdout.strip(),flush=True)

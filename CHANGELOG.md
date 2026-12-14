@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair Direct CPU recovery and TCG hook regression fixtures for NGB Expansion RAM. The tests now execute the current NGB predicates, distinguish exact hooks from Direct-blocked ranges, and check empty/native ownership adapters without changing runtime behavior.
+
 - Add Ninja Gaiden Black > Enable Expansion RAM (Restart Content), default Auto with 128 MB on the guarded USA release. A native upper-memory common-motion owner frees 700 KiB of the ordinary game bank without duplicating mapped ISO data. OFF and 64 MB retain native placement; Fast I/O remains independent. Typed state and generation-bound NGB/DOA3 title-switch checks preserve separate owners. Auto-to-OFF retirement uses an explicitly empty version 6 kernel state; allocated states remain refused while OFF. Atomic loaded-RAM proofs precede owner publication. OpenGL content reload still requires a full frontend process restart. CPU/sanitizer and bounded state/lifecycle controls passed; full-game, reference-hardware and loading-time improvements remain unqualified. Version 5 saves reuse the attested resource-table observation instead of reading it twice; separate lifetime/context checks protect state publication. Net latency effects remain unmeasured.
 
 - Reduce repeated DOA3 upper-RAM ownership metadata reads by interleaving its native free-page lists. Existing ownership, corruption and reset/load checks remain enforced with the same bounded reader. Controlled loading timings remain within run-to-run variation; no FPS or loading-time gain is claimed.
