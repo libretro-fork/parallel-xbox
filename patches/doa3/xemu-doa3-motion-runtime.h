@@ -5,6 +5,10 @@
 typedef struct CPUState CPUState;
 void xemu_doa3_motion_configure(bool requested,uint32_t actual_ram,bool source_eligible);
 bool xemu_doa3_motion_requested(void);
+/* Effective asset suspension does not change the requested restore policy. */
+bool xemu_doa3_motion_asset_suspended(void);
+bool xemu_doa3_motion_restore_requested(void);
+bool xemu_doa3_motion_restore_transaction(const LRDoa3CacheState *,const Doa3MotionState *);
 bool xemu_doa3_motion_pending(void);
 /* Entry-time exclusion covers only the synthetic native allocation call.
  * Constructor completion remains a separate savestate gate. */

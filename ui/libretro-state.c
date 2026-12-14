@@ -15,6 +15,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "patches/ngb/xemu-ngb-ram.h"
 #include "qemu/cutils.h"
 #include "qemu/error-report.h"
 #include "qemu/timer.h"
@@ -54,6 +55,7 @@ typedef struct LRStateHeader {
     uint64_t hdd_writes; /* the HDD's writes by then, in that process */
 } LRStateHeader;
 _Static_assert(sizeof(LRStateHeader)==DOA3_STATE_HEADER_BYTES,"state envelope ABI");
+_Static_assert((unsigned)NGB_XRAM_PREFIX_BYTES<=(unsigned)DOA3_MOTION_PREFIX_BYTES,"NGB prefix capacity");
 _Static_assert((unsigned)DOA3_RETAIN_PREFIX_BYTES==(unsigned)DOA3_MOTION_PREFIX_BYTES,"v3/v4 prefix capacity");
 
 /* Room for everything but RAM: the devices' sections, 5.5 MB measured
@@ -62,6 +64,8 @@ _Static_assert((unsigned)DOA3_RETAIN_PREFIX_BYTES==(unsigned)DOA3_MOTION_PREFIX_
 
 static uint64_t lr_session;
 static bool lr_restoring;
+#include "qemu/main-loop.h"
+#include "patches/ngb/xemu-ngb-empty-mm-ui-flow.inc"
 bool lr_state_restoring(void) { return lr_restoring; }
 static bool lr_state_expansion_128(void)
 {
@@ -104,6 +108,12 @@ static uint64_t lr_state_hdd_writes(void)
 /* The frontend thread, under the BQL, the guest between frames */
 bool lr_state_save(void *data, size_t size, Error **errp)
 {
+    if(lr_empty_restore.phase!=NGB_EMPTY_RESTORE_IDLE){error_setg(errp,"restore transaction active");return false;}
+
+    if (ngb_ram_state_pending()) {
+        error_setg(errp,"NGB native expansion work is pending; retry the state");
+        return false;
+    }
     if (xemu_doa3_fast_io_pending()) {
         error_setg(errp, "DOA3 Fast I/O completion is pending; retry the state");
         return false;
@@ -124,7 +134,8 @@ bool lr_state_save(void *data, size_t size, Error **errp)
         error_setg(errp, "no room for the state's header");
         return false;
     }
-    if (xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending() ||
+    if (xemu_ngb_retire_pending() || xemu_doa3_retire_pending() ||
+        xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending() ||
         xemu_doa3_motion_pending() || xemu_doa3_retain_pending()) {
         error_setg(errp,"DOA3 expansion allocation is still starting; retry the state");
         return false;
@@ -141,6 +152,23 @@ bool lr_state_save(void *data, size_t size, Error **errp)
     vm_stop(RUN_STATE_SAVE_VM);
     bdrv_drain_all_begin();
 
+    if(xemu_ngb_empty_mm_active()) {
+        NgbEmptyMmState empty;
+        if(!xemu_ngb_empty_mm_save(&empty)||size-sizeof(hdr)<NGB_EMPTY_MM_PREFIX_BYTES||
+           !ngb_empty_mm_encode(extension,sizeof(extension),&empty)) {
+            error_setg(errp,"empty expansion MM ownership/media/native recipe failed validation");
+            bdrv_drain_all_end();vm_resume(saved_state);return false;
+        }
+        prefix=NGB_EMPTY_MM_PREFIX_BYTES;version=NGB_EMPTY_MM_OUTER_VERSION;
+    } else if (ngb_ram_state_typed()) {
+        NgbExpansionState ngb;
+        if (!ngb_ram_state_save(&ngb) || size-sizeof(hdr)<NGB_XRAM_PREFIX_BYTES ||
+            !ngb_xram_encode(extension,sizeof(extension),&ngb)) {
+            error_setg(errp,"NGB expansion state ownership is pending or inconsistent");
+            bdrv_drain_all_end();vm_resume(saved_state);return false;
+        }
+        prefix=NGB_XRAM_PREFIX_BYTES;version=NGB_XRAM_OUTER_VERSION;
+    } else {
     if (!lr_doa3_cache_state(&cache) || !xemu_doa3_motion_state(&motion)) {
         error_setg(errp,"DOA3 expansion cache still has an outstanding owner");
         bdrv_drain_all_end();vm_resume(saved_state);return false;
@@ -181,6 +209,8 @@ bool lr_state_save(void *data, size_t size, Error **errp)
             error_setg(errp,"DOA3 expansion state has an incompatible layout");
             bdrv_drain_all_end();vm_resume(saved_state);return false;
         }
+    }
+
     }
 
     qemu_file_init_output(f, (uint8_t *)data + sizeof(hdr) + prefix,
@@ -231,6 +261,12 @@ bool lr_state_save(void *data, size_t size, Error **errp)
 bool lr_state_load(const void *data, size_t size, bool *disk_newer,
                    Error **errp)
 {
+    if(lr_empty_restore.phase!=NGB_EMPTY_RESTORE_IDLE){error_setg(errp,"restore transaction active");return false;}
+
+    if (ngb_ram_state_pending()) {
+        error_setg(errp,"NGB native expansion work is pending; retry the state");
+        return false;
+    }
     if (xemu_doa3_fast_io_pending()) {
         error_setg(errp, "DOA3 Fast I/O completion is pending; retry the state");
         return false;
@@ -259,24 +295,41 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
                    "versions were kept in the HDD image, and are gone)");
         return false;
     }
-    if (xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending() ||
+    if (xemu_ngb_retire_pending() || xemu_doa3_retire_pending() ||
+        xemu_doa3_expansion_pending() || xemu_doa3_kernel_pending() ||
         xemu_doa3_motion_pending() || xemu_doa3_retain_pending() || !lr_doa3_cache_state(&live)) {
         error_setg(errp,"DOA3 expansion has an outstanding allocation or cache owner");
         return false;
     }
     bool configured=lr_doa3_cache_requested() && doa3_xram_uses_layout(live.flags);
     unsigned version=le32_to_cpu(hdr.version);
+    NgbExpansionState ngb={0};
+    NgbEmptyMmState empty={0},current_media={0};NgbEmptyRestoreTicket empty_ticket={0};
+    bool empty_layout=version==NGB_EMPTY_MM_OUTER_VERSION;
+    bool ngb_layout=version==NGB_XRAM_OUTER_VERSION;
     bool retained_layout=version==DOA3_RETAIN_OUTER_VERSION;
     bool motion_layout=retained_layout || version==DOA3_MOTION_OUTER_VERSION;
     uint32_t legacy_flags=live.flags;
     if (!configured && (legacy_flags&LR_DOA3_CACHE_CHD)) legacy_flags=0;
-    bool layout_ok=retained_layout ?
+    if(xemu_ngb_empty_mm_active()&&!empty_layout&&!ngb_layout&&!motion_layout) {
+        error_setg(errp,"legacy native/cache state cannot replace installed empty MM; an explicit MM state is required");
+        return false;
+    }
+    bool layout_ok=empty_layout ?
+        (xemu_ngb_empty_mm_media_state(&current_media)&&
+         ngb_empty_mm_layout(version,le32_to_cpu(hdr.reserved),len,data,size,
+          MACHINE(qdev_get_machine())->ram_size==0x08000000,&current_media,&stream_offset,&empty)) :
+        ngb_layout ?
+        ngb_xram_layout(version,le32_to_cpu(hdr.reserved),len,data,size,
+          ngb_ram_state_enabled(),MACHINE(qdev_get_machine())->ram_size==0x08000000,
+          ngb_ram_state_disc_bytes(),&stream_offset,&ngb) :
+        ((!ngb_ram_state_typed()||(xemu_ngb_empty_mm_active()&&motion_layout)) && (retained_layout ?
         doa3_retain_state_layout(version,le32_to_cpu(hdr.reserved),len,data,size,
-            xemu_doa3_motion_requested(),lr_state_expansion_128(),&stream_offset,&cache,&motion) :
+            xemu_doa3_motion_restore_requested(),lr_state_expansion_128(),&stream_offset,&cache,&motion) :
         (motion_layout ? doa3_motion_state_layout(version,le32_to_cpu(hdr.reserved),len,data,size,
-            xemu_doa3_motion_requested(),lr_state_expansion_128(),&stream_offset,&cache,&motion) :
+            xemu_doa3_motion_restore_requested(),lr_state_expansion_128(),&stream_offset,&cache,&motion) :
          doa3_xram_state_backend_layout(version,le32_to_cpu(hdr.reserved),
-            len,data,size,legacy_flags,lr_state_expansion_128(),&stream_offset,&cache));
+            len,data,size,legacy_flags,lr_state_expansion_128(),&stream_offset,&cache))));
     if (!layout_ok || ((motion_layout || version==LR_STATE_EXPANSION_VERSION) &&
          !lr_doa3_cache_compatible(&cache)) ||
         (motion_layout && (motion.flags&DOA3_MOTION_CACHE_ALLOCATED) && !lr_doa3_cache_requested())) {
@@ -298,6 +351,17 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
     /* Migration replaces RAM and validates its declared owners below. A cold
      * boot callback must not reinitialize or attest the retiring RAM halfway
      * through device reset. Outstanding I/O lends have already been drained. */
+    xemu_ngb_retire_cancel();
+    xemu_doa3_retire_cancel();
+    if(empty_layout) {
+        if(!xemu_ngb_empty_mm_restore_idle()||
+           !ngb_empty_restore_begin(&lr_empty_restore,&empty,xemu_ngb_retire_generation(),
+                xemu_doa3_retire_generation(),&empty_ticket)) {
+            error_setg(errp,"empty-MM restore transaction could not start");
+            bdrv_drain_all_end();if(was_running)vm_start();return false;
+        }
+        lr_empty_restore_drained=true;
+    }
     lr_restoring=true;
     qemu_system_reset(SHUTDOWN_CAUSE_SNAPSHOT_LOAD);
     lr_restoring=false;
@@ -311,7 +375,26 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
     /* Finish f while the caller-owned cursor and memory remain live. */
     migration_incoming_state_destroy();
 
-    if (ret==0) {
+    if(ret==0&&empty_layout) {
+        if(!ngb_empty_restore_loaded(&lr_empty_restore,&empty_ticket,
+                xemu_ngb_retire_generation(),xemu_doa3_retire_generation())||
+           !xemu_ngb_empty_mm_restore()) {
+            error_setg(errp,"restored empty MM/native recipe/media ownership failed validation");
+            ret=-EINVAL;post_load_valid=false;
+        }
+    } else if (ret==0 && ngb_layout) {
+        if(!ngb_ram_state_restore(&ngb)) {
+            error_setg(errp,"restored NGB kernel/bank/motion ownership failed validation");
+            ret=-EINVAL;post_load_valid=false;
+        }
+    } else if(ret==0&&motion_layout) {
+        if(!xemu_doa3_motion_restore_transaction(&cache,&motion)) {
+            error_setg(errp,"restored DOA3 motion/cache/payload transaction failed validation");
+            ret=-EINVAL;post_load_valid=false;
+        } else if(!lr_doa3_cache_restore(&cache)) {
+            warn_report("DOA3 expansion cache metadata rejected; using ordinary DVD reads");
+        }
+    } else if (ret==0) {
         uint32_t base=motion_layout?motion.cache_physical:(configured?cache.physical_base:0);
         uint32_t bytes=motion_layout?motion.cache_bytes:(configured?cache.allocation_size:0);
         bool kernel_valid=retained_layout ? xemu_doa3_motion_restore_retained(&motion) :
@@ -336,7 +419,10 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
         }
     }
 
+    lr_empty_restore_drained=false;
     bdrv_drain_all_end();
+    if(empty_layout)ngb_empty_restore_end(&lr_empty_restore);
+    if(!post_load_valid)vm_stop(RUN_STATE_INTERNAL_ERROR);
     if (was_running && post_load_valid) {
         vm_start();
     }

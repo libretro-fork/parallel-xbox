@@ -22,6 +22,9 @@ extern int lr_disk_pending;
 /* Dispatch a snapshot of completed disk requests on the emulation owner. */
 bool lr_disk_poll(void);
 /* Content lifecycle metadata only; CHD waits/decodes never enter guest I/O. */
+/* BQL-only mounted DVD metadata owner; release via blk_unref. No payload view. */
+bool lr_disk_retain_metadata_owner(BlockBackend *,uint64_t *);
+bool lr_disk_metadata_owner_current(BlockBackend *,uint64_t);
 int lr_disk_read_metadata(BlockBackend *blk, uint64_t offset, void *data, size_t len);
 int lr_disk_probe_chd(const char *path, Error **errp);
 void lr_disk_discard_chd_probe(void);

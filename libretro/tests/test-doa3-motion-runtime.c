@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* CPU transport only. Real pool/PFN/source validation has separate tests.
  * These bounded adapters never masquerade as guest allocator qualification. */
+#define DOA3_MOTION_RUNTIME_FIXTURE
 #define main reservation_transport_original
 #include "test-doa3-expansion-reservation.c"
 #undef main
@@ -47,6 +48,9 @@ static bool doa3_retain_owner_ready(CPUState*c,uint32_t physical,uint32_t bytes)
 {(void)c;assert(physical==0x06000000&&bytes==DOA3_RETAIN_BYTES);metadata_calls++;return metadata_ok;}
 static bool doa3_motion_entry_publish(CPUState*c,uint32_t va)
 {(void)c;assert(va==0x86000000);published++;if(publisher){bank_owned=true;globals();}return publisher;}
+/* Generation transport is covered by the actual handoff protocol/provider
+ * fixtures; this adapter keeps the original motion lifecycle scope explicit. */
+void xemu_doa3_retire_cancel(void) {}
 #include "patches/doa3/xemu-doa3-motion-runtime.inc"
 static bool motion_enter(CPUState*c,uint32_t pc)
 {if(!setjmp(escaped)){xemu_doa3_motion_entry(c,pc);return false;}return true;}

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "qemu/osdep.h"
 #include "hw/xbox/xbe-runtime.h"
+#include "patches/ngb/xemu-ngb-ram.h"
 #include "cpu.h"
 #include "system/block-backend.h"
 #include "block/libretro-disk.h"
@@ -109,7 +110,11 @@ static void doa3_retain_set_hooks(bool enabled)
 }
 static bool doa3_retain_owner_ready(CPUState *, uint32_t, uint32_t);
 #include "patches/doa3/xemu-doa3-kernel-runtime.inc"
+static bool ngb_empty_mm_doa_prepare(uint64_t *);
+static bool ngb_empty_mm_doa_commit_ready(uint64_t);
+static void ngb_empty_mm_doa_commit(void);
 #include "patches/doa3/xemu-doa3-motion-runtime.inc"
+#include "patches/doa3/xemu-doa3-handoff-provider.inc"
 #include "patches/doa3/xemu-doa3-retain-runtime.inc"
 bool xemu_xbe_runtime_enabled = true;
 bool xemu_d3d8_state_filter;
@@ -210,8 +215,9 @@ void xemu_xbe_runtime_disc(BlockBackend *blk)
 {
     uint32_t entry = disc_entry(blk);
     int64_t bytes = blk ? blk_getlength(blk) : -1;
-    ngb_fast_io_media = ngb_fast_io && entry == NGB_FAST_IO_ENTRY && bytes > 0 &&
+    ngb_fast_io_media = entry == NGB_FAST_IO_ENTRY && bytes > 0 &&
         ngb_fast_io_disc_eligible(doa3_motion_source_read, blk, (uint64_t)bytes);
+    xemu_ngb_ram_disc(blk,ngb_fast_io_media);
     if (entry != xemu_xbe_runtime_entry) {
         xemu_xbe_runtime_entry = entry;
         /* TBs with this entry always get the helper, even if the header is
@@ -257,6 +263,9 @@ static bool guest_ram(CPUState *cpu, uint32_t address, uint8_t *data,
  * patches/d3d8/xemu-d3d8-state.h. At the XBE's entry point, before any of
  * its threads can be inside one. The section is read into storage of the
  * core's own: nothing is allocated. */
+#include "patches/doa3/xemu-doa3-empty-mm-restore.inc"
+#include "patches/doa3/xemu-doa3-motion-restore-transaction.inc"
+#include "patches/ngb/xemu-ngb-ram-runtime.inc"
 static uint8_t d3d8_section[512 * 1024];
 
 static void d3d8_state_apply(CPUState *cpu, const uint8_t *h)
@@ -387,6 +396,7 @@ void xemu_xbe_runtime_frame(CPUState *cpu)
 
 void xemu_xbe_runtime_apply(CPUState *cpu, uint64_t pc)
 {
+    xemu_ngb_ram_apply(cpu,pc);
     doa3_file_entry(cpu, pc);
     unsigned ready_motion_action = ready_motion_commit_pre(cpu, pc);
     Doa3ReadyMotionBefore ready_motion_entry = ready_motion_before(cpu, pc);

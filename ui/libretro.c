@@ -10,6 +10,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "patches/ngb/xemu-ngb-ram.h"
 #include "qemu/error-report.h"
 #include "qemu/main-loop.h"
 #include "qemu/thread.h"
@@ -1134,6 +1135,8 @@ static unsigned opt_doa3_fps;
 static bool opt_doa3_expansion_auto = true;
 static bool opt_doa3_fast_io = true;
 static bool opt_ngb_fast_io = true;
+static bool opt_ngb_expansion_auto = true;
+static int ngb_expansion_visible = -1;
 static int ngb_fast_io_visible = -1;
 static int doa3_fast_io_visible = -1;
 static retro_atomic_int_t active_memory_mb;
@@ -1195,6 +1198,13 @@ static void update_doa3_patch_visibility(void)
         doa3_patch_visible = visible;
     }
     visible = retro_atomic_load_acquire_int(&ngb_supported) != 0;
+    bool ngb_expansion=visible&&opt_memory_mb==128&&
+        retro_atomic_load_acquire_int(&active_memory_mb)==128;
+    if(ngb_expansion_visible!=(int)ngb_expansion) {
+        struct retro_core_option_display display={"xemu_ngb_expansion_ram",ngb_expansion};
+        environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY,&display);
+        ngb_expansion_visible=ngb_expansion;
+    }
     if (ngb_fast_io_visible != (int)visible) {
         struct retro_core_option_display display = {"xemu_ngb_fast_io", visible};
         environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
@@ -1395,6 +1405,11 @@ static void update_variables(void)
         else if (!strcmp(var.value, "120"))
             opt_doa3_fps = 120;
     }
+
+    opt_ngb_expansion_auto = true;
+    var.key="xemu_ngb_expansion_ram";var.value=NULL;
+    if(environ_cb&&environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE,&var)&&var.value)
+        opt_ngb_expansion_auto=!strcmp(var.value,"auto");
 
     opt_ngb_fast_io = true;
     var.key = "xemu_ngb_fast_io";
@@ -2315,6 +2330,7 @@ static void lr_run_frame(void)
 static bool doa3_expansion_latched;
 static bool doa3_fast_io_latched;
 static bool ngb_fast_io_latched;
+static bool ngb_expansion_latched;
 static bool doa3_expansion_lifecycle_ok = true;
 bool lr_doa3_cache_requested(void)
 {
@@ -2346,6 +2362,11 @@ static void lr_doa3_expansion_reset(void *opaque)
         bdrv_drain_all_end();
         return;
     }
+    if(!xemu_ngb_ram_retire(false)) {
+        error_report("NGB reset ownership could not be retired");
+        doa3_expansion_lifecycle_ok=false;
+        vm_stop(RUN_STATE_INTERNAL_ERROR);bdrv_drain_all_end();return;
+    }
     if (!xemu_doa3_motion_begin_reset(old_base, old_bytes)) {
         error_report("DOA3 upper RAM reset ownership could not be retired");
         doa3_expansion_lifecycle_ok = false;
@@ -2366,6 +2387,11 @@ static void lr_doa3_expansion_reset(void *opaque)
     xemu_doa3_expansion_set_publisher(lr_doa3_cache_register);
     xemu_doa3_expansion_set_reservation_required(
         enabled && lr_doa3_cache_requested());
+    if(!xemu_ngb_ram_configure(ngb_expansion_latched,ram)) {
+        error_report("NGB previous layout remains owned during configuration");
+        doa3_expansion_lifecycle_ok=false;
+        vm_stop(RUN_STATE_INTERNAL_ERROR);bdrv_drain_all_end();return;
+    }
     xemu_xbe_runtime_disc(dvd ? blk_by_legacy_dinfo(dvd) : NULL);
     bdrv_drain_all_end();
 }
@@ -2382,6 +2408,7 @@ static bool lr_start_machine(void)
     doa3_expansion_latched = opt_doa3_expansion_auto && opt_memory_mb == 128;
     doa3_fast_io_latched = opt_doa3_fast_io;
     ngb_fast_io_latched = opt_ngb_fast_io;
+    ngb_expansion_latched=opt_ngb_expansion_auto&&opt_memory_mb==128;
     if (!machine_built) {
         qemu_init();
         retro_atomic_store_release_int(&active_memory_mb,
@@ -2508,6 +2535,8 @@ static void lr_stop_machine(void)
     /* Async-media closure above retires every borrowed source view. */
     uint32_t old_base = 0, old_bytes = 0;
     xemu_doa3_expansion_reservation(&old_base, &old_bytes);
+    if(!xemu_ngb_ram_retire(true))
+        error_report("NGB unload retained an unresolved upper-memory owner");
     if (xemu_doa3_motion_unload(old_base, old_bytes) && lr_doa3_cache_configure(false)) {
         xemu_doa3_retain_reset();
         xemu_doa3_expansion_reset();
@@ -2517,6 +2546,7 @@ static void lr_stop_machine(void)
     doa3_expansion_latched = false;
     doa3_fast_io_latched = false;
     ngb_fast_io_latched = false;
+    ngb_expansion_latched=false;
     xemu_ngb_fast_io_configure(false);
     xemu_doa3_mm_watch(false);
     xemu_doa3_fast_io_configure(false);
@@ -2813,6 +2843,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     doa3_fast_io_visible = -1;
     ngb_patch_visible = -1;
     ngb_fast_io_visible = -1;
+    ngb_expansion_visible=-1;
     update_doa3_patch_visibility();
 
     /* Get log interface */

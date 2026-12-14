@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add Ninja Gaiden Black > Enable Expansion RAM (Restart Content), default Auto with 128 MB on the guarded USA release. A native upper-memory common-motion owner frees 700 KiB of the ordinary game bank without duplicating mapped ISO data. OFF and 64 MB retain native placement; Fast I/O remains independent. Typed state and generation-bound NGB/DOA3 title-switch checks preserve separate owners. Auto-to-OFF retirement uses an explicitly empty version 6 kernel state; allocated states remain refused while OFF. Atomic loaded-RAM proofs precede owner publication. OpenGL content reload still requires a full frontend process restart. CPU/sanitizer and bounded state/lifecycle controls passed; full-game, reference-hardware and loading-time improvements remain unqualified. Version 5 saves reuse the attested resource-table observation instead of reading it twice; separate lifetime/context checks protect state publication. Net latency effects remain unmeasured.
+
 - Reduce repeated DOA3 upper-RAM ownership metadata reads by interleaving its native free-page lists. Existing ownership, corruption and reset/load checks remain enforced with the same bounded reader. Controlled loading timings remain within run-to-run variation; no FPS or loading-time gain is claimed.
 
 - Extend DOA3 Fast I/O's guarded native completion to the verified Kasumi and Koryu character-data reads during Time Attack Tag loading. Original reads, resource processing and loading yields remain intact, with fresh ownership checks for each native buffer. RAW functional, OFF and fresh-process restore checks passed; loading-time gains remain unqualified.

@@ -40,6 +40,8 @@ typedef struct {uint32_t hflags,cr[5],regs[8];struct {uint32_t base;}segs[6];} C
 typedef struct CPUState {CPUX86State env;} CPUState;
 #define X86_CPU(c) (c)
 static CPUState cpu,*first_cpu=&cpu;
+static CPUState *current_cpu=&cpu;
+static bool bql_locked(void){return true;}
 static struct {uint64_t ram_size;} machine;
 static __typeof__(machine) *qdev_get_machine(void){return &machine;}
 #define MACHINE(x) (x)
@@ -111,9 +113,38 @@ static bool xemu_doa3_motion_retiring_layout(Doa3UpperLayout *o)
 static bool doa3_kernel_layout_prepare(Doa3UpperRead read,void*p,uint32_t ram,uint32_t pc,
                                      bool admitted,const Doa3UpperLayout *o,Doa3KernelBootPlan *q)
 {Doa3UpperOwners old={o->cache_physical,o->motion_physical};return doa3_kernel_owners_prepare(read,p,ram,pc,admitted,&old,q);}
+#include "patches/ngb/xemu-ngb-handoff.h"
+/* Typed NGB old-owner proofs have their own real pool/provider fixture.
+ * These adapters exercise this actual consumer's tri-state/finish ordering. */
+static enum NgbHandoffResult external_result=NGB_HANDOFF_ABSENT;
+static bool external_finish_ok=true;
+static unsigned external_prepares,external_finishes,external_cancels;
+static bool doa3_handoff_cpu_context(bool finishing);
+static void xemu_doa3_retire_cancel(void) {}
+static void xemu_ngb_retire_cancel(void){external_cancels++;}
+static enum NgbHandoffResult xemu_ngb_retire_prepare(Doa3UpperRead read,void*p,
+    uint64_t ram,uint32_t pc,bool admitted,bool same,Doa3KernelBootPlan*q,NgbHandoffTicket*t)
+{
+    assert(!same);external_prepares++;
+    (void)doa3_handoff_cpu_context(false);
+    if(external_result!=NGB_HANDOFF_PREPARED)return external_result;
+    if(!doa3_kernel_boot_prepare(read,p,(uint32_t)ram,pc,admitted,q))return NGB_HANDOFF_REFUSED;
+    *t=(NgbHandoffTicket){.generation=9,.provider=0x5443000d};
+    return NGB_HANDOFF_PREPARED;
+}
+static bool xemu_ngb_retire_finish(const NgbHandoffTicket*t,bool same,Doa3UpperRead read,void*p)
+{
+    uint8_t bytes[5];const uint8_t native[]={0xb8,0x67,0,0xff,3};
+    assert(!same&&t->generation==9&&t->provider==0x5443000d);
+    assert(doa3_handoff_cpu_context(true)&&!doa3_mm_ready_state&&doa3_mm_pending_state);
+    assert(read(p,DOA3_MM_BOOT_CALL,bytes,5)&&!memcmp(bytes,native,5));
+    external_finishes++;return external_finish_ok;
+}
 #include "../../patches/doa3/xemu-doa3-kernel-runtime.inc"
 static void reset(void)
 {
+    external_result=NGB_HANDOFF_ABSENT;external_finish_ok=true;
+    external_prepares=external_finishes=external_cancels=0;
     memset(&cpu,0,sizeof(cpu));memset(memory+0xf000,0,4096);
     memset(memory+0x1e000,0,4096);memset(memory+0x39000,0,4096);
     memset(memory+0x04011000,0,4096);
@@ -276,6 +307,17 @@ int main(void)
     reset();doa3_mm_pending_state=true;
     assert(!xemu_doa3_kernel_restore(true)&&!xemu_doa3_kernel_restore(false));
     reset();first_cpu=NULL;assert(!xemu_doa3_kernel_restore(true));first_cpu=&cpu;
-    printf("PASS actual kernel host adapter:atomic admission,%u injected refusals,pending/retirement,stop-on-bad-finish,typed restore/concealment\n",faults);
+    reset();external_result=NGB_HANDOFF_REFUSED;enter(DOA3_MM_BOOT_ENTRY);
+    assert(external_prepares==1&&!writes&&!doa3_mm_pending_state&&!doa3_mm_ready_state&&!external_cancels);
+    reset();external_result=NGB_HANDOFF_PREPARED;enter(DOA3_MM_BOOT_ENTRY);
+    assert(external_prepares==1&&writes==3&&doa3_mm_pending_state);
+    enter(DOA3_MM_BOOT_FINISH);
+    assert(external_finishes==1&&doa3_mm_ready_state&&!doa3_mm_pending_state&&!stopped);
+    reset();external_result=NGB_HANDOFF_PREPARED;cpu.env.regs[R_ESP]=127;enter(DOA3_MM_BOOT_ENTRY);
+    assert(external_prepares==1&&external_cancels==1&&!writes&&!doa3_mm_pending_state);
+    reset();external_result=NGB_HANDOFF_PREPARED;external_finish_ok=false;
+    enter(DOA3_MM_BOOT_ENTRY);enter(DOA3_MM_BOOT_FINISH);
+    assert(external_finishes==1&&stopped&&!doa3_mm_ready_state&&!doa3_mm_pending_state);
+    printf("PASS actual kernel host adapter:atomic admission,%u injected refusals,pending/retirement,stop-on-bad-finish,typed restore/concealment,4external-handoffcontrols\n",faults);
     return 0;
 }

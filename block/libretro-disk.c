@@ -161,6 +161,31 @@ static const AIOCBInfo lr_disk_aiocb_info = {
 static QTAILQ_HEAD(, BlockBackend) lr_disks =
     QTAILQ_HEAD_INITIALIZER(lr_disks);
 
+/* Private draft for block/libretro-disk.c; owner lifetime, no payload view. */
+bool lr_disk_metadata_owner_current(BlockBackend *blk,uint64_t media)
+{
+    if(!bql_locked()||!blk||!media)return false;
+    DriveInfo *disc=drive_get(IF_IDE,0,1);
+    /* Compare numeric identity with the registry before dereferencing blk. */
+    if(!disc||blk_by_legacy_dinfo(disc)!=blk)return false;
+    return blk->dinfo==disc&&disc->type==IF_IDE&&!disc->bus&&disc->unit==1&&
+        disc->media_cd&&blk->dev&&blk->media_id==media&&!blk->m.writable&&blk->m.xbox_disc&&
+        blk->m.length>0&&blk->refcnt>0&&
+        ((blk->m.kind==LR_MEDIUM_FILE&&blk->m.file)||
+         (blk->m.kind==LR_MEDIUM_VFS&&blk->m.vfs)||
+         (blk->m.kind==LR_MEDIUM_CHD&&blk->m.chd));
+}
+bool lr_disk_retain_metadata_owner(BlockBackend *blk,uint64_t *media)
+{
+    if(!media||!bql_locked()||!blk)return false;
+    DriveInfo *disc=drive_get(IF_IDE,0,1);
+    if(!disc||blk_by_legacy_dinfo(disc)!=blk)return false;
+    uint64_t proposed=blk->media_id;
+    if(!lr_disk_metadata_owner_current(blk,proposed)||blk->refcnt==INT_MAX)return false;
+    blk->refcnt++;
+    *media=proposed;return true;
+}
+
 int lr_disk_pending; /* ready callbacks only: may keep a guest device busy */
 static int lr_disk_waiting; /* provider work: never a frame-loop wait reason */
 

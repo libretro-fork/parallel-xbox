@@ -147,6 +147,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "disabled"
     },
     {
+        "xemu_ngb_expansion_ram",
+        "Ninja Gaiden Black - Enable Expansion RAM (Restart Content)",
+        "Enable Expansion RAM (Restart Content)",
+        "Use a verified native upper-memory allocation for common character motion data in the supported USA release, freeing 700 KiB of normal game memory. Requires System Memory set to 128 MB and a supported executable, disc and kernel. Works independently of Fast I/O; mapped raw ISO data is not duplicated into a payload cache. OFF keeps native memory placement after restarting content. This option does not change System Memory.",
+        NULL,
+        "patch_manager",
+        {
+            { "auto", "Auto" },
+            { "disabled", "OFF" },
+            { NULL, NULL },
+        },
+        "auto" /* Admission still requires actual 128 MB and complete source/owner proof. */
+    },
+    {
         "xemu_ngb_fast_io",
         "Ninja Gaiden Black - Fast I/O Enhancements (Restart Content)",
         "Fast I/O Enhancements (Restart Content)",

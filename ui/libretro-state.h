@@ -5,6 +5,9 @@
  */
 #ifndef UI_LIBRETRO_STATE_H
 #define UI_LIBRETRO_STATE_H
+#include "patches/ngb/xemu-ngb-empty-mm-transaction.h"
+bool lr_state_empty_restore_proof_begin(NgbEmptyRestoreTicket *);
+bool lr_state_empty_restore_commit_enter(const NgbEmptyRestoreTicket *);
 
 /* The most a state can take for the machine as built */
 size_t lr_state_size(void);

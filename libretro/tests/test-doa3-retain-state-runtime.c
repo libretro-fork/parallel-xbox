@@ -11,6 +11,7 @@
 #include <errno.h>
 #include "patches/doa3/xemu-doa3-motion-runtime.h"
 #include "patches/doa3/xemu-doa3-ready-lifecycle.h"
+#include "patches/ngb/xemu-ngb-empty-mm-transaction.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define DIV_ROUND_UP(a,b) (((a)+(b)-1)/(b))
 #define le32_to_cpu(x) (x)
@@ -20,7 +21,7 @@
 #define MACHINE(x) (x)
 typedef struct Error {int code;} Error;
 typedef unsigned RunState;
-enum {RUN_STATE_SAVE_VM=1,RUN_STATE_RESTORE_VM=2,SHUTDOWN_CAUSE_SNAPSHOT_LOAD=3};
+enum {RUN_STATE_SAVE_VM=1,RUN_STATE_RESTORE_VM=2,SHUTDOWN_CAUSE_SNAPSHOT_LOAD=3,RUN_STATE_INTERNAL_ERROR=4};
 typedef struct RAMBlock {unsigned bytes;} RAMBlock;
 typedef struct QEMUFile {uint8_t *out;const uint8_t *in;size_t capacity,used;} QEMUFile;
 typedef struct {QEMUFile *from_src_file;} MigrationIncomingState;
@@ -31,6 +32,9 @@ static MigrationIncomingState migration;
 static BlockBackend disk;static DriveInfo hdd;
 static LRDoa3CacheState live_cache;
 static Doa3MotionState live_motion;
+typedef struct CPUState {bool stopped;} CPUState;
+static CPUState owned_cpu,*first_cpu=&owned_cpu,*current_cpu;
+static bool bql_locked(void){return true;}
 static bool running,cache_requested,expansion_enabled,motion_requested,kernel_ready;
 static bool pending,retain_pending,ready_pending,file_pending,compatible_ok,disable_ok,cache_restore_ok;
 static bool typed_ok,expansion_ok,retain_save_ok,retain_restore_ok,load_ok;
@@ -46,9 +50,9 @@ static void warn_report(const char*fmt,...){(void)fmt;warnings++;}
 static uint32_t g_random_int(void){return 0x12345678;}
 static RunState runstate_get(void){return running?9:0;}
 static bool runstate_is_running(void){return running;}
-static void vm_stop(RunState s){assert(s==1||s==2);stops++;running=false;}
-static void vm_start(void){assert(!drain);starts++;running=true;record('V');}
-static void vm_resume(RunState s){assert(!drain);starts++;running=s!=0;}
+static void vm_stop(RunState s){assert(s==1||s==2||s==4);stops++;running=false;owned_cpu.stopped=true;}
+static void vm_start(void){assert(!drain);starts++;running=true;owned_cpu.stopped=false;record('V');}
+static void vm_resume(RunState s){assert(!drain);starts++;running=s!=0;owned_cpu.stopped=!running;}
 static void bdrv_drain_all_begin(void){assert(!running);drain++;}
 static void bdrv_drain_all_end(void){assert(drain);drain--;}
 static void global_state_store(void){}
@@ -100,6 +104,35 @@ bool xemu_doa3_file_pending(void){return file_pending;}
 #include "file-pending-actual.inc"
 bool xemu_doa3_retain_save_validate(void){assert(!running&&drain);retained_validations++;return retain_save_ok;}
 bool xemu_doa3_retain_restore_validate(void){assert(!running&&drain&&loads);record('R');retained_validations++;return retain_restore_ok;}
+/* This fixture exercises DOA3 transport. The NGB provider/state suite covers
+ * its independent installed-owner claims and cross-title refusal. */
+#include "patches/ngb/xemu-ngb-expansion-state.h"
+bool ngb_ram_state_enabled(void){return false;}
+bool ngb_ram_state_typed(void){return false;}
+bool ngb_ram_state_pending(void){return false;}
+uint64_t ngb_ram_state_disc_bytes(void){return 0;}
+bool ngb_ram_state_save(NgbExpansionState *s){(void)s;assert(false);return false;}
+bool ngb_ram_state_restore(const NgbExpansionState *s){(void)s;assert(false);return false;}
+bool xemu_ngb_retire_pending(void){return false;}
+bool xemu_doa3_retire_pending(void){return false;}
+void xemu_ngb_retire_cancel(void){}
+void xemu_doa3_retire_cancel(void){}
+/* Native transaction is an explicit transport adapter here. Actual atomic
+ * owner publication/late proof failures run in test-doa-atomic-restore.c. */
+uint64_t xemu_ngb_retire_generation(void){return 1;}
+uint64_t xemu_doa3_retire_generation(void){return 1;}
+bool xemu_ngb_empty_mm_active(void){return false;}
+bool xemu_ngb_empty_mm_media_state(NgbEmptyMmState*out){(void)out;return false;}
+bool xemu_ngb_empty_mm_save(NgbEmptyMmState*out){(void)out;return false;}
+bool xemu_ngb_empty_mm_restore_idle(void){return true;}
+bool xemu_ngb_empty_mm_restore(void){return false;}
+bool xemu_doa3_motion_restore_requested(void){return motion_requested;}
+bool xemu_doa3_motion_restore_transaction(const LRDoa3CacheState*cache,const Doa3MotionState*motion)
+{
+ bool valid=motion->version==2?xemu_doa3_motion_restore_retained(motion):xemu_doa3_motion_restore(motion);
+ return valid&&xemu_doa3_expansion_restore(cache->physical_base,cache->allocation_size)&&
+        xemu_doa3_retain_restore_validate();
+}
 #include "libretro-state-actual.inc"
 static void reset(unsigned version,bool chd)
 {
@@ -188,6 +221,13 @@ int main(void)
   if(fault==3)load_ok=false;
   assert(!lr_state_load(saved4,sizeof(saved4),&newer,&err)&&!running&&!starts&&loads==1&&!drain);
   assert(!strchr(order,'V'));
+ }
+ /* Legacy native/cache records must still reject post-RAM retained proof
+  * failures. Allocated v3/v4 records use the separate atomic API above. */
+ for(unsigned v=1;v<=2;v++) {
+  reset(v,v==2);retain_restore_ok=false;
+  assert(!lr_state_load(v==1?saved1:saved2,sizeof(state),&newer,&err));
+  assert(loads==1&&!running&&!starts&&!drain&&!strchr(order,'V'));
  }
  reset(4,false);cache_restore_ok=false;
  assert(lr_state_load(saved4,sizeof(saved4),&newer,&err)&&running&&warnings==1&&!strcmp(order,"NERCV"));

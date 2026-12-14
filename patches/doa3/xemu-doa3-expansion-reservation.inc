@@ -10,6 +10,7 @@
 #include "qemu/bswap.h"
 #endif
 #include "patches/doa3/xemu-doa3-expansion-reservation.h"
+#include "patches/doa3/xemu-doa3-motion-runtime.h"
 
 /* No guest code or allocator bookkeeping is fabricated. A real kernel call
  * owns the pages. The bounded host context is NOT serializable while in flight. */
@@ -234,6 +235,7 @@ void xemu_doa3_expansion_entry(CPUState *cpu,uint64_t pc)
 {
     CPUX86State *e=&X86_CPU(cpu)->env;
     if (pc != DOA3_EXPANSION_ENTRY) return;
+    if(reservation.state!=ALLOCATING&&xemu_doa3_motion_asset_suspended())return;
     if (reservation.state == ALLOCATING) {
         /* Wrong-context entry cannot be mistaken for allocator completion. */
         if (e->regs[R_ESP] != reservation.stack || e->cr[3] != reservation.cr3 ||

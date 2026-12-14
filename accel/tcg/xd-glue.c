@@ -58,6 +58,7 @@
 #include "target/i386/direct/xd-host.h"
 #include "xd-glue.h"
 #include "hw/xbox/xbe-runtime.h"
+#include "patches/ngb/xemu-ngb-ram.h"
 #include "target/i386/tcg/tcg-cpu.h"
 
 int xd_active;
@@ -173,7 +174,7 @@ static bool xd_site_context(CPUState *cpu, vaddr pc, uint32_t flags,
                            CF_SINGLE_STEP | CF_MEMI_ONLY | CF_NOIRQ |
                            CF_BP_PAGE;
 
-    return !xemu_doa3_file_pc(pc) && xd_active && pc <= UINT32_MAX && cs_base == 0 &&
+    return !xemu_ngb_ram_direct_block(pc) && !xemu_doa3_file_pc(pc) && xd_active && pc <= UINT32_MAX && cs_base == 0 &&
            cflags == cpu->tcg_cflags && cpu->cflags_next_tb == (uint32_t)-1 &&
            QTAILQ_EMPTY(&cpu->breakpoints) && (flags & need) == need &&
            !(flags & deny) && !(cflags & cdeny) &&
@@ -1260,14 +1261,14 @@ bool xd_block_prepare(CPUState *cpu, const TranslationBlock *tb, vaddr pc,
         cs_base != 0 || phys_pc == -1 || !host_pc) {
         return false;
     }
-    if (xemu_doa3_file_pc(pc)) return false;
+    if (xemu_ngb_ram_direct_block(pc) || xemu_doa3_file_pc(pc)) return false;
     /* Entry and retained-motion boundaries are TCG's: its helper owns the
      * exact guest continuation. Hook toggles flush previously emitted TBs. */
     if ((xemu_doa3_retain_hooks &&
          (pc == 0x7e720 || pc == 0x7e7aa || pc == 0x7e030)) ||
         (xemu_doa3_mm_init_entry && pc == xemu_doa3_mm_init_entry) ||
         (xemu_xbe_runtime_entry && pc == xemu_xbe_runtime_entry) ||
-        (xemu_xbe_runtime_entry2 && pc == xemu_xbe_runtime_entry2)) {
+        (xemu_xbe_runtime_entry2 && pc == xemu_xbe_runtime_entry2) || xemu_ngb_ram_hook_pc(pc)) {
         return false;
     }
     /* the mirror has one set of access rights: the first seen here */

@@ -79,6 +79,11 @@ static uint32_t cpu_compute_eflags(CPUX86State *e) { return e->eflags; }
 static void cpu_load_eflags(CPUX86State *e,uint32_t f,uint32_t mask)
 { e->eflags=(e->eflags&~mask)|(f&mask); }
 static void cpu_loop_exit_noexc(CPUState *c) { (void)c;longjmp(escaped,1); }
+/* Standalone reservation transport has no motion suspension owner. The
+ * motion-runtime fixture includes its real implementation instead. */
+#ifndef DOA3_MOTION_RUNTIME_FIXTURE
+bool xemu_doa3_motion_asset_suspended(void){return false;}
+#endif
 #include "patches/doa3/xemu-doa3-expansion-reservation.inc"
 
 static void setup(CPUState *c)

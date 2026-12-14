@@ -3,7 +3,7 @@
 #include "xemu-doa3-motion-runtime.h"
 #include "xemu-doa3-motion-bank.h"
 static struct {
-    bool requested,eligible,session,settled,inflight,constructor,patched,booted,resetting;
+    bool requested,eligible,session,settled,inflight,constructor,patched,booted,resetting,asset_suspended;
     bool retiring_valid;
     uint32_t ram,physical,motion_bytes,state_version,cache_physical,stack,cr3,flags,fp_hflags;
     Doa3UpperLayout retiring;
@@ -49,6 +49,8 @@ static bool doa3_motion_bindings(Doa3UpperRead read,void *p,uint32_t physical)
 }
 void xemu_doa3_motion_configure(bool requested,uint32_t actual_ram,bool source_eligible)
 {
+    xemu_doa3_retire_cancel();
+    motion_runtime.asset_suspended=false;
     motion_runtime.requested=requested;motion_runtime.ram=actual_ram;motion_runtime.eligible=source_eligible;
     if(!motion_runtime.inflight && !motion_runtime.physical && !motion_runtime.patched) {
         motion_runtime.session=xemu_doa3_motion_requested();motion_runtime.settled=false;
@@ -58,8 +60,11 @@ void xemu_doa3_motion_configure(bool requested,uint32_t actual_ram,bool source_e
         } else {motion_runtime.resetting=false;motion_runtime.settled=true;}
     }
 }
-bool xemu_doa3_motion_requested(void)
+bool xemu_doa3_motion_restore_requested(void)
 {return motion_runtime.requested && motion_runtime.eligible && motion_runtime.ram==0x08000000;}
+bool xemu_doa3_motion_requested(void)
+{return xemu_doa3_motion_restore_requested()&&!motion_runtime.asset_suspended;}
+bool xemu_doa3_motion_asset_suspended(void){return motion_runtime.asset_suspended;}
 bool xemu_doa3_motion_pending(void)
 {return motion_runtime.resetting || motion_runtime.inflight || motion_runtime.constructor ||
     (motion_runtime.session&&!motion_runtime.settled);}
@@ -81,6 +86,7 @@ void xemu_doa3_motion_boot_finished(bool success)
         motion_runtime.session=false;motion_runtime.settled=true;motion_runtime.resetting=false;
         motion_runtime.booted=false;return;
     }
+    xemu_doa3_retire_cancel();
     bool active=motion_runtime.session||motion_runtime.retiring_valid;
     motion_runtime.retiring=(Doa3UpperLayout){0};motion_runtime.retiring_valid=false;
     motion_runtime.resetting=false;motion_runtime.booted=active;
@@ -116,6 +122,7 @@ bool xemu_doa3_motion_begin_reset(uint32_t old_cache_physical,uint32_t old_cache
         if(!first_cpu)return false;
         if(!doa3_kernel_layout_attest(motion_retired_read,NULL,&old))return false;
     }
+    xemu_doa3_retire_cancel();
     motion_runtime.retiring=old;motion_runtime.retiring_valid=extended;
     motion_runtime.physical=0;motion_runtime.motion_bytes=0;motion_runtime.cache_physical=0;motion_runtime.patched=false;motion_runtime.booted=false;
     motion_runtime.constructor=false;

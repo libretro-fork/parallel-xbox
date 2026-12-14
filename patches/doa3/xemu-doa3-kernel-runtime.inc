@@ -44,6 +44,8 @@ uint32_t xemu_doa3_kernel_allocator(void)
 }
 bool xemu_doa3_kernel_pending(void) { return doa3_mm_pending_state; }
 bool xemu_doa3_kernel_ready(void) { return doa3_mm_ready_state; }
+bool xemu_doa3_mm_claimed(void)
+{return doa3_mm_requested||doa3_mm_ready_state||doa3_mm_pending_state||xemu_doa3_mm_init_entry;}
 static bool doa3_mm_context(CPUX86State *e)
 {
     return !(e->hflags & HF_CPL_MASK) && !e->segs[R_CS].base &&
@@ -57,6 +59,7 @@ static bool doa3_mm_context(CPUX86State *e)
 }
 bool xemu_doa3_kernel_restore(bool extended_layout)
 {
+    xemu_doa3_retire_cancel();
     if (!first_cpu || doa3_mm_pending_state) return false;
     Doa3StartupMemory m = { .cpu = first_cpu };
     bool ok;
@@ -83,9 +86,21 @@ bool xemu_doa3_kernel_restore(bool extended_layout)
     return ok;
 }
 
+static unsigned doa3_handoff_provider;
+static NgbHandoffTicket doa3_handoff_ticket;
+static CPUState *doa3_handoff_cpu;
+static uint64_t doa3_handoff_pc;
+static bool doa3_handoff_cpu_context(bool finishing)
+{
+    uint64_t expected=finishing?DOA3_MM_BOOT_FINISH:DOA3_MM_BOOT_ENTRY;
+    return first_cpu && current_cpu==first_cpu && doa3_handoff_cpu==first_cpu &&
+        bql_locked() && doa3_handoff_pc==expected && xemu_doa3_mm_init_entry==expected &&
+        doa3_mm_context(&X86_CPU(first_cpu)->env);
+}
 static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
 {
     if (!pc || pc != xemu_doa3_mm_init_entry) return;
+    doa3_handoff_cpu=cpu;doa3_handoff_pc=pc;
     CPUX86State *e = &X86_CPU(cpu)->env;
     Doa3StartupMemory m = { .cpu = cpu };
     bool flat = doa3_mm_context(e);
@@ -93,14 +108,20 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
         Doa3KernelBootPlan plan;
         uint8_t stack[132];
         uint32_t sp = e->regs[R_ESP];
+        doa3_handoff_provider=0;
+        enum NgbHandoffResult transfer=xemu_ngb_retire_prepare(doa3_mm_read,&m,
+            MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
+            xemu_doa3_expansion_enabled(),false,&plan,&doa3_handoff_ticket);
+        if(transfer==NGB_HANDOFF_PREPARED)doa3_handoff_provider=1;
         Doa3UpperLayout retiring;
         bool typed=xemu_doa3_motion_retiring_layout(&retiring);
-        bool prepared=typed ? doa3_kernel_layout_prepare(doa3_mm_read,&m,
-            MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
-            xemu_doa3_expansion_enabled(),&retiring,&plan) :
-            doa3_kernel_boot_prepare(doa3_mm_read,&m,
-            MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
-            xemu_doa3_expansion_enabled(),&plan);
+        bool prepared=transfer==NGB_HANDOFF_PREPARED || (transfer==NGB_HANDOFF_ABSENT &&
+            (typed ? doa3_kernel_layout_prepare(doa3_mm_read,&m,
+                MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
+                xemu_doa3_expansion_enabled(),&retiring,&plan) :
+             doa3_kernel_boot_prepare(doa3_mm_read,&m,
+                MACHINE(qdev_get_machine())->ram_size,(uint32_t)pc,
+                xemu_doa3_expansion_enabled(),&plan)));
         bool ok = flat && prepared && sp >= 128 &&
             doa3_mm_read(&m, sp - 128, stack, sizeof(stack)) &&
             doa3_boot_u32(stack + 128) == UINT32_C(0x80015743);
@@ -135,10 +156,12 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
             doa3_mm_pending_state = true;
             doa3_mm_set_entry(DOA3_MM_BOOT_FINISH);
         } else {
+            if(doa3_handoff_provider)xemu_ngb_retire_cancel();
             xemu_doa3_expansion_set_reservation_required(false);
             xemu_doa3_motion_boot_finished(false);
             doa3_mm_set_entry(0);
         }
+        doa3_handoff_cpu=NULL;doa3_handoff_pc=0;
         cpu_loop_exit_noexc(cpu);
     }
     if (pc == DOA3_MM_BOOT_FINISH) {
@@ -153,6 +176,7 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
                 MEMTXATTRS_UNSPECIFIED, original, sizeof(original));
             g_assert(r == MEMTX_OK);
         }
+        if(ok&&doa3_handoff_provider)ok=xemu_ngb_retire_finish(&doa3_handoff_ticket,false,doa3_mm_read,&m);
         doa3_mm_ready_state = ok;
         doa3_mm_pending_state = false;
         xemu_doa3_motion_boot_finished(ok);
@@ -162,6 +186,7 @@ static void doa3_kernel_runtime_entry(CPUState *cpu, uint64_t pc)
             vm_stop(RUN_STATE_INTERNAL_ERROR);
         }
         doa3_mm_set_entry(0);
+        doa3_handoff_cpu=NULL;doa3_handoff_pc=0;
         cpu_loop_exit_noexc(cpu);
     }
 }

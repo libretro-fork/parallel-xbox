@@ -22,6 +22,7 @@
 #include "qemu/host-utils.h"
 #include "cpu.h"
 #include "hw/xbox/xbe-runtime.h"
+#include "patches/ngb/xemu-ngb-ram.h"
 #include "accel/tcg/cpu-mmu-index.h"
 #include "exec/translation-block.h"
 #include "tcg/tcg-op.h"
@@ -4641,7 +4642,7 @@ static void i386_tr_tb_start(DisasContextBase *db, CPUState *cpu)
           db->pc_first == 0x7e030)) ||
         (xemu_doa3_mm_init_entry && db->pc_first == xemu_doa3_mm_init_entry) ||
         (xemu_xbe_runtime_entry && db->pc_first == xemu_xbe_runtime_entry) ||
-        (xemu_xbe_runtime_entry2 && db->pc_first == xemu_xbe_runtime_entry2)) {
+        (xemu_xbe_runtime_entry2 && db->pc_first == xemu_xbe_runtime_entry2) || xemu_ngb_ram_hook_pc(db->pc_first)) {
         gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first));
     }
 }
@@ -4703,7 +4704,7 @@ static void i386_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
     }
 
     dc->base.pc_next = dc->pc;
-    if (dc->base.is_jmp == DISAS_NEXT && xemu_doa3_file_pc(dc->base.pc_next)) {
+    if (dc->base.is_jmp == DISAS_NEXT && (xemu_doa3_file_pc(dc->base.pc_next) || xemu_ngb_ram_hook_pc(dc->base.pc_next))) {
         dc->base.is_jmp = DISAS_TOO_MANY;
     }
     if (dc->base.is_jmp == DISAS_NEXT) {
