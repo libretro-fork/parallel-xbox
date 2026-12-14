@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix Ninja Gaiden Black freezing when an enemy hit selects common motion after Expansion RAM relocation. The animation reader now resolves the completed upper-memory resource while file partitions keep their native boundaries. Valid allocated version 5 saves remain supported without rewriting the save or guest asset.
+
 - Keep legacy Fast I/O, ready-motion transaction and early lifecycle regression fixtures connected to NGB RAM dispatch and state preflight. Existing ordering and failure controls remain, with explicit NGB handler/pending adapters; runtime behavior is unchanged.
 
 - Repair Direct CPU recovery and TCG hook regression fixtures for NGB Expansion RAM. The tests now execute the current NGB predicates, distinguish exact hooks from Direct-blocked ranges, and check empty/native ownership adapters without changing runtime behavior.

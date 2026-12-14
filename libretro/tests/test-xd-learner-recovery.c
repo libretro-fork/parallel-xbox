@@ -91,10 +91,11 @@ static bool reuse(TranslationBlock*t){return xd_reuse_allowed(&cpu,t,query.pc,qu
 int main(void) {
  cache_parent_tests();unsigned cases=0;
  const uint32_t ngb_pcs[]={0x32b385,0x32a14c,0x32a152,0x16c4f0,0x16c60e,0x16f9b4,
-   0x32a122,0x32a123,0x32a165,0x32a166,0x16c5ef,0x16c5f0,0x16c61f,0x16c620,0x16efff,0x16f000,0x16ffff,0x170000};
+   0x32a122,0x32a123,0x32a165,0x32a166,0x16c5ef,0x16c5f0,0x16c61f,0x16c620,0x16efff,0x16f000,0x16ffff,0x170000,
+   0x18ea0a,0x18ea0b,0x18ea0f,0x18ea10,0x18ea11,0x18ea1d,0x18ea1e};
  for(unsigned live=0;live<2;live++)for(unsigned empty=0;empty<2;empty++)for(unsigned i=0;i<sizeof(ngb_pcs)/sizeof(ngb_pcs[0]);i++) {
   uint32_t pc=ngb_pcs[i];prepare(pc);ngb_fixture_live=live;ngb_mm_empty_installed=empty;
-  bool covered=i<6||(pc>=0x32a123&&pc<0x32a166)||(pc>=0x16c5f0&&pc<0x16c620)||(pc>=0x16f000&&pc<0x170000);
+  bool covered=i<6||(pc>=0x18ea0b&&pc<0x18ea1e)||(pc>=0x32a123&&pc<0x32a166)||(pc>=0x16c5f0&&pc<0x16c620)||(pc>=0x16f000&&pc<0x170000);
   assert(recover()==!(live&&!empty&&covered));cases++;
  }
  prepare(0x123800);xemu_ngb_mm_init_entry=query.pc;assert(!recover());cases++;

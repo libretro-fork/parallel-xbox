@@ -29,7 +29,7 @@ a=t.index('    if (xemu_doa3_file_pc(db->pc_first) ||');b=t.index('\n    }',a)+6
 start=t[a:b]
 a=t.index('    if (dc->base.is_jmp == DISAS_NEXT && (xemu_doa3_file_pc(dc->base.pc_next) || xemu_ngb_ram_hook_pc(dc->base.pc_next)))');b=t.index('\n    }',a)+6
 split=t[a:b]
-tcg='static void actual_tb_start(uint64_t pc) { struct {uint64_t pc_first;} value={pc},*db=&value;\n'+start+'\n}\n'
+tcg='static void actual_tb_start(uint64_t pc) { DisasContext value={{pc}}; TestDisasBase *db=&value.base; eip_update_count=0;\n'+start+'\n}\n'
 tcg+='static int actual_split(uint64_t pc,int state) { struct {struct {int is_jmp;uint64_t pc_next;}base;}value={{state,pc}},*dc=&value;\n'+split+'\nreturn dc->base.is_jmp;\n}\n'
 ngb_source=(r/'patches/ngb/xemu-ngb-ram-runtime.inc').read_text()
 original_source=s;s=ngb_source
@@ -38,6 +38,7 @@ s=original_source
 body=ngb_predicates+'\n'+predicate+'\n'+stop+'\n'+context+'\n'+prepare+'\n'+tcg
 positive_body=body
 variants=[('positive',body,False),
+ ('remove-common-live-eip',body.replace('gen_update_eip_cur(container_of(db, DisasContext, base));','(void)gen_update_eip_cur;',1),True),
  ('remove-ngb-recovery-gate',body.replace('!xemu_ngb_ram_direct_block(pc) && ','',1),True),
  ('remove-ngb-prepare-gate',body.replace('xemu_ngb_ram_direct_block(pc) || ','',1),True),
  ('remove-ngb-tcg-start',body.replace(' || xemu_ngb_ram_hook_pc(db->pc_first)','',1),True),

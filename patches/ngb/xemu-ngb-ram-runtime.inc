@@ -22,6 +22,7 @@ static bool ngb_retired_read(void *opaque,uint32_t va,void *out,size_t n)
     return ngb_physical_read(pa,out,n);
 }
 #include "xemu-ngb-ram-body.inc"
+#include "xemu-ngb-common-consumer.inc"
 
 static bool ngb_ram_live_layout(void)
 {
@@ -71,16 +72,17 @@ bool xemu_ngb_ram_hook_pc(uint64_t pc)
 {
  if(pc&&pc==xemu_ngb_mm_init_entry)return true;
  return !ngb_mm_empty_installed&&ngb_ram_live_layout()&&
-  (pc==0x32b385||pc==0x32a14c||pc==0x32a152||pc==0x16c4f0||pc==0x16c60e||pc==0x16f9b4);
+  (pc==0x18ea10||pc==0x32b385||pc==0x32a14c||pc==0x32a152||pc==0x16c4f0||pc==0x16c60e||pc==0x16f9b4);
 }
 bool xemu_ngb_ram_direct_block(uint64_t pc)
 {
  return xemu_ngb_ram_hook_pc(pc)||(!ngb_mm_empty_installed&&ngb_ram_live_layout()&&
-  ((pc>=0x32a123&&pc<0x32a166)||(pc>=0x16c5f0&&pc<0x16c620)||(pc>=0x16f000&&pc<0x170000)));
+  ((pc>=0x18ea0b&&pc<0x18ea1e)||(pc>=0x32a123&&pc<0x32a166)||(pc>=0x16c5f0&&pc<0x16c620)||(pc>=0x16f000&&pc<0x170000)));
 }
 void xemu_ngb_ram_apply(CPUState *cpu,uint64_t pc)
 {
  if(!xemu_ngb_ram_hook_pc(pc))return;
+ if(ngb_ram_common_consumer(cpu,pc))return;
  ngb_kernel_runtime_entry(cpu,pc);
  xemu_ngb_expansion_entry(cpu,pc);
  if(ngb_ram_exact_member(cpu,pc))return;

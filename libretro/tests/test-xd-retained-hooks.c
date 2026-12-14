@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <assert.h>
 #include <stdio.h>
+#include <stddef.h>
 enum {HF_PE_MASK=1,HF_CS32_MASK=2,HF_SS32_MASK=4,
  HF_ADDSEG_MASK=8,HF_CPL_MASK=16,HF_INHIBIT_IRQ_MASK=32,
  HF_SMM_MASK=64,HF_LMA_MASK=128,HF_CS64_MASK=256,
@@ -29,7 +30,15 @@ static struct {uint32_t pc;unsigned char n;}xd_sites[XD_SITES];
 static bool tb_io_insn_known(uint32_t pc){(void)pc;return false;}
 enum {DISAS_NEXT=0,DISAS_TOO_MANY=1};
 static unsigned helper_count;
-static void gen_helper_xemu_xbe_runtime(void*env,uint64_t pc){(void)env;(void)pc;helper_count++;}
+/* Translation fixture models EIP publication ordering, not generated CPU code. */
+typedef struct {uint64_t pc_first;} TestDisasBase;
+typedef struct {TestDisasBase base;} DisasContext;
+#define container_of(p,t,m) ((t *)((char *)(p)-offsetof(t,m)))
+static unsigned eip_update_count;
+static void gen_update_eip_cur(DisasContext *s)
+{assert(s->base.pc_first==0x18ea10);assert(eip_update_count==0);eip_update_count++;}
+static void gen_helper_xemu_xbe_runtime(void*env,uint64_t pc)
+{(void)env;if(pc==0x18ea10)assert(eip_update_count==1);helper_count++;}
 #define tcg_env NULL
 #define tcg_constant_tl(pc) (pc)
 #include "retained-hook-policies.inc"
@@ -67,7 +76,7 @@ int main(void)
   for(unsigned i=1;i<3;i++){helper_count=0;actual_tb_start(hooks[i]);assert(helper_count==enabled);}
  }
 
- static const uint32_t ngb_hooks[]={0x32b385,0x32a14c,0x32a152,0x16c4f0,0x16c60e,0x16f9b4};
+ static const uint32_t ngb_hooks[]={0x32b385,0x32a14c,0x32a152,0x16c4f0,0x16c60e,0x16f9b4,0x18ea10};
  for(unsigned live=0;live<2;live++)for(unsigned empty=0;empty<2;empty++) {
   ngb_fixture_live=live;ngb_mm_empty_installed=empty;
   static const uint32_t range_pcs[]={0x32a122,0x32a123,0x32a165,0x32a166,0x16c5ef,0x16c5f0,0x16c61f,0x16c620,0x16efff,0x16f000,0x16ffff,0x170000};
@@ -77,10 +86,17 @@ int main(void)
    helper_count=0;actual_tb_start(pc);assert(!helper_count);
    assert(actual_split(pc,DISAS_NEXT)==DISAS_NEXT);
   }
-  for(unsigned i=0;i<6;i++) {
+  static const uint32_t common_range[]={0x18ea0a,0x18ea0b,0x18ea0f,0x18ea11,0x18ea1d,0x18ea1e};
+  for(unsigned i=0;i<sizeof(common_range)/sizeof(common_range[0]);i++) {
+   uint32_t pc=common_range[i];
+   check(&c,pc,!(live&&!empty&&pc>=0x18ea0b&&pc<0x18ea1e));
+   actual_tb_start(pc);assert(eip_update_count==0);
+  }
+  for(unsigned i=0;i<sizeof(ngb_hooks)/sizeof(ngb_hooks[0]);i++) {
    check(&c,ngb_hooks[i],!(live&&!empty));helper_count=0;actual_tb_start(ngb_hooks[i]);assert(helper_count==(live&&!empty));
    assert(actual_split(ngb_hooks[i],DISAS_NEXT)==(live&&!empty?DISAS_TOO_MANY:DISAS_NEXT));
    assert(actual_split(ngb_hooks[i],7)==7);
+   assert(eip_update_count==(live&&!empty&&ngb_hooks[i]==0x18ea10));
   }
  }
  ngb_fixture_live=false;ngb_mm_empty_installed=true;xemu_ngb_mm_init_entry=0x123800;

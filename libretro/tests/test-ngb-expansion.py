@@ -27,6 +27,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--root', type=Path, default=here.parents[1])
 parser.add_argument('--cc', action='append')
 parser.add_argument('--base-only', action='store_true')
+parser.add_argument('--suite', action='append', help='Run only the named fixture suite (default: all)')
 parser.add_argument('--temporary-root', type=Path)
 parser.add_argument('--report', type=Path)
 parser.add_argument('--sanitize', action=argparse.BooleanOptionalAction,
@@ -51,12 +52,25 @@ state = '\n'.join(line for line in state.splitlines()
 
 source_guard = 'patches/ngb/xemu-ngb-source-guard.h'
 protocol = 'patches/ngb/xemu-ngb-handoff.h'
+consumer = 'patches/ngb/xemu-ngb-common-consumer.inc'
 doa_provider = 'patches/doa3/xemu-doa3-handoff-provider.inc'
 ngb_provider = 'patches/ngb/xemu-ngb-handoff-provider.inc'
 cpu = 'ngb-handoff-cpu-actual.inc'
 envelope = 'ngb-handoff-envelope-actual.inc'
 # Each mutant has an independent assertion that must reject its executable.
 suites = [
+    ('common-consumer', [
+        (consumer, 'if(pc!=0x18ea10||!ngb_ram_reduced)return false;', 'if(pc!=0x18ea10)return false;'),
+        (consumer, 'expected,sizeof(expected))', 'source,sizeof(expected))'),
+        (consumer, 'if(found||start!=lo', 'if(start!=lo'),
+        (consumer, 'ok=ngb_common_source_pointers(ngb_consumer_offset,&graph);', 'ok=((void)ngb_common_source_pointers(ngb_consumer_offset,&graph),true);'),
+        (consumer, '!memcmp(&before,&after,sizeof(before))', '((void)memcmp(&before,&after,sizeof(before)),true)'),
+        (consumer, 'generation==xemu_ngb_retire_generation()&&foreign==xemu_doa3_retire_generation()', '(generation!=0&&foreign!=0)'),
+        (consumer, 'final_lo==lo&&final_hi==hi&&final_bank==bank&&final_end==end', '((void)final_lo,(void)final_hi,(void)final_bank,(void)final_end,true)'),
+        (consumer, 'lduw_le_p(r+20)!=77', 'false'),
+        (consumer, 'e->eip==pc', 'true'),
+        (consumer, 'ngb_consumer_record(cpu,lo,final_record)==found&&!memcmp(final_record,record,sizeof(record))', '(memcpy(final_record,record,sizeof(record)),true)'),
+    ]),
     ('source-guard', [
         (source_guard, 'return hash==span->hash;', 'return true;'),
         (source_guard, 'if(bytes[i])return false;', 'if(false)return false;'),
@@ -94,6 +108,10 @@ suites = [
         (envelope, 'was_running && post_load_valid',
          'was_running && ((void)post_load_valid,true)')])]
 
+if args.suite:
+    assert set(args.suite) <= {name for name, _ in suites}, args.suite
+    suites = [(name, mutations) for name, mutations in suites if name in args.suite]
+
 results = []
 for compiler in compilers:
     for suite, mutations in suites:
@@ -119,7 +137,8 @@ for compiler in compilers:
                 if index:
                     relative, before, after = mutations[index-1]
                     original = originals[relative]
-                    expected = 2 if suite == 'expansion-envelope' and index <= 2 else 1
+                    expected = 2 if ((suite == 'expansion-envelope' and index <= 2) or
+                                     (suite == 'common-consumer' and index in (2, 8))) else 1
                     assert original.count(before) == expected, (suite, before)
                     (directory/relative).write_text(original.replace(before, after))
                 executable = directory/'test'
@@ -128,7 +147,7 @@ for compiler in compilers:
                     flags += ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
                 # Removing an adapter's only call can make that fixture helper
                 # unused; mutated executables must still reach an assertion.
-                if index:
+                if index and suite != 'common-consumer':
                     flags.append('-Wno-unused-function')
                 subprocess.run(shlex.split(compiler)+flags+['-I'+str(directory),
                                str(directory/'test.c'), '-o', str(executable)],
@@ -136,8 +155,12 @@ for compiler in compilers:
                 run = subprocess.run([str(executable)], capture_output=True,
                                      text=True, timeout=180)
                 if index:
-                    assert run.returncode != 0 and 'Assertion' in run.stderr, (
-                        compiler, suite, index, run.returncode, run.stdout, run.stderr)
+                    if suite == 'common-consumer':
+                        assert run.returncode == 100 and not run.stderr, (
+                            compiler, suite, index, run.returncode, run.stdout, run.stderr)
+                    else:
+                        assert run.returncode != 0 and 'Assertion' in run.stderr, (
+                            compiler, suite, index, run.returncode, run.stdout, run.stderr)
                 else:
                     assert run.returncode == 0, (compiler, suite, run.stdout, run.stderr)
                     assert not any(marker in run.stderr for marker in (

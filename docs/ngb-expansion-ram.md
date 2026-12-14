@@ -44,6 +44,27 @@ whole-file snapshot or payload clone is introduced. Normal retail allocation
 limits and the executable's LIMIT64 flag remain unchanged; the additional
 owner is allocated by a private, source-verified native kernel gate.
 
+## Common-motion lookup and existing saves
+
+The game's `DB9974` value is also a native file-partition boundary. It must not
+be globally repointed when common motion moves: other native loads and cleanup
+still use that boundary. The original animation selector is bound separately
+at `18EA10`, after its original global load and before its original indexed
+lookup. Only its EAX table base changes; the original instruction sequence and
+instruction accounting continue once, with no block restart or guest RAM store.
+
+The binding requires the exact source/CPU context, complete upper owner, one
+completed resource 77 record, and normalized common-motion pointer graph.
+Context, ownership, generations and records are checked again before the scalar
+result is published. An inconsistent relocated layout stops before the stale
+native table can be read. Native placement does not take this binding.
+
+This supports validated allocated version 5 saves made before the lookup fix.
+There is no save-file conversion, payload copy, persistent borrowed view or new
+state schema. Guarded hit/progress tests are bounded regression evidence, not
+full-game, hardware or performance qualification. The added per-transition
+metadata proofs do not establish an FPS or loading-time improvement.
+
 ## Admission, failure and ownership
 
 The independent NGB module checks original executable spans, mounted-media

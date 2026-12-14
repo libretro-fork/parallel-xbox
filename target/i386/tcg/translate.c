@@ -4643,6 +4643,9 @@ static void i386_tr_tb_start(DisasContextBase *db, CPUState *cpu)
         (xemu_doa3_mm_init_entry && db->pc_first == xemu_doa3_mm_init_entry) ||
         (xemu_xbe_runtime_entry && db->pc_first == xemu_xbe_runtime_entry) ||
         (xemu_xbe_runtime_entry2 && db->pc_first == xemu_xbe_runtime_entry2) || xemu_ngb_ram_hook_pc(db->pc_first)) {
+        if (db->pc_first == 0x18ea10 && xemu_ngb_ram_hook_pc(db->pc_first)) {
+            gen_update_eip_cur(container_of(db, DisasContext, base));
+        }
         gen_helper_xemu_xbe_runtime(tcg_env, tcg_constant_tl(db->pc_first));
     }
 }
