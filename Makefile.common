@@ -493,6 +493,7 @@ SOURCES_TARGET := \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/gl/vertex.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/common.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/geom.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/motion.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/psh.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/shaders.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/uniform-cache.c \

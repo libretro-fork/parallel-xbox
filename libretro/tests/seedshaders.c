@@ -3,7 +3,9 @@
  * SPIR-V compiler: the GLSL the generators write for each state, as the
  * renderer asks for it, both with and without push constants for the
  * uniform attributes. A construct a generator writes that the compiler
- * does not take fails here, not a game's boot. Linked with the core's own
+ * does not take fails here, not a game's boot. Then each stage again as a
+ * renderer drawing for a temporal upscaler has it (glsl/motion.c), which
+ * must have taken the rewriting and still compile. Linked with the core's own
  * objects (Makefile: seedshaders), so it reads the states with the core's
  * own generators.
  *
@@ -16,6 +18,7 @@
  */
 #include "qemu/osdep.h"
 #include "hw/xbox/nv2a/pgraph/glsl/shaders.h"
+#include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 #include "hw/xbox/nv2a/pgraph/spv/glslc.h"
 #include <encodings/deflate.h>
 #include <stdio.h>
@@ -96,6 +99,28 @@ bool pgraph_gpu_boost_gl(void)
 
 /* The modules of one state, as pgraph_vk_ref_state_modules asks for them
  * (hw/xbox/nv2a/pgraph/vk/shaders.c, vk_state_module_keys) */
+/* A stage rewritten to write motion vectors: changed, and compiled */
+static void compile_motion(const char *game, GlslcStage stage, MString *code,
+                           const char *what)
+{
+    char *before = g_strdup(mstring_get_str(code));
+    int kind = stage == GLSLC_STAGE_VERTEX ? PGRAPH_MOTION_VERTEX
+               : stage == GLSLC_STAGE_GEOMETRY ? PGRAPH_MOTION_GEOMETRY
+                                               : PGRAPH_MOTION_FRAGMENT;
+
+    code = pgraph_glsl_motion_source(code, kind);
+    if (!strcmp(before, mstring_get_str(code))) {
+        total++;
+        fails++;
+        printf("FAIL %s %s: not the shape the motion rewriting expects\n",
+               game, what);
+        mstring_unref(code);
+    } else {
+        compile(game, stage, code, what);
+    }
+    g_free(before);
+}
+
 static void compile_state_variant(const char *game, const ShaderState *st)
 {
     bool need_gs = pgraph_glsl_need_geom(&st->geom);
@@ -103,6 +128,8 @@ static void compile_state_variant(const char *game, const ShaderState *st)
         GenGeomGlslOptions g = { .vulkan = true };
         compile(game, GLSLC_STAGE_GEOMETRY, pgraph_glsl_gen_geom(&st->geom, g),
                 "geom");
+        compile_motion(game, GLSLC_STAGE_GEOMETRY,
+                       pgraph_glsl_gen_geom(&st->geom, g), "geom-motion");
     }
     for (int pc = 0; pc < 2; pc++) {
         GenVshGlslOptions v = { .vulkan = true,
@@ -111,10 +138,15 @@ static void compile_state_variant(const char *game, const ShaderState *st)
                                 .ubo_binding = 0 };
         compile(game, GLSLC_STAGE_VERTEX, pgraph_glsl_gen_vsh(&st->vsh, v),
                 pc ? "vsh-pc" : "vsh");
+        compile_motion(game, GLSLC_STAGE_VERTEX,
+                       pgraph_glsl_gen_vsh(&st->vsh, v),
+                       pc ? "vsh-pc-motion" : "vsh-motion");
     }
     GenPshGlslOptions p = { .vulkan = true, .ubo_binding = 1, .tex_binding = 2 };
     compile(game, GLSLC_STAGE_FRAGMENT, pgraph_glsl_gen_psh(&st->psh, p),
             "psh");
+    compile_motion(game, GLSLC_STAGE_FRAGMENT,
+                   pgraph_glsl_gen_psh(&st->psh, p), "psh-motion");
 }
 
 static void compile_state(const char *game, const ShaderState *st)

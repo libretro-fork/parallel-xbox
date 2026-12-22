@@ -1,0 +1,239 @@
+/*
+ * Geforce NV2A PGRAPH shader stages that write motion vectors
+ *
+ * For a renderer that draws for a temporal upscaler: the vertex stage is
+ * run twice, as the draw has it and with the constants the same draw had
+ * in the frame before, and the pixel stage writes the difference of the
+ * two positions, in pixels, to a second target. The stages are the
+ * generators' Vulkan flavour, rewritten here as text:
+ *
+ *   vertex    the block's members again behind them with prev_ before
+ *             their names, then vec4 mvJitter (xy: the frame's sub-pixel
+ *             offset in clip space); outputs at locations 13 and 14
+ *   geometry  the two passed through
+ *   fragment  location 1: xy the motion in pixels
+ *
+ * A renderer fills prev_<member> from the matched draw and binds a second
+ * colour target.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "qemu/osdep.h"
+#include "motion.h"
+
+static void append_range(MString *out, const char *from, const char *to)
+{
+    mstring_append_fmt(out, "%.*s", (int)(to - from), from);
+}
+
+/* name of the member a line of a uniform block declares */
+static bool member_name(const char *line, const char *end, char *name,
+                        size_t size)
+{
+    const char *semi = memchr(line, ';', end - line), *e, *s;
+
+    if (!semi) {
+        return false;
+    }
+    e = semi;
+    if (e > line && e[-1] == ']') {
+        while (e > line && *e != '[') {
+            e--;
+        }
+    }
+    s = e;
+    while (s > line && (g_ascii_isalnum(s[-1]) || s[-1] == '_')) {
+        s--;
+    }
+    if (s == e || (size_t)(e - s) >= size) {
+        return false;
+    }
+    memcpy(name, s, e - s);
+    name[e - s] = 0;
+    return true;
+}
+
+static MString *motion_vertex(MString *src)
+{
+    static const char block[] = "uniform VshUniforms {\n";
+    static const char main_at[] = "void main() {\n";
+    static const char pos_at[] = "  gl_Position = oPos;\n";
+    const char *s = mstring_get_str(src);
+    const char *b0 = strstr(s, block), *b1, *m0 = strstr(s, main_at), *m1;
+    const char *line, *p, *pos = NULL;
+    MString *out, *defs, *undefs, *reset, *body;
+    char name[64];
+    int depth = 0;
+
+    if (!b0 || !m0) {
+        return src;
+    }
+    b0 += sizeof(block) - 1;
+    b1 = strstr(b0, "};\n");
+    m1 = strrchr(m0, '}');
+    for (p = m0; (p = strstr(p, pos_at)); p++) {
+        pos = p;
+    }
+    if (!b1 || !m1 || !pos || b1 > m0) {
+        return src;
+    }
+    /* the stage as a function, its position left in mvOut */
+    body = mstring_new();
+    append_range(body, m0 + sizeof(main_at) - 1, pos);
+    mstring_append(body, "  mvOut = oPos;\n");
+    append_range(body, pos + sizeof(pos_at) - 1, m1);
+
+    defs = mstring_new();
+    undefs = mstring_new();
+    reset = mstring_new();
+    out = mstring_new();
+    /* the block's members again behind them, for the constants of the
+     * frame before: the compiler lays out one block a stage */
+    append_range(out, s, b1);
+    for (line = b0; line < b1;) {
+        const char *nl = memchr(line, '\n', b1 - line);
+        const char *end = nl ? nl : b1;
+
+        if (member_name(line, end, name, sizeof(name))) {
+            const char *at = end;
+
+            /* the name is the last word before ; or [ */
+            for (p = line; p + strlen(name) <= end; p++) {
+                if (!strncmp(p, name, strlen(name)) &&
+                    (p[strlen(name)] == ';' || p[strlen(name)] == '[')) {
+                    at = p;
+                }
+            }
+            append_range(out, line, at);
+            mstring_append(out, "prev_");
+            append_range(out, at, end);
+            mstring_append(out, "\n");
+            mstring_append_fmt(defs, "#define %s prev_%s\n", name, name);
+            mstring_append_fmt(undefs, "#undef %s\n", name);
+        }
+        line = end + 1;
+    }
+    mstring_append(out, "vec4 mvJitter;\n};\n");
+    /* what the stage's globals start as, to start the second run as the
+     * first */
+    for (line = b1 + 3; line < m0;) {
+        const char *nl = memchr(line, '\n', m0 - line);
+        const char *end = nl ? nl : m0, *eq;
+
+        if (depth == 0 && end > line && end[-1] == ';' &&
+            (!strncmp(line, "vec", 3) || !strncmp(line, "float ", 6) ||
+             !strncmp(line, "int ", 4) || !strncmp(line, "bool ", 5) ||
+             !strncmp(line, "ivec", 4)) &&
+            (eq = memchr(line, '=', end - line)) && eq[-1] == ' ') {
+            const char *n = memchr(line, ' ', end - line);
+
+            mstring_append(reset, "  ");
+            append_range(reset, n + 1, end);
+            mstring_append(reset, "\n");
+        }
+        for (p = line; p < end; p++) {
+            depth += *p == '{';
+            depth -= *p == '}';
+        }
+        line = end + 1;
+    }
+    append_range(out, b1 + 3, m0);
+    mstring_append(
+        out,
+        "layout(location = 13) out vec4 mvCurOut;\n"
+        "layout(location = 14) out vec4 mvPrevOut;\n"
+        "vec4 mvOut;\n"
+        "vec2 mvScale() { return 0.5 * surfaceSize * pointScale; }\n"
+        "void mvReset() {\n");
+    mstring_append(out, mstring_get_str(reset));
+    mstring_append(out, "}\nvoid mvRunCur() {\n");
+    mstring_append(out, mstring_get_str(body));
+    mstring_append(out, "}\n");
+    mstring_append(out, mstring_get_str(defs));
+    mstring_append(out, "void mvRunPrev() {\n");
+    mstring_append(out, mstring_get_str(body));
+    mstring_append(out, "}\n");
+    mstring_append(out, mstring_get_str(undefs));
+    mstring_append(
+        out,
+        "void main() {\n"
+        "  mvRunPrev();\n"
+        "  vec4 mvWas = mvOut;\n"
+        "  mvReset();\n"
+        "  mvRunCur();\n"
+        "  vec2 mvS = mvScale();\n"
+        "  mvPrevOut = vec4(mvWas.xy * mvS, mvWas.zw);\n"
+        "  mvCurOut = vec4(mvOut.xy * mvS, mvOut.zw);\n"
+        "  gl_Position = vec4(mvOut.xy + mvJitter.xy * mvOut.w, mvOut.zw);\n"
+        "}\n");
+    mstring_unref(defs);
+    mstring_unref(undefs);
+    mstring_unref(reset);
+    mstring_unref(body);
+    mstring_unref(src);
+    return out;
+}
+
+/* text before the first of at, ins, and the rest */
+static MString *insert_before(MString *src, const char *at, const char *ins,
+                              bool all)
+{
+    const char *s = mstring_get_str(src), *p;
+    MString *out = mstring_new();
+
+    while ((p = strstr(s, at))) {
+        append_range(out, s, p);
+        mstring_append(out, ins);
+        append_range(out, p, p + strlen(at));
+        s = p + strlen(at);
+        if (!all) {
+            break;
+        }
+    }
+    mstring_append(out, s);
+    mstring_unref(src);
+    return out;
+}
+
+MString *pgraph_glsl_motion_source(MString *src, int stage)
+{
+    if (stage == PGRAPH_MOTION_VERTEX) {
+        return motion_vertex(src);
+    }
+    if (stage == PGRAPH_MOTION_GEOMETRY) {
+        src = insert_before(src, "void emit_vertex(",
+                            "layout(location = 13) in vec4 v_mvCur[];\n"
+                            "layout(location = 14) in vec4 v_mvPrev[];\n"
+                            "layout(location = 13) out vec4 mvCur;\n"
+                            "layout(location = 14) out vec4 mvPrev;\n",
+                            false);
+        return insert_before(src, "  EmitVertex();\n",
+                             "  mvCur = v_mvCur[index];\n"
+                             "  mvPrev = v_mvPrev[index];\n",
+                             true);
+    }
+    src = insert_before(src, "void main() {\n",
+                        "layout(location = 13) in vec4 mvCur;\n"
+                        "layout(location = 14) in vec4 mvPrev;\n"
+                        "layout(location = 1) out vec4 fragMotion;\n",
+                        false);
+    /* insert_before puts text before the marker: the statement goes after */
+    {
+        static const char at[] = "void main() {\n";
+        const char *s = mstring_get_str(src), *p = strstr(s, at);
+        MString *out;
+
+        if (!p) {
+            return src;
+        }
+        p += sizeof(at) - 1;
+        out = mstring_new();
+        append_range(out, s, p);
+        mstring_append(out,
+                       "  fragMotion = vec4(mvCur.xy / mvCur.w - "
+                       "mvPrev.xy / mvPrev.w, 0.0, 0.0);\n");
+        mstring_append(out, p);
+        mstring_unref(src);
+        return out;
+    }
+}

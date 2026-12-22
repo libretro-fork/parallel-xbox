@@ -520,7 +520,7 @@ dspprogram: $(DSPNATIVE) $(DSPDIFF)
 # compiler objects: built after the core, for the host
 SEEDSHADERS := $(CORE_DIR)/libretro/tests/seedshaders$(if $(filter win,$(platform)),.exe,)
 SEEDSHADERS_OBJS := $(call obj,$(addprefix $(CORE_DIR)/hw/xbox/nv2a/pgraph/, \
-		glsl/common.c glsl/geom.c glsl/psh.c glsl/shaders.c glsl/vsh.c \
+		glsl/common.c glsl/geom.c glsl/motion.c glsl/psh.c glsl/shaders.c glsl/vsh.c \
 		glsl/vsh-ff.c glsl/vsh-prog.c glsl/uniform-cache.c texture.c swizzle.c)) \
 	$(OBJS_GLSLC) $(OBJS_VSH) $(OBJS_GLIB) $(OBJS_LRCOMMON)
 $(SEEDSHADERS): $(CORE_DIR)/libretro/tests/seedshaders.c $(SEEDSHADERS_OBJS) \
