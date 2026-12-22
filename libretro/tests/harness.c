@@ -31,7 +31,8 @@
  *     --stick F:X:Y[:LEN]  hold the left stick at X,Y (the right at -X,-Y)
  *                       for LEN runs from run F, on --pad-port's port
  *     --lstick F:X:Y[:LEN]  as --stick, the right stick left centred
- *     --shot N FILE     write run N's frame to FILE as a PPM
+ *     --shot N FILE     write run N's frame to FILE as a PPM (the next
+ *                       new frame, when run N repeats one)
  *     --pixel F[:X:Y]   sample the shown picture at X,Y (default centre)
  *     --csv FILE        per-run log: run, audio frames, video flag, us,
  *                       and with --stutter the GPU time of the frame
@@ -249,8 +250,9 @@ static uint64_t audio_hash = 1469598103934665603ull;
 static uint64_t video_hash = 1469598103934665603ull;
 static int hash_video;
 static int run_no_cb;
-#define MAX_SHOTS 8
+#define MAX_SHOTS 32
 static int shot_at[MAX_SHOTS], nshots;
+static char shot_done[MAX_SHOTS];
 static const char *shot_path[MAX_SHOTS];
 /* --pixel: the centre of the picture shown, and its value after given runs */
 #define MAX_PIXELS 64
@@ -1391,8 +1393,11 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
       {
          /* the frame is top row first already */
          FILE *f;
-         if (run_no_cb != shot_at[k])
+         /* a run that shows the frame before again has none to write:
+          * the next new one is taken */
+         if (run_no_cb < shot_at[k] || shot_done[k])
             continue;
+         shot_done[k] = 1;
          f = fopen(shot_path[k], "wb");
          if (f)
          {
@@ -1431,8 +1436,11 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
       {
          /* --shot N FILE: the frame of run N as a PPM, top row first */
          FILE *f;
-         if (run_no_cb != shot_at[k])
+         /* a run that shows the frame before again has none to write:
+          * the next new one is taken */
+         if (run_no_cb < shot_at[k] || shot_done[k])
             continue;
+         shot_done[k] = 1;
          f = fopen(shot_path[k], "wb");
          if (f)
          {

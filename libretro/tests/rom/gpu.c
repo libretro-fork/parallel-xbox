@@ -85,6 +85,8 @@
  *              then a GPU redraw that must invalidate the aliased texture.
  *   frames 760/780: blue's nontrivial RGB565 words, 00FF and FF00, sampled
  *              as 001CFF and FFE300 to catch channel-order mistakes.
+ *   frame 4800: a swizzled 32 x 16 palettized texture, green where only
+ *              its Morton order puts the centre texels.
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -165,6 +167,7 @@ typedef unsigned int u32;
 #define VIDEO_DATA   0x02C00000u
 #define VRAM_END     0x04000000u   /* boundary tests require xemu_memory=64 */
 #define SURF_ORDER   0x03000000u   /* retained second draw for ordering checks */
+#define TEX_P8       0x03600000u   /* swizzled 32 x 16 palette indices */
 #define TEX_COPIED   0x03500000u   /* RGB565 GPU copy with later sampler change */
 #define TEX_RETIRED  0x03400000u   /* GPU-only source, later CPU read */
 #define TEX_YUV      0x03200000u   /* odd-width packed YUV pair tests */
@@ -1766,6 +1769,23 @@ void gpu_main(void)
             method(0x17c8, 1);
             method(0x17d0, 0x01300120u);
             method(0x17cc, 0);
+        }
+        if (frame == 4800) {
+            /* A swizzled palettized texture of more than one texel: 32 x 16
+             * indices, all 1 (red) but the four texels around the centre,
+             * 2 (green), which lie at Morton offsets 127, 213, 298 and 384.
+             * Read as rows instead, the centre is red. */
+            for (u32 i = 0; i < 512; i += 4) {
+                ram32(TEX_P8 + i, 0x01010101u);
+            }
+            ram32(TEX_P8 + 124, 0x02010101u);
+            ram32(TEX_P8 + 212, 0x01010201u);
+            ram32(TEX_P8 + 296, 0x01020101u);
+            ram32(TEX_P8 + 384, 0x01010102u);
+            ram32(VRAM_END - 1024 + 4, 0xffff0000u);
+            ram32(VRAM_END - 1024 + 8, 0xff00ff00u);
+            method(NV097_SET_TEXTURE_PALETTE, VRAM_END - 1024);
+            texture_alias_at(0x0b, 32, 0x3f000000u, 0, TEX_P8);
         }
         method(NV097_FLIP_INCREMENT_WRITE, 0);
         kick();

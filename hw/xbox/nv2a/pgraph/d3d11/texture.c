@@ -336,10 +336,22 @@ static size_t decode_level(Upload *u, const uint8_t *data, unsigned w,
         uint8_t *conv = u->dec.kind == DEC_CONVERT ? out
                       : pool_take(u, csize);
 
+        const uint8_t *src = data;
+
         if (!conv) {
             return 0;
         }
-        pgraph_convert_texture_data_into(u->s, data, u->palette, w, h, depth,
+        if (!linear) {
+            /* the converter reads rows: the swizzled ones in order first */
+            uint8_t *flat = pool_take(u, (size_t)w * h * depth * bpp);
+
+            if (!flat) {
+                return 0;
+            }
+            unswizzle_box(data, w, h, depth, flat, w * bpp, w * h * bpp, bpp);
+            src = flat;
+        }
+        pgraph_convert_texture_data_into(u->s, src, u->palette, w, h, depth,
                                          pitch, pitch * h, conv);
         if (u->dec.kind == DEC_R6G5B5) {
             for (y = 0; y < h; y++) {
@@ -418,7 +430,7 @@ static void texture_upload(NV2AState *d, D3D11Texture *t,
     }
     /* decoded texels, plus the unswizzled or converted copy of the top */
     u.pool_size = (texels * host_texel_bytes(u.dec) +
-                   texels * 4 + 64 * levels) * faces + 4096;
+                   texels * 8 + 96 * levels) * faces + 4096;
     u.pool = g_malloc(u.pool_size);
     for (face = 0; face < faces; face++) {
         const uint8_t *p = data;

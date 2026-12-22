@@ -1632,6 +1632,12 @@ case $core in
        "peek_0x300098=0x00000000" "peek_0x30009c=0xffff00ff" \
        "peek_0x3000a0=0xff0000ff" "peek_0x3000a4=0x00000000" \
        "peek_0x3000a8=0xffff00ff" "peek_0x3000ac=0xff0000ff"
+     # Palette indices in Morton order: read as rows the centre is red
+     echo "== swizzled palettized texture, Direct3D 11"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+       --opt xemu_memory=64 --frames 4830 --strict --pixel 4820 \
+       >"$work/gpu_d11_p8.txt"
+     d11_want "$work/gpu_d11_p8.txt" "swizzled palette" "pixel_4820=0x00ff00"
      echo "== a state saved and loaded, Direct3D 11"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \
