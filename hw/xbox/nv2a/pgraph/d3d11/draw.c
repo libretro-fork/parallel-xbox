@@ -257,6 +257,10 @@ static void apply_state(NV2AState *d)
     }
 
     /* rasterizer */
+    if (pg->primitive_mode == PRIM_TYPE_POINTS) {
+        /* a point's quad has no facing */
+        setupraster &= ~(uint32_t)NV_PGRAPH_SETUPRASTER_CULLENABLE;
+    }
     memset(key, 0, sizeof(key));
     key[0] = setupraster & (NV_PGRAPH_SETUPRASTER_CULLENABLE |
                             NV_PGRAPH_SETUPRASTER_CULLCTRL |
@@ -588,9 +592,11 @@ static ID3D11InputLayout *layout_for(PGRAPHD3D11State *r,
                                      const unsigned *formats)
 {
     D3D11_INPUT_ELEMENT_DESC el[NV2A_VERTEXSHADER_ATTRIBUTES];
-    uint64_t key = xxh3_64((const uint8_t *)formats,
-                           sizeof(unsigned) * NV2A_VERTEXSHADER_ATTRIBUTES,
-                           0) | 1;
+    /* a point is an instance: its attributes step once a point */
+    bool points = b->state.geom.primitive_mode == PRIM_TYPE_POINTS;
+    uint64_t key = (xxh3_64((const uint8_t *)formats,
+                            sizeof(unsigned) * NV2A_VERTEXSHADER_ATTRIBUTES,
+                            0) ^ (points ? 2 : 0)) | 1;
     unsigned i, n = 0, slot;
     ID3D11InputLayout *layout = NULL;
 
@@ -608,7 +614,9 @@ static ID3D11InputLayout *layout_for(PGRAPHD3D11State *r,
         el[n].SemanticIndex = i;
         el[n].Format = af_dxgi[formats[i]];
         el[n].InputSlot = i;
-        el[n].InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
+        el[n].InputSlotClass = points ? D3D11_INPUT_PER_INSTANCE_DATA
+                                      : D3D11_INPUT_PER_VERTEX_DATA;
+        el[n].InstanceDataStepRate = points ? 1 : 0;
         n++;
     }
     if (n) {
@@ -782,6 +790,23 @@ static void draw_range(NV2AState *d, const uint32_t *indices, unsigned first,
     uint32_t *conv = NULL;
     unsigned n, at;
 
+    if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
+        /* four vertices a point (shaders.c); indexed points go a run of
+         * consecutive indices at a time */
+        if (!indices) {
+            ID3D11DeviceContext_DrawInstanced(
+                r->ctx, 4, count, 0, (UINT)((int)first + base_vertex));
+            return;
+        }
+        for (at = 0; at < count; at += n) {
+            for (n = 1; at + n < count &&
+                        indices[at + n] == indices[at] + n; n++) {
+            }
+            ID3D11DeviceContext_DrawInstanced(
+                r->ctx, 4, n, 0, (UINT)((int)indices[at] + base_vertex));
+        }
+        return;
+    }
     n = convert_primitive(r, st->geom.primitive_mode,
                           st->geom.polygon_front_mode == POLY_MODE_FILL,
                           indices, first, count, &conv);

@@ -33,6 +33,15 @@ state whose sibling is not built yet either is built where it is first met:
 that is the remaining compile on the draw path, and there is no list of
 states kept between runs to build ahead from yet.
 
+## Points
+
+Direct3D draws a point one pixel wide and has no point coordinates. A point
+is drawn as an instance of four vertices: its attributes step once an
+instance, the vertex stage moves each vertex to its corner of the point's
+square and hands the corner on as texture coordinate set 3, where the NV2A
+puts a sprite's coordinates. Indexed points go a run of consecutive indices
+at a time.
+
 ## Frames
 
 The renderer creates its own device on the frontend's adapter and draws
@@ -48,7 +57,7 @@ it is handed over as memory.
 - the video overlay (PVIDEO): movies some games play through it stay unseen
 - Force Texture LOD0, High Resolution Depth Textures, quality filtering and
   the prepared-shader options: they have no effect
-- line width and point size above one pixel, line stipple
+- line width above one pixel, line stipple
 - GPU tiles inside a framebuffer the CPU draws are composed at the Xbox's
   resolution, not the internal one
 - a surface the CPU reads is read back whole
@@ -57,7 +66,8 @@ it is handed over as memory.
 
 `libretro/tests/run.sh` runs the GPU scenarios of the other two renderers on
 it for a Windows core (under Wine in CI): the display, 2x, texture views of
-surfaces, palettes the GPU drew, cube and depth sources, partial clears and
+surfaces, palettes the GPU drew, cube and depth sources, partial clears,
+wide points and point sprites and
 a state saved and loaded. `make spvdxbctest` checks the translator against
 captured modules. Wine has no shared textures between devices, so CI runs
 the memory hand-over; the shared-texture one needs a Windows machine.

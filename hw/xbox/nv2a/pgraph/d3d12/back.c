@@ -1127,7 +1127,9 @@ HRESULT x12_layout(void *xv, const D3D11_INPUT_ELEMENT_DESC *el, unsigned n,
         l->el[i].Format = el[i].Format;
         l->el[i].InputSlot = el[i].InputSlot;
         l->el[i].AlignedByteOffset = el[i].AlignedByteOffset;
-        l->el[i].InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+        l->el[i].InputSlotClass =
+            (D3D12_INPUT_CLASSIFICATION)el[i].InputSlotClass;
+        l->el[i].InstanceDataStepRate = el[i].InstanceDataStepRate;
     }
     *out = l;
     return S_OK;
@@ -1767,6 +1769,17 @@ void x12_draw(void *xv, unsigned count, unsigned start, int indexed, int base)
                                                        start, base, 0);
     } else {
         ID3D12GraphicsCommandList_DrawInstanced(x->list, count, 1, start, 0);
+    }
+}
+
+void x12_draw_instanced(void *xv, unsigned count, unsigned instances,
+                        unsigned start_instance)
+{
+    X12 *x = xv;
+
+    if (apply(x, false)) {
+        ID3D12GraphicsCommandList_DrawInstanced(x->list, count, instances, 0,
+                                                start_instance);
     }
 }
 

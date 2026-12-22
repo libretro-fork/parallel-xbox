@@ -204,11 +204,57 @@ static void flush_cb(PGRAPHD3D11State *r, ID3D11Buffer *cb,
     }
 }
 
+/* Direct3D draws a point one pixel wide and has no point coordinates. A
+ * point is drawn as an instance of four vertices instead (draw.c): the
+ * vertex stage moves each to its corner of the point's square, and hands
+ * the corner on as the coordinates the pixel stage reads for a sprite,
+ * which the NV2A puts in place of texture coordinate set 3. */
+static MString *points_as_quads(MString *src, bool vertex, bool sprite)
+{
+    static const char at[] = "  gl_Position = oPos;\n";
+    static const char coord[] = "gl_PointCoord";
+    const char *s = mstring_get_str(src), *p, *last = NULL;
+    MString *out;
+
+    if (!vertex) {
+        out = mstring_new();
+        while ((p = strstr(s, coord))) {
+            mstring_append_fmt(out, "%.*s", (int)(p - s), s);
+            mstring_append(out, "vtxT3.xy");
+            s = p + sizeof(coord) - 1;
+        }
+        mstring_append(out, s);
+        mstring_unref(src);
+        return out;
+    }
+    for (p = s; (p = strstr(p, at)); p++) {
+        last = p;
+    }
+    if (!last) {
+        return src;
+    }
+    out = mstring_from_fmt("%.*s", (int)(last - s), s);
+    mstring_append_fmt(
+        out,
+        "  {\n"
+        "    vec2 pc = vec2(float(gl_VertexIndex & 1),\n"
+        "                   float((gl_VertexIndex >> 1) & 1));\n"
+        "    oPos.xy += (pc - vec2(0.5)) * 2.0 * max(oPts.x, 1.0) * oPos.w /\n"
+        "               (surfaceSize * pointScale);\n"
+        "%s"
+        "  }\n",
+        sprite ? "    vtxT3 = vec4(pc, 1.0, 1.0);\n" : "");
+    mstring_append(out, last);
+    mstring_unref(src);
+    return out;
+}
+
 static D3D11_PRIMITIVE_TOPOLOGY topology_for_state(const ShaderState *st)
 {
     switch (st->geom.primitive_mode) {
     case PRIM_TYPE_POINTS:
-        return D3D11_PRIMITIVE_TOPOLOGY_POINTLIST;
+        /* a quad an instance (points_as_quads) */
+        return D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
     case PRIM_TYPE_LINES:
         return D3D11_PRIMITIVE_TOPOLOGY_LINELIST;
     case PRIM_TYPE_LINE_LOOP:
@@ -258,6 +304,9 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
                                  .ubo_binding = 0 };
 
         src = pgraph_glsl_gen_vsh(&st->vsh, vo);
+        if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
+            src = points_as_quads(src, true, st->psh.point_sprite);
+        }
         if (!compile_on(device, GLSLC_STAGE_VERTEX, mstring_get_str(src),
                         &b->vsh, (IUnknown **)&b->vs)) {
             mstring_unref(src);
@@ -270,6 +319,9 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
                                  .tex_binding = 0 };
 
         src = pgraph_glsl_gen_psh(&st->psh, po);
+        if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
+            src = points_as_quads(src, false, false);
+        }
         if (!compile_on(device, GLSLC_STAGE_FRAGMENT, mstring_get_str(src),
                         &b->psh, (IUnknown **)&b->ps)) {
             mstring_unref(src);

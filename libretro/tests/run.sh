@@ -1650,6 +1650,16 @@ d3d_run() {
        --opt xemu_memory=64 --frames 4830 --strict --pixel 4820 \
        >"$work/gpu_d${dn}_p8.txt"
      d11_want "$work/gpu_d${dn}_p8.txt" "swizzled palette" "pixel_4820=0x00ff00"
+     # A 32-pixel point, then the same as a sprite of the texture
+     echo "== wide points and point sprites, Direct3D $dn"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+       --opt xemu_memory=64 --frames 5030 --strict \
+       --pixel 4920:328:240 --pixel 4920:345:240 --pixel 5020:320:240 \
+       --pixel 5020:328:240 --pixel 5020:345:240 >"$work/gpu_d${dn}_points.txt"
+     d11_want "$work/gpu_d${dn}_points.txt" "points" \
+       "pixel_4920_328_240=0x00ff00" "pixel_4920_345_240=0x0000ff" \
+       "pixel_5020_320_240=0x00ff00" "pixel_5020_328_240=0xff0000" \
+       "pixel_5020_345_240=0x0000ff"
      echo "== a state saved and loaded, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \

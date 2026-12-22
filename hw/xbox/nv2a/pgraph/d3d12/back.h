@@ -53,6 +53,8 @@ void x12_vertex_buffer(void *x, unsigned slot, void *buffer, unsigned stride,
                        unsigned offset);
 void x12_draw(void *x, unsigned count, unsigned start, int indexed,
               int base);
+void x12_draw_instanced(void *x, unsigned count, unsigned instances,
+                        unsigned start_instance);
 void x12_clear_color(void *x, void *rtv, const float *rgba);
 void x12_clear_depth(void *x, void *dsv, unsigned flags, float depth,
                      unsigned stencil);
@@ -193,6 +195,9 @@ static inline void x12_set1(void *x, int what, void *o)
     x12_set1(x, X12_SET_INDEX, b)
 #undef ID3D11DeviceContext_Draw
 #define ID3D11DeviceContext_Draw(x, n, s) x12_draw(x, n, s, 0, 0)
+#undef ID3D11DeviceContext_DrawInstanced
+#define ID3D11DeviceContext_DrawInstanced(x, n, i, s, si) \
+    x12_draw_instanced(x, n, i, si)
 #undef ID3D11DeviceContext_DrawIndexed
 #define ID3D11DeviceContext_DrawIndexed(x, n, s, b) x12_draw(x, n, s, 1, b)
 #undef ID3D11DeviceContext_ClearRenderTargetView

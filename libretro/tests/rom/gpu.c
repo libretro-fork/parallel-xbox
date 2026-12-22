@@ -87,6 +87,8 @@
  *              as 001CFF and FFE300 to catch channel-order mistakes.
  *   frame 4800: a swizzled 32 x 16 palettized texture, green where only
  *              its Morton order puts the centre texels.
+ *   frame 4900: one 32-pixel point on blue.
+ *   frame 5000: the point as a sprite of the palettized texture.
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -209,6 +211,8 @@ typedef unsigned int u32;
 #define NV097_SET_SURFACE_ZETA_OFFSET   0x0214
 #define NV097_SET_VERTEX_DATA_ARRAY_FORMAT 0x1760
 #define NV097_SET_BEGIN_END             0x17FC
+#define NV097_SET_POINT_SIZE            0x043C
+#define NV097_SET_POINT_SMOOTH_ENABLE   0x031C
 #define NV097_INLINE_ARRAY              0x1818
 #define NV097_SET_ZSTENCIL_CLEAR_VALUE  0x1D8C
 #define NV097_SET_COLOR_CLEAR_VALUE     0x1D90
@@ -1786,6 +1790,55 @@ void gpu_main(void)
             ram32(VRAM_END - 1024 + 8, 0xff00ff00u);
             method(NV097_SET_TEXTURE_PALETTE, VRAM_END - 1024);
             texture_alias_at(0x0b, 32, 0x3f000000u, 0, TEX_P8);
+        }
+        if (frame == 4900) {
+            /* One point of 32 pixels at the centre of a blue picture, green
+             * from the palettized texture's centre: a renderer that draws
+             * points a pixel wide leaves blue eight pixels to its side. */
+            texture_alias_at(0xc000000bu, 32, 0x3f000000u, 0, TEX_P8);
+            clear(SURF_D, 0xff0000ffu);
+            method(NV097_SET_POINT_SIZE, 32u * 8u);
+            method(NV097_SET_BEGIN_END, 1); /* points */
+            push(0x40000000u | (4u << 18) | NV097_INLINE_ARRAY);
+            push(0x43A00000u); /* 320 */
+            push(0x43700000u); /* 240 */
+            push(0);
+            push(0x3F800000u);
+            method(NV097_SET_BEGIN_END, 0);
+            disable_texture();
+        }
+        if (frame == 5000) {
+            /* The same point as a sprite: the palettized texture on stage
+             * 3, which takes the point's own coordinates, so the point is
+             * red with the texture's green centre in its middle. */
+            texture_alias_at(0xc000000bu, 32, 0x3f000000u, 0, TEX_P8);
+            clear(SURF_D, 0xff0000ffu);
+            method(NV097_SET_TEXTURE_CONTROL0, 0);
+            method(NV097_SET_TEXTURE_OFFSET + 3 * 64, TEX_P8);
+            method(NV097_SET_TEXTURE_FORMAT + 3 * 64, 1u | (2u << 4) |
+                   (1u << 3) | (0x0bu << 8) | (1u << 16) | (5u << 20) |
+                   (4u << 24));
+            method(NV097_SET_TEXTURE_ADDRESS + 3 * 64, 0x00030303u);
+            method(NV097_SET_TEXTURE_CONTROL0 + 3 * 64, 1u << 30);
+            method(NV097_SET_TEXTURE_CONTROL1 + 3 * 64, 128u << 16);
+            method(NV097_SET_TEXTURE_FILTER + 3 * 64, 0x01010000u);
+            method(NV097_SET_TEXTURE_IMAGE_RECT + 3 * 64, (32u << 16) | 16u);
+            method(NV097_SET_TEXTURE_PALETTE + 3 * 64, VRAM_END - 1024);
+            method(NV097_SET_SHADER_STAGE_PROGRAM, 1u << 15);
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0xb);     /* T3 */
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW1, 0x00001b00u);
+            method(NV097_SET_POINT_SMOOTH_ENABLE, 1);
+            method(NV097_SET_POINT_SIZE, 32u * 8u);
+            method(NV097_SET_BEGIN_END, 1);
+            push(0x40000000u | (4u << 18) | NV097_INLINE_ARRAY);
+            push(0x43A00000u);
+            push(0x43700000u);
+            push(0);
+            push(0x3F800000u);
+            method(NV097_SET_BEGIN_END, 0);
+            method(NV097_SET_POINT_SMOOTH_ENABLE, 0);
+            method(NV097_SET_TEXTURE_CONTROL0 + 3 * 64, 0);
+            disable_texture();
         }
         method(NV097_FLIP_INCREMENT_WRITE, 0);
         kick();
