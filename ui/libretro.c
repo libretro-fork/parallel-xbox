@@ -67,6 +67,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <libretro_d3d11.h>
+#include <libretro_d3d12.h>
 #include "hw/xbox/nv2a/pgraph/d3d11/libretro_shared.h"
 #endif
 #include "hw/xbox/nv2a/pgraph/vk/libretro_shared.h"
@@ -138,6 +139,10 @@ static bool use_vulkan = false;
  * frames over as shared textures (pgraph/d3d11/libretro_shared.h) */
 static bool use_d3d11 = false;
 static bool opt_renderer_d3d11 = false;
+/* Direct3D 12: the same renderer front over another device (pgraph/d3d12),
+ * so every use_d3d11 path is its path too, but for the frames' hand-over */
+static bool use_d3d12 = false;
+static bool opt_renderer_d3d12 = false;
 static bool opt_renderer_auto = true;
 #define use_gl (!use_vulkan && !use_d3d11)
 static struct retro_rumble_interface rumble;
@@ -256,6 +261,7 @@ static bool emu_initialized = false;
 static bool emu_started_once = false;
 static bool emu_started_vulkan = false;
 static bool emu_started_d3d11 = false;
+static bool emu_started_d3d12 = false;
 /* and whether that machine is a Chihiro rather than an Xbox, and the
  * Chihiro's game */
 static bool emu_started_chihiro = false;
@@ -1134,6 +1140,7 @@ static bool d3d11_take_frame(ID3D11ShaderResourceView **srv,
         d3d11_open[slot].tex = tex;
         d3d11_open[slot].srv = view;
     }
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d11.held, (int)slot + 1);
     *srv = d3d11_open[slot].srv;
     return true;
 }
@@ -1166,11 +1173,89 @@ static void d3d11_present_video(void)
     ID3D11DeviceContext_PSSetShaderResources(d3d11_if->context, 0, 1, &srv);
     video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
 }
+
+static struct retro_hw_render_interface_d3d12 *d3d12_if;
+
+static void d3d12_context_reset(void)
+{
+    struct retro_hw_render_interface *iface = NULL;
+
+    d3d12_if = NULL;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &iface) ||
+        !iface || iface->interface_type != RETRO_HW_RENDER_INTERFACE_D3D12) {
+        LRLOG_ERROR("[xemu] Failed to get the Direct3D 12 HW render interface\n");
+        return;
+    }
+    d3d12_if = (struct retro_hw_render_interface_d3d12 *)iface;
+    /* the renderer draws on the frontend's device, with a queue of its
+     * own: the device is free-threaded and one per adapter */
+    if (!xemu_libretro_d3d12.adapter && d3d12_if->device) {
+        ID3D12Device_AddRef(d3d12_if->device);
+        xemu_libretro_d3d12.adapter = d3d12_if->device;
+    }
+    static bool renderer_contexts_made = false;
+    if (!renderer_contexts_made) {
+        nv2a_context_init();
+        renderer_contexts_made = true;
+    }
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.active, 1);
+    context_ready = true;
+}
+
+/* The renderer's newest frame, handed over as the texture it is, on the
+ * frontend's own device. The frontend's queue is told to wait for the
+ * renderer's fence, which holds back its reading of the texture on the
+ * GPU's timeline; no thread waits. */
+static void d3d12_present_video(void)
+{
+    static int shown;
+    static unsigned width = 640, height = 480;
+    ID3D12Fence *fence = (ID3D12Fence *)xemu_libretro_d3d12.fence;
+    XemuD3D11Frame f;
+    int latest = 0, tries;
+
+    nv2a_trigger_display_render();
+    memset(&f, 0, sizeof(f));
+    for (tries = 0; tries < 4; tries++) {
+        latest = retro_atomic_load_acquire_int(&xemu_libretro_d3d12.latest);
+        if (!latest) {
+            break;
+        }
+        f = xemu_libretro_d3d12.frames[latest & 3];
+        if (retro_atomic_load_acquire_int(&xemu_libretro_d3d12.latest) ==
+            latest) {
+            break;
+        }
+        latest = 0;
+    }
+    if (!d3d12_if || !latest || !fence || !f.shared || latest == shown) {
+        video_cb(NULL, width, height, 0);
+        return;
+    }
+    shown = latest;
+    width = f.width;
+    height = f.height;
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.held,
+                                   (latest & 3) + 1);
+    /* published after its commands were submitted: complete at the value
+     * submitted has now */
+    ID3D12CommandQueue_Wait(
+        d3d12_if->queue, fence,
+        (UINT64)(unsigned)retro_atomic_load_acquire_int(
+            &xemu_libretro_d3d12.submitted));
+    d3d12_if->set_texture(d3d12_if->handle, (ID3D12Resource *)f.shared,
+                          DXGI_FORMAT_B8G8R8A8_UNORM);
+    video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
+}
 #endif
 
 static void context_reset(void)
 {
 #ifdef _WIN32
+    if (use_d3d12) {
+        d3d12_context_reset();
+        return;
+    }
     if (use_d3d11) {
         d3d11_context_reset();
         return;
@@ -1270,6 +1355,11 @@ static void context_destroy(void)
     context_ready = false;
 
 #ifdef _WIN32
+    if (use_d3d12) {
+        /* nothing of the frontend's is kept but the device, which stays */
+        d3d12_if = NULL;
+        return;
+    }
     if (use_d3d11) {
         /* the frontend's device goes; the renderer's own stays */
         d3d11_close_frames();
@@ -1611,7 +1701,9 @@ static void update_variables(void)
     var.value = NULL;
     if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
         opt_renderer_auto = !strcmp(var.value, "auto");
-        opt_renderer_d3d11 = !strcmp(var.value, "d3d11");
+        opt_renderer_d3d12 = !strcmp(var.value, "d3d12");
+        opt_renderer_d3d11 = opt_renderer_d3d12 ||
+                             !strcmp(var.value, "d3d11");
         opt_renderer_vulkan = !opt_renderer_d3d11 &&
                               strcmp(var.value, "opengl") != 0;
     }
@@ -1937,7 +2029,9 @@ static void populate_config(const char *dvd_path)
     libretro_chihiro_mode_reset();
 
     /* Set renderer */
-    if (use_d3d11) {
+    if (use_d3d12) {
+        g_config.display.renderer = CONFIG_DISPLAY_RENDERER_DIRECT3D12;
+    } else if (use_d3d11) {
         g_config.display.renderer = CONFIG_DISPLAY_RENDERER_DIRECT3D11;
     } else if (use_vulkan) {
         g_config.display.renderer = CONFIG_DISPLAY_RENDERER_VULKAN;
@@ -3269,6 +3363,7 @@ RETRO_API void retro_deinit(void)
     context_ready = false;
     use_vulkan = false;
     use_d3d11 = false;
+    use_d3d12 = false;
 }
 
 /* A content refused at load: the reason as a notification and in the log */
@@ -3488,10 +3583,12 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
      * Vulkan for Vulkan, for a driver the core has no renderer for and
      * for a frontend that does not say. */
     bool want_vulkan = opt_renderer_vulkan;
-    bool auto_d3d11 = false;
+    bool auto_d3d11 = false, auto_d3d12 = false;
     if (opt_renderer_auto) {
-        auto_d3d11 = preferred_known &&
-                     preferred_hw == RETRO_HW_CONTEXT_D3D11;
+        auto_d3d12 = preferred_known &&
+                     preferred_hw == RETRO_HW_CONTEXT_D3D12;
+        auto_d3d11 = auto_d3d12 || (preferred_known &&
+                                    preferred_hw == RETRO_HW_CONTEXT_D3D11);
         want_vulkan = !(preferred_known &&
                         (preferred_hw == RETRO_HW_CONTEXT_OPENGL ||
                          preferred_hw == RETRO_HW_CONTEXT_OPENGL_CORE));
@@ -3505,16 +3602,19 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
      * whatever is preferred */
     want_vulkan = false;
 #endif
-    bool want_d3d11 = false;
+    bool want_d3d11 = false, want_d3d12 = false;
 #ifdef _WIN32
     want_d3d11 = opt_renderer_auto ? auto_d3d11 : opt_renderer_d3d11;
+    want_d3d12 = opt_renderer_auto ? auto_d3d12 : opt_renderer_d3d12;
 #else
     (void)auto_d3d11;
+    (void)auto_d3d12;
 #endif
     if (emu_started_once) {
         /* the machine was started on Vulkan or Direct3D 11 (checked above)
          * and stays on it, whatever the option says now */
         want_d3d11 = emu_started_d3d11;
+        want_d3d12 = emu_started_d3d12;
         want_vulkan = !emu_started_d3d11;
     }
 
@@ -3528,20 +3628,25 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     hw_render.cache_context      = true;
 
     use_d3d11 = false;
+    use_d3d12 = false;
     if (want_d3d11) {
-        LRLOG_INFO("[xemu] Requesting Direct3D 11 HW context\n");
-        hw_render.context_type = RETRO_HW_CONTEXT_D3D11;
-        hw_render.version_major = 11;
+        LRLOG_INFO("[xemu] Requesting Direct3D %d HW context\n",
+                   want_d3d12 ? 12 : 11);
+        hw_render.context_type = want_d3d12 ? RETRO_HW_CONTEXT_D3D12
+                                            : RETRO_HW_CONTEXT_D3D11;
+        hw_render.version_major = want_d3d12 ? 12 : 11;
         hw_render.version_minor = 0;
         if (environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
             use_d3d11 = true;
+            use_d3d12 = want_d3d12;
             use_vulkan = false;
-            LRLOG_INFO("[xemu] Using Direct3D 11 HW rendering\n");
+            LRLOG_INFO("[xemu] Using Direct3D %d HW rendering\n",
+                       use_d3d12 ? 12 : 11);
         } else if (emu_started_once) {
-            LRLOG_ERROR("[xemu] No Direct3D 11 context for the next content; the machine was started on Direct3D 11\n");
+            LRLOG_ERROR("[xemu] No Direct3D context for the next content; the machine was started on Direct3D\n");
             return false;
         } else {
-            LRLOG_INFO("[xemu] No Direct3D 11 context from this video driver\n");
+            LRLOG_INFO("[xemu] No Direct3D context from this video driver\n");
         }
     }
     if (!use_d3d11) {
@@ -3629,6 +3734,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     emu_started_once = true;
     emu_started_vulkan = use_vulkan;
     emu_started_d3d11 = use_d3d11;
+    emu_started_d3d12 = use_d3d12;
     emu_started_chihiro = chihiro;
     snprintf(emu_started_image, sizeof(emu_started_image), "%s", content);
     game_loaded = true;
@@ -3720,6 +3826,10 @@ static void lr_present_audio(bool have_frame)
 static void lr_present_video(void)
 {
 #ifdef _WIN32
+    if (use_d3d12) {
+        d3d12_present_video();
+        return;
+    }
     if (use_d3d11) {
         d3d11_present_video();
         return;

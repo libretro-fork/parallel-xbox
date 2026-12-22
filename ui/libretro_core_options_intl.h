@@ -195,6 +195,7 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
             { "opengl", OPTION_VAL_OPENGL_AR },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -493,6 +494,7 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
             { "opengl", OPTION_VAL_OPENGL_AST },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -791,6 +793,7 @@ struct retro_core_option_v2_definition option_defs_be[] = {
             { "opengl", OPTION_VAL_OPENGL_BE },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -1089,6 +1092,7 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
             { "opengl", OPTION_VAL_OPENGL_BG },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -1387,6 +1391,7 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
             { "opengl", OPTION_VAL_OPENGL_CA },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -1685,6 +1690,7 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
             { "opengl", OPTION_VAL_OPENGL_CHS },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -1983,6 +1989,7 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
             { "opengl", OPTION_VAL_OPENGL_CHT },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -2281,6 +2288,7 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
             { "opengl", OPTION_VAL_OPENGL_CS },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -2579,6 +2587,7 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
             { "opengl", OPTION_VAL_OPENGL_CY },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -2877,6 +2886,7 @@ struct retro_core_option_v2_definition option_defs_da[] = {
             { "opengl", OPTION_VAL_OPENGL_DA },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -3175,6 +3185,7 @@ struct retro_core_option_v2_definition option_defs_de[] = {
             { "opengl", OPTION_VAL_OPENGL_DE },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -3473,6 +3484,7 @@ struct retro_core_option_v2_definition option_defs_el[] = {
             { "opengl", OPTION_VAL_OPENGL_EL },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -3771,6 +3783,7 @@ struct retro_core_option_v2_definition option_defs_en[] = {
             { "opengl", OPTION_VAL_OPENGL_EN },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -4069,6 +4082,7 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
             { "opengl", OPTION_VAL_OPENGL_EO },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -4367,6 +4381,7 @@ struct retro_core_option_v2_definition option_defs_es[] = {
             { "opengl", OPTION_VAL_OPENGL_ES },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -4665,6 +4680,7 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
             { "opengl", OPTION_VAL_OPENGL_FA },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -4963,6 +4979,7 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
             { "opengl", OPTION_VAL_OPENGL_FI },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -5261,6 +5278,7 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
             { "opengl", OPTION_VAL_OPENGL_FR },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -5559,6 +5577,7 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
             { "opengl", OPTION_VAL_OPENGL_GA },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -5857,6 +5876,7 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
             { "opengl", OPTION_VAL_OPENGL_GL },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -6155,6 +6175,7 @@ struct retro_core_option_v2_definition option_defs_he[] = {
             { "opengl", OPTION_VAL_OPENGL_HE },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -6453,6 +6474,7 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
             { "opengl", OPTION_VAL_OPENGL_HR },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -6751,6 +6773,7 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
             { "opengl", OPTION_VAL_OPENGL_HU },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -7049,6 +7072,7 @@ struct retro_core_option_v2_definition option_defs_id[] = {
             { "opengl", OPTION_VAL_OPENGL_ID },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -7347,6 +7371,7 @@ struct retro_core_option_v2_definition option_defs_it[] = {
             { "opengl", OPTION_VAL_OPENGL_IT },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -7645,6 +7670,7 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
             { "opengl", OPTION_VAL_OPENGL_JA },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -7943,6 +7969,7 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
             { "opengl", OPTION_VAL_OPENGL_KO },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -8241,6 +8268,7 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
             { "opengl", OPTION_VAL_OPENGL_NL },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -8539,6 +8567,7 @@ struct retro_core_option_v2_definition option_defs_no[] = {
             { "opengl", OPTION_VAL_OPENGL_NO },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -8837,6 +8866,7 @@ struct retro_core_option_v2_definition option_defs_or[] = {
             { "opengl", OPTION_VAL_OPENGL_OR },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -9135,6 +9165,7 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
             { "opengl", OPTION_VAL_OPENGL_PL },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -9433,6 +9464,7 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
             { "opengl", OPTION_VAL_OPENGL_PT_BR },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -9731,6 +9763,7 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
             { "opengl", OPTION_VAL_OPENGL_PT_PT },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -10029,6 +10062,7 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
             { "opengl", OPTION_VAL_OPENGL_RU },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -10327,6 +10361,7 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
             { "opengl", OPTION_VAL_OPENGL_SK },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -10625,6 +10660,7 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
             { "opengl", OPTION_VAL_OPENGL_SR },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -10923,6 +10959,7 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
             { "opengl", OPTION_VAL_OPENGL_SV },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -11221,6 +11258,7 @@ struct retro_core_option_v2_definition option_defs_th[] = {
             { "opengl", OPTION_VAL_OPENGL_TH },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -11519,6 +11557,7 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
             { "opengl", OPTION_VAL_OPENGL_TR },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -11817,6 +11856,7 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
             { "opengl", OPTION_VAL_OPENGL_TT },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -12115,6 +12155,7 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
             { "opengl", OPTION_VAL_OPENGL_UK },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -12413,6 +12454,7 @@ struct retro_core_option_v2_definition option_defs_val[] = {
             { "opengl", OPTION_VAL_OPENGL_VAL },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },
@@ -12711,6 +12753,7 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
             { "opengl", OPTION_VAL_OPENGL_VN },
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
+            { "d3d12", "Direct3D 12" },
 #endif
             { NULL, NULL },
         },

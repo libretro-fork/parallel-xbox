@@ -61,3 +61,6 @@ surfaces, palettes the GPU drew, cube and depth sources, partial clears and
 a state saved and loaded. `make spvdxbctest` checks the translator against
 captured modules. Wine has no shared textures between devices, so CI runs
 the memory hand-over; the shared-texture one needs a Windows machine.
+
+The Direct3D 12 renderer is this front over another device:
+[direct3d12-renderer.md](direct3d12-renderer.md).

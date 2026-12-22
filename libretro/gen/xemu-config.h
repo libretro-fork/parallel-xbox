@@ -7,7 +7,8 @@ enum CONFIG_DISPLAY_RENDERER_ {
 	CONFIG_DISPLAY_RENDERER_OPENGL = 1,
 	CONFIG_DISPLAY_RENDERER_VULKAN = 2,
 	CONFIG_DISPLAY_RENDERER_DIRECT3D11 = 3,
-	CONFIG_DISPLAY_RENDERER__COUNT = 4
+	CONFIG_DISPLAY_RENDERER_DIRECT3D12 = 4,
+	CONFIG_DISPLAY_RENDERER__COUNT = 5
 };
 typedef int CONFIG_DISPLAY_RENDERER;
 
@@ -914,7 +915,7 @@ CNode config_tree =
   ctab("display", {
    cenum(
     offsetof(struct config, display.renderer),
-    "renderer", {"NULL", "OPENGL", "VULKAN", "DIRECT3D11"}, "OPENGL"),
+    "renderer", {"NULL", "OPENGL", "VULKAN", "DIRECT3D11", "DIRECT3D12"}, "OPENGL"),
    ctab("vulkan", {
     cbool(
      offsetof(struct config, display.vulkan.validation_layers),

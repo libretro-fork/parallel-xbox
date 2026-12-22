@@ -244,6 +244,7 @@ $(OBJS_GLSLC):    GROUP_CFLAGS := $(CFLAGS_GLSLC)
 # Native vertex/fragment emission borrows state whose headers use QEMU types.
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/vsh.o $(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/psh.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
+$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(OBJS_VSH):      GROUP_CFLAGS := $(CFLAGS_VSH)
 # MinGW's __try1/__except1 (util/oslib-win32.c) put the exception handler's
 # directives in .text, which the assembler rejects in a function's own

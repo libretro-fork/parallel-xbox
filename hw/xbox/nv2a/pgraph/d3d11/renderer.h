@@ -23,6 +23,14 @@
 #include "hw/xbox/nv2a/pgraph/spv/glslc.h"
 #include "hw/xbox/nv2a/pgraph/d3d/spv-dxbc.h"
 #include "libretro_shared.h"
+#ifdef PGRAPH_D3D12
+/* the device calls below are the Direct3D 12 back's from here on */
+#include "../d3d12/names.h"
+#include "../d3d12/back.h"
+#define D3D_NAME "d3d12"
+#else
+#define D3D_NAME "d3d11"
+#endif
 
 typedef struct D3D11Surface {
     QTAILQ_ENTRY(D3D11Surface) entry;

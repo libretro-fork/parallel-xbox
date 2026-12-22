@@ -62,12 +62,12 @@ static bool compile_on(ID3D11Device *device, GlslcStage stage,
     *shader = NULL;
     memset(&res, 0, sizeof(res));
     if (!glslc_compile(stage, glsl, &opts, &res)) {
-        error_report("nv2a: d3d11: shader source refused: %s (line %d)",
+        error_report("nv2a: " D3D_NAME ": shader source refused: %s (line %d)",
                      res.error, res.error_line);
         return false;
     }
     if (!spv_to_dxbc(res.words, res.num_words, &dx)) {
-        error_report("nv2a: d3d11: shader not translated: %s", dx.error);
+        error_report("nv2a: " D3D_NAME ": shader not translated: %s", dx.error);
         glslc_result_free_words(&res);
         free(res.uniforms.members);
         free(res.push_constants.members);

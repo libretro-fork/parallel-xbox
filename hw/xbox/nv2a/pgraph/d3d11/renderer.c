@@ -20,13 +20,33 @@ typedef HRESULT (WINAPI *CreateDeviceFn)(IDXGIAdapter *, D3D_DRIVER_TYPE,
 bool pgraph_d3d11_check(HRESULT hr, const char *what)
 {
     if (FAILED(hr)) {
-        error_report("nv2a: d3d11: %s failed (0x%08lx)", what,
+        error_report("nv2a: " D3D_NAME ": %s failed (0x%08lx)", what,
                      (unsigned long)hr);
         return false;
     }
     return true;
 }
 
+#ifdef PGRAPH_D3D12
+static void pgraph_d3d11_init(NV2AState *d, Error **errp)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHD3D11State *r;
+    /* the frontend's device: free-threaded, and the one there is for its
+     * adapter. The renderer's queue on it is its own. */
+    void *x = xemu_libretro_d3d11.adapter
+                  ? x12_create(xemu_libretro_d3d11.adapter,
+                               &xemu_libretro_d3d11)
+                  : NULL;
+
+    if (!x) {
+        error_setg(errp, "No Direct3D 12 device");
+        return;
+    }
+    r = g_malloc0(sizeof(*r));
+    r->device = x;
+    r->ctx = x;
+#else
 static void pgraph_d3d11_init(NV2AState *d, Error **errp)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -55,6 +75,7 @@ static void pgraph_d3d11_init(NV2AState *d, Error **errp)
                    (unsigned long)hr);
         return;
     }
+#endif
     pg->d3d11_renderer_state = r;
     pgraph_d3d11_init_surfaces(pg);
     pgraph_d3d11_init_textures(d);
@@ -144,8 +165,13 @@ static void pgraph_d3d11_nop(NV2AState *d)
 }
 
 static PGRAPHRenderer pgraph_d3d11_renderer = {
+#ifdef PGRAPH_D3D12
+    .type = CONFIG_DISPLAY_RENDERER_DIRECT3D12,
+    .name = "Direct3D 12",
+#else
     .type = CONFIG_DISPLAY_RENDERER_DIRECT3D11,
     .name = "Direct3D 11",
+#endif
     .ops = {
         .init = pgraph_d3d11_init,
         .finalize = pgraph_d3d11_finalize,

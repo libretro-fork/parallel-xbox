@@ -1444,6 +1444,11 @@ gpu_check() {
                 "pixel_130_320_350=0x00ff00" "pixel_130_4_100=0x0000ff" \
                 "pixel_145_4_20=0xffff00" "pixel_165_320_120=0x00ffff" \
                 "pixel_180=0x00ff00" "pixel_240_320_120=0x00ffff" "pixel_270_320_100=0xff0000" "pixel_270_4_20=0x0000ff" "pixel_300_320_100=0xff0000" "pixel_300_4_20=0x0000ff" "pixel_325_320_100=0xff0000" "pixel_345_320_100=0xff0000" "pixel_375_320_120=0x00ffff" "pixel_390_320_316=0x00ff00" "pixel_420_320_324=0xff0000" "pixel_436_320_120=0x800080" "pixel_460_320_120=0xff0000" "pixel_460_4_20=0x800080" "pixel_150_4_20=0xffffff" "pixel_150_639_479=0x00ffff"; do
+        # $3 nostencil: a device whose stencil stays on the GPU (vkd3d)
+        case "${3:-}:$want" in
+        nostencil:peek_0x30002c=*|nostencil:peek_0x300030=*|nostencil:peek_0x300034=*|nostencil:peek_0x30003c=*)
+            want="${want%??}00" ;;
+        esac
         grep -E "^$want$" "$1" >/dev/null || {
             echo "FAIL: $2: $want expected, $(grep "^${want%%=*}=" "$1")"; exit 1; }
     done
@@ -1502,18 +1507,23 @@ esac
 # The Windows core's Direct3D 11 renderer, on a device of the harness's as
 # RetroArch's d3d11 driver gives one (Wine's will do; where it cannot open
 # the renderer's shared textures the frames come through memory): the
-# scenarios the other two renderers are held to, at the same frames.
+# scenarios the other two renderers are held to, at the same frames. The
+# Direct3D 12 renderer, the same front over another device, runs them too.
 d11_want() {
     d11_log=$1; d11_what=$2; shift 2
     for want in "$@"; do
+        case "${nost:-}:$want" in
+        nostencil:peek_0x30002c=*|nostencil:peek_0x300034=*)
+            want="${want%??}00" ;;
+        esac
         grep -q "^$want$" "$d11_log" || {
-            echo "FAIL: Direct3D 11 $d11_what: $want expected, $(grep "^${want%%=*}=" "$d11_log")"; exit 1; }
+            echo "FAIL: Direct3D $dn $d11_what: $want expected, $(grep "^${want%%=*}=" "$d11_log")"; exit 1; }
     done
 }
-case $core in
-*.dll)
-  d11="--d3d11 --opt xemu_renderer=d3d11"
-  echo "== the display, Direct3D 11"
+d3d_run() {
+  dn=$1
+  d11="--d3d$dn --opt xemu_renderer=d3d$dn"
+  echo "== the display, Direct3D $dn"
   set +e
   timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
     --frames 485 --strict \
@@ -1522,26 +1532,28 @@ case $core in
     --pixel 240:320:120 --pixel 270:320:100 --pixel 270:4:20 --pixel 300:320:100 --pixel 300:4:20 --pixel 325:320:100 --pixel 345:320:100 --pixel 375:320:120 --pixel 390:320:316 --pixel 420:320:324 --pixel 436:320:120 --pixel 460:320:120 --pixel 460:4:20 --pixel 150:4:20 --pixel 150:639:479 --peek 0x300040 --peek 0x300014 --peek 0x300018 \
     --peek 0x30001c --peek 0x300024 --peek 0x300028 --peek 0x30002c \
     --peek 0x300030 --peek 0x300034 --peek 0x300038 --peek 0x30003c \
-    >"$work/gpu_d11.txt"
+    >"$work/gpu_d${dn}.txt" 2>&1
   r=$?
   set -e
   case $r in
-  0) grep -E "pixel_|peek_" "$work/gpu_d11.txt"; gpu_check "$work/gpu_d11.txt" "Direct3D 11"
+  0) grep -E "pixel_|peek_" "$work/gpu_d${dn}.txt"; nost=
+     grep -q "does not copy the stencil plane" "$work/gpu_d${dn}.txt" && nost=nostencil
+     gpu_check "$work/gpu_d${dn}.txt" "Direct3D $dn" $nost
      # Graphics API on Auto, its default: the renderer of the frontend's driver
-     echo "== Graphics API Auto on a Direct3D 11 frontend"
-     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --d3d11 \
-       --frames 60 --strict --pixel 25 >"$work/gpu_d11_auto.txt" 2>&1
-     grep -q "Using Direct3D 11 HW rendering" "$work/gpu_d11_auto.txt" || {
-       echo "FAIL: Auto did not pick Direct3D 11 on a Direct3D 11 frontend"; exit 1; }
-     d11_want "$work/gpu_d11_auto.txt" "Auto" "pixel_25=0xff0000"
-     echo "== the display at 2x, Direct3D 11"
+     echo "== Graphics API Auto on a Direct3D $dn frontend"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --d3d$dn \
+       --frames 60 --strict --pixel 25 >"$work/gpu_d${dn}_auto.txt" 2>&1
+     grep -q "Using Direct3D $dn HW rendering" "$work/gpu_d${dn}_auto.txt" || {
+       echo "FAIL: Auto did not pick Direct3D $dn on a Direct3D $dn frontend"; exit 1; }
+     d11_want "$work/gpu_d${dn}_auto.txt" "Auto" "pixel_25=0xff0000"
+     echo "== the display at 2x, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_surface_scale=2 --frames 485 --strict \
        --pixel 130:8:40 --pixel 130:640:200 --pixel 130:640:700 \
        --pixel 165:640:240 --pixel 240:640:240 --pixel 270:640:200 --pixel 270:8:40 --pixel 300:640:200 --pixel 300:8:40 --pixel 325:640:200 --pixel 345:640:200 --pixel 375:640:240 --pixel 390:640:632 --pixel 420:640:648 --pixel 436:640:240 --pixel 460:640:240 --pixel 460:8:40 --pixel 150:8:40 --pixel 150:1278:958 --peek 0x300014 \
        --peek 0x300018 --peek 0x300024 --peek 0x30002c --peek 0x300034 \
-       --peek 0x300038 >"$work/gpu_d11_2x.txt"
-     d11_want "$work/gpu_d11_2x.txt" "at 2x" \
+       --peek 0x300038 >"$work/gpu_d${dn}_2x.txt"
+     d11_want "$work/gpu_d${dn}_2x.txt" "at 2x" \
        "pixel_130_8_40=0x0000ff" "pixel_130_640_200=0xff0000" \
        "pixel_130_640_700=0x00ff00" "pixel_165_640_240=0x00ffff" \
        "pixel_240_640_240=0x00ffff" "pixel_270_640_200=0xff0000" "pixel_270_8_40=0x0000ff" "pixel_300_640_200=0xff0000" "pixel_300_8_40=0x0000ff" "pixel_325_640_200=0xff0000" "pixel_345_640_200=0xff0000" "pixel_375_640_240=0x00ffff" "pixel_390_640_632=0x00ff00" "pixel_420_640_648=0xff0000" "pixel_436_640_240=0x800080" "pixel_460_640_240=0xff0000" "pixel_460_8_40=0x800080" "pixel_150_8_40=0xffffff" "pixel_150_1278_958=0x00ffff" \
@@ -1551,7 +1563,7 @@ case $core in
      # Surfaces as textures in matching and other byte layouts, palettes the
      # GPU drew, a source sampled after it was a target again
      for scale in 1 2; do
-       echo "== texture views of surfaces at ${scale}x, Direct3D 11"
+       echo "== texture views of surfaces at ${scale}x, Direct3D $dn"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
          --opt xemu_memory=64 --opt xemu_surface_scale=$scale --frames 1480 --strict \
          --pixel 690 --pixel 710 --pixel 730 --pixel 750 \
@@ -1560,8 +1572,8 @@ case $core in
          --pixel 930 --pixel 950 --pixel 970 --pixel 990 --pixel 1005 --pixel 1030 --pixel 1050 --pixel 1070 \
          --pixel 1090 --pixel 1110 --pixel 1130 --pixel 1150 --pixel 1170 --pixel 1190 \
          --pixel 1210 --pixel 1230 --pixel 1250 --pixel 1270 --pixel 1290 --pixel 1310 --pixel 1330 --pixel 1350 --pixel 1370 --pixel 1410 --pixel 1430 --pixel 1470 \
-         --peek 0x300008 --peek 0x300014 >"$work/gpu_d11_alias.txt"
-       d11_want "$work/gpu_d11_alias.txt" "texture alias ${scale}x" \
+         --peek 0x300008 --peek 0x300014 >"$work/gpu_d${dn}_alias.txt"
+       d11_want "$work/gpu_d${dn}_alias.txt" "texture alias ${scale}x" \
          "pixel_690=0xff0000" "pixel_710=0x000000" \
          "pixel_730=0xffffff" "pixel_750=0xffffff" \
          "pixel_770=0x001cff" "pixel_790=0xffe300" \
@@ -1582,7 +1594,7 @@ case $core in
          "pixel_1430=0x0000ff" "pixel_1470=0x0000ff" \
          "peek_0x300014=0xff0000ff" "peek_0x300008=0x00000000"
      done
-     echo "== copied, cube and depth sources, Direct3D 11"
+     echo "== copied, cube and depth sources, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --opt xemu_surface_scale=2 --frames 2900 --strict \
        --pixel 1670 --pixel 1710 --pixel 1770 --peek 0x300044 \
@@ -1597,8 +1609,8 @@ case $core in
        --pixel 2730 --pixel 2742 --pixel 2750 --pixel 2770 --pixel 2790 --pixel 2830 \
        --peek 0x30007c --peek 0x300080 --peek 0x300084 \
        --peek 0x300088 --peek 0x30008c --peek 0x300090 --peek 0x300094 \
-       >"$work/gpu_d11_sources.txt"
-     d11_want "$work/gpu_d11_sources.txt" "sources" \
+       >"$work/gpu_d${dn}_sources.txt"
+     d11_want "$work/gpu_d${dn}_sources.txt" "sources" \
        "pixel_1670=0x001cff" "pixel_1710=0x001cff" "pixel_1770=0x001cff" \
        "peek_0x300044=0xff0000ff" \
        "pixel_1810=0xff0000" "pixel_1830=0x00ffff" "pixel_1842=0x0000ff" \
@@ -1622,32 +1634,39 @@ case $core in
        "peek_0x300084=0xff0000ff" \
        "peek_0x300088=0x00000000" "peek_0x30008c=0xffff00ff" \
        "peek_0x300090=0xffff00ff" "peek_0x300094=0xff0000ff"
-     echo "== partial clears, Direct3D 11"
+     echo "== partial clears, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --opt xemu_surface_scale=1 --frames 3080 --strict \
        --pixel 2990 --pixel 3070 --peek 0x300098 --peek 0x30009c --peek 0x3000a0 \
-       --peek 0x3000a4 --peek 0x3000a8 --peek 0x3000ac >"$work/gpu_d11_clear.txt"
-     d11_want "$work/gpu_d11_clear.txt" "partial clear" \
+       --peek 0x3000a4 --peek 0x3000a8 --peek 0x3000ac >"$work/gpu_d${dn}_clear.txt"
+     d11_want "$work/gpu_d${dn}_clear.txt" "partial clear" \
        "pixel_2990=0x0000ff" "pixel_3070=0x0000ff" \
        "peek_0x300098=0x00000000" "peek_0x30009c=0xffff00ff" \
        "peek_0x3000a0=0xff0000ff" "peek_0x3000a4=0x00000000" \
        "peek_0x3000a8=0xffff00ff" "peek_0x3000ac=0xff0000ff"
      # Palette indices in Morton order: read as rows the centre is red
-     echo "== swizzled palettized texture, Direct3D 11"
+     echo "== swizzled palettized texture, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --frames 4830 --strict --pixel 4820 \
-       >"$work/gpu_d11_p8.txt"
-     d11_want "$work/gpu_d11_p8.txt" "swizzled palette" "pixel_4820=0x00ff00"
-     echo "== a state saved and loaded, Direct3D 11"
+       >"$work/gpu_d${dn}_p8.txt"
+     d11_want "$work/gpu_d${dn}_p8.txt" "swizzled palette" "pixel_4820=0x00ff00"
+     echo "== a state saved and loaded, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \
-       --pixel 710 --pixel 770 --pixel 790 --pixel 810 >"$work/gpu_d11_state.txt"
-     d11_want "$work/gpu_d11_state.txt" "state" \
+       --pixel 710 --pixel 770 --pixel 790 --pixel 810 >"$work/gpu_d${dn}_state.txt"
+     d11_want "$work/gpu_d${dn}_state.txt" "state" \
        "pixel_710=0x000000" "pixel_770=0x001cff" \
        "pixel_790=0x000000" "pixel_810=0xffffff" ;;
-  3) echo "no Direct3D 11 device: skipped" ;;
-  *) echo "FAIL: the Direct3D 11 run exited $r"; exit 1 ;;
-  esac ;;
+  3) echo "no Direct3D $dn device: skipped" ;;
+  *) echo "FAIL: the Direct3D $dn run exited $r"; exit 1 ;;
+  esac
+}
+case $core in
+*.dll)
+  d3d_run 11
+  # Direct3D 12 where HARNESS_D3D12 names the DLL with D3D12CreateDevice:
+  # d3d12.dll on Windows, libvkd3d-utils-1.dll for vkd3d under Wine
+  if [ -n "${HARNESS_D3D12:-}" ]; then d3d_run 12; fi ;;
 esac
 
 # The display test's read-backs at twice the internal resolution, where

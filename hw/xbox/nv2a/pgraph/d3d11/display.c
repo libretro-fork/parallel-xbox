@@ -161,8 +161,15 @@ void pgraph_d3d11_present(NV2AState *d)
     VGADisplayParams params;
     D3D11Surface *s;
     unsigned slot = r->present_next;
-    XemuD3D11Frame *f = &xemu_libretro_d3d11.frames[slot];
+    XemuD3D11Frame *f;
     int cpu;
+
+    /* not over the frame the frontend is showing */
+    if ((unsigned)retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.held) ==
+        slot + 1) {
+        slot = (slot + 1) % XEMU_D3D11_FRAME_SLOTS;
+    }
+    f = &xemu_libretro_d3d11.frames[slot];
 
     d->vga.get_params(&d->vga, &params);
     s = pgraph_d3d11_surface_get_within(d, d->pcrtc.start +

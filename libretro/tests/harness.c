@@ -235,7 +235,160 @@ static void d11_frame(const void *data, unsigned w, unsigned h, size_t pitch,
       ID3D11ShaderResourceView_Release(srv);
    }
 }
+
+/* --d3d12 (Windows): a Direct3D 12 device and the version 1 render
+ * interface. HARNESS_D3D12 names the DLL D3D12CreateDevice comes from
+ * (vkd3d's, where Wine has no Direct3D 12 of its own). */
+#include <d3d12.h>
+#include <libretro_d3d12.h>
+static const GUID d12_IID_Device = { 0x189819f1, 0x1db6, 0x4b57,
+   { 0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7 } };
+static const GUID d12_IID_Queue = { 0x0ec870a6, 0x5d7e, 0x4c22,
+   { 0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed } };
+static const GUID d12_IID_Allocator = { 0x6102dee4, 0xaf59, 0x4b09,
+   { 0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24 } };
+static const GUID d12_IID_List = { 0x5b160d0f, 0xac1b, 0x4185,
+   { 0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55 } };
+static const GUID d12_IID_Fence = { 0x0a753dcf, 0xc4d8, 0x4b91,
+   { 0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76 } };
+static const GUID d12_IID_Resource = { 0x696442be, 0xa72e, 0x4059,
+   { 0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad } };
+static ID3D12Device *d12_dev;
+static ID3D12CommandQueue *d12_queue;
+static ID3D12CommandAllocator *d12_alloc;
+static ID3D12GraphicsCommandList *d12_list;
+static ID3D12Fence *d12_fence;
+static UINT64 d12_fence_value;
+static ID3D12Resource *d12_texture;
+static struct retro_hw_render_interface_d3d12 d12_iface;
+
+static void d12_set_texture(void *handle, ID3D12Resource *texture,
+      DXGI_FORMAT format)
+{
+   (void)handle;
+   (void)format;
+   d12_texture = texture;
+}
+
+static int d12_setup(void)
+{
+   typedef HRESULT (WINAPI *create_t)(IUnknown *, D3D_FEATURE_LEVEL,
+         REFIID, void **);
+   const char *name = getenv("HARNESS_D3D12");
+   HMODULE lib = LoadLibraryA(name ? name : "d3d12.dll");
+   create_t create = lib ? (create_t)(void *)GetProcAddress(lib,
+         "D3D12CreateDevice") : NULL;
+   D3D12_COMMAND_QUEUE_DESC qd;
+   memset(&qd, 0, sizeof(qd));
+   if (!create || FAILED(create(NULL, D3D_FEATURE_LEVEL_11_0,
+               &d12_IID_Device, (void **)&d12_dev)))
+      return 0;
+   if (   FAILED(ID3D12Device_CreateCommandQueue(d12_dev, &qd,
+               &d12_IID_Queue, (void **)&d12_queue))
+       || FAILED(ID3D12Device_CreateCommandAllocator(d12_dev,
+               D3D12_COMMAND_LIST_TYPE_DIRECT, &d12_IID_Allocator,
+               (void **)&d12_alloc))
+       || FAILED(ID3D12Device_CreateCommandList(d12_dev, 0,
+               D3D12_COMMAND_LIST_TYPE_DIRECT, d12_alloc, NULL,
+               &d12_IID_List, (void **)&d12_list))
+       || FAILED(ID3D12Device_CreateFence(d12_dev, 0, D3D12_FENCE_FLAG_NONE,
+               &d12_IID_Fence, (void **)&d12_fence)))
+      return 0;
+   ID3D12GraphicsCommandList_Close(d12_list);
+   d12_iface.interface_type = RETRO_HW_RENDER_INTERFACE_D3D12;
+   d12_iface.interface_version = RETRO_HW_RENDER_INTERFACE_D3D12_VERSION;
+   d12_iface.device = d12_dev;
+   d12_iface.queue = d12_queue;
+   d12_iface.required_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+   d12_iface.set_texture = d12_set_texture;
+   return 1;
+}
+
+/* The texture the core handed over, copied out on the harness's queue as
+ * a frontend copies it, as RGBA rows */
+static void d12_frame(unsigned w, unsigned h, unsigned char **out)
+{
+   static unsigned char *px;
+   static size_t cap;
+   size_t need = (size_t)w * h * 4;
+   D3D12_RESOURCE_DESC desc, bd;
+   D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
+   D3D12_HEAP_PROPERTIES hp;
+   D3D12_TEXTURE_COPY_LOCATION src, dst;
+   ID3D12Resource *buf = NULL;
+   ID3D12CommandList *lists[1];
+   UINT64 total = 0;
+   unsigned char *p = NULL;
+   unsigned x, y;
+   HANDLE ev;
+   *out = NULL;
+   if (!d12_texture)
+      return;
+   if (need > cap)
+   {
+      px = (unsigned char *)realloc(px, need);
+      cap = need;
+   }
+   /* the method returns its structure through a pointer */
+   ((void (STDMETHODCALLTYPE *)(ID3D12Resource *, D3D12_RESOURCE_DESC *))
+      (void *)d12_texture->lpVtbl->GetDesc)(d12_texture, &desc);
+   ID3D12Device_GetCopyableFootprints(d12_dev, &desc, 0, 1, 0, &fp, NULL,
+         NULL, &total);
+   memset(&hp, 0, sizeof(hp));
+   hp.Type = D3D12_HEAP_TYPE_READBACK;
+   memset(&bd, 0, sizeof(bd));
+   bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   bd.Width = total;
+   bd.Height = 1;
+   bd.DepthOrArraySize = 1;
+   bd.MipLevels = 1;
+   bd.SampleDesc.Count = 1;
+   bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   if (FAILED(ID3D12Device_CreateCommittedResource(d12_dev, &hp,
+               D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST,
+               NULL, &d12_IID_Resource, (void **)&buf)))
+      return;
+   memset(&src, 0, sizeof(src));
+   src.pResource = d12_texture;
+   src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+   memset(&dst, 0, sizeof(dst));
+   dst.pResource = buf;
+   dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+   dst.PlacedFootprint = fp;
+   ID3D12CommandAllocator_Reset(d12_alloc);
+   ID3D12GraphicsCommandList_Reset(d12_list, d12_alloc, NULL);
+   ID3D12GraphicsCommandList_CopyTextureRegion(d12_list, &dst, 0, 0, 0, &src,
+         NULL);
+   ID3D12GraphicsCommandList_Close(d12_list);
+   lists[0] = (ID3D12CommandList *)d12_list;
+   ID3D12CommandQueue_ExecuteCommandLists(d12_queue, 1, lists);
+   ID3D12CommandQueue_Signal(d12_queue, d12_fence, ++d12_fence_value);
+   ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+   if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(d12_fence, d12_fence_value,
+               ev)))
+      WaitForSingleObject(ev, 10000);
+   CloseHandle(ev);
+   if (SUCCEEDED(ID3D12Resource_Map(buf, 0, NULL, (void **)&p)))
+   {
+      for (y = 0; y < h && y < desc.Height; y++)
+      {
+         const unsigned char *s = p + fp.Offset +
+            (size_t)y * fp.Footprint.RowPitch;
+         for (x = 0; x < w && x < desc.Width; x++)
+         {
+            px[(y * w + x) * 4 + 0] = s[x * 4 + 2];
+            px[(y * w + x) * 4 + 1] = s[x * 4 + 1];
+            px[(y * w + x) * 4 + 2] = s[x * 4 + 0];
+            px[(y * w + x) * 4 + 3] = 255;
+         }
+      }
+      ID3D12Resource_Unmap(buf, 0, NULL);
+      *out = px;
+   }
+   ID3D12Resource_Release(buf);
+}
 #endif
+static int use_d3d12; /* with use_d3d11: the frame paths are shared */
 static int vulkan_v1; /* --vulkan-v1: negotiation interface version 1 */
 static int vulkan_refuse_negotiation;
 static int vulkan_mismatch_device;
@@ -1235,7 +1388,8 @@ static bool env_cb(unsigned cmd, void *data)
          *(unsigned *)data = 2;
          return true;
       case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-         *(unsigned *)data = use_d3d11 ? RETRO_HW_CONTEXT_D3D11
+         *(unsigned *)data = use_d3d12 ? RETRO_HW_CONTEXT_D3D12
+                           : use_d3d11 ? RETRO_HW_CONTEXT_D3D11
                            : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
                                         : RETRO_HW_CONTEXT_OPENGL_CORE;
          return true;
@@ -1243,7 +1397,8 @@ static bool env_cb(unsigned cmd, void *data)
       {
          struct retro_hw_render_callback *cb =
             (struct retro_hw_render_callback *)data;
-         if (cb->context_type != (use_d3d11 ? RETRO_HW_CONTEXT_D3D11
+         if (cb->context_type != (use_d3d12 ? RETRO_HW_CONTEXT_D3D12
+                                : use_d3d11 ? RETRO_HW_CONTEXT_D3D11
                                 : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
                                              : RETRO_HW_CONTEXT_OPENGL_CORE))
             return false;
@@ -1284,6 +1439,12 @@ static bool env_cb(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE &
            ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 #ifdef _WIN32
+         if (use_d3d12 && d12_dev)
+         {
+            *(const struct retro_hw_render_interface **)data =
+               (const struct retro_hw_render_interface *)&d12_iface;
+            return true;
+         }
          if (use_d3d11 && d11_dev)
          {
             *(const struct retro_hw_render_interface **)data =
@@ -1376,7 +1537,9 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
    {
       unsigned char *vpx = NULL;
 #ifdef _WIN32
-      if (use_d3d11)
+      if (use_d3d12 && data == RETRO_HW_FRAME_BUFFER_VALID)
+         d12_frame(w, h, &vpx);
+      else if (use_d3d11)
          d11_frame(data, w, h, pitch, &vpx);
       else
 #endif
@@ -1833,6 +1996,8 @@ int main(int argc, char **argv)
          use_vulkan = 1;
       else if (!strcmp(argv[i], "--d3d11"))
          use_d3d11 = 1;
+      else if (!strcmp(argv[i], "--d3d12"))
+         use_d3d11 = use_d3d12 = 1;
       else if (!strcmp(argv[i], "--vulkan-v1"))
          use_vulkan = vulkan_v1 = 1;
       else if (!strcmp(argv[i], "--vulkan-refuse-negotiation"))
@@ -1952,6 +2117,15 @@ int main(int argc, char **argv)
    }
 
 #ifdef _WIN32
+   /* before the core is there: a software Vulkan under vkd3d wants the
+    * address space as a fresh process has it */
+   if (use_d3d12 && !d12_setup())
+   {
+      fprintf(stderr, "harness: no Direct3D 12 device\n");
+      return 3;
+   }
+#endif
+#ifdef _WIN32
    core = (void *)LoadLibraryA(argv[1]);
 #else
    core = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -2021,7 +2195,7 @@ int main(int argc, char **argv)
       return 3;
    }
 #ifdef _WIN32
-   if (use_d3d11 && !d11_setup())
+   if (!use_d3d12 && use_d3d11 && !d11_setup())
    {
       fprintf(stderr, "harness: no Direct3D 11 device\n");
       return 3;

@@ -35,9 +35,18 @@ typedef struct XemuLibretroD3D11 {
      * latest unchanged after reading the slot has it whole. */
     retro_atomic_int_t latest;
     XemuD3D11Frame frames[XEMU_D3D11_FRAME_SLOTS];
+    /* the front's: slot + 1 of the frame the frontend has, which the
+     * renderer leaves alone; 0: none */
+    retro_atomic_int_t held;
+    /* Direct3D 12: adapter is the frontend's ID3D12Device, a frame's
+     * shared handle its ID3D12Resource, complete once fence has reached
+     * the value submitted had when the frame was published or after */
+    void *fence;
+    retro_atomic_int_t submitted;
 } XemuLibretroD3D11;
 
 extern XemuLibretroD3D11 xemu_libretro_d3d11;
+extern XemuLibretroD3D11 xemu_libretro_d3d12;
 
 /* The interface ids used, here so that no import library is needed for
  * them */
