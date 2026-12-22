@@ -1853,6 +1853,12 @@ void gpu_main(void)
             if (frame == 5100) {
                 texture_alias_at(0xc000000bu, 32, 0x3f000000u, 0, TEX_P8);
             }
+            if (frame == 5150) {
+                /* another combiner: a state first met while its canonical
+                 * sibling is there, so drawn with the sibling's shaders
+                 * and then with its own, both built by the worker */
+                method(NV097_SET_COMBINER_SPECULAR_FOG_CW1, 0x00001c00u);
+            }
             method(NV097_SET_VIEWPORT_OFFSET, bits);
             clear(SURF_D, 0xff0000ffu);
             triangle();

@@ -1664,12 +1664,16 @@ d3d_run() {
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
-         --opt xemu_memory=64 --upscaler --frames 5160 --strict \
+         --opt xemu_memory=64 --upscaler --frames 5195 --strict \
          --pixel 5130:400:250 --pixel 5130:10:10 --mv 5130:400:250 \
-         --mv 5130:10:10 >"$work/gpu_d12_mv.txt"
+         --mv 5130:10:10 --mv 5153:440:250 --mv 5185:480:250 \
+         >"$work/gpu_d12_mv.txt"
+       # (from 5150 with shaders the worker built: the sibling's, then
+       # the state's own)
        d11_want "$work/gpu_d12_mv.txt" "motion vectors" \
          "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
-         "mv_5130_400_250=2.0,0.0" "mv_5130_10_10=0.0,0.0"
+         "mv_5130_400_250=2.0,0.0" "mv_5130_10_10=0.0,0.0" \
+         "mv_5153_440_250=2.0,0.0" "mv_5185_480_250=2.0,0.0"
        # ...and at the render size an upscaler asks for, one and a half
        # times the Xbox's: the frame is that size, the vectors in its pixels,
        # and what the earlier scenarios read back from surfaces is the same
