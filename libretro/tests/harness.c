@@ -135,6 +135,106 @@ static GLuint fbo, fbo_color, fbo_depth;
 static struct retro_hw_render_callback hw;
 static int have_hw;
 static int use_vulkan;
+/* --d3d11 (Windows): a Direct3D 11 device and the version 1 render
+ * interface, as a frontend that draws on the core's thread hands them */
+static int use_d3d11;
+#ifdef _WIN32
+#define COBJMACROS
+#include <d3d11.h>
+#include <libretro_d3d11.h>
+static ID3D11Device *d11_dev;
+static ID3D11DeviceContext *d11_ctx;
+static struct retro_hw_render_interface_d3d11 d11_iface;
+
+static int d11_setup(void)
+{
+   static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+   D3D_FEATURE_LEVEL got;
+   if (FAILED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0,
+               &level, 1, D3D11_SDK_VERSION, &d11_dev, &got, &d11_ctx)))
+      return 0;
+   d11_iface.interface_type = RETRO_HW_RENDER_INTERFACE_D3D11;
+   d11_iface.interface_version = RETRO_HW_RENDER_INTERFACE_D3D11_VERSION;
+   d11_iface.device = d11_dev;
+   d11_iface.context = d11_ctx;
+   d11_iface.featureLevel = got;
+   return 1;
+}
+
+/* The frame as RGBA rows, top first: the view the core left at pixel
+ * shader slot 0, or the memory it handed over (XRGB8888). */
+static void d11_frame(const void *data, unsigned w, unsigned h, size_t pitch,
+      unsigned char **out)
+{
+   static unsigned char *px;
+   static size_t cap;
+   size_t need = (size_t)w * h * 4;
+   unsigned x, y;
+   *out = NULL;
+   if (need > cap)
+   {
+      px = (unsigned char *)realloc(px, need);
+      cap = need;
+   }
+   if (data != RETRO_HW_FRAME_BUFFER_VALID)
+   {
+      for (y = 0; y < h; y++)
+      {
+         const unsigned char *s = (const unsigned char *)data + y * pitch;
+         for (x = 0; x < w; x++)
+         {
+            px[(y * w + x) * 4 + 0] = s[x * 4 + 2];
+            px[(y * w + x) * 4 + 1] = s[x * 4 + 1];
+            px[(y * w + x) * 4 + 2] = s[x * 4 + 0];
+            px[(y * w + x) * 4 + 3] = 255;
+         }
+      }
+      *out = px;
+      return;
+   }
+   {
+      ID3D11ShaderResourceView *srv = NULL;
+      ID3D11Resource *res = NULL;
+      ID3D11Texture2D *st = NULL;
+      D3D11_TEXTURE2D_DESC desc;
+      D3D11_MAPPED_SUBRESOURCE m;
+      ID3D11DeviceContext_PSGetShaderResources(d11_ctx, 0, 1, &srv);
+      if (!srv)
+         return;
+      ID3D11ShaderResourceView_GetResource(srv, &res);
+      ID3D11Texture2D_GetDesc((ID3D11Texture2D *)res, &desc);
+      desc.BindFlags = 0;
+      desc.MiscFlags = 0;
+      desc.Usage = D3D11_USAGE_STAGING;
+      desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+      if (SUCCEEDED(ID3D11Device_CreateTexture2D(d11_dev, &desc, NULL, &st)))
+      {
+         ID3D11DeviceContext_CopyResource(d11_ctx, (ID3D11Resource *)st, res);
+         if (SUCCEEDED(ID3D11DeviceContext_Map(d11_ctx, (ID3D11Resource *)st,
+                     0, D3D11_MAP_READ, 0, &m)))
+         {
+            for (y = 0; y < h && y < desc.Height; y++)
+            {
+               const unsigned char *s = (const unsigned char *)m.pData +
+                  y * m.RowPitch;
+               for (x = 0; x < w && x < desc.Width; x++)
+               {
+                  px[(y * w + x) * 4 + 0] = s[x * 4 + 2];
+                  px[(y * w + x) * 4 + 1] = s[x * 4 + 1];
+                  px[(y * w + x) * 4 + 2] = s[x * 4 + 0];
+                  px[(y * w + x) * 4 + 3] = 255;
+               }
+            }
+            ID3D11DeviceContext_Unmap(d11_ctx, (ID3D11Resource *)st, 0);
+            *out = px;
+         }
+         ID3D11Texture2D_Release(st);
+      }
+      ID3D11Resource_Release(res);
+      ID3D11ShaderResourceView_Release(srv);
+   }
+}
+#endif
 static int vulkan_v1; /* --vulkan-v1: negotiation interface version 1 */
 static int vulkan_refuse_negotiation;
 static int vulkan_mismatch_device;
@@ -1133,18 +1233,20 @@ static bool env_cb(unsigned cmd, void *data)
          *(unsigned *)data = 2;
          return true;
       case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-         *(unsigned *)data = use_vulkan ? RETRO_HW_CONTEXT_VULKAN
+         *(unsigned *)data = use_d3d11 ? RETRO_HW_CONTEXT_D3D11
+                           : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
                                         : RETRO_HW_CONTEXT_OPENGL_CORE;
          return true;
       case RETRO_ENVIRONMENT_SET_HW_RENDER:
       {
          struct retro_hw_render_callback *cb =
             (struct retro_hw_render_callback *)data;
-         if (cb->context_type != (use_vulkan ? RETRO_HW_CONTEXT_VULKAN
+         if (cb->context_type != (use_d3d11 ? RETRO_HW_CONTEXT_D3D11
+                                : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
                                              : RETRO_HW_CONTEXT_OPENGL_CORE))
             return false;
          hw = *cb;
-         if (!use_vulkan)
+         if (!use_vulkan && !use_d3d11)
          {
             cb->get_current_framebuffer = get_fb;
             cb->get_proc_address = get_proc;
@@ -1179,6 +1281,14 @@ static bool env_cb(unsigned cmd, void *data)
       }
       case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE &
            ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+#ifdef _WIN32
+         if (use_d3d11 && d11_dev)
+         {
+            *(const struct retro_hw_render_interface **)data =
+               (const struct retro_hw_render_interface *)&d11_iface;
+            return true;
+         }
+#endif
          if (!use_vulkan || !vk_device)
             return false;
          *(const struct retro_hw_render_interface **)data =
@@ -1260,9 +1370,14 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
    run_video++;
    last_w = w;
    last_h = h;
-   if (use_vulkan && data == RETRO_HW_FRAME_BUFFER_VALID)
+   if (use_d3d11 || (use_vulkan && data == RETRO_HW_FRAME_BUFFER_VALID))
    {
-      unsigned char *vpx;
+      unsigned char *vpx = NULL;
+#ifdef _WIN32
+      if (use_d3d11)
+         d11_frame(data, w, h, pitch, &vpx);
+      else
+#endif
       vk_frame(w, h, hash_video ? &vpx : NULL);
       if (!hash_video || !vpx)
          return;
@@ -1708,6 +1823,8 @@ int main(int argc, char **argv)
          stutter = 1;
       else if (!strcmp(argv[i], "--vulkan"))
          use_vulkan = 1;
+      else if (!strcmp(argv[i], "--d3d11"))
+         use_d3d11 = 1;
       else if (!strcmp(argv[i], "--vulkan-v1"))
          use_vulkan = vulkan_v1 = 1;
       else if (!strcmp(argv[i], "--vulkan-refuse-negotiation"))
@@ -1816,7 +1933,7 @@ int main(int argc, char **argv)
          st_cpu_us[i] = st_gpu_us[i] = -1;
    }
 
-   if (!use_vulkan)
+   if (!use_vulkan && !use_d3d11)
    {
       if (!gl_setup())
       {
@@ -1895,6 +2012,13 @@ int main(int argc, char **argv)
       fprintf(stderr, "harness: no Vulkan device\n");
       return 3;
    }
+#ifdef _WIN32
+   if (use_d3d11 && !d11_setup())
+   {
+      fprintf(stderr, "harness: no Direct3D 11 device\n");
+      return 3;
+   }
+#endif
    /* Deliberately violate negotiation without changing the real device used
     * for harness cleanup. The core must not start its machine on this handle. */
    if (vulkan_mismatch_device)

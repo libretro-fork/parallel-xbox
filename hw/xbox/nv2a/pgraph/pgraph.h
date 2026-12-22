@@ -416,6 +416,7 @@ typedef struct PGRAPHState {
         PGRAPHNullState *null_renderer_state;
         PGRAPHGLState *gl_renderer_state;
         PGRAPHVkState *vk_renderer_state;
+        struct PGRAPHD3D11State *d3d11_renderer_state;
     };
 } PGRAPHState;
 

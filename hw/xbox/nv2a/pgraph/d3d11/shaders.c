@@ -1,0 +1,610 @@
+/*
+ * Geforce NV2A PGRAPH Direct3D 11 renderer: shaders
+ *
+ * The generators' GLSL goes through the core's own compiler to SPIR-V and
+ * from there to DXBC (d3d/spv-dxbc.c): no HLSL, no compiler DLL. A stage's
+ * uniform block is one constant buffer, written whole when a value in it
+ * changed.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "renderer.h"
+#include <encodings/xxh3.h>
+#include <retro_spsc.h>
+#include <retro_atomic.h>
+#include <rthreads/rthreads.h>
+#include <rthreads/retro_eventcount.h>
+
+#define SHADER_CACHE_ENTRIES 1024
+
+void pgraph_d3d11_module_free(D3D11Module *mod)
+{
+    free(mod->uniforms.members);
+    free(mod->push.members);
+    g_free(mod->ubo);
+    g_free(mod->push_data);
+    free(mod->dxbc);
+    if (mod->cb) {
+        ID3D11Buffer_Release(mod->cb);
+    }
+    if (mod->push_cb) {
+        ID3D11Buffer_Release(mod->push_cb);
+    }
+    memset(mod, 0, sizeof(*mod));
+}
+
+static ID3D11Buffer *make_cb(ID3D11Device *device, size_t size)
+{
+    D3D11_BUFFER_DESC desc;
+    ID3D11Buffer *b = NULL;
+
+    memset(&desc, 0, sizeof(desc));
+    desc.ByteWidth = (UINT)((size + 15) & ~(size_t)15);
+    desc.Usage = D3D11_USAGE_DYNAMIC;
+    desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    pgraph_d3d11_check(ID3D11Device_CreateBuffer(device, &desc, NULL, &b),
+                       "constant buffer");
+    return b;
+}
+
+/* On the device alone, never its context: a worker may be the caller. */
+static bool compile_on(ID3D11Device *device, GlslcStage stage,
+                       const char *glsl, D3D11Module *mod, IUnknown **shader)
+{
+    GlslcOptions opts = { .emit_layout = true };
+    GlslcResult res;
+    SpvDxbcResult dx;
+    HRESULT hr = E_FAIL;
+    unsigned i;
+
+    memset(mod, 0, sizeof(*mod));
+    *shader = NULL;
+    memset(&res, 0, sizeof(res));
+    if (!glslc_compile(stage, glsl, &opts, &res)) {
+        error_report("nv2a: d3d11: shader source refused: %s (line %d)",
+                     res.error, res.error_line);
+        return false;
+    }
+    if (!spv_to_dxbc(res.words, res.num_words, &dx)) {
+        error_report("nv2a: d3d11: shader not translated: %s", dx.error);
+        glslc_result_free_words(&res);
+        free(res.uniforms.members);
+        free(res.push_constants.members);
+        return false;
+    }
+    glslc_result_free_words(&res);
+    switch (stage) {
+    case GLSLC_STAGE_VERTEX:
+        hr = ID3D11Device_CreateVertexShader(
+            device, dx.bytes, dx.size, NULL,
+            (ID3D11VertexShader **)shader);
+        break;
+    case GLSLC_STAGE_GEOMETRY:
+        hr = ID3D11Device_CreateGeometryShader(
+            device, dx.bytes, dx.size, NULL,
+            (ID3D11GeometryShader **)shader);
+        break;
+    default:
+        hr = ID3D11Device_CreatePixelShader(
+            device, dx.bytes, dx.size, NULL,
+            (ID3D11PixelShader **)shader);
+        break;
+    }
+    mod->uniforms = res.uniforms;
+    mod->push = res.push_constants;
+    mod->input_mask = dx.input_mask;
+    mod->input_int_mask = dx.input_int_mask;
+    mod->tex_mask = dx.tex_mask;
+    for (i = 0; i < SPV_DXBC_PUSH_CB; i++) {
+        if (dx.cb_mask & (1u << i)) {
+            mod->ubo_size = MAX(dx.cb_bytes[i], mod->uniforms.size);
+        }
+    }
+    if (dx.cb_mask & (1u << SPV_DXBC_PUSH_CB)) {
+        mod->push_size = MAX(dx.cb_bytes[SPV_DXBC_PUSH_CB], mod->push.size);
+    }
+    if (mod->ubo_size) {
+        mod->ubo = g_malloc0(mod->ubo_size + 16);
+        mod->cb = make_cb(device, mod->ubo_size);
+        mod->ubo_dirty = true;
+    }
+    if (mod->push_size) {
+        mod->push_data = g_malloc0(mod->push_size + 16);
+        mod->push_cb = make_cb(device, mod->push_size);
+        mod->push_dirty = true;
+    }
+    if (stage == GLSLC_STAGE_VERTEX) {
+        mod->dxbc = dx.bytes;
+        mod->dxbc_size = dx.size;
+    } else {
+        free(dx.bytes);
+    }
+    if (!pgraph_d3d11_check(hr, "shader")) {
+        pgraph_d3d11_module_free(mod);
+        return false;
+    }
+    return true;
+}
+
+bool pgraph_d3d11_compile(PGRAPHD3D11State *r, GlslcStage stage,
+                          const char *glsl, D3D11Module *mod,
+                          IUnknown **shader)
+{
+    return compile_on(r->device, stage, glsl, mod, shader);
+}
+
+/* 1-based index of name in the layout, -1: the shader has none */
+static int uniform_loc(const GlslcLayout *l, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < l->count; i++) {
+        if (!strcmp(l->members[i].name, name)) {
+            return (int)i + 1;
+        }
+    }
+    return -1;
+}
+
+static void uniform_write(D3D11Module *mod, const GlslcLayout *l,
+                          uint8_t *block, size_t block_size, bool *dirty,
+                          int loc, const void *values, size_t bytes)
+{
+    const GlslcUniform *u = &l->members[loc - 1];
+    size_t element = 4 * u->dim_v, i, count;
+    size_t stride = u->stride ? u->stride : element;
+    const uint8_t *src = values;
+
+    if (!element) {
+        return;
+    }
+    count = MIN(bytes / element, u->dim_a ? u->dim_a : 1);
+    for (i = 0; i < count; i++) {
+        size_t off = u->offset + i * stride;
+
+        if (off + element > block_size) {
+            break;
+        }
+        if (memcmp(block + off, src + i * element, element)) {
+            memcpy(block + off, src + i * element, element);
+            *dirty = true;
+        }
+    }
+}
+
+static void apply_uniforms(D3D11Module *mod, const UniformInfo *info,
+                           const int *locs, const void *values, size_t count)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if (locs[i] > 0) {
+            uniform_write(mod, &mod->uniforms, mod->ubo, mod->ubo_size,
+                          &mod->ubo_dirty, locs[i],
+                          (const char *)values + info[i].val_offs,
+                          info[i].size * info[i].count);
+        }
+    }
+}
+
+static void flush_cb(PGRAPHD3D11State *r, ID3D11Buffer *cb,
+                     const uint8_t *data, size_t size, bool *dirty)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+
+    if (!cb || !*dirty) {
+        return;
+    }
+    if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)cb, 0,
+                                          D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        memcpy(m.pData, data, size);
+        ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)cb, 0);
+        *dirty = false;
+    }
+}
+
+static D3D11_PRIMITIVE_TOPOLOGY topology_for_state(const ShaderState *st)
+{
+    switch (st->geom.primitive_mode) {
+    case PRIM_TYPE_POINTS:
+        return D3D11_PRIMITIVE_TOPOLOGY_POINTLIST;
+    case PRIM_TYPE_LINES:
+        return D3D11_PRIMITIVE_TOPOLOGY_LINELIST;
+    case PRIM_TYPE_LINE_LOOP:
+    case PRIM_TYPE_LINE_STRIP:
+        return D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP;
+    case PRIM_TYPE_TRIANGLE_STRIP:
+        return D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+    case PRIM_TYPE_QUADS:
+        return D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ;
+    case PRIM_TYPE_QUAD_STRIP:
+        return D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP_ADJ;
+    case PRIM_TYPE_POLYGON:
+        if (st->geom.polygon_front_mode == POLY_MODE_LINE) {
+            return D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP;
+        }
+        /* fall through */
+    default:
+        /* fans are drawn as lists (draw.c) */
+        return D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    }
+}
+
+/* The state's three stages. On the device alone (see compile_on). */
+static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
+{
+    const ShaderState *st = &b->state;
+    bool need_gs = pgraph_glsl_need_geom(&st->geom);
+    MString *src;
+    int i;
+
+    b->initialized = true;
+    b->failed = true;
+    b->topology = topology_for_state(st);
+    if (need_gs) {
+        GenGeomGlslOptions go = { .vulkan = true };
+
+        src = pgraph_glsl_gen_geom(&st->geom, go);
+        if (!compile_on(device, GLSLC_STAGE_GEOMETRY, mstring_get_str(src),
+                        &b->gsh, (IUnknown **)&b->gs)) {
+            mstring_unref(src);
+            return;
+        }
+        mstring_unref(src);
+    }
+    {
+        GenVshGlslOptions vo = { .vulkan = true, .prefix_outputs = need_gs,
+                                 .ubo_binding = 0 };
+
+        src = pgraph_glsl_gen_vsh(&st->vsh, vo);
+        if (!compile_on(device, GLSLC_STAGE_VERTEX, mstring_get_str(src),
+                        &b->vsh, (IUnknown **)&b->vs)) {
+            mstring_unref(src);
+            return;
+        }
+        mstring_unref(src);
+    }
+    {
+        GenPshGlslOptions po = { .vulkan = true, .ubo_binding = 0,
+                                 .tex_binding = 0 };
+
+        src = pgraph_glsl_gen_psh(&st->psh, po);
+        if (!compile_on(device, GLSLC_STAGE_FRAGMENT, mstring_get_str(src),
+                        &b->psh, (IUnknown **)&b->ps)) {
+            mstring_unref(src);
+            return;
+        }
+        mstring_unref(src);
+    }
+    for (i = 0; i < VshUniform__COUNT; i++) {
+        b->vsh_locs[i] = uniform_loc(&b->vsh.uniforms, VshUniformInfo[i].name);
+    }
+    for (i = 0; i < PshUniform__COUNT; i++) {
+        b->psh_locs[i] = uniform_loc(&b->psh.uniforms, PshUniformInfo[i].name);
+    }
+    b->failed = false;
+}
+
+static void binding_release(D3D11ShaderBinding *b)
+{
+    unsigned i;
+
+    if (b->vs) {
+        ID3D11VertexShader_Release(b->vs);
+    }
+    if (b->gs) {
+        ID3D11GeometryShader_Release(b->gs);
+    }
+    if (b->ps) {
+        ID3D11PixelShader_Release(b->ps);
+    }
+    b->vs = NULL;
+    b->gs = NULL;
+    b->ps = NULL;
+    pgraph_d3d11_module_free(&b->vsh);
+    pgraph_d3d11_module_free(&b->gsh);
+    pgraph_d3d11_module_free(&b->psh);
+    for (i = 0; i < D3D11_LAYOUT_SLOTS; i++) {
+        if (b->layouts[i].layout) {
+            ID3D11InputLayout_Release(b->layouts[i].layout);
+            b->layouts[i].layout = NULL;
+        }
+        b->layouts[i].key = 0;
+    }
+    b->layout_next = 0;
+    b->initialized = false;
+}
+
+static void shader_entry_init(Lru *lru, LruNode *node, const void *state)
+{
+    D3D11ShaderBinding *b = container_of(node, D3D11ShaderBinding, node);
+
+    memcpy(&b->state, state, sizeof(ShaderState));
+    b->initialized = false;
+    b->failed = false;
+}
+
+static void shader_entry_post_evict(Lru *lru, LruNode *node)
+{
+    PGRAPHD3D11State *r = container_of(lru, PGRAPHD3D11State, shader_cache);
+    D3D11ShaderBinding *b = container_of(node, D3D11ShaderBinding, node);
+
+    if (r->shader_binding == b) {
+        r->shader_binding = NULL;
+    }
+    binding_release(b);
+}
+
+static bool shader_entry_compare(Lru *lru, LruNode *node, const void *key)
+{
+    D3D11ShaderBinding *b = container_of(node, D3D11ShaderBinding, node);
+
+    return memcmp(&b->state, key, sizeof(ShaderState));
+}
+
+/* --- First meetings ---------------------------------------------------------
+ * A state not met before is built by a worker, off the draw path, while its
+ * draws go out with the canonical dynamic sibling (the same image, combiner
+ * and alpha test carried in uniforms). Jobs are numbered slots: the render
+ * thread fills one and passes its number through one SPSC ring, the worker
+ * builds on the device (free-threaded, unlike its context) and passes the
+ * number back through another, and sleeps on an eventcount in between. The
+ * worker stays, idle, for the next renderer; what it finishes for a device
+ * that is gone is released when it lands. Only a state whose sibling is not
+ * there yet either is built where it is met. */
+
+#define SPEC_SLOTS 16
+
+typedef struct D3D11SpecJob {
+    D3D11ShaderBinding built; /* the state in, its objects out */
+    uint64_t hash;
+    ID3D11Device *device;     /* held for the job */
+    unsigned gen;
+    bool busy;                /* the render thread's */
+} D3D11SpecJob;
+
+static D3D11SpecJob spec_jobs[SPEC_SLOTS];
+static retro_spsc_t spec_in, spec_out;
+static retro_eventcount_t spec_ec;
+static retro_atomic_int_t spec_gen_live; /* jobs of another are skipped */
+static unsigned spec_gen;
+static bool spec_started;
+
+static void spec_worker_fn(void *opaque)
+{
+    (void)opaque;
+    for (;;) {
+        uint32_t slot;
+        D3D11SpecJob *job;
+        int key = retro_eventcount_prepare_wait(&spec_ec);
+
+        if (retro_spsc_read_avail(&spec_in) < sizeof(slot)) {
+            retro_eventcount_commit_wait(&spec_ec, key);
+            continue;
+        }
+        retro_eventcount_cancel_wait(&spec_ec);
+        retro_spsc_read(&spec_in, &slot, sizeof(slot));
+        job = &spec_jobs[slot % SPEC_SLOTS];
+        if ((unsigned)retro_atomic_load_acquire_int(&spec_gen_live) ==
+            job->gen) {
+            binding_build(job->device, &job->built);
+        }
+        /* as many slots as the ring holds numbers: always room */
+        retro_spsc_write(&spec_out, &slot, sizeof(slot));
+    }
+}
+
+static bool spec_start(void)
+{
+    if (!spec_started) {
+        sthread_t *thread;
+
+        if (!retro_spsc_init(&spec_in, SPEC_SLOTS * sizeof(uint32_t)) ||
+            !retro_spsc_init(&spec_out, SPEC_SLOTS * sizeof(uint32_t)) ||
+            !retro_eventcount_init(&spec_ec)) {
+            return false;
+        }
+        thread = sthread_create(spec_worker_fn, NULL);
+        if (!thread) {
+            return false;
+        }
+        sthread_detach(thread);
+        spec_started = true;
+    }
+    return true;
+}
+
+static void binding_release(D3D11ShaderBinding *b);
+
+/* What the worker finished, into the cache. r NULL: only released. */
+static void spec_land(PGRAPHD3D11State *r)
+{
+    uint32_t slot;
+
+    while (spec_started &&
+           retro_spsc_read_avail(&spec_out) >= sizeof(slot)) {
+        D3D11SpecJob *job;
+        D3D11ShaderBinding *b = NULL;
+
+        retro_spsc_read(&spec_out, &slot, sizeof(slot));
+        job = &spec_jobs[slot % SPEC_SLOTS];
+        if (r && job->gen == spec_gen && job->built.initialized) {
+            LruNode *node = lru_lookup(&r->shader_cache, job->hash,
+                                       &job->built.state);
+
+            b = container_of(node, D3D11ShaderBinding, node);
+        }
+        if (b && !b->initialized) {
+            b->vs = job->built.vs;
+            b->gs = job->built.gs;
+            b->ps = job->built.ps;
+            b->vsh = job->built.vsh;
+            b->gsh = job->built.gsh;
+            b->psh = job->built.psh;
+            memcpy(b->vsh_locs, job->built.vsh_locs, sizeof(b->vsh_locs));
+            memcpy(b->psh_locs, job->built.psh_locs, sizeof(b->psh_locs));
+            b->topology = job->built.topology;
+            b->failed = job->built.failed;
+            b->initialized = true;
+        } else {
+            binding_release(&job->built);
+        }
+        ID3D11Device_Release(job->device);
+        job->busy = false;
+    }
+}
+
+/* false: every slot is taken; the state is asked for again at its next
+ * draw. */
+static bool spec_queue(PGRAPHD3D11State *r, uint64_t hash,
+                       const ShaderState *state)
+{
+    D3D11SpecJob *job = NULL;
+    uint32_t i;
+
+    for (i = 0; i < SPEC_SLOTS; i++) {
+        if (!spec_jobs[i].busy) {
+            job = job ? job : &spec_jobs[i];
+        } else if (spec_jobs[i].hash == hash &&
+                   spec_jobs[i].gen == spec_gen) {
+            return true; /* on its way */
+        }
+    }
+    if (!job) {
+        return false;
+    }
+    i = (uint32_t)(job - spec_jobs);
+    memset(&job->built, 0, sizeof(job->built));
+    job->built.state = *state;
+    job->hash = hash;
+    job->gen = spec_gen;
+    job->device = r->device;
+    ID3D11Device_AddRef(r->device);
+    job->busy = true;
+    retro_spsc_write(&spec_in, &i, sizeof(i));
+    retro_eventcount_notify(&spec_ec);
+    return true;
+}
+
+/* The binding to draw an unbuilt state with. */
+static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
+                                                 D3D11ShaderBinding *b,
+                                                 uint64_t hash)
+{
+    ShaderState sib = b->state;
+
+    if (spec_start() && pgraph_glsl_psh_canonicalize_dynamic(&sib.psh)) {
+        uint64_t sh = xxh3_64((const uint8_t *)&sib, sizeof(sib), 0);
+        /* b was the last one looked up: not the one this evicts */
+        LruNode *node = lru_lookup(&r->shader_cache, sh, &sib);
+        D3D11ShaderBinding *sb = container_of(node, D3D11ShaderBinding, node);
+
+        if (sb->initialized && !sb->failed) {
+            spec_queue(r, hash, &b->state);
+            r->sibling_retry = true;
+            return sb;
+        }
+        if (!sb->initialized) {
+            spec_queue(r, sh, &sib);
+        }
+    }
+    binding_build(r->device, b);
+    return b;
+}
+
+static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    VshUniformValues vsh_values;
+    PshUniformValues psh_values;
+    int i;
+
+    pgraph_glsl_set_vsh_uniform_values(pg, &b->state.vsh, b->vsh_locs,
+                                       &vsh_values);
+    apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &vsh_values,
+                   VshUniform__COUNT);
+    pgraph_glsl_set_psh_uniform_values(pg, b->psh_locs, &psh_values);
+    for (i = 0; i < 4; i++) {
+        psh_values.texScale[i] = (float)r->texture_scale[i];
+    }
+    apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
+                   PshUniform__COUNT);
+    flush_cb(r, b->vsh.cb, b->vsh.ubo, b->vsh.ubo_size, &b->vsh.ubo_dirty);
+    flush_cb(r, b->psh.cb, b->psh.ubo, b->psh.ubo_size, &b->psh.ubo_dirty);
+}
+
+void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    D3D11ShaderBinding *b = r->shader_binding;
+    ID3D11Buffer *none = NULL;
+
+    if (!b || r->sibling_retry ||
+        pgraph_glsl_check_shader_state_dirty(pg, &b->state)) {
+        ShaderState state = pgraph_glsl_get_shader_state(pg);
+        uint64_t hash = xxh3_64((const uint8_t *)&state, sizeof(state), 0);
+        LruNode *node = lru_lookup(&r->shader_cache, hash, &state);
+
+        r->sibling_retry = false;
+        b = container_of(node, D3D11ShaderBinding, node);
+        if (!b->initialized) {
+            spec_land(r);
+            if (!b->initialized) {
+                b = binding_first_meeting(r, b, hash);
+            }
+        }
+        if (b != r->shader_binding) {
+            r->shader_binding = b;
+            if (!b->failed) {
+                ID3D11DeviceContext_VSSetShader(r->ctx, b->vs, NULL, 0);
+                ID3D11DeviceContext_GSSetShader(r->ctx, b->gs, NULL, 0);
+                ID3D11DeviceContext_PSSetShader(r->ctx, b->ps, NULL, 0);
+                ID3D11DeviceContext_VSSetConstantBuffers(
+                    r->ctx, 0, 1, b->vsh.cb ? &b->vsh.cb : &none);
+                ID3D11DeviceContext_PSSetConstantBuffers(
+                    r->ctx, 0, 1, b->psh.cb ? &b->psh.cb : &none);
+                ID3D11DeviceContext_IASetPrimitiveTopology(r->ctx,
+                                                           b->topology);
+            }
+        }
+    }
+    if (!b->failed) {
+        update_uniforms(pg, b);
+    }
+}
+
+void pgraph_d3d11_init_shaders(PGRAPHState *pg)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    int i;
+
+    lru_init(&r->shader_cache);
+    r->shader_entries = g_malloc0_n(SHADER_CACHE_ENTRIES,
+                                    sizeof(D3D11ShaderBinding));
+    for (i = 0; i < SHADER_CACHE_ENTRIES; i++) {
+        lru_add_free(&r->shader_cache, &r->shader_entries[i].node);
+    }
+    r->shader_cache.init_node = shader_entry_init;
+    r->shader_cache.compare_nodes = shader_entry_compare;
+    r->shader_cache.post_node_evict = shader_entry_post_evict;
+    r->shader_binding = NULL;
+    r->sibling_retry = false;
+    spec_gen++;
+    retro_atomic_store_release_int(&spec_gen_live, (int)spec_gen);
+    spec_land(NULL);
+}
+
+void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+
+    /* what is queued is skipped, what is being built lands later */
+    spec_gen++;
+    retro_atomic_store_release_int(&spec_gen_live, (int)spec_gen);
+    spec_land(NULL);
+    lru_flush(&r->shader_cache);
+    g_free(r->shader_entries);
+    r->shader_entries = NULL;
+    r->shader_binding = NULL;
+}

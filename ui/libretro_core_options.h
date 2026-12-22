@@ -320,6 +320,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         {
             { "vulkan", "Vulkan" },
             { "opengl", "OpenGL" },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"

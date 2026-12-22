@@ -1,0 +1,60 @@
+/*
+ * What the Direct3D 11 renderer and the libretro front (ui/libretro.c)
+ * share. The renderer draws on a device of its own, on the frontend's
+ * adapter: a D3D11 device has one immediate context, and sharing the
+ * frontend's would mean taking turns under a lock. Finished frames cross
+ * as shared textures the front opens on the frontend's device; nothing
+ * waits on either side.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef PGRAPH_D3D11_LIBRETRO_SHARED_H
+#define PGRAPH_D3D11_LIBRETRO_SHARED_H
+
+#include <stdint.h>
+#include <retro_atomic.h>
+
+#define XEMU_D3D11_FRAME_SLOTS 4
+
+typedef struct XemuD3D11Frame {
+    void *shared;        /* the texture's shared handle */
+    uint8_t *pixels;     /* BGRA rows, when cpu_frames was asked for */
+    unsigned width, height;
+    unsigned serial;     /* changes when the slot's texture is remade */
+} XemuD3D11Frame;
+
+typedef struct XemuLibretroD3D11 {
+    /* the front's, set before the renderer starts */
+    void *adapter;                 /* IDXGIAdapter, referenced */
+    retro_atomic_int_t active;
+    /* 1: the frontend's device cannot open shared textures (Wine's): the
+     * renderer reads each frame back for the front to hand over as memory */
+    retro_atomic_int_t cpu_frames;
+    /* the renderer's: (count << 2) | slot of the newest frame, 0: none.
+     * A slot is rewritten four publications later; a reader that sees
+     * latest unchanged after reading the slot has it whole. */
+    retro_atomic_int_t latest;
+    XemuD3D11Frame frames[XEMU_D3D11_FRAME_SLOTS];
+} XemuLibretroD3D11;
+
+extern XemuLibretroD3D11 xemu_libretro_d3d11;
+
+/* The interface ids used, here so that no import library is needed for
+ * them */
+#ifdef _WIN32
+#include <guiddef.h>
+static const GUID xemu_IID_ID3D11Texture2D = {
+    0x6f15aaf2, 0xd208, 0x4e89,
+    { 0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c }
+};
+static const GUID xemu_IID_IDXGIDevice = {
+    0x54ec77fa, 0x1377, 0x44e6,
+    { 0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c }
+};
+static const GUID xemu_IID_IDXGIResource = {
+    0x035f3ab4, 0x482e, 0x4e50,
+    { 0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b }
+};
+#endif
+
+#endif

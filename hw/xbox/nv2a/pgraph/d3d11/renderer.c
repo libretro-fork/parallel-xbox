@@ -1,0 +1,177 @@
+/*
+ * Geforce NV2A PGRAPH Direct3D 11 renderer
+ *
+ * On a device of its own, made on the frontend's adapter, with the one
+ * immediate context that device has: the GPU thread's alone, so nothing
+ * here takes a lock or waits for the frontend (libretro_shared.h).
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "renderer.h"
+#include "qapi/error.h"
+
+typedef HRESULT (WINAPI *CreateDeviceFn)(IDXGIAdapter *, D3D_DRIVER_TYPE,
+                                         HMODULE, UINT,
+                                         const D3D_FEATURE_LEVEL *, UINT,
+                                         UINT, ID3D11Device **,
+                                         D3D_FEATURE_LEVEL *,
+                                         ID3D11DeviceContext **);
+
+bool pgraph_d3d11_check(HRESULT hr, const char *what)
+{
+    if (FAILED(hr)) {
+        error_report("nv2a: d3d11: %s failed (0x%08lx)", what,
+                     (unsigned long)hr);
+        return false;
+    }
+    return true;
+}
+
+static void pgraph_d3d11_init(NV2AState *d, Error **errp)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHD3D11State *r;
+    static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    D3D_FEATURE_LEVEL got;
+    IDXGIAdapter *adapter = xemu_libretro_d3d11.adapter;
+    HMODULE lib = LoadLibraryA("d3d11.dll");
+    CreateDeviceFn create = lib ? (CreateDeviceFn)(void *)GetProcAddress(
+                                      lib, "D3D11CreateDevice")
+                                : NULL;
+    HRESULT hr;
+
+    if (!create) {
+        error_setg(errp, "Direct3D 11 is not available");
+        return;
+    }
+    r = g_malloc0(sizeof(*r));
+    hr = create(adapter,
+                adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+                NULL, 0, &level, 1, D3D11_SDK_VERSION, &r->device, &got,
+                &r->ctx);
+    if (FAILED(hr)) {
+        g_free(r);
+        error_setg(errp, "No Direct3D 11 device (0x%08lx)",
+                   (unsigned long)hr);
+        return;
+    }
+    pg->d3d11_renderer_state = r;
+    pgraph_d3d11_init_surfaces(pg);
+    pgraph_d3d11_init_textures(d);
+    pgraph_d3d11_init_shaders(pg);
+    pgraph_d3d11_init_draw(pg);
+    pgraph_d3d11_init_display(d);
+    pg->uniform_attrs = 0;
+    pg->swizzle_attrs = 0;
+}
+
+static void pgraph_d3d11_finalize(NV2AState *d)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+
+    if (!r) {
+        return;
+    }
+    ID3D11DeviceContext_ClearState(r->ctx);
+    pgraph_d3d11_finalize_display(pg);
+    pgraph_d3d11_finalize_surfaces(d);
+    pgraph_d3d11_finalize_textures(pg);
+    pgraph_d3d11_finalize_shaders(pg);
+    pgraph_d3d11_finalize_draw(pg);
+    ID3D11DeviceContext_Release(r->ctx);
+    ID3D11Device_Release(r->device);
+    g_free(r);
+    pg->d3d11_renderer_state = NULL;
+}
+
+static void pgraph_d3d11_flip_stall(NV2AState *d)
+{
+    pgraph_d3d11_present(d);
+}
+
+static void pgraph_d3d11_process_pending(NV2AState *d)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+
+    if (!retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending) &&
+        !retro_atomic_load_relaxed_int(&pg->sync_pending) &&
+        !retro_atomic_load_relaxed_int(&pg->scanout_changed) &&
+        !retro_atomic_load_relaxed_int(&pg->flush_pending)) {
+        return;
+    }
+    pfifo_renderer_work_unlock(d);
+    if (retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending)) {
+        pgraph_d3d11_download_dirty_surfaces(d);
+        pgraph_clear_and_notify(&r->dirty_surfaces_download_complete,
+                                &r->download_dirty_surfaces_pending);
+    }
+    if (retro_atomic_load_relaxed_int(&pg->sync_pending)) {
+        retro_atomic_store_relaxed_int(&pg->scanout_changed, 0);
+        pgraph_d3d11_present(d);
+        pgraph_clear_and_notify(&pg->sync_complete, &pg->sync_pending);
+    } else if (retro_atomic_load_relaxed_int(&pg->scanout_changed)) {
+        retro_atomic_store_relaxed_int(&pg->scanout_changed, 0);
+        pgraph_d3d11_present(d);
+    }
+    if (retro_atomic_load_relaxed_int(&pg->flush_pending)) {
+        pgraph_d3d11_surface_flush(d);
+        pgraph_d3d11_mark_textures_possibly_dirty(
+            d, 0, memory_region_size(d->vram));
+        pgraph_clear_and_notify(&pg->flush_complete, &pg->flush_pending);
+    }
+    pfifo_renderer_work_lock(d);
+}
+
+static void pgraph_d3d11_pre_savevm_trigger(NV2AState *d)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+
+    retro_atomic_store_relaxed_int(&r->download_dirty_surfaces_pending, 1);
+}
+
+static void pgraph_d3d11_pre_savevm_wait(NV2AState *d)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+
+    pgraph_wait_until_clear(&r->dirty_surfaces_download_complete,
+                            &r->download_dirty_surfaces_pending);
+}
+
+static void pgraph_d3d11_nop(NV2AState *d)
+{
+}
+
+static PGRAPHRenderer pgraph_d3d11_renderer = {
+    .type = CONFIG_DISPLAY_RENDERER_DIRECT3D11,
+    .name = "Direct3D 11",
+    .ops = {
+        .init = pgraph_d3d11_init,
+        .finalize = pgraph_d3d11_finalize,
+        .clear_report_value = pgraph_d3d11_clear_report_value,
+        .clear_surface = pgraph_d3d11_clear_surface,
+        .draw_begin = pgraph_d3d11_draw_begin,
+        .draw_end = pgraph_d3d11_draw_end,
+        .flip_stall = pgraph_d3d11_flip_stall,
+        .flush_draw = pgraph_d3d11_flush_draw,
+        .get_report = pgraph_d3d11_get_report,
+        .image_blit = pgraph_d3d11_image_blit,
+        .pre_savevm_trigger = pgraph_d3d11_pre_savevm_trigger,
+        .pre_savevm_wait = pgraph_d3d11_pre_savevm_wait,
+        .pre_shutdown_trigger = pgraph_d3d11_nop,
+        .pre_shutdown_wait = pgraph_d3d11_nop,
+        .process_pending = pgraph_d3d11_process_pending,
+        .process_pending_reports = pgraph_d3d11_process_pending_reports,
+        .poll_pending_report = pgraph_d3d11_poll_pending_report,
+        .surface_update = pgraph_d3d11_surface_update,
+        .set_surface_scale_factor = pgraph_d3d11_set_surface_scale_factor,
+        .get_surface_scale_factor = pgraph_d3d11_get_surface_scale_factor,
+        .cpu_access_service = pgraph_d3d11_cpu_access_service,
+    }
+};
+
+static void __attribute__((constructor)) register_renderer(void)
+{
+    pgraph_renderer_register(&pgraph_d3d11_renderer);
+}

@@ -1,0 +1,63 @@
+# Direct3D 11 renderer
+
+Windows only. Core Options > Video > Graphics API (Restart) > Direct3D 11
+selects it; RetroArch then has to use its `d3d11` video driver. Vulkan stays
+the default.
+
+## Shaders
+
+There is no HLSL and no compiler DLL. The GLSL the generators in
+`hw/xbox/nv2a/pgraph/glsl` write (the Vulkan flavour) goes through the core's
+own compiler to SPIR-V and from there to a Shader Model 5.0 container
+(`hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c`). The stages share one mapping, so
+they link by construction:
+
+| SPIR-V                         | DXBC                               |
+|--------------------------------|------------------------------------|
+| uniform block, binding b       | constant buffer `cb<b>`            |
+| push constants                 | `cb13`                             |
+| sampler, binding b             | `t<b>` and `s<b>`                  |
+| position                       | register 0 (`SV_Position`)         |
+| varying, location l            | register 1 + l (`TEXCOORD<l>`)     |
+| vertex input, location l       | register l (`ATTR<l>`)             |
+
+Clip space y is negated on the way out of the last vertex stage, which makes
+the picture and the winding the same as on Vulkan.
+
+A state not met before is built by a worker thread on the device (which is
+free-threaded; only its context is not), while its draws go out with the
+canonical dynamic sibling of the state, the same image with combiners and
+alpha test carried in uniforms. Jobs and results cross in two SPSC rings of
+slot numbers; nothing is locked and the draw path waits for nothing. Only a
+state whose sibling is not built yet either is built where it is first met:
+that is the remaining compile on the draw path, and there is no list of
+states kept between runs to build ahead from yet.
+
+## Frames
+
+The renderer creates its own device on the frontend's adapter and draws
+there. A finished frame is copied into one of four shared textures and its
+number published in one atomic word; the frontend's thread opens the texture
+on its device and binds it for RetroArch (`RETRO_HW_FRAME_BUFFER_VALID`).
+The frontend's `lock_context` is never taken. Where the frontend's device
+cannot open shared textures (Wine's), the renderer reads the frame back and
+it is handed over as memory.
+
+## What is not in it
+
+- the video overlay (PVIDEO): movies some games play through it stay unseen
+- Force Texture LOD0, High Resolution Depth Textures, quality filtering and
+  the prepared-shader options: they have no effect
+- line width and point size above one pixel, line stipple
+- GPU tiles inside a framebuffer the CPU draws are composed at the Xbox's
+  resolution, not the internal one
+- a surface the CPU reads is read back whole
+
+## Tests
+
+`libretro/tests/run.sh` runs the GPU scenarios of the other two renderers on
+it for a Windows core (under Wine in CI): the display, 2x, texture views of
+surfaces, palettes the GPU drew, cube and depth sources, partial clears and
+a state saved and loaded. `make spvdxbctest` checks the translator against
+captured modules. Wine has no shared textures between devices, so CI runs
+the memory hand-over; the shared-texture one needs a Windows machine.

@@ -192,6 +192,9 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_AR },
             { "opengl", OPTION_VAL_OPENGL_AR },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -486,6 +489,9 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_AST },
             { "opengl", OPTION_VAL_OPENGL_AST },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -780,6 +786,9 @@ struct retro_core_option_v2_definition option_defs_be[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_BE },
             { "opengl", OPTION_VAL_OPENGL_BE },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -1074,6 +1083,9 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_BG },
             { "opengl", OPTION_VAL_OPENGL_BG },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -1368,6 +1380,9 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_CA },
             { "opengl", OPTION_VAL_OPENGL_CA },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -1662,6 +1677,9 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_CHS },
             { "opengl", OPTION_VAL_OPENGL_CHS },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -1956,6 +1974,9 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_CHT },
             { "opengl", OPTION_VAL_OPENGL_CHT },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -2250,6 +2271,9 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_CS },
             { "opengl", OPTION_VAL_OPENGL_CS },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -2544,6 +2568,9 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_CY },
             { "opengl", OPTION_VAL_OPENGL_CY },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -2838,6 +2865,9 @@ struct retro_core_option_v2_definition option_defs_da[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_DA },
             { "opengl", OPTION_VAL_OPENGL_DA },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -3132,6 +3162,9 @@ struct retro_core_option_v2_definition option_defs_de[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_DE },
             { "opengl", OPTION_VAL_OPENGL_DE },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -3426,6 +3459,9 @@ struct retro_core_option_v2_definition option_defs_el[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_EL },
             { "opengl", OPTION_VAL_OPENGL_EL },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -3720,6 +3756,9 @@ struct retro_core_option_v2_definition option_defs_en[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_EN },
             { "opengl", OPTION_VAL_OPENGL_EN },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -4014,6 +4053,9 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_EO },
             { "opengl", OPTION_VAL_OPENGL_EO },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -4308,6 +4350,9 @@ struct retro_core_option_v2_definition option_defs_es[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_ES },
             { "opengl", OPTION_VAL_OPENGL_ES },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -4602,6 +4647,9 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_FA },
             { "opengl", OPTION_VAL_OPENGL_FA },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -4896,6 +4944,9 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_FI },
             { "opengl", OPTION_VAL_OPENGL_FI },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -5190,6 +5241,9 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_FR },
             { "opengl", OPTION_VAL_OPENGL_FR },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -5484,6 +5538,9 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_GA },
             { "opengl", OPTION_VAL_OPENGL_GA },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -5778,6 +5835,9 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_GL },
             { "opengl", OPTION_VAL_OPENGL_GL },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -6072,6 +6132,9 @@ struct retro_core_option_v2_definition option_defs_he[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_HE },
             { "opengl", OPTION_VAL_OPENGL_HE },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -6366,6 +6429,9 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_HR },
             { "opengl", OPTION_VAL_OPENGL_HR },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -6660,6 +6726,9 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_HU },
             { "opengl", OPTION_VAL_OPENGL_HU },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -6954,6 +7023,9 @@ struct retro_core_option_v2_definition option_defs_id[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_ID },
             { "opengl", OPTION_VAL_OPENGL_ID },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -7248,6 +7320,9 @@ struct retro_core_option_v2_definition option_defs_it[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_IT },
             { "opengl", OPTION_VAL_OPENGL_IT },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -7542,6 +7617,9 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_JA },
             { "opengl", OPTION_VAL_OPENGL_JA },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -7836,6 +7914,9 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_KO },
             { "opengl", OPTION_VAL_OPENGL_KO },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -8130,6 +8211,9 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_NL },
             { "opengl", OPTION_VAL_OPENGL_NL },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -8424,6 +8508,9 @@ struct retro_core_option_v2_definition option_defs_no[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_NO },
             { "opengl", OPTION_VAL_OPENGL_NO },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -8718,6 +8805,9 @@ struct retro_core_option_v2_definition option_defs_or[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_OR },
             { "opengl", OPTION_VAL_OPENGL_OR },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -9012,6 +9102,9 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_PL },
             { "opengl", OPTION_VAL_OPENGL_PL },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -9306,6 +9399,9 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_PT_BR },
             { "opengl", OPTION_VAL_OPENGL_PT_BR },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -9600,6 +9696,9 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_PT_PT },
             { "opengl", OPTION_VAL_OPENGL_PT_PT },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -9894,6 +9993,9 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_RU },
             { "opengl", OPTION_VAL_OPENGL_RU },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -10188,6 +10290,9 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_SK },
             { "opengl", OPTION_VAL_OPENGL_SK },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -10482,6 +10587,9 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_SR },
             { "opengl", OPTION_VAL_OPENGL_SR },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -10776,6 +10884,9 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_SV },
             { "opengl", OPTION_VAL_OPENGL_SV },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -11070,6 +11181,9 @@ struct retro_core_option_v2_definition option_defs_th[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_TH },
             { "opengl", OPTION_VAL_OPENGL_TH },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -11364,6 +11478,9 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_TR },
             { "opengl", OPTION_VAL_OPENGL_TR },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -11658,6 +11775,9 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_TT },
             { "opengl", OPTION_VAL_OPENGL_TT },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -11952,6 +12072,9 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_UK },
             { "opengl", OPTION_VAL_OPENGL_UK },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -12246,6 +12369,9 @@ struct retro_core_option_v2_definition option_defs_val[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_VAL },
             { "opengl", OPTION_VAL_OPENGL_VAL },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"
@@ -12540,6 +12666,9 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
         {
             { "vulkan", OPTION_VAL_VULKAN_VN },
             { "opengl", OPTION_VAL_OPENGL_VN },
+#ifdef _WIN32
+            { "d3d11", "Direct3D 11" },
+#endif
             { NULL, NULL },
         },
         "vulkan"

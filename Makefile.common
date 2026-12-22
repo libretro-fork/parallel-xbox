@@ -700,3 +700,15 @@ SOURCES_GLOFF += $(CORE_DIR)/ui/gl-dispatch.c
 SOURCES_LRCOMMON += $(CORE_DIR)/libretro-common/glsym/rglgen.c \
 	$(CORE_DIR)/libretro-common/glsym/glsym_gl.c
 endif
+
+# The Direct3D 11 renderer and the shader translation it draws with
+ifeq ($(platform),win)
+SOURCES_TARGET += \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/display.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/draw.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/renderer.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/shaders.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/surface.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/texture.c
+endif

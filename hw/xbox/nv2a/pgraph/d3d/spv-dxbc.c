@@ -18,7 +18,7 @@
 #include <string.h>
 
 #include "spv-dxbc.h"
-#include "spirv/unified1/spirv.h"
+#include <spirv/unified1/spirv.h>
 
 /* --- DXBC opcodes and operand types --------------------------------- */
 
@@ -60,6 +60,7 @@ enum { M_NONE = 0, M_NEG = 1, M_ABS = 2 };
 /* GLSL.std.450 */
 enum {
     G_Round = 1, G_RoundEven = 2, G_Trunc = 3, G_FAbs = 4, G_SAbs = 5,
+    G_FSign = 6, G_SSign = 7,
     G_Floor = 8, G_Ceil = 9, G_Fract = 10, G_Sin = 13, G_Cos = 14,
     G_Pow = 26, G_Exp = 27, G_Log = 28, G_Exp2 = 29, G_Log2 = 30,
     G_Sqrt = 31, G_InverseSqrt = 32, G_FMin = 37, G_UMin = 38,
@@ -1533,6 +1534,13 @@ static void parse_type(Ctx *c, const uint32_t *w, unsigned opc)
         t->count = const_u32(c, w[3]);
         t->regs = t->count * id(c, w[2])->regs;
         break;
+    case SpvOpTypeRuntimeArray:
+        /* a geometry input left unsized: one element a vertex */
+        t->tkind = TY_ARRAY;
+        t->elem = w[2];
+        t->count = c->gs_in_verts;
+        t->regs = t->count * id(c, w[2])->regs;
+        break;
     case SpvOpTypeStruct:
         t->tkind = TY_STRUCT;
         t->count = (w[0] >> 16) - 2;
@@ -1895,6 +1903,28 @@ static void ext_inst(Ctx *c, const uint32_t *w)
         INS1(X_INEG, t, n, a);
         INS2(X_IMAX, d, n, a, t);
         break;
+    case G_FSign:
+    case G_SSign: {
+        /* (x < 0) - (0 < x) on the comparisons' all-ones masks */
+        Op neg = op_temp(new_temps(c, 1), n);
+
+        t = op_temp(new_temps(c, 1), n);
+        if (w[4] == G_FSign) {
+            INS2(X_LT, t, n, op_immf(0.0f), a);
+            INS2(X_LT, neg, n, a, op_immf(0.0f));
+        } else {
+            INS2(X_ILT, t, n, op_imm(0), a);
+            INS2(X_ILT, neg, n, a, op_imm(0));
+        }
+        INS1(X_INEG, t, n, t);
+        INS2(X_IADD, t, n, t, neg);
+        if (w[4] == G_FSign) {
+            INS1(X_ITOF, d, n, t);
+        } else {
+            INS1(X_MOV, d, n, t);
+        }
+        break;
+    }
     case G_Sqrt: INS1(X_SQRT, d, n, a); break;
     case G_InverseSqrt: INS1(X_RSQ, d, n, a); break;
     case G_Exp2: INS1(X_EXP, d, n, a); break;

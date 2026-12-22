@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a Direct3D 11 renderer for Windows: Core Options > Video > Graphics API > Direct3D 11, with RetroArch's `d3d11` video driver. The shader generators' output is translated to DXBC in the core (no HLSL, no compiler DLL). The renderer draws on a device of its own and hands frames to the frontend's as shared textures, so neither waits for the other. It is a first version: Vulkan stays the default, and the video overlay, the texture quality options and the prepared-shader paths are not in it yet. See docs/direct3d11-renderer.md.
+
 - Update libretro-common to RetroArch's current copy (only the files the core builds or includes). BIOS, MCPX ROM and EEPROM images and the OpenGL shader list are now read through one mapped open each instead of separate size, open and read calls; behaviour is unchanged.
 
 - Fix Ninja Gaiden Black freezing when an enemy hit selects common motion after Expansion RAM relocation. The animation reader now resolves the completed upper-memory resource while file partitions keep their native boundaries. Valid allocated version 5 saves remain supported without rewriting the save or guest asset.

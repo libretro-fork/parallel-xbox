@@ -1,0 +1,264 @@
+/*
+ * Geforce NV2A PGRAPH Direct3D 11 renderer
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef HW_XBOX_NV2A_PGRAPH_D3D11_RENDERER_H
+#define HW_XBOX_NV2A_PGRAPH_D3D11_RENDERER_H
+
+#define COBJMACROS
+#include "qemu/osdep.h"
+#include <d3d11.h>
+#include <dxgi.h>
+
+#include "qemu/queue.h"
+#include "qemu/lru.h"
+#include "hw/xbox/nv2a/nv2a_int.h"
+#include "hw/xbox/nv2a/pgraph/pgraph.h"
+#include "hw/xbox/nv2a/pgraph/surface.h"
+#include "hw/xbox/nv2a/pgraph/texture.h"
+#include "hw/xbox/nv2a/pgraph/glsl/shaders.h"
+#include "hw/xbox/nv2a/pgraph/blend.h"
+#include "hw/xbox/nv2a/pgraph/vram-ranges.h"
+#include "hw/xbox/nv2a/pgraph/spv/glslc.h"
+#include "hw/xbox/nv2a/pgraph/d3d/spv-dxbc.h"
+#include "libretro_shared.h"
+
+typedef struct D3D11Surface {
+    QTAILQ_ENTRY(D3D11Surface) entry;
+    MemAccessCallback *access_cb;
+    hwaddr vram_addr;
+    size_t size;
+    SurfaceShape shape;
+    uintptr_t dma_addr, dma_len;
+    bool color, swizzle;
+    unsigned width, height, pitch; /* guest pixels and bytes */
+    unsigned bpp;                  /* guest bytes per pixel */
+    unsigned scale;                /* host pixels per guest pixel */
+    unsigned guest_format;         /* NV097 surface colour or zeta format */
+    DXGI_FORMAT format;
+    ID3D11Texture2D *tex;
+    ID3D11Texture2D *readback; /* staging, made at the first download */
+    ID3D11RenderTargetView *rtv;
+    ID3D11DepthStencilView *dsv;
+    ID3D11ShaderResourceView *srv;
+    bool draw_dirty, download_pending, upload_pending, watch_read_off;
+    int draw_time, frame_time;
+    /* a copy to sample while the surface is the target, or without alpha */
+    ID3D11Texture2D *copy_tex;
+    ID3D11RenderTargetView *copy_rtv;
+    ID3D11ShaderResourceView *copy_srv;
+    int copy_time;
+    bool copy_opaque;
+} D3D11Surface;
+
+typedef struct D3D11TextureKey {
+    TextureShape state;
+    hwaddr vram_addr, palette_addr;
+    size_t length, palette_length;
+    uint64_t data_hash;
+    unsigned scale;
+} D3D11TextureKey;
+
+typedef struct D3D11Texture {
+    LruNode node;
+    D3D11TextureKey key;
+    ID3D11Resource *tex;
+    ID3D11ShaderResourceView *srv;
+    bool possibly_dirty;
+    int draw_time;
+} D3D11Texture;
+
+typedef struct D3D11Module {
+    GlslcLayout uniforms, push;
+    uint8_t *ubo, *push_data;     /* the blocks as the shader reads them */
+    size_t ubo_size, push_size;
+    ID3D11Buffer *cb, *push_cb;
+    bool ubo_dirty, push_dirty;
+    uint8_t *dxbc;                /* vertex stage: for input layouts */
+    size_t dxbc_size;
+    uint32_t input_mask, input_int_mask, tex_mask;
+} D3D11Module;
+
+#define D3D11_LAYOUT_SLOTS 8
+
+typedef struct D3D11ShaderBinding {
+    LruNode node;
+    ShaderState state;
+    bool initialized, failed;
+    ID3D11VertexShader *vs;
+    ID3D11GeometryShader *gs;
+    ID3D11PixelShader *ps;
+    D3D11Module vsh, gsh, psh;
+    VshUniformLocs vsh_locs;
+    PshUniformLocs psh_locs;
+    D3D11_PRIMITIVE_TOPOLOGY topology;
+    /* input layouts by the attributes' formats */
+    struct {
+        uint64_t key;
+        ID3D11InputLayout *layout;
+    } layouts[D3D11_LAYOUT_SLOTS];
+    unsigned layout_next;
+} D3D11ShaderBinding;
+
+typedef struct D3D11StateObject {
+    LruNode node;
+    uint32_t key[8];
+    IUnknown *object;
+} D3D11StateObject;
+
+#define D3D11_MAX_QUERIES 256
+
+#define D3D11_MAX_REPORTS 64
+
+typedef struct D3D11Report {
+    bool clear;
+    uint32_t parameter;
+    unsigned upto; /* queries issued when the method came */
+} D3D11Report;
+
+typedef struct PGRAPHD3D11State {
+    ID3D11Device *device;
+    ID3D11DeviceContext *ctx;
+
+    QTAILQ_HEAD(, D3D11Surface) surfaces;
+    D3D11Surface *color_binding, *zeta_binding;
+    bool targets_dirty;
+    retro_atomic_int_t surfaces_any_dirty;
+    retro_eventcount_t downloads_complete;
+    retro_atomic_int_t download_dirty_surfaces_pending;
+    retro_eventcount_t dirty_surfaces_download_complete;
+    uint8_t *scratch;
+    size_t scratch_size;
+
+    Lru texture_cache;
+    D3D11Texture *texture_entries;
+    D3D11Texture *texture_bindings[NV2A_MAX_TEXTURES];
+    ID3D11ShaderResourceView *texture_srvs[NV2A_MAX_TEXTURES];
+    unsigned texture_scale[NV2A_MAX_TEXTURES];
+    Lru sampler_cache;
+    D3D11StateObject *sampler_entries;
+
+    Lru shader_cache;
+    D3D11ShaderBinding *shader_entries;
+    D3D11ShaderBinding *shader_binding;
+    bool sibling_retry; /* drawn with a sibling: look again next draw */
+
+    Lru blend_cache, depth_cache, raster_cache;
+    D3D11StateObject *blend_entries, *depth_entries, *raster_entries;
+    /* what the context has, NULL: unknown */
+    IUnknown *bound_blend, *bound_depth, *bound_raster;
+    ID3D11InputLayout *bound_layout;
+    uint32_t bound_blendcolor;
+    unsigned bound_stencil_ref;
+    bool cull_all;
+
+    /* a draw's vertices and indices, written front to back and restarted */
+    ID3D11Buffer *vertex_buffer, *index_buffer;
+    unsigned vertex_at, index_at;
+    uint32_t *index_scratch;
+    size_t index_scratch_size;
+
+    /* own passes: a triangle over the target, sampling one texture */
+    ID3D11VertexShader *blit_vs;
+    ID3D11PixelShader *blit_ps, *blit_opaque_ps, *clear_ps;
+    D3D11Module clear_mod;
+    ID3D11DepthStencilState *clear_depth[4];
+    ID3D11SamplerState *blit_sampler;
+    ID3D11RasterizerState *blit_raster;
+    ID3D11DepthStencilState *blit_depth;
+    ID3D11BlendState *blit_blend;
+
+    /* zpass pixel counts (draw.c) */
+    ID3D11Query *queries[D3D11_MAX_QUERIES];
+    unsigned queries_issued, queries_read;
+    bool query_open;
+    uint64_t zpass_sum;
+    D3D11Report reports[D3D11_MAX_REPORTS];
+    unsigned reports_queued, reports_served;
+
+    /* the frames handed to the front */
+    struct {
+        ID3D11Texture2D *tex;
+        ID3D11Texture2D *staging;
+        unsigned width, height;
+    } present[XEMU_D3D11_FRAME_SLOTS];
+    unsigned present_next, present_count;
+    D3D11Surface *disp_last_surface;
+    int disp_cpu_frames;
+    int disp_last_draw_time;
+} PGRAPHD3D11State;
+
+/* renderer.c */
+bool pgraph_d3d11_check(HRESULT hr, const char *what);
+void *pgraph_d3d11_scratch(PGRAPHD3D11State *r, size_t size);
+
+/* surface.c */
+void pgraph_d3d11_init_surfaces(PGRAPHState *pg);
+void pgraph_d3d11_finalize_surfaces(NV2AState *d);
+void pgraph_d3d11_surface_update(NV2AState *d, bool upload, bool color_write,
+                                 bool zeta_write);
+void pgraph_d3d11_set_surface_dirty(PGRAPHState *pg, bool color, bool zeta);
+D3D11Surface *pgraph_d3d11_surface_get(NV2AState *d, hwaddr addr);
+D3D11Surface *pgraph_d3d11_surface_get_within(NV2AState *d, hwaddr addr);
+void pgraph_d3d11_surface_download_if_dirty(NV2AState *d, D3D11Surface *s);
+void pgraph_d3d11_download_surfaces_in_range_if_dirty(NV2AState *d,
+                                                      hwaddr start,
+                                                      hwaddr size);
+void pgraph_d3d11_download_dirty_surfaces(NV2AState *d);
+void pgraph_d3d11_cpu_access_service(NV2AState *d);
+void pgraph_d3d11_surface_flush(NV2AState *d);
+void pgraph_d3d11_bind_targets(PGRAPHD3D11State *r);
+void pgraph_d3d11_set_surface_scale_factor(NV2AState *d, unsigned int scale);
+unsigned int pgraph_d3d11_get_surface_scale_factor(NV2AState *d);
+
+/* texture.c */
+void pgraph_d3d11_init_textures(NV2AState *d);
+void pgraph_d3d11_finalize_textures(PGRAPHState *pg);
+void pgraph_d3d11_bind_textures(NV2AState *d);
+void pgraph_d3d11_mark_textures_possibly_dirty(NV2AState *d, hwaddr addr,
+                                               hwaddr size);
+void pgraph_d3d11_state_cache_init(Lru *lru, D3D11StateObject **entries,
+                                   unsigned count);
+D3D11StateObject *pgraph_d3d11_state_lookup(Lru *lru, const uint32_t key[8]);
+
+/* shaders.c */
+void pgraph_d3d11_init_shaders(PGRAPHState *pg);
+void pgraph_d3d11_finalize_shaders(PGRAPHState *pg);
+void pgraph_d3d11_bind_shaders(PGRAPHState *pg);
+bool pgraph_d3d11_compile(PGRAPHD3D11State *r, GlslcStage stage,
+                          const char *glsl, D3D11Module *mod,
+                          IUnknown **shader);
+void pgraph_d3d11_module_free(D3D11Module *mod);
+
+/* draw.c */
+void pgraph_d3d11_init_draw(PGRAPHState *pg);
+void pgraph_d3d11_finalize_draw(PGRAPHState *pg);
+void pgraph_d3d11_clear_surface(NV2AState *d, uint32_t parameter);
+void pgraph_d3d11_draw_begin(NV2AState *d);
+void pgraph_d3d11_draw_end(NV2AState *d);
+void pgraph_d3d11_flush_draw(NV2AState *d);
+void pgraph_d3d11_blit(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
+                       ID3D11RenderTargetView *dst, unsigned width,
+                       unsigned height, bool opaque);
+void pgraph_d3d11_clear_report_value(NV2AState *d);
+void pgraph_d3d11_get_report(NV2AState *d, uint32_t parameter);
+void pgraph_d3d11_process_pending_reports(NV2AState *d);
+int pgraph_d3d11_poll_pending_report(NV2AState *d);
+void pgraph_d3d11_clear_rect(PGRAPHD3D11State *r, D3D11Surface *s,
+                             const float rgba[4], unsigned x, unsigned y,
+                             unsigned w, unsigned h, uint32_t parameter);
+void pgraph_d3d11_clear_depth_rect(PGRAPHD3D11State *r, D3D11Surface *s,
+                                   float depth, int stencil, unsigned x,
+                                   unsigned y, unsigned w, unsigned h,
+                                   uint32_t parameter);
+void pgraph_d3d11_query_begin(PGRAPHD3D11State *r);
+void pgraph_d3d11_query_end(PGRAPHD3D11State *r);
+void pgraph_d3d11_image_blit(NV2AState *d);
+
+/* display.c */
+void pgraph_d3d11_init_display(NV2AState *d);
+void pgraph_d3d11_finalize_display(PGRAPHState *pg);
+void pgraph_d3d11_present(NV2AState *d);
+
+#endif

@@ -1,0 +1,260 @@
+/*
+ * Geforce NV2A PGRAPH Direct3D 11 renderer: the picture for the front
+ *
+ * The scanned-out surface is copied into one of a ring of shared textures
+ * and its slot published (libretro_shared.h); the front opens them on the
+ * frontend's device. Where that device cannot, the frame is read back and
+ * handed over as memory.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "renderer.h"
+
+XemuLibretroD3D11 xemu_libretro_d3d11;
+
+static void slot_release(PGRAPHD3D11State *r, unsigned i)
+{
+    if (r->present[i].tex) {
+        ID3D11Texture2D_Release(r->present[i].tex);
+        r->present[i].tex = NULL;
+    }
+    if (r->present[i].staging) {
+        ID3D11Texture2D_Release(r->present[i].staging);
+        r->present[i].staging = NULL;
+    }
+    r->present[i].width = r->present[i].height = 0;
+}
+
+static bool slot_prepare(PGRAPHD3D11State *r, unsigned i, unsigned width,
+                         unsigned height)
+{
+    XemuD3D11Frame *f = &xemu_libretro_d3d11.frames[i];
+    D3D11_TEXTURE2D_DESC desc;
+    IDXGIResource *res = NULL;
+    HANDLE shared = NULL;
+
+    if (r->present[i].tex && r->present[i].width == width &&
+        r->present[i].height == height) {
+        return true;
+    }
+    slot_release(r, i);
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    if (FAILED(ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                            &r->present[i].tex))) {
+        /* a device without shared textures: the memory path alone */
+        desc.MiscFlags = 0;
+        if (!pgraph_d3d11_check(ID3D11Device_CreateTexture2D(
+                                    r->device, &desc, NULL,
+                                    &r->present[i].tex),
+                                "present texture")) {
+            return false;
+        }
+    }
+    if (SUCCEEDED(ID3D11Texture2D_QueryInterface(r->present[i].tex,
+                                                 &xemu_IID_IDXGIResource,
+                                                 (void **)&res))) {
+        IDXGIResource_GetSharedHandle(res, &shared);
+        IDXGIResource_Release(res);
+    }
+    desc.BindFlags = 0;
+    desc.MiscFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                 &r->present[i].staging);
+    r->present[i].width = width;
+    r->present[i].height = height;
+    f->shared = shared;
+    f->width = width;
+    f->height = height;
+    f->serial++;
+    f->pixels = g_realloc(f->pixels, (size_t)width * height * 4);
+    return true;
+}
+
+/* the framebuffer the CPU drew, where the CRTC points at no surface */
+static bool present_from_ram(NV2AState *d, unsigned slot)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+    VGADisplayParams params;
+    int width, height, bpp, y, x;
+    unsigned scale = d->pgraph.surface_scale_factor
+                         ? d->pgraph.surface_scale_factor : 1, k;
+    size_t out;
+    hwaddr addr;
+    uint8_t *buf;
+
+    d->vga.get_params(&d->vga, &params);
+    d->vga.get_resolution(&d->vga, &width, &height);
+    bpp = d->vga.get_bpp(&d->vga);
+    addr = d->pcrtc.start;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
+        (bpp != 32 && bpp != 16 && bpp != 15) || !params.line_offset ||
+        addr >= memory_region_size(d->vram) ||
+        (hwaddr)height * params.line_offset >
+            memory_region_size(d->vram) - addr) {
+        return false;
+    }
+    if (!slot_prepare(r, slot, width * scale, height * scale)) {
+        return false;
+    }
+    /* what the GPU drew inside the CPU's picture */
+    pgraph_d3d11_download_surfaces_in_range_if_dirty(
+        d, addr, (hwaddr)height * params.line_offset);
+    /* at the surfaces' scale, as the frames from a surface are */
+    out = (size_t)width * scale * 4;
+    buf = pgraph_d3d11_scratch(r, out * height * scale);
+    for (y = 0; y < height; y++) {
+        const uint8_t *src = d->vram_ptr + addr +
+                             (size_t)y * params.line_offset;
+        uint8_t *dst = buf + (size_t)y * scale * out;
+
+        for (x = 0; x < width; x++) {
+            uint32_t v;
+
+            if (bpp == 32) {
+                v = ldl_le_p(src + x * 4);
+            } else {
+                unsigned p = lduw_le_p(src + x * 2), rr, g, b;
+
+                if (bpp == 16) {
+                    b = p & 31;
+                    g = (p >> 5) & 63;
+                    rr = p >> 11;
+                    g = (g << 2) | (g >> 4);
+                } else {
+                    b = p & 31;
+                    g = (p >> 5) & 31;
+                    rr = (p >> 10) & 31;
+                    g = (g << 3) | (g >> 2);
+                }
+                v = ((b << 3) | (b >> 2)) | (g << 8) |
+                    (((rr << 3) | (rr >> 2)) << 16) | 0xff000000u;
+            }
+            for (k = 0; k < scale; k++) {
+                stl_le_p(dst + ((size_t)x * scale + k) * 4, v);
+            }
+        }
+        for (k = 1; k < scale; k++) {
+            memcpy(dst + k * out, dst, out);
+        }
+    }
+    ID3D11DeviceContext_UpdateSubresource(
+        r->ctx, (ID3D11Resource *)r->present[slot].tex, 0, NULL, buf,
+        (UINT)out, 0);
+    return true;
+}
+
+void pgraph_d3d11_present(NV2AState *d)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    VGADisplayParams params;
+    D3D11Surface *s;
+    unsigned slot = r->present_next;
+    XemuD3D11Frame *f = &xemu_libretro_d3d11.frames[slot];
+    int cpu;
+
+    d->vga.get_params(&d->vga, &params);
+    s = pgraph_d3d11_surface_get_within(d, d->pcrtc.start +
+                                               params.line_offset);
+    if (s && (!s->color || s->format != DXGI_FORMAT_B8G8R8A8_UNORM ||
+              !s->width || !s->height)) {
+        s = NULL;
+    }
+    cpu = retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.cpu_frames);
+    if (cpu != r->disp_cpu_frames) {
+        /* the front now reads memory: the frame out has none */
+        r->disp_cpu_frames = cpu;
+        r->disp_last_surface = NULL;
+    }
+    if (s) {
+        if (s == r->disp_last_surface &&
+            s->draw_time == r->disp_last_draw_time && !s->upload_pending) {
+            return; /* the frame already out */
+        }
+        if (s->upload_pending) {
+            /* the CPU drew over it: RAM is the picture */
+            pgraph_d3d11_surface_update(d, false, false, false);
+            if (!present_from_ram(d, slot)) {
+                return;
+            }
+            r->disp_last_surface = NULL;
+        } else {
+            if (!slot_prepare(r, slot, s->width * s->scale,
+                              s->height * s->scale)) {
+                return;
+            }
+            ID3D11DeviceContext_CopyResource(
+                r->ctx, (ID3D11Resource *)r->present[slot].tex,
+                (ID3D11Resource *)s->tex);
+            s->frame_time = pg->frame_time;
+            r->disp_last_surface = s;
+            r->disp_last_draw_time = s->draw_time;
+        }
+    } else {
+        r->disp_last_surface = NULL;
+        if (!present_from_ram(d, slot)) {
+            return;
+        }
+    }
+    if (cpu && r->present[slot].staging) {
+        D3D11_MAPPED_SUBRESOURCE m;
+        unsigned y;
+
+        ID3D11DeviceContext_CopyResource(
+            r->ctx, (ID3D11Resource *)r->present[slot].staging,
+            (ID3D11Resource *)r->present[slot].tex);
+        if (SUCCEEDED(ID3D11DeviceContext_Map(
+                r->ctx, (ID3D11Resource *)r->present[slot].staging, 0,
+                D3D11_MAP_READ, 0, &m))) {
+            for (y = 0; y < f->height; y++) {
+                memcpy(f->pixels + (size_t)y * f->width * 4,
+                       (const uint8_t *)m.pData + (size_t)y * m.RowPitch,
+                       (size_t)f->width * 4);
+            }
+            ID3D11DeviceContext_Unmap(
+                r->ctx, (ID3D11Resource *)r->present[slot].staging, 0);
+        }
+    }
+    /* submitted before the other device is told of it */
+    ID3D11DeviceContext_Flush(r->ctx);
+    r->present_count++;
+    retro_atomic_store_release_int(&xemu_libretro_d3d11.latest,
+                                   (int)((r->present_count << 2) | slot));
+    r->present_next = (slot + 1) % XEMU_D3D11_FRAME_SLOTS;
+}
+
+void pgraph_d3d11_init_display(NV2AState *d)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+
+    r->present_next = 0;
+    r->present_count = 0;
+    r->disp_last_surface = NULL;
+    r->disp_cpu_frames = 0;
+    retro_atomic_store_release_int(&xemu_libretro_d3d11.latest, 0);
+}
+
+void pgraph_d3d11_finalize_display(PGRAPHState *pg)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    unsigned i;
+
+    /* the front stops reading the slots before they go */
+    retro_atomic_store_release_int(&xemu_libretro_d3d11.latest, 0);
+    for (i = 0; i < XEMU_D3D11_FRAME_SLOTS; i++) {
+        slot_release(r, i);
+        xemu_libretro_d3d11.frames[i].shared = NULL;
+        xemu_libretro_d3d11.frames[i].serial++;
+    }
+}

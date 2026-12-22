@@ -36,7 +36,7 @@ case $core in
     MINGW*|MSYS*)
         cc=${CC:-gcc}
         ${cc} -O2 -std=gnu99 -Wall -I"$here/../../deps/vulkan-headers" -I"$here/../../libretro-common/include" \
-            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -static
+            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -ld3d11 -static
         h="$work/bin/harness.exe"
         # Embedded VFS URIs bypass MSYS automatic argument conversion.
         path() { cygpath -m "$1"; }
@@ -45,7 +45,7 @@ case $core in
         cc=${CC:-cc}
         ${HARNESS_CC:-x86_64-w64-mingw32-gcc} -O2 -std=gnu99 -Wall \
             -I"$here/../../deps/vulkan-headers" -I"$here/../../libretro-common/include" \
-            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -static
+            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -ld3d11 -static
         h="wine $work/bin/harness.exe"
         path() { winepath -w "$1"; }
         ;;
@@ -1497,6 +1497,144 @@ case $r in
    done ;;
 3) echo "no Vulkan device: skipped" ;;
 *) echo "FAIL: the Vulkan run exited $r"; exit 1 ;;
+esac
+
+# The Windows core's Direct3D 11 renderer, on a device of the harness's as
+# RetroArch's d3d11 driver gives one (Wine's will do; where it cannot open
+# the renderer's shared textures the frames come through memory): the
+# scenarios the other two renderers are held to, at the same frames.
+d11_want() {
+    d11_log=$1; d11_what=$2; shift 2
+    for want in "$@"; do
+        grep -q "^$want$" "$d11_log" || {
+            echo "FAIL: Direct3D 11 $d11_what: $want expected, $(grep "^${want%%=*}=" "$d11_log")"; exit 1; }
+    done
+}
+case $core in
+*.dll)
+  d11="--d3d11 --opt xemu_renderer=d3d11"
+  echo "== the display, Direct3D 11"
+  set +e
+  timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+    --frames 485 --strict \
+    --pixel 10 --pixel 25 --pixel 45 --pixel 85 --pixel 115 --pixel 130:4:20 --pixel 130:320:100 --pixel 130:320:350 \
+    --pixel 130:4:100 --pixel 145:4:20 --pixel 165:320:120 --pixel 180 \
+    --pixel 240:320:120 --pixel 270:320:100 --pixel 270:4:20 --pixel 300:320:100 --pixel 300:4:20 --pixel 325:320:100 --pixel 345:320:100 --pixel 375:320:120 --pixel 390:320:316 --pixel 420:320:324 --pixel 436:320:120 --pixel 460:320:120 --pixel 460:4:20 --pixel 150:4:20 --pixel 150:639:479 --peek 0x300040 --peek 0x300014 --peek 0x300018 \
+    --peek 0x30001c --peek 0x300024 --peek 0x300028 --peek 0x30002c \
+    --peek 0x300030 --peek 0x300034 --peek 0x300038 --peek 0x30003c \
+    >"$work/gpu_d11.txt"
+  r=$?
+  set -e
+  case $r in
+  0) grep -E "pixel_|peek_" "$work/gpu_d11.txt"; gpu_check "$work/gpu_d11.txt" "Direct3D 11"
+     echo "== the display at 2x, Direct3D 11"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+       --opt xemu_surface_scale=2 --frames 485 --strict \
+       --pixel 130:8:40 --pixel 130:640:200 --pixel 130:640:700 \
+       --pixel 165:640:240 --pixel 240:640:240 --pixel 270:640:200 --pixel 270:8:40 --pixel 300:640:200 --pixel 300:8:40 --pixel 325:640:200 --pixel 345:640:200 --pixel 375:640:240 --pixel 390:640:632 --pixel 420:640:648 --pixel 436:640:240 --pixel 460:640:240 --pixel 460:8:40 --pixel 150:8:40 --pixel 150:1278:958 --peek 0x300014 \
+       --peek 0x300018 --peek 0x300024 --peek 0x30002c --peek 0x300034 \
+       --peek 0x300038 >"$work/gpu_d11_2x.txt"
+     d11_want "$work/gpu_d11_2x.txt" "at 2x" \
+       "pixel_130_8_40=0x0000ff" "pixel_130_640_200=0xff0000" \
+       "pixel_130_640_700=0x00ff00" "pixel_165_640_240=0x00ffff" \
+       "pixel_240_640_240=0x00ffff" "pixel_270_640_200=0xff0000" "pixel_270_8_40=0x0000ff" "pixel_300_640_200=0xff0000" "pixel_300_8_40=0x0000ff" "pixel_325_640_200=0xff0000" "pixel_345_640_200=0xff0000" "pixel_375_640_240=0x00ffff" "pixel_390_640_632=0x00ff00" "pixel_420_640_648=0xff0000" "pixel_436_640_240=0x800080" "pixel_460_640_240=0xff0000" "pixel_460_8_40=0x800080" "pixel_150_8_40=0xffffff" "pixel_150_1278_958=0x00ffff" \
+       "peek_0x300014=0xffff0000" "peek_0x300018=0xffff0000" \
+       "peek_0x300024=0x00000000" "peek_0x30002c=0x12345678" \
+       "peek_0x300034=0xaabbcc55" "peek_0x300038=0x00000000"
+     # Surfaces as textures in matching and other byte layouts, palettes the
+     # GPU drew, a source sampled after it was a target again
+     for scale in 1 2; do
+       echo "== texture views of surfaces at ${scale}x, Direct3D 11"
+       timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+         --opt xemu_memory=64 --opt xemu_surface_scale=$scale --frames 1480 --strict \
+         --pixel 690 --pixel 710 --pixel 730 --pixel 750 \
+         --pixel 770 --pixel 790 --pixel 810 \
+         --pixel 830 --pixel 850 --pixel 870 --pixel 890 --pixel 910 \
+         --pixel 930 --pixel 950 --pixel 970 --pixel 990 --pixel 1005 --pixel 1030 --pixel 1050 --pixel 1070 \
+         --pixel 1090 --pixel 1110 --pixel 1130 --pixel 1150 --pixel 1170 --pixel 1190 \
+         --pixel 1210 --pixel 1230 --pixel 1250 --pixel 1270 --pixel 1290 --pixel 1310 --pixel 1330 --pixel 1350 --pixel 1370 --pixel 1410 --pixel 1430 --pixel 1470 \
+         --peek 0x300008 --peek 0x300014 >"$work/gpu_d11_alias.txt"
+       d11_want "$work/gpu_d11_alias.txt" "texture alias ${scale}x" \
+         "pixel_690=0xff0000" "pixel_710=0x000000" \
+         "pixel_730=0xffffff" "pixel_750=0xffffff" \
+         "pixel_770=0x001cff" "pixel_790=0xffe300" \
+         "pixel_810=0xffffff" "pixel_830=0xffffff" \
+         "pixel_850=0x000000" "pixel_870=0x000000" \
+         "pixel_890=0xffffff" "pixel_910=0x000000" \
+         "pixel_930=0xff0000" "pixel_950=0x0000ff" \
+         "pixel_970=0x0000ff" "pixel_990=0x0000ff" \
+         "pixel_1005=0x0000ff" "pixel_1030=0x00ff00" \
+         "pixel_1050=0xffffff" "pixel_1070=0xffffff" \
+         "pixel_1090=0x000000" "pixel_1110=0xffffff" \
+         "pixel_1130=0xff0000" "pixel_1150=0x00ff00" \
+         "pixel_1170=0xffffff" "pixel_1190=0xffffff" \
+         "pixel_1210=0x828282" "pixel_1230=0xff1b82" \
+         "pixel_1250=0x828282" "pixel_1270=0xff1b82" \
+         "pixel_1290=0xffffff" "pixel_1310=0x00ff00" "pixel_1330=0xffffff" \
+         "pixel_1350=0x0000ff" "pixel_1370=0x0000ff" "pixel_1410=0x0000ff" \
+         "pixel_1430=0x0000ff" "pixel_1470=0x0000ff" \
+         "peek_0x300014=0xff0000ff" "peek_0x300008=0x00000000"
+     done
+     echo "== copied, cube and depth sources, Direct3D 11"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+       --opt xemu_memory=64 --opt xemu_surface_scale=2 --frames 2900 --strict \
+       --pixel 1670 --pixel 1710 --pixel 1770 --peek 0x300044 \
+       --pixel 1810 --pixel 1830 --pixel 1842 --pixel 1850 --pixel 1870 --pixel 1910 \
+       --peek 0x300048 --peek 0x30004c --peek 0x300050 --peek 0x300054 --peek 0x300058 --peek 0x30005c \
+       --pixel 1970 --pixel 2010 --pixel 2070 --pixel 2130 --pixel 2170 --pixel 2230 \
+       --peek 0x300060 --peek 0x300064 \
+       --pixel 2290 --pixel 2330 --pixel 2350 --pixel 2370 --pixel 2410 \
+       --peek 0x300068 --peek 0x30006c \
+       --pixel 2490 --pixel 2530 --pixel 2550 --pixel 2570 --pixel 2590 --pixel 2610 --pixel 2650 \
+       --peek 0x300070 --peek 0x300074 --peek 0x300078 \
+       --pixel 2730 --pixel 2742 --pixel 2750 --pixel 2770 --pixel 2790 --pixel 2830 \
+       --peek 0x30007c --peek 0x300080 --peek 0x300084 \
+       --peek 0x300088 --peek 0x30008c --peek 0x300090 --peek 0x300094 \
+       >"$work/gpu_d11_sources.txt"
+     d11_want "$work/gpu_d11_sources.txt" "sources" \
+       "pixel_1670=0x001cff" "pixel_1710=0x001cff" "pixel_1770=0x001cff" \
+       "peek_0x300044=0xff0000ff" \
+       "pixel_1810=0xff0000" "pixel_1830=0x00ffff" "pixel_1842=0x0000ff" \
+       "pixel_1850=0x00ffff" "pixel_1870=0xff0000" "pixel_1910=0xff0000" \
+       "peek_0x300048=0xffff0000" "peek_0x30004c=0xff0000ff" \
+       "peek_0x300050=0xff0000ff" "peek_0x300054=0xff0000ff" \
+       "peek_0x300058=0xff0000ff" "peek_0x30005c=0xff0000ff" \
+       "pixel_1970=0xffffff" "pixel_2010=0xffffff" "pixel_2070=0xffffff" \
+       "pixel_2130=0xffffff" "pixel_2170=0xffffff" "pixel_2230=0xffffff" \
+       "peek_0x300060=0x80008000" "peek_0x300064=0x80000000" \
+       "pixel_2290=0xffffff" "pixel_2330=0x000000" "pixel_2350=0x000000" \
+       "pixel_2370=0xffffff" "pixel_2410=0xffffff" \
+       "peek_0x300068=0x80008000" "peek_0x30006c=0x00000000" \
+       "pixel_2490=0xff0000" "pixel_2530=0x00ff00" "pixel_2550=0x00ff00" \
+       "pixel_2570=0x0000ff" "pixel_2590=0xffff00" "pixel_2610=0x00ff00" \
+       "pixel_2650=0x00ff00" "peek_0x300070=0xff00ff00" \
+       "peek_0x300074=0xffffff00" "peek_0x300078=0xff0000ff" \
+       "pixel_2730=0xff00ff" "pixel_2742=0x00ff00" "pixel_2750=0xffff00" \
+       "pixel_2770=0x00ffff" "pixel_2790=0xffff00" "pixel_2830=0xffff00" \
+       "peek_0x30007c=0xff00ffff" "peek_0x300080=0xffffff00" \
+       "peek_0x300084=0xff0000ff" \
+       "peek_0x300088=0x00000000" "peek_0x30008c=0xffff00ff" \
+       "peek_0x300090=0xffff00ff" "peek_0x300094=0xff0000ff"
+     echo "== partial clears, Direct3D 11"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+       --opt xemu_memory=64 --opt xemu_surface_scale=1 --frames 3080 --strict \
+       --pixel 2990 --pixel 3070 --peek 0x300098 --peek 0x30009c --peek 0x3000a0 \
+       --peek 0x3000a4 --peek 0x3000a8 --peek 0x3000ac >"$work/gpu_d11_clear.txt"
+     d11_want "$work/gpu_d11_clear.txt" "partial clear" \
+       "pixel_2990=0x0000ff" "pixel_3070=0x0000ff" \
+       "peek_0x300098=0x00000000" "peek_0x30009c=0xffff00ff" \
+       "peek_0x3000a0=0xff0000ff" "peek_0x3000a4=0x00000000" \
+       "peek_0x3000a8=0xffff00ff" "peek_0x3000ac=0xff0000ff"
+     echo "== a state saved and loaded, Direct3D 11"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+       --frames 820 --strict --save 705 --load 785 --verify-load \
+       --pixel 710 --pixel 770 --pixel 790 --pixel 810 >"$work/gpu_d11_state.txt"
+     d11_want "$work/gpu_d11_state.txt" "state" \
+       "pixel_710=0x000000" "pixel_770=0x001cff" \
+       "pixel_790=0x000000" "pixel_810=0xffffff" ;;
+  3) echo "no Direct3D 11 device: skipped" ;;
+  *) echo "FAIL: the Direct3D 11 run exited $r"; exit 1 ;;
+  esac ;;
 esac
 
 # The display test's read-backs at twice the internal resolution, where

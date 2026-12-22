@@ -62,6 +62,13 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 #include <libretro_vulkan.h>
+#ifdef _WIN32
+#define COBJMACROS
+#include <d3d11.h>
+#include <dxgi.h>
+#include <libretro_d3d11.h>
+#include "hw/xbox/nv2a/pgraph/d3d11/libretro_shared.h"
+#endif
 #include "hw/xbox/nv2a/pgraph/vk/libretro_shared.h"
 #include "libretro/vk-shader-object.h"
 #include "libretro_core_options.h"
@@ -127,6 +134,11 @@ static unsigned declared_max_width = 1920;
 static unsigned declared_max_height = 1080;
 
 static bool use_vulkan = false;
+/* Direct3D 11 (Windows): the renderer has a device of its own and hands
+ * frames over as shared textures (pgraph/d3d11/libretro_shared.h) */
+static bool use_d3d11 = false;
+static bool opt_renderer_d3d11 = false;
+#define use_gl (!use_vulkan && !use_d3d11)
 static struct retro_rumble_interface rumble;
 /* Graphics API option: Vulkan unless set to OpenGL (read at load) */
 static bool opt_renderer_vulkan = true;
@@ -155,7 +167,7 @@ static void update_gl_prepared_shader_option(void)
 static void latch_gl_prepared_shader_option(void)
 {
 #if !defined(__ANDROID__) && !defined(XEMU_DISABLE_READY_GL)
-    if (!use_vulkan && !gl_prepared_shaders.latched) {
+    if (use_gl && !gl_prepared_shaders.latched) {
         gl_prepared_shaders.enabled = gl_prepared_shaders.pending;
         gl_prepared_shaders.latched = true;
     }
@@ -242,6 +254,7 @@ static bool emu_initialized = false;
  * renderer: the machine stays built, and the next content runs on it */
 static bool emu_started_once = false;
 static bool emu_started_vulkan = false;
+static bool emu_started_d3d11 = false;
 /* and whether that machine is a Chihiro rather than an Xbox, and the
  * Chihiro's game */
 static bool emu_started_chihiro = false;
@@ -1003,8 +1016,165 @@ static struct retro_hw_render_context_negotiation_interface_vulkan xemu_vk_negot
 /* Context callbacks                                                         */
 /* ========================================================================= */
 
+#ifdef _WIN32
+/* The frontend's side of the Direct3D 11 hand-over: its interface, and the
+ * renderer's shared textures as opened on its device */
+static struct retro_hw_render_interface_d3d11 *d3d11_if;
+static struct {
+    void *shared;
+    unsigned serial;
+    ID3D11Texture2D *tex;
+    ID3D11ShaderResourceView *srv;
+} d3d11_open[XEMU_D3D11_FRAME_SLOTS];
+
+static void d3d11_close_frames(void)
+{
+    for (int i = 0; i < XEMU_D3D11_FRAME_SLOTS; i++) {
+        if (d3d11_open[i].srv) {
+            ID3D11ShaderResourceView_Release(d3d11_open[i].srv);
+        }
+        if (d3d11_open[i].tex) {
+            ID3D11Texture2D_Release(d3d11_open[i].tex);
+        }
+        memset(&d3d11_open[i], 0, sizeof(d3d11_open[i]));
+    }
+}
+
+static void d3d11_context_reset(void)
+{
+    struct retro_hw_render_interface *iface = NULL;
+    IDXGIDevice *dxgi = NULL;
+    IDXGIAdapter *adapter = NULL;
+
+    d3d11_if = NULL;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &iface) ||
+        !iface || iface->interface_type != RETRO_HW_RENDER_INTERFACE_D3D11) {
+        LRLOG_ERROR("[xemu] Failed to get the Direct3D 11 HW render interface\n");
+        return;
+    }
+    d3d11_if = (struct retro_hw_render_interface_d3d11 *)iface;
+    /* the renderer's own device goes on the adapter the frontend draws on */
+    if (!xemu_libretro_d3d11.adapter && d3d11_if->device &&
+        SUCCEEDED(ID3D11Device_QueryInterface(d3d11_if->device,
+                                              &xemu_IID_IDXGIDevice,
+                                              (void **)&dxgi))) {
+        if (SUCCEEDED(IDXGIDevice_GetAdapter(dxgi, &adapter))) {
+            xemu_libretro_d3d11.adapter = adapter;
+        }
+        IDXGIDevice_Release(dxgi);
+    }
+    static bool renderer_contexts_made = false;
+    if (!renderer_contexts_made) {
+        nv2a_context_init();
+        renderer_contexts_made = true;
+    }
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d11.active, 1);
+    context_ready = true;
+}
+
+/* The newest frame of the renderer as a view on the frontend's device,
+ * or its pixels where that device opens no shared texture. */
+static bool d3d11_take_frame(ID3D11ShaderResourceView **srv,
+                             const uint8_t **pixels, unsigned *width,
+                             unsigned *height, int *serial)
+{
+    XemuD3D11Frame f;
+    int latest, slot;
+
+    *srv = NULL;
+    *pixels = NULL;
+    for (;;) {
+        latest = retro_atomic_load_acquire_int(&xemu_libretro_d3d11.latest);
+        if (!latest) {
+            return false;
+        }
+        slot = latest & 3;
+        f = xemu_libretro_d3d11.frames[slot];
+        if (retro_atomic_load_acquire_int(&xemu_libretro_d3d11.latest) ==
+            latest) {
+            break;
+        }
+    }
+    *serial = latest;
+    *width = f.width;
+    *height = f.height;
+    if (retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.cpu_frames)) {
+        *pixels = f.pixels;
+        return f.pixels != NULL;
+    }
+    if (d3d11_open[slot].shared != f.shared ||
+        d3d11_open[slot].serial != f.serial || !d3d11_open[slot].srv) {
+        ID3D11Texture2D *tex = NULL;
+        ID3D11ShaderResourceView *view = NULL;
+
+        if (d3d11_open[slot].srv) {
+            ID3D11ShaderResourceView_Release(d3d11_open[slot].srv);
+        }
+        if (d3d11_open[slot].tex) {
+            ID3D11Texture2D_Release(d3d11_open[slot].tex);
+        }
+        memset(&d3d11_open[slot], 0, sizeof(d3d11_open[slot]));
+        if (!f.shared ||
+            FAILED(ID3D11Device_OpenSharedResource(
+                d3d11_if->device, (HANDLE)f.shared, &xemu_IID_ID3D11Texture2D,
+                (void **)&tex)) ||
+            FAILED(ID3D11Device_CreateShaderResourceView(
+                d3d11_if->device, (ID3D11Resource *)tex, NULL, &view))) {
+            if (tex) {
+                ID3D11Texture2D_Release(tex);
+            }
+            /* this device shares nothing: frames as memory from now on */
+            LRLOG_INFO("[xemu] Direct3D 11: no shared textures on the frontend's device, frames go through memory\n");
+            retro_atomic_store_relaxed_int(&xemu_libretro_d3d11.cpu_frames, 1);
+            return false;
+        }
+        d3d11_open[slot].shared = f.shared;
+        d3d11_open[slot].serial = f.serial;
+        d3d11_open[slot].tex = tex;
+        d3d11_open[slot].srv = view;
+    }
+    *srv = d3d11_open[slot].srv;
+    return true;
+}
+
+static void d3d11_present_video(void)
+{
+    static int last_serial;
+    ID3D11ShaderResourceView *srv;
+    const uint8_t *pixels;
+    unsigned width = 640, height = 480;
+    int serial = 0;
+
+    /* a picture where the guest shows one without flipping: no wait */
+    nv2a_trigger_display_render();
+    if (!d3d11_if ||
+        !d3d11_take_frame(&srv, &pixels, &width, &height, &serial)) {
+        video_cb(NULL, 640, 480, 0);
+        return;
+    }
+    if (pixels) {
+        if (serial == last_serial) {
+            video_cb(NULL, width, height, 0);
+        } else {
+            video_cb(pixels, width, height, (size_t)width * 4);
+        }
+        last_serial = serial;
+        return;
+    }
+    last_serial = serial;
+    ID3D11DeviceContext_PSSetShaderResources(d3d11_if->context, 0, 1, &srv);
+    video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
+}
+#endif
+
 static void context_reset(void)
 {
+#ifdef _WIN32
+    if (use_d3d11) {
+        d3d11_context_reset();
+        return;
+    }
+#endif
     if (!use_vulkan) {
 #ifdef _WIN32
         if (!xemu_gl_load((rglgen_proc_address_t)hw_render.get_proc_address)) {
@@ -1098,6 +1268,14 @@ static void context_destroy(void)
 {
     context_ready = false;
 
+#ifdef _WIN32
+    if (use_d3d11) {
+        /* the frontend's device goes; the renderer's own stays */
+        d3d11_close_frames();
+        d3d11_if = NULL;
+        return;
+    }
+#endif
     if (use_vulkan) {
         vk_park_renderer();
         xemu_libretro_vk.active = false;
@@ -1431,7 +1609,9 @@ static void update_variables(void)
     var.key = "xemu_renderer";
     var.value = NULL;
     if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
-        opt_renderer_vulkan = strcmp(var.value, "opengl") != 0;
+        opt_renderer_d3d11 = !strcmp(var.value, "d3d11");
+        opt_renderer_vulkan = !opt_renderer_d3d11 &&
+                              strcmp(var.value, "opengl") != 0;
     }
 
     var.key = "xemu_aspect_ratio";
@@ -1755,7 +1935,9 @@ static void populate_config(const char *dvd_path)
     libretro_chihiro_mode_reset();
 
     /* Set renderer */
-    if (use_vulkan) {
+    if (use_d3d11) {
+        g_config.display.renderer = CONFIG_DISPLAY_RENDERER_DIRECT3D11;
+    } else if (use_vulkan) {
         g_config.display.renderer = CONFIG_DISPLAY_RENDERER_VULKAN;
     } else {
         g_config.display.renderer = CONFIG_DISPLAY_RENDERER_OPENGL;
@@ -3084,6 +3266,7 @@ RETRO_API void retro_deinit(void)
     emu_initialized = false;
     context_ready = false;
     use_vulkan = false;
+    use_d3d11 = false;
 }
 
 /* A content refused at load: the reason as a notification and in the log */
@@ -3137,7 +3320,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
      * content, which is gone by the second, so there another content is
      * still refused, with a message, rather than loaded into a black
      * screen. */
-    if (emu_started_once && !emu_started_vulkan) {
+    if (emu_started_once && !emu_started_vulkan && !emu_started_d3d11) {
         load_refused("xemu: on OpenGL, restart RetroArch to load another game");
         return false;
     }
@@ -3310,10 +3493,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
      * whatever is preferred */
     want_vulkan = false;
 #endif
+    bool want_d3d11 = false;
+#ifdef _WIN32
+    want_d3d11 = opt_renderer_d3d11;
+#endif
     if (emu_started_once) {
-        /* the machine was started on Vulkan (checked above) and stays on it,
-         * whatever the option says now */
-        want_vulkan = true;
+        /* the machine was started on Vulkan or Direct3D 11 (checked above)
+         * and stays on it, whatever the option says now */
+        want_d3d11 = emu_started_d3d11;
+        want_vulkan = !emu_started_d3d11;
     }
 
     /* Setup hardware rendering based on frontend preference */
@@ -3325,79 +3513,98 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     hw_render.bottom_left_origin = true;
     hw_render.cache_context      = true;
 
-    if (want_vulkan) {
-        LRLOG_INFO("[xemu] Requesting Vulkan HW context\n");
-        hw_render.context_type = RETRO_HW_CONTEXT_VULKAN;
-        hw_render.version_major = 1;
-        hw_render.version_minor = 3;
-    } else {
-        LRLOG_INFO("[xemu] Requesting OpenGL Core 4.0 HW context\n");
-        hw_render.context_type = RETRO_HW_CONTEXT_OPENGL_CORE;
-        hw_render.version_major = 4;
+    use_d3d11 = false;
+    if (want_d3d11) {
+        LRLOG_INFO("[xemu] Requesting Direct3D 11 HW context\n");
+        hw_render.context_type = RETRO_HW_CONTEXT_D3D11;
+        hw_render.version_major = 11;
         hw_render.version_minor = 0;
-    }
-
-    if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
-        /* Preferred context failed - try the other one */
-        LRLOG_INFO("[xemu] Preferred context failed, trying fallback\n");
-        memset(&hw_render, 0, sizeof(hw_render));
-        hw_render.context_reset      = context_reset;
-        hw_render.context_destroy    = context_destroy;
-        hw_render.depth              = true;
-        hw_render.stencil            = true;
-        hw_render.bottom_left_origin = true;
-        hw_render.cache_context      = true;
-
-        if (want_vulkan) {
-            hw_render.context_type = RETRO_HW_CONTEXT_OPENGL_CORE;
-            hw_render.version_major = 4;
-            hw_render.version_minor = 0;
-            want_vulkan = false;
+        if (environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
+            use_d3d11 = true;
+            use_vulkan = false;
+            LRLOG_INFO("[xemu] Using Direct3D 11 HW rendering\n");
+        } else if (emu_started_once) {
+            LRLOG_ERROR("[xemu] No Direct3D 11 context for the next content; the machine was started on Direct3D 11\n");
+            return false;
         } else {
+            LRLOG_INFO("[xemu] No Direct3D 11 context from this video driver\n");
+        }
+    }
+    if (!use_d3d11) {
+        if (want_vulkan) {
+            LRLOG_INFO("[xemu] Requesting Vulkan HW context\n");
             hw_render.context_type = RETRO_HW_CONTEXT_VULKAN;
             hw_render.version_major = 1;
             hw_render.version_minor = 3;
-            want_vulkan = true;
+        } else {
+            LRLOG_INFO("[xemu] Requesting OpenGL Core 4.0 HW context\n");
+            hw_render.context_type = RETRO_HW_CONTEXT_OPENGL_CORE;
+            hw_render.version_major = 4;
+            hw_render.version_minor = 0;
         }
 
         if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
-            LRLOG_ERROR("[xemu] Failed to set HW render (neither GL nor VK available)\n");
+            /* Preferred context failed - try the other one */
+            LRLOG_INFO("[xemu] Preferred context failed, trying fallback\n");
+            memset(&hw_render, 0, sizeof(hw_render));
+            hw_render.context_reset      = context_reset;
+            hw_render.context_destroy    = context_destroy;
+            hw_render.depth              = true;
+            hw_render.stencil            = true;
+            hw_render.bottom_left_origin = true;
+            hw_render.cache_context      = true;
+
+            if (want_vulkan) {
+                hw_render.context_type = RETRO_HW_CONTEXT_OPENGL_CORE;
+                hw_render.version_major = 4;
+                hw_render.version_minor = 0;
+                want_vulkan = false;
+            } else {
+                hw_render.context_type = RETRO_HW_CONTEXT_VULKAN;
+                hw_render.version_major = 1;
+                hw_render.version_minor = 3;
+                want_vulkan = true;
+            }
+
+            if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
+                LRLOG_ERROR("[xemu] Failed to set HW render (neither GL nor VK available)\n");
+                return false;
+            }
+        }
+
+        if (emu_started_once && !want_vulkan) {
+            /* the machine's renderer is Vulkan and cannot be changed under it */
+            LRLOG_ERROR("[xemu] No Vulkan context for the next content; the machine was started on Vulkan\n");
             return false;
         }
-    }
 
-    if (emu_started_once && !want_vulkan) {
-        /* the machine's renderer is Vulkan and cannot be changed under it */
-        LRLOG_ERROR("[xemu] No Vulkan context for the next content; the machine was started on Vulkan\n");
-        return false;
-    }
-
-    use_vulkan = want_vulkan;
-    if (use_vulkan) {
-        latch_vk_prepared_vertex_option();
-        /* The negotiation interface's version the frontend knows: one that
-         * cannot say (older than the query) knows v1 alone, and some of
-         * those refused an interface of a version other than theirs */
-        struct retro_hw_render_context_negotiation_interface support = {
-            .interface_type = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN,
-        };
-        unsigned version = 1;
-        if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT,
-                       &support) && support.interface_version >= 1) {
-            version = MIN(support.interface_version,
-                          RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION);
+        use_vulkan = want_vulkan;
+        if (use_vulkan) {
+            latch_vk_prepared_vertex_option();
+            /* The negotiation interface's version the frontend knows: one that
+             * cannot say (older than the query) knows v1 alone, and some of
+             * those refused an interface of a version other than theirs */
+            struct retro_hw_render_context_negotiation_interface support = {
+                .interface_type = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN,
+            };
+            unsigned version = 1;
+            if (environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT,
+                           &support) && support.interface_version >= 1) {
+                version = MIN(support.interface_version,
+                              RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION);
+            }
+            xemu_vk_negotiation.interface_version = version;
+            LRLOG_INFO("[xemu] Using Vulkan HW rendering, context negotiation v%u\n",
+                       version);
+            if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
+                            (void *)&xemu_vk_negotiation)) {
+                LRLOG_ERROR("[xemu] Vulkan device negotiation was refused; use the glcore video driver\n");
+                return false;
+            }
+        } else {
+            LRLOG_INFO("[xemu] Using OpenGL HW rendering\n");
+            environ_cb(RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT, NULL);
         }
-        xemu_vk_negotiation.interface_version = version;
-        LRLOG_INFO("[xemu] Using Vulkan HW rendering, context negotiation v%u\n",
-                   version);
-        if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
-                        (void *)&xemu_vk_negotiation)) {
-            LRLOG_ERROR("[xemu] Vulkan device negotiation was refused; use the glcore video driver\n");
-            return false;
-        }
-    } else {
-        LRLOG_INFO("[xemu] Using OpenGL HW rendering\n");
-        environ_cb(RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT, NULL);
     }
 
     /* Populate xemu config from core options */
@@ -3407,6 +3614,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
      * context is there (context_reset): the renderer shares it */
     emu_started_once = true;
     emu_started_vulkan = use_vulkan;
+    emu_started_d3d11 = use_d3d11;
     emu_started_chihiro = chihiro;
     snprintf(emu_started_image, sizeof(emu_started_image), "%s", content);
     game_loaded = true;
@@ -3497,6 +3705,12 @@ static void lr_present_audio(bool have_frame)
 /* The latest safely available picture, once per run, to the frontend */
 static void lr_present_video(void)
 {
+#ifdef _WIN32
+    if (use_d3d11) {
+        d3d11_present_video();
+        return;
+    }
+#endif
     /* ---- OpenGL path ---- */
     if (!use_vulkan) {
         /* Get NV2A framebuffer texture */
@@ -3594,7 +3808,7 @@ static void lr_present_video(void)
 /* A frame with no machine to show: black, and a frame's worth of silence */
 static void lr_present_idle(void)
 {
-    if (!use_vulkan && hw_render.get_current_framebuffer) {
+    if (use_gl && hw_render.get_current_framebuffer) {
         uintptr_t fbo = hw_render.get_current_framebuffer();
         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
