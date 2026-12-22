@@ -1453,6 +1453,41 @@ gpu_check() {
             echo "FAIL: $2: $want expected, $(grep "^${want%%=*}=" "$1")"; exit 1; }
     done
 }
+# The video overlay (PVIDEO), the same on every renderer. From frame 465 a
+# white one over a red tile and the CPU's purple: keyed, unkeyed, its picture
+# rewritten with no register written, its input resized, stopped. From 5300
+# one white in its top left quarter at twice its size, at (68, 300) from the
+# picture's top left: keyed over a red square, unkeyed, and gone from a
+# picture nothing draws to once stopped.
+overlay_check() {
+    ov_what=$1; shift
+    echo "== the video overlay, $ov_what"
+    timeout 900 $h "$(path "$core")" "$(path "$work/sysg")" $gpu "$@" \
+      --frames 5330 --strict \
+      --pixel 470:32:120 --pixel 470:10:120 --pixel 480:10:120 \
+      --pixel 484:10:120 --pixel 505:10:120 --pixel 5305:90:310 \
+      --pixel 5305:120:310 --pixel 5305:72:310 --pixel 5305:90:340 \
+      --pixel 5305:90:290 --pixel 5305:60:310 --pixel 5305:72:350 \
+      --pixel 5305:90:150 --pixel 5315:72:310 --pixel 5315:72:350 \
+      --pixel 5315:140:310 --pixel 5315:60:310 --pixel 5315:90:150 \
+      --pixel 5325:72:310 --pixel 5325:90:310 \
+      >"$work/gpu_overlay.txt" 2>&1 || {
+        tail -5 "$work/gpu_overlay.txt"; echo "FAIL: $ov_what overlay run"; exit 1; }
+    for want in \
+      "pixel_470_32_120=0xffffff" "pixel_470_10_120=0x800080" \
+      "pixel_480_10_120=0x000000" "pixel_484_10_120=0xffffff" \
+      "pixel_505_10_120=0x800080" "pixel_5305_90_310=0xffffff" \
+      "pixel_5305_120_310=0x000000" "pixel_5305_72_310=0x0000ff" \
+      "pixel_5305_90_340=0x000000" "pixel_5305_90_290=0xff0000" \
+      "pixel_5305_60_310=0x0000ff" "pixel_5305_72_350=0x0000ff" \
+      "pixel_5305_90_150=0x0000ff" "pixel_5315_72_310=0xffffff" \
+      "pixel_5315_72_350=0x000000" "pixel_5315_140_310=0xff0000" \
+      "pixel_5315_60_310=0x0000ff" "pixel_5315_90_150=0x0000ff" \
+      "pixel_5325_72_310=0x0000ff" "pixel_5325_90_310=0xff0000"; do
+        grep -q "^$want$" "$work/gpu_overlay.txt" || {
+            echo "FAIL: $ov_what overlay: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
+    done
+}
 echo "== the display, OpenGL"
 # Every oracle below addresses guest work by a fixed frontend frame.
 # Host GPU wait time must not move that work into a different frame.
@@ -1466,6 +1501,7 @@ timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --frames 485 --stri
   >"$work/gpu_gl.txt"
 grep -E "pixel_|peek_" "$work/gpu_gl.txt"
 gpu_check "$work/gpu_gl.txt" "OpenGL"
+overlay_check "OpenGL"
 echo "== the display, Vulkan"
 set +e
 timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --vulkan \
@@ -1484,6 +1520,7 @@ case $r in
                "pixel_480_10_120=0x000000" "pixel_484_10_120=0xffffff"; do
      grep -q "^$want$" "$work/gpu_vk.txt" || { echo "FAIL: Vulkan overlay: $want"; exit 1; }
    done
+   overlay_check "Vulkan" --vulkan --opt xemu_renderer=vulkan
    echo "== GPU byte reinterpretation, Vulkan"
    timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --vulkan \
      --opt xemu_renderer=vulkan --frames 655 --strict \

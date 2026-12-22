@@ -327,6 +327,7 @@ typedef struct PGRAPHGLState {
     int disp_last_width, disp_last_height;
     bool disp_last_interlaced;
     unsigned int disp_last_scale;
+    bool disp_last_pvideo; /* the frame out has the overlay in it */
 
     Lru element_cache;
     VertexLruNode *element_cache_entries;

@@ -1908,7 +1908,8 @@ void pgraph_vk_present_scanout(NV2AState *d)
 
     /* The same picture as the last one drawn: the same surface, nothing
      * drawn to it nor written by the CPU since, the same display mode, no
-     * video overlay (read from guest RAM at each draw) */
+     * video overlay (read from guest RAM at each draw) in it or in the
+     * one before */
     unsigned int width = 0, height = 0;
     d->vga.get_resolution(&d->vga, (int *)&width, (int *)&height);
     const bool interlaced = d->vga.cr[NV_PRMCIO_INTERLACE_MODE] !=
@@ -1922,9 +1923,10 @@ void pgraph_vk_present_scanout(NV2AState *d)
         width == disp->last_mode_width && height == disp->last_mode_height &&
         interlaced == disp->last_interlaced &&
         pg->surface_scale_factor == disp->last_scale &&
-        !get_pvideo_state(pg).enabled) {
+        !disp->last_pvideo && !get_pvideo_state(pg).enabled) {
         return;
     }
+    disp->last_pvideo = get_pvideo_state(pg).enabled;
     disp->last_line_offset = vga_display_params.line_offset;
     disp->last_mode_width = width;
     disp->last_mode_height = height;

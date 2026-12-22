@@ -524,7 +524,7 @@ static bool post_scanout(NV2AState *d, bool *fresh)
     if (!gamma_changed && r->disp_last_surface != NULL &&
         surface == r->disp_last_surface &&
         surface->draw_time == r->disp_last_draw_time &&
-        !surface->upload_pending && !pvideo &&
+        !surface->upload_pending && !pvideo && !r->disp_last_pvideo &&
         (int)vga_display_params.line_offset == r->disp_last_line_offset &&
         disp_width == r->disp_last_width &&
         disp_height == r->disp_last_height &&
@@ -590,6 +590,7 @@ static bool post_scanout(NV2AState *d, bool *fresh)
     r->disp_last_height = disp_height;
     r->disp_last_interlaced = interlaced;
     r->disp_last_scale = d->pgraph.surface_scale_factor;
+    r->disp_last_pvideo = pvideo;
     *fresh = true;
     return true;
 }

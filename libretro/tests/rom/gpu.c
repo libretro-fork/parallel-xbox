@@ -90,6 +90,9 @@
  *   frame 4900: one 32-pixel point on blue.
  *   frame 5000: the point as a sprite of the palettized texture.
  *   frames 5100..5199: a triangle moved two pixels a frame by a constant.
+ *   frames 5300/5310: a 32 x 32 overlay, white in its top left quarter,
+ *              shown twice its size at (68, 300), keyed over a red square
+ *              and then unkeyed; off at 5320.
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -934,7 +937,7 @@ void gpu_main(void)
             wr(0x8930, 0); /* POINT_IN */
             wr(0x8938, 1u << 20); /* DS_DX */
             wr(0x8940, 1u << 20); /* DT_DY */
-            wr(0x8948, 8u | (320u << 16)); /* POINT_OUT */
+            wr(0x8948, 8u | (96u << 16)); /* POINT_OUT */
             wr(0x8950, 64u | (64u << 16)); /* SIZE_OUT */
             wr(0x8958, 128u | (1u << 16) | (1u << 20)); /* keyed YUY2 */
             wr(0x8B00, 0x00FF0000u); /* red color key */
@@ -1866,6 +1869,41 @@ void gpu_main(void)
         if (frame == 5200) {
             method(NV097_SET_VIEWPORT_OFFSET, 0);
             disable_texture();
+        }
+        if (frame == 5300) {
+            /* Where the overlay is, which way up and how it is scaled:
+             * the registers count from the picture's top left. Red from
+             * (80, 280) to (143, 343) on blue; the overlay covers (68, 300)
+             * to (131, 363) and is white down to (99, 331). */
+            clear(SURF_D, 0xff0000ffu);
+            method(NV097_SET_COLOR_CLEAR_VALUE, 0xffff0000u);
+            method(NV097_SET_CLEAR_RECT_H, (143u << 16) | 80u);
+            method(NV097_SET_CLEAR_RECT_V, (343u << 16) | 280u);
+            method(NV097_CLEAR_SURFACE, 0xF0);
+            for (u32 y = 0; y < 32; y++) {
+                for (u32 i = 0; i < 16; i++) {
+                    ram32(VIDEO_DATA + y * 64 + i * 4,
+                          y < 16 && i < 8 ? 0x80FF80FFu : 0x80108010u);
+                }
+            }
+            wr(0x8900, VIDEO_DATA); /* PVIDEO BASE */
+            wr(0x8908, 64 * 32); /* LIMIT */
+            wr(0x8920, 0); /* OFFSET */
+            wr(0x8928, 32u | (32u << 16)); /* SIZE_IN */
+            wr(0x8930, 0); /* POINT_IN */
+            wr(0x8938, 1u << 19); /* DS_DX: half a texel a pixel */
+            wr(0x8940, 1u << 19); /* DT_DY */
+            wr(0x8948, 68u | (300u << 16)); /* POINT_OUT */
+            wr(0x8950, 64u | (64u << 16)); /* SIZE_OUT */
+            wr(0x8958, 64u | (1u << 16) | (1u << 20)); /* keyed YUY2 */
+            wr(0x8B00, 0x00FF0000u); /* red color key */
+            wr(0x8700, 1); /* BUFFER */
+        }
+        if (frame == 5310) {
+            wr(0x8958, 64u | (1u << 16)); /* unkeyed */
+        }
+        if (frame == 5320) {
+            wr(0x8700, 0);
         }
         method(NV097_FLIP_INCREMENT_WRITE, 0);
         kick();

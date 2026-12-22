@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Vulkan: the video overlay (PVIDEO) was mirrored top to bottom, in its place on screen and in its picture, so a movie played through it came out upside down; it is now where its registers put it, as on OpenGL. On Vulkan and OpenGL a stopped overlay also stayed on a picture nothing drew to afterwards.
 - Direct3D 12: a shader state's pipeline state is made on a worker thread while its draws go out with the canonical sibling's shaders, instead of at the draw that first needs it.
 - Direct3D 12: with the temporal upscaler on, frames are rendered at the height it asks for (any size, not only whole multiples of the Xbox's) and textures take its LOD bias; Internal Resolution applies again when it is off.
 - Direct3D 12: support RetroArch's temporal upscaler (DLSS Super Resolution on the `d3d12` driver). While it is on, each frame comes with motion vectors, depth and sub-pixel jitter: the vertex stage is run a second time with the constants the same draw had a frame earlier. See `docs/direct3d12-renderer.md`.

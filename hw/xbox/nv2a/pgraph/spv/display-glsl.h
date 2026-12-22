@@ -97,7 +97,7 @@ static const char *display_frag_glsl =
     "    if (byte_scanout) out_Color = byte_color();\n"
     "    else out_Color = texture(tex, tex_coord);\n"
     "    if (pvideo_enable) {\n"
-    "        vec2 screen_coord = vec2(gl_FragCoord.x, display_size.y - gl_FragCoord.y) * pvideo_scale.z;\n"
+    "        vec2 screen_coord = gl_FragCoord.xy * pvideo_scale.z;\n"
     "        vec4 output_region = vec4(pvideo_pos.xy, pvideo_pos.xy + pvideo_pos.zw);\n"
     "        bvec4 clip = bvec4(lessThan(screen_coord, output_region.xy),\n"
     "                           greaterThan(screen_coord, output_region.zw));\n"
