@@ -757,6 +757,44 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
     }
 }
 
+#ifdef PGRAPH_D3D12
+/* The bound shaders are built but their pipeline state with the draw's
+ * state is still being made (x12_pso_ready): the canonical sibling's
+ * shaders for this draw, as while the shaders themselves are built. False
+ * when there is none ready, and the draw makes the pipeline state. */
+bool pgraph_d3d11_bind_sibling(PGRAPHState *pg)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    D3D11ShaderBinding *b = r->shader_binding, *sb;
+    ID3D11Buffer *none = NULL;
+    ShaderState sib = b->state;
+    LruNode *node;
+
+    if (!pgraph_glsl_psh_canonicalize_dynamic(&sib.psh)) {
+        return false;
+    }
+    node = lru_lookup(&r->shader_cache,
+                      xxh3_64((const uint8_t *)&sib, sizeof(sib), 0), &sib);
+    sb = container_of(node, D3D11ShaderBinding, node);
+    if (sb == b || !sb->initialized || sb->failed ||
+        sb->motion != r->motion) {
+        return false;
+    }
+    r->shader_binding = sb;
+    r->sibling_retry = true;
+    ID3D11DeviceContext_VSSetShader(r->ctx, sb->vs, NULL, 0);
+    ID3D11DeviceContext_GSSetShader(r->ctx, sb->gs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(r->ctx, sb->ps, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(
+        r->ctx, 0, 1, sb->vsh.cb ? &sb->vsh.cb : &none);
+    ID3D11DeviceContext_PSSetConstantBuffers(
+        r->ctx, 0, 1, sb->psh.cb ? &sb->psh.cb : &none);
+    ID3D11DeviceContext_IASetPrimitiveTopology(r->ctx, sb->topology);
+    update_uniforms(pg, sb);
+    return true;
+}
+#endif
+
 void pgraph_d3d11_init_shaders(PGRAPHState *pg)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;

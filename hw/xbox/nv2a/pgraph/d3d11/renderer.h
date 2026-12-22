@@ -275,6 +275,7 @@ D3D11StateObject *pgraph_d3d11_state_lookup(Lru *lru, const uint32_t key[8]);
 void pgraph_d3d11_init_shaders(PGRAPHState *pg);
 void pgraph_d3d11_finalize_shaders(PGRAPHState *pg);
 void pgraph_d3d11_bind_shaders(PGRAPHState *pg);
+bool pgraph_d3d11_bind_sibling(PGRAPHState *pg);
 bool pgraph_d3d11_compile(PGRAPHD3D11State *r, GlslcStage stage,
                           const char *glsl, D3D11Module *mod,
                           IUnknown **shader);

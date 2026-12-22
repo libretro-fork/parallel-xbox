@@ -74,9 +74,14 @@ again while the frontend reads.
 ## What is not in it
 
 - everything the Direct3D 11 renderer lacks
-- a pipeline state is made where its state is first drawn with: a compile
-  on the draw path, as the first use of a shader state is on Direct3D 11.
-  The shaders themselves are built on the worker.
+- a pipeline state is where the driver compiles. Before a draw the front
+  asks whether the bound state has one; if not it is made on a worker
+  (`x12_pso_ready`) and the draw goes with the canonical sibling's shaders,
+  as it does while the shaders themselves are built. What is still made at
+  a draw: a sibling's own pipeline state the first time it meets a blend,
+  depth, rasterizer, layout or target combination, a state that has no
+  sibling, and the renderer's own blit and clear passes. In the first 400
+  frames of a Dead or Alive 3 fight that is about half of them.
 - uploads larger than a page and the first page of a kind allocate
 
 ## Tests

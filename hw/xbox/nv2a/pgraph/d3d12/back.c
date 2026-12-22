@@ -19,6 +19,9 @@
 #include "qemu/error-report.h"
 #include <d3d12.h>
 #include <retro_atomic.h>
+#include <retro_spsc.h>
+#include <rthreads/rthreads.h>
+#include <rthreads/retro_eventcount.h>
 #include "back.h"
 #include "../d3d/spv-dxbc.h"
 #include "../d3d/spv-dxil.h"
@@ -1218,12 +1221,13 @@ static void pso_purge(X12 *x, unsigned member, unsigned id)
     x->dirty |= D_PSO;
 }
 
-static ID3D12PipelineState *pso_make(X12 *x, const X12PsoKey *k)
+/* the bound state as a pipeline state's description. It points into the
+ * bound shaders and layout. */
+static void pso_desc(X12 *x, const X12PsoKey *k,
+                     D3D12_GRAPHICS_PIPELINE_STATE_DESC *out)
 {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
-    ID3D12PipelineState *pso = NULL;
     unsigned i;
-    HRESULT hr;
 
     memset(&d, 0, sizeof(d));
     d.pRootSignature = x->root;
@@ -1303,6 +1307,16 @@ static ID3D12PipelineState *pso_make(X12 *x, const X12PsoKey *k)
     }
     d.DSVFormat = (DXGI_FORMAT)k->ds;
     d.SampleDesc.Count = 1;
+    *out = d;
+}
+
+static ID3D12PipelineState *pso_make(X12 *x, const X12PsoKey *k)
+{
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
+    ID3D12PipelineState *pso = NULL;
+    HRESULT hr;
+
+    pso_desc(x, k, &d);
     hr = ID3D12Device_CreateGraphicsPipelineState(
         x->dev, &d, &x12_IID_PipelineState, (void **)&pso);
     if (FAILED(hr)) {
@@ -1328,16 +1342,79 @@ static unsigned topology_type(unsigned t)
     }
 }
 
-static ID3D12PipelineState *pso_get(X12 *x)
+/* --- Pipeline states made ahead ---------------------------------------------
+ *
+ * Making one is where the driver compiles. The front asks, before a draw,
+ * whether the bound state has its pipeline state (x12_pso_ready); if not it
+ * is made on a worker while the front draws with other shaders, and lands
+ * in the cache at a later ask. Jobs and results cross in two rings of slot
+ * numbers, as the front's own worker has them. */
+#define X12_PSO_JOBS 32
+
+typedef struct X12PsoJob {
+    X12 *x;
+    X12PsoKey key;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
+    X12Shader *vs, *gs, *ps; /* held: d points into them */
+    X12Layout *layout;
+    ID3D12PipelineState *pso;
+    bool busy;               /* the render thread's */
+} X12PsoJob;
+
+static X12PsoJob pso_jobs[X12_PSO_JOBS];
+static retro_spsc_t pso_in, pso_out;
+static retro_eventcount_t pso_ec;
+static bool pso_started;
+
+static void pso_worker_fn(void *opaque)
+{
+    (void)opaque;
+    for (;;) {
+        uint32_t slot;
+        X12PsoJob *job;
+        int key = retro_eventcount_prepare_wait(&pso_ec);
+
+        if (retro_spsc_read_avail(&pso_in) < sizeof(slot)) {
+            retro_eventcount_commit_wait(&pso_ec, key);
+            continue;
+        }
+        retro_eventcount_cancel_wait(&pso_ec);
+        retro_spsc_read(&pso_in, &slot, sizeof(slot));
+        job = &pso_jobs[slot % X12_PSO_JOBS];
+        job->pso = NULL;
+        if (FAILED(ID3D12Device_CreateGraphicsPipelineState(
+                job->x->dev, &job->d, &x12_IID_PipelineState,
+                (void **)&job->pso))) {
+            job->pso = NULL;
+        }
+        retro_spsc_write(&pso_out, &slot, sizeof(slot));
+    }
+}
+
+static bool pso_start(void)
+{
+    if (!pso_started) {
+        sthread_t *thread;
+
+        if (!retro_spsc_init(&pso_in, X12_PSO_JOBS * sizeof(uint32_t)) ||
+            !retro_spsc_init(&pso_out, X12_PSO_JOBS * sizeof(uint32_t)) ||
+            !retro_eventcount_init(&pso_ec)) {
+            return false;
+        }
+        thread = sthread_create(pso_worker_fn, NULL);
+        if (!thread) {
+            return false;
+        }
+        sthread_detach(thread);
+        pso_started = true;
+    }
+    return true;
+}
+
+static void pso_key(X12 *x, X12PsoKey *out)
 {
     X12PsoKey k;
-    unsigned b;
-    int i;
-    X12Pso *p;
 
-    if (!x->vs || !x->ps) {
-        return NULL;
-    }
     memset(&k, 0, sizeof(k));
     k.vs = x->vs->o.id;
     k.gs = x->gs ? x->gs->o.id : 0;
@@ -1350,12 +1427,27 @@ static ID3D12PipelineState *pso_get(X12 *x)
     k.raster = x->raster ? x->raster->o.id : 0;
     k.layout = x->layout ? x->layout->o.id : 0;
     k.topo = topology_type(x->topology);
-    b = pso_hash(&k);
-    for (i = x->pso_bucket[b]; i >= 0; i = x->psos[i].next) {
-        if (!memcmp(&x->psos[i].key, &k, sizeof(k))) {
-            return x->psos[i].pso;
+    *out = k;
+}
+
+static X12Pso *pso_find(X12 *x, const X12PsoKey *k)
+{
+    int i;
+
+    for (i = x->pso_bucket[pso_hash(k)]; i >= 0; i = x->psos[i].next) {
+        if (!memcmp(&x->psos[i].key, k, sizeof(*k))) {
+            return &x->psos[i];
         }
     }
+    return NULL;
+}
+
+static void pso_insert(X12 *x, const X12PsoKey *k, ID3D12PipelineState *pso)
+{
+    unsigned b = pso_hash(k);
+    int i;
+    X12Pso *p;
+
     if (x->pso_free < 0) {
         /* full: the oldest half's worth would need an order kept; rare
          * enough to start over */
@@ -1369,16 +1461,120 @@ static ID3D12PipelineState *pso_get(X12 *x)
             x->pso_bucket[i] = -1;
         }
         x->pso_free = 0;
+        x->cur_pso = NULL;
     }
     i = x->pso_free;
     p = &x->psos[i];
     x->pso_free = p->next;
-    p->key = k;
-    p->pso = pso_make(x, &k);
+    p->key = *k;
+    p->pso = pso;
     p->used = true;
     p->next = x->pso_bucket[b];
     x->pso_bucket[b] = i;
-    return p->pso;
+}
+
+/* what the worker finished, into the cache. Returns the jobs still out. */
+static unsigned pso_land(X12 *x)
+{
+    uint32_t slot;
+    unsigned i, out = 0;
+
+    while (pso_started && retro_spsc_read_avail(&pso_out) >= sizeof(slot)) {
+        X12PsoJob *job;
+
+        retro_spsc_read(&pso_out, &slot, sizeof(slot));
+        job = &pso_jobs[slot % X12_PSO_JOBS];
+        if (job->x == x && !pso_find(x, &job->key)) {
+            pso_insert(x, &job->key, job->pso);
+        } else if (job->pso) {
+            ID3D12PipelineState_Release(job->pso);
+        }
+        job->busy = false;
+        /* last: a shader going takes its pipeline states with it */
+        x12_release(job->vs);
+        if (job->gs) {
+            x12_release(job->gs);
+        }
+        x12_release(job->ps);
+        if (job->layout) {
+            x12_release(job->layout);
+        }
+    }
+    for (i = 0; i < X12_PSO_JOBS; i++) {
+        out += pso_jobs[i].busy;
+    }
+    return out;
+}
+
+int x12_pso_ready(void *xv)
+{
+    X12 *x = xv;
+    X12PsoKey k;
+    X12PsoJob *job = NULL;
+    uint32_t i;
+
+    pso_land(x);
+    if (!x->vs || !x->ps) {
+        return 1;
+    }
+    pso_key(x, &k);
+    if (pso_find(x, &k)) {
+        return 1;
+    }
+    if (!pso_started) {
+        return 1; /* made at the draw */
+    }
+    for (i = 0; i < X12_PSO_JOBS; i++) {
+        if (!pso_jobs[i].busy) {
+            job = job ? job : &pso_jobs[i];
+        } else if (!memcmp(&pso_jobs[i].key, &k, sizeof(k))) {
+            return 0; /* on its way */
+        }
+    }
+    if (!job) {
+        return 0;
+    }
+    i = (uint32_t)(job - pso_jobs);
+    job->x = x;
+    job->key = k;
+    pso_desc(x, &k, &job->d);
+    job->vs = x->vs;
+    job->gs = x->gs;
+    job->ps = x->ps;
+    job->layout = x->layout;
+    x12_addref(job->vs);
+    if (job->gs) {
+        x12_addref(job->gs);
+    }
+    x12_addref(job->ps);
+    if (job->layout) {
+        x12_addref(job->layout);
+    }
+    job->busy = true;
+    retro_spsc_write(&pso_in, &i, sizeof(i));
+    retro_eventcount_notify(&pso_ec);
+    return 0;
+}
+
+static ID3D12PipelineState *pso_get(X12 *x)
+{
+    X12PsoKey k;
+    X12Pso *p;
+    ID3D12PipelineState *pso;
+
+    if (!x->vs || !x->ps) {
+        return NULL;
+    }
+    pso_land(x);
+    pso_key(x, &k);
+    p = pso_find(x, &k);
+    if (p) {
+        return p->pso;
+    }
+    /* not asked for ahead, or no other shaders to draw with meanwhile */
+    pso = pso_make(x, &k);
+    pso_insert(x, &k, pso);
+    return pso;
 }
 
 /* --- Bound state ------------------------------------------------------------ */
@@ -1902,6 +2098,10 @@ static void device_free(X12 *x)
     unsigned i;
 
     x12_clear_state(x);
+    /* the worker's jobs point into this device */
+    while (pso_land(x)) {
+        Sleep(1);
+    }
     wait_for(x, pending(x));
     for (i = 0; i < X12_PSOS; i++) {
         if (x->psos[i].pso) {
@@ -2126,6 +2326,7 @@ void *x12_create(void *device, void *shared)
     for (i = 0; i < X12_PSO_BUCKETS; i++) {
         x->pso_bucket[i] = -1;
     }
+    pso_start();
     x->topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
     x->factor[0] = x->factor[1] = x->factor[2] = x->factor[3] = 1.0f;
     {

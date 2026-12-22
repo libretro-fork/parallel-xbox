@@ -877,7 +877,18 @@ static bool prepare_draw(NV2AState *d, const AttrSource *src,
     } else {
         pgraph_d3d11_query_end(r);
     }
-    return bind_arrays(d, src, num_elements);
+    if (!bind_arrays(d, src, num_elements)) {
+        return false;
+    }
+#ifdef PGRAPH_D3D12
+    /* everything of the draw is bound: its pipeline state is known. One
+     * not made yet is made on a worker, the draw going with the sibling's
+     * shaders; the sibling's layout is its own */
+    if (!x12_pso_ready(r->ctx) && pgraph_d3d11_bind_sibling(pg)) {
+        return bind_arrays(d, src, num_elements);
+    }
+#endif
+    return true;
 }
 
 void pgraph_d3d11_flush_draw(NV2AState *d)
