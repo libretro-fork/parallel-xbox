@@ -280,7 +280,7 @@ ALL_OBJECTS := $(OBJECTS) $(OBJS_UTIL) $(DEP_OBJECTS)
 
 clean:
 	rm -f $(TARGET) $(LIBQEMUUTIL) $(VERSION_H) $(filter %.a,$(DEPS_LIBS))
-	rm -f $(ALL_OBJECTS) $(ALL_OBJECTS:.o=.d) $(DSPDIFF) $(DSPDIFF).exe $(DSPAUDIT) $(DSPDMATEST) $(DSPBOOTSTRAP) $(DSPDMASPANS) $(DSPINVALIDATE) $(DSPCOVERAGE) $(DSPFLUSH) $(DSPINIT) $(DSPYMEMORY) $(DSPNATIVE) $(SEEDSHADERS) $(S3TCTEST) $(S3TCTEST).exe $(FILEIOTEST)
+	rm -f $(ALL_OBJECTS) $(ALL_OBJECTS:.o=.d) $(DSPDIFF) $(DSPDIFF).exe $(DSPAUDIT) $(DSPDMATEST) $(DSPBOOTSTRAP) $(DSPDMASPANS) $(DSPINVALIDATE) $(DSPCOVERAGE) $(DSPFLUSH) $(DSPINIT) $(DSPYMEMORY) $(DSPNATIVE) $(SEEDSHADERS) $(S3TCTEST) $(S3TCTEST).exe $(FILEIOTEST) $(SPVDXBCTEST)
 
 # The DSP JIT against the interpreter (libretro/tests/dspdiff.c), built
 # from the DSP's own sources, nothing else of the core: a plain program,
@@ -536,6 +536,19 @@ $(S3TCTEST): $(CORE_DIR)/libretro/tests/test-s3tc.c \
 		$(CORE_DIR)/hw/xbox/nv2a/pgraph/s3tc.c -lm
 s3tctest: $(S3TCTEST)
 
+# SPIR-V to DXBC against modules the core's generators made
+# (libretro/tests/test-spv-dxbc.c): a plain program, nothing else of the core
+SPVDXBCTEST := $(CORE_DIR)/libretro/tests/spvdxbctest$(if $(filter win,$(platform)),.exe,)
+$(SPVDXBCTEST): $(CORE_DIR)/libretro/tests/test-spv-dxbc.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.h
+	$(CC) -O2 $(ARCH_CFLAGS) -I$(CORE_DIR) \
+		-isystem $(CORE_DIR)/deps/spirv-headers/include -o $@ \
+		$(CORE_DIR)/libretro/tests/test-spv-dxbc.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c
+spvdxbctest: $(SPVDXBCTEST)
+	$(SPVDXBCTEST) $(CORE_DIR)/libretro/tests/data/spv-dxbc
+
 FILEIOTEST := $(CORE_DIR)/libretro/tests/fileiotest$(if $(filter win,$(platform)),.exe,)
 FILEIOTEST_GC := -Wl,--gc-sections
 ifeq ($(platform),osx)
@@ -562,7 +575,7 @@ $(QCOWINPUTTEST): $(CORE_DIR)/libretro/tests/test-qcow2-input-view.c \
 qcowinputtest: $(QCOWINPUTTEST)
 .PHONY: qcowinputtest
 
-.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest fileiotest FORCE
+.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest fileiotest FORCE spvdxbctest
 
 -include $(ALL_OBJECTS:.o=.d)
 
