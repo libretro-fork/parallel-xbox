@@ -7,9 +7,9 @@
 
 bool xemu_file_map(XemuFileMap *m, const char *path)
 {
-    RFILE *f;
-    int64_t len;
-    const uint8_t *p;
+    RFILE *f = NULL;
+    int64_t len = 0;
+    void *buf = NULL;
 
     m->data = NULL;
     m->len = 0;
@@ -18,36 +18,30 @@ bool xemu_file_map(XemuFileMap *m, const char *path)
     if (!path || !path[0]) {
         return false;
     }
-    f = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ,
-                        RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS);
-    if (!f) {
+    /* One open: the mapping where there is one, else read straight into
+     * the buffer the caller keeps. */
+    if (!filestream_read_file_or_map(path, &buf, &len,
+                                     RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS,
+                                     &f)) {
         return false;
     }
-    p = filestream_get_mapped_ptr(f, &len);
-    if (p) {
-        m->data = p;
-        m->len = (size_t)len;
-        m->file = f;
-        return true;
-    }
-    len = filestream_get_size(f);
     if (len < 0 || (uint64_t)len > SIZE_MAX) {
-        filestream_close(f);
+        if (f) {
+            filestream_close(f);
+        } else {
+            free(buf);
+        }
         return false;
     }
-    if (len == 0) {
-        filestream_close(f);
+    if (f) {
+        m->file = f;
+    } else if (len == 0) {
+        free(buf);
         return true;
+    } else {
+        m->owned = buf;
     }
-    m->owned = g_malloc(len);
-    if (filestream_read(f, m->owned, len) != len) {
-        g_free(m->owned);
-        m->owned = NULL;
-        filestream_close(f);
-        return false;
-    }
-    filestream_close(f);
-    m->data = m->owned;
+    m->data = buf;
     m->len = (size_t)len;
     return true;
 }
@@ -57,7 +51,7 @@ void xemu_file_unmap(XemuFileMap *m)
     if (m->file) {
         filestream_close(m->file);
     }
-    g_free(m->owned);
+    free(m->owned);
     m->data = NULL;
     m->len = 0;
     m->file = NULL;

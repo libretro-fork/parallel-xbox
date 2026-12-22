@@ -123,7 +123,8 @@ static bool shader_read_cache_version(FileCursor *c) {
 static unsigned map_shift;
 bool xemu_file_map(XemuFileMap *m,const char *path) {
 #ifdef HAVE_SHADER_CACHE_MODE_FILTER
-    if(track_mode_io)mode_maps++;
+    /* The list is read through its mapping too: counted as its read. */
+    if(track_mode_io){if(!strcmp(path,mode_lru_path))mode_reads++;else mode_maps++;}
 #endif
     FILE *f=fopen(path,"rb");if(!f)return false;
     assert(!fseek(f,0,SEEK_END));long size=ftell(f);assert(size>=0);rewind(f);

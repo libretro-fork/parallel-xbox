@@ -1229,18 +1229,23 @@ static void shader_reload_lru_from_disk(void *arg)
     PGRAPHState *pg = (PGRAPHState*) arg;
     char *shader_lru_path = shader_get_lru_cache_path();
 
-    FILE *lru_shaders_list = fopen_utf8(shader_lru_path, "rb");
+    /* The list is read in place from its mapping: no stdio buffer and no
+     * read call per 8-byte entry. */
+    XemuFileMap list = { 0 };
+    bool mapped = xemu_file_map(&list, shader_lru_path);
     g_free(shader_lru_path);
-    if (!lru_shaders_list) {
+    if (!mapped) {
         return;
     }
 
-    uint64_t hash;
-    while (fread(&hash, sizeof(uint64_t), 1, lru_shaders_list) == 1) {
+    for (size_t off = 0; off + sizeof(uint64_t) <= list.len;
+         off += sizeof(uint64_t)) {
+        uint64_t hash;
+        memcpy(&hash, list.data + off, sizeof(hash));
         shader_load_from_disk(pg, hash);
     }
 
-    fclose(lru_shaders_list);
+    xemu_file_unmap(&list);
 }
 
 static void shader_reload_lru_start(PGRAPHState *pg)

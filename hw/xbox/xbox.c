@@ -19,6 +19,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/file-map.h"
 #include "qemu/option.h"
 #include "qemu/datadir.h"
 #include "hw/hw.h"
@@ -75,28 +76,24 @@ static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
     char *filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, bios_name);
     uint32_t bios_size = 256 * 1024;
 
-    if (filename != NULL) {
-        int bios_file_size = get_image_size(filename, NULL);
-        if ((bios_file_size > 0) && ((bios_file_size % 65536) == 0)) {
-            failed_to_load_bios = 0;
-            bios_size = bios_file_size;
-        }
+    XemuFileMap bios_map = { 0 };
+    bool bios_mapped = filename && xemu_file_map(&bios_map, filename);
+
+    /* The mapping is the size and the bytes: one open, no stat. */
+    if (bios_mapped && bios_map.len > 0 && (bios_map.len % 65536) == 0 &&
+        bios_map.len <= INT32_MAX) {
+        failed_to_load_bios = 0;
+        bios_size = (uint32_t)bios_map.len;
     }
 
     char *bios_data = g_malloc(bios_size);
     assert(bios_data != NULL);
 
-    if (!failed_to_load_bios && (filename != NULL)) {
-        /* Read BIOS ROM into memory */
-        failed_to_load_bios = 1;
-        int fd = qemu_open(filename, O_RDONLY | O_BINARY, NULL);
-        if (fd >= 0) {
-            int rc = read(fd, bios_data, bios_size);
-            if (rc == bios_size) {
-                failed_to_load_bios = 0;
-            }
-            close(fd);
-        }
+    if (!failed_to_load_bios) {
+        memcpy(bios_data, bios_map.data, bios_size);
+    }
+    if (bios_mapped) {
+        xemu_file_unmap(&bios_map);
     }
 
     if (failed_to_load_bios) {
@@ -161,7 +158,10 @@ static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
         filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, bootrom_file);
         assert(filename);
 
-        int bootrom_size = get_image_size(filename, NULL);
+        XemuFileMap bootrom_map = { 0 };
+        bool bootrom_mapped = xemu_file_map(&bootrom_map, filename);
+        int bootrom_size = bootrom_mapped ? (int)MIN(bootrom_map.len, INT32_MAX)
+                                          : -1;
         if (bootrom_size != 512) {
             fprintf(stderr, "MCPX bootrom should be 512 bytes, got %d\n",
                     bootrom_size);
@@ -169,12 +169,10 @@ static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
             return;
         }
 
-        /* Read in MCPX ROM over last 512 bytes of BIOS data */
-        int fd = qemu_open(filename, O_RDONLY | O_BINARY, NULL);
-        assert(fd >= 0);
-        int rc = read(fd, bios_data + bios_size - bootrom_size, bootrom_size);
-        assert(rc == bootrom_size);
-        close(fd);
+        /* MCPX ROM over the last 512 bytes of BIOS data */
+        memcpy(bios_data + bios_size - bootrom_size, bootrom_map.data,
+               bootrom_size);
+        xemu_file_unmap(&bootrom_map);
         g_free(filename);
     }
 

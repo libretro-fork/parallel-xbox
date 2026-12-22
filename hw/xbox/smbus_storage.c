@@ -23,6 +23,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/file-map.h"
 #include "hw/hw.h"
 #include "hw/qdev-properties.h"
 #include "hw/i2c/i2c.h"
@@ -89,27 +90,21 @@ static void smbus_storage_realize(DeviceState *dev, Error **errp)
     s->offset = 0;
 
     if (s->file) {
-        int size = get_image_size(s->file, NULL);
-        if (size != s->size) {
-            error_setg(errp, "%s: file '%s' size of %d, expected %d\n",
-                __func__, s->file, size, s->size);
-            return;
-        }
+        XemuFileMap map = { 0 };
 
-        int fd = qemu_open(s->file, O_RDONLY | O_BINARY, NULL);
-        if (fd < 0) {
+        if (!xemu_file_map(&map, s->file)) {
             error_setg(errp, "%s: file '%s' could not be opened\n",
                 __func__, s->file);
             return;
         }
-
-        int rc = read(fd, s->data, s->size);
-        if (rc != s->size) {
-            error_setg(errp, "%s: file '%s' read failure\n", __func__, s->file);
-            close(fd);
+        if (map.len != (size_t)s->size) {
+            error_setg(errp, "%s: file '%s' size of %zu, expected %d\n",
+                __func__, s->file, map.len, s->size);
+            xemu_file_unmap(&map);
             return;
         }
-        close(fd);
+        memcpy(s->data, map.data, s->size);
+        xemu_file_unmap(&map);
     } else {
         error_setg(errp, "%s: file unspecified\n", __func__);
     }

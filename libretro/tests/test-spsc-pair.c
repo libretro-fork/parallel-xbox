@@ -70,8 +70,11 @@ static void cases(bool mirrored)
         assert(written == (fits ? na + nb : 0));
         assert(retro_atomic_load_relaxed_size(&q.head) == head + written);
 #ifdef OBSERVE_COPIES
+        /* A fragment under four bytes is stored bytewise, not through
+         * memcpy, and a wrap can split up to six bytes into two of them:
+         * only longer sources are sure to be observed. */
         if (written)
-            assert(copies >= (unsigned)(na != 0) + (unsigned)(nb != 0));
+            assert(copies >= (unsigned)(na >= 7) + (unsigned)(nb >= 7));
         else
             assert(copies == 0);
 #endif

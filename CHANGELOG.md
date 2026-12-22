@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update libretro-common to RetroArch's current copy (only the files the core builds or includes). BIOS, MCPX ROM and EEPROM images and the OpenGL shader list are now read through one mapped open each instead of separate size, open and read calls; behaviour is unchanged.
+
 - Fix Ninja Gaiden Black freezing when an enemy hit selects common motion after Expansion RAM relocation. The animation reader now resolves the completed upper-memory resource while file partitions keep their native boundaries. Valid allocated version 5 saves remain supported without rewriting the save or guest asset.
 
 - Keep legacy Fast I/O, ready-motion transaction and early lifecycle regression fixtures connected to NGB RAM dispatch and state preflight. Existing ordering and failure controls remain, with explicit NGB handler/pending adapters; runtime behavior is unchanged.
