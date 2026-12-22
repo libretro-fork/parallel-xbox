@@ -249,6 +249,21 @@ static MString *points_as_quads(MString *src, bool vertex, bool sprite)
     return out;
 }
 
+static MString *source_replace(MString *src, const char *what,
+                               const char *with)
+{
+    const char *s = mstring_get_str(src), *p = strstr(s, what);
+    MString *out;
+
+    if (!p) {
+        return src;
+    }
+    out = mstring_from_fmt("%.*s%s%s", (int)(p - s), s, with,
+                           p + strlen(what));
+    mstring_unref(src);
+    return out;
+}
+
 static D3D11_PRIMITIVE_TOPOLOGY topology_for_state(const ShaderState *st)
 {
     switch (st->geom.primitive_mode) {
@@ -326,6 +341,8 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
                                  .tex_binding = 0 };
 
         src = pgraph_glsl_gen_psh(&st->psh, po);
+        /* host pixels a guest pixel as a fraction (update_uniforms) */
+        src = source_replace(src, "ivec2 surfaceScale", "vec2 surfaceScale");
         if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
             src = points_as_quads(src, false, false);
         }
@@ -630,6 +647,7 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
 
     pgraph_glsl_set_vsh_uniform_values(pg, &b->state.vsh, b->vsh_locs,
                                        &vsh_values);
+    vsh_values.pointScale[0] = (float)r->scale8 / 256.0f;
     apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &vsh_values,
                    VshUniform__COUNT);
     if (b->prev_loc > 0 && r->color_binding &&
@@ -642,10 +660,8 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
         unsigned k;
 
         pgraph_d3d11_motion_jitter(r, &j[0], &j[1]);
-        j[0] *= 2.0f / (float)(r->color_binding->width *
-                               r->color_binding->scale);
-        j[1] *= 2.0f / (float)(r->color_binding->height *
-                               r->color_binding->scale);
+        j[0] *= 2.0f / (float)(SURF_W(r->color_binding));
+        j[1] *= 2.0f / (float)(SURF_H(r->color_binding));
         for (k = 0; k < b->prev_members; k++) {
             uint8_t *to = b->vsh.ubo + b->prev_map[k].to;
             const uint8_t *from = was + b->prev_map[k].from;
@@ -665,7 +681,31 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
     }
     pgraph_glsl_set_psh_uniform_values(pg, b->psh_locs, &psh_values);
     for (i = 0; i < 4; i++) {
-        psh_values.texScale[i] = (float)r->texture_scale[i];
+        psh_values.texScale[i] = r->texture_scale[i];
+    }
+    {
+        /* the generators' values are for a whole scale, the next above
+         * the surfaces' own: in host pixels as they are, the scale itself
+         * as the two floats the stage reads here */
+        unsigned whole = pg->surface_scale_factor ? pg->surface_scale_factor
+                                                  : 1;
+        float fx = (float)(psh_values.surfaceScale[0][0] / (int)whole) *
+                   (float)r->scale8 / 256.0f;
+        float fy = (float)(psh_values.surfaceScale[0][1] / (int)whole) *
+                   (float)r->scale8 / 256.0f;
+        int j;
+
+        memcpy(&psh_values.surfaceScale[0][0], &fx, 4);
+        memcpy(&psh_values.surfaceScale[0][1], &fy, 4);
+        if (r->scale8 != whole << 8) {
+            for (i = 0; i < 8; i++) {
+                for (j = 0; j < 4; j++) {
+                    psh_values.clipRegion[i][j] = (int)d3d_scale(
+                        r->scale8,
+                        (unsigned)psh_values.clipRegion[i][j] / whole);
+                }
+            }
+        }
     }
     apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
                    PshUniform__COUNT);

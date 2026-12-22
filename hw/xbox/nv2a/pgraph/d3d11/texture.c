@@ -636,6 +636,7 @@ static ID3D11SamplerState *sampler_for(PGRAPHState *pg, int i,
     key[2] = border;
     key[3] = s->min_mipmap_level | (s->max_mipmap_level << 8) |
              ((s->levels > 1) << 16);
+    key[4] = (uint32_t)r->lod_bias8;
     o = pgraph_d3d11_state_lookup(&r->sampler_cache, key);
     if (!o->object) {
         D3D11_SAMPLER_DESC desc;
@@ -656,7 +657,8 @@ static ID3D11SamplerState *sampler_for(PGRAPHState *pg, int i,
         desc.AddressW = address_mode(
             GET_MASK(address, NV_PGRAPH_TEXADDRESS0_ADDRP));
         desc.MipLODBias = pgraph_convert_lod_bias_to_float(
-            GET_MASK(filter, NV_PGRAPH_TEXFILTER0_MIPMAP_LOD_BIAS));
+            GET_MASK(filter, NV_PGRAPH_TEXFILTER0_MIPMAP_LOD_BIAS)) +
+                          (float)r->lod_bias8 / 256.0f;
         desc.MaxAnisotropy = 1;
         desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
         desc.BorderColor[0] = ((border >> 16) & 0xff) / 255.0f;
@@ -730,8 +732,8 @@ static ID3D11ShaderResourceView *surface_view(NV2AState *d, D3D11Surface *s,
     }
     if (s->copy_time != s->draw_time || s->copy_opaque != opaque) {
         if (opaque) {
-            pgraph_d3d11_blit(r, s->srv, s->copy_rtv, s->width * s->scale,
-                              s->height * s->scale, true);
+            pgraph_d3d11_blit(r, s->srv, s->copy_rtv, SURF_W(s),
+                              SURF_H(s), true);
         } else {
             ID3D11DeviceContext_CopyResource(r->ctx,
                                              (ID3D11Resource *)s->copy_tex,
@@ -795,7 +797,7 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
                 r->texture_bindings[i] = NULL;
                 r->texture_scale[i] =
                     kelvin_color_format_info_map[state.color_format].linear
-                        ? s->scale : 1;
+                        ? (float)s->scale8 / 256.0f : 1.0f;
                 pg->texture_dirty[i] = true; /* looked at again next draw */
                 continue;
             }

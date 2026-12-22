@@ -94,9 +94,10 @@ static bool present_from_ram(NV2AState *d, unsigned slot)
 {
     PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
     VGADisplayParams params;
-    int width, height, bpp, y, x;
-    unsigned scale = d->pgraph.surface_scale_factor
-                         ? d->pgraph.surface_scale_factor : 1, k;
+    int width, height, bpp, x;
+    unsigned y, hx;
+    uint8_t *one;
+    unsigned scale8 = r->scale8, hw, hh, last = ~0u;
     size_t out;
     hwaddr addr;
     uint8_t *buf;
@@ -112,20 +113,29 @@ static bool present_from_ram(NV2AState *d, unsigned slot)
             memory_region_size(d->vram) - addr) {
         return false;
     }
-    if (!slot_prepare(r, slot, width * scale, height * scale)) {
+    hw = d3d_scale_size(scale8, width);
+    hh = d3d_scale_size(scale8, height);
+    if (!slot_prepare(r, slot, hw, hh)) {
         return false;
     }
     /* what the GPU drew inside the CPU's picture */
     pgraph_d3d11_download_surfaces_in_range_if_dirty(
         d, addr, (hwaddr)height * params.line_offset);
     /* at the surfaces' scale, as the frames from a surface are */
-    out = (size_t)width * scale * 4;
-    buf = pgraph_d3d11_scratch(r, out * height * scale);
-    for (y = 0; y < height; y++) {
+    out = (size_t)hw * 4;
+    buf = pgraph_d3d11_scratch(r, out * hh + (size_t)width * 4);
+    one = buf + out * hh;
+    for (y = 0; y < hh; y++) {
+        unsigned gy = MIN((unsigned)height - 1, (y << 8) / scale8);
         const uint8_t *src = d->vram_ptr + addr +
-                             (size_t)y * params.line_offset;
-        uint8_t *dst = buf + (size_t)y * scale * out;
+                             (size_t)gy * params.line_offset;
+        uint8_t *dst = buf + (size_t)y * out;
 
+        if (gy == last) {
+            memcpy(dst, dst - out, out);
+            continue;
+        }
+        last = gy;
         for (x = 0; x < width; x++) {
             uint32_t v;
 
@@ -148,12 +158,12 @@ static bool present_from_ram(NV2AState *d, unsigned slot)
                 v = ((b << 3) | (b >> 2)) | (g << 8) |
                     (((rr << 3) | (rr >> 2)) << 16) | 0xff000000u;
             }
-            for (k = 0; k < scale; k++) {
-                stl_le_p(dst + ((size_t)x * scale + k) * 4, v);
-            }
+            stl_le_p(one + (size_t)x * 4, v);
         }
-        for (k = 1; k < scale; k++) {
-            memcpy(dst + k * out, dst, out);
+        for (hx = 0; hx < hw; hx++) {
+            memcpy(dst + (size_t)hx * 4,
+                   one + (size_t)MIN((unsigned)width - 1,
+                                     (hx << 8) / scale8) * 4, 4);
         }
     }
     ID3D11DeviceContext_UpdateSubresource(
@@ -171,7 +181,7 @@ static bool slot_inputs(PGRAPHD3D11State *r, unsigned i, D3D11Surface *s)
     D3D11_TEXTURE2D_DESC desc;
 
     if (!s->mv_tex || !z || z->width != s->width ||
-        z->height != s->height || z->scale != s->scale) {
+        z->height != s->height || z->scale8 != s->scale8) {
         return false;
     }
     if (r->present[i].depth && r->present[i].depth_format != z->format) {
@@ -179,8 +189,8 @@ static bool slot_inputs(PGRAPHD3D11State *r, unsigned i, D3D11Surface *s)
         r->present[i].depth = NULL;
     }
     memset(&desc, 0, sizeof(desc));
-    desc.Width = s->width * s->scale;
-    desc.Height = s->height * s->scale;
+    desc.Width = SURF_W(s);
+    desc.Height = SURF_H(s);
     desc.MipLevels = desc.ArraySize = 1;
     desc.SampleDesc.Count = 1;
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
@@ -244,6 +254,36 @@ void pgraph_d3d11_present(NV2AState *d)
         r->targets_dirty = true;
         r->motion_reset = true;
     }
+    {
+        /* the picture at the height the upscaler asks for, whatever the
+         * Internal Resolution option says: every surface over again at
+         * the scale that makes it so, when that changes */
+        unsigned dims = (unsigned)retro_atomic_load_relaxed_int(
+            &xemu_libretro_d3d11.render_dims);
+        unsigned want = r->up_scale8;
+        int bias = r->motion ? retro_atomic_load_relaxed_int(
+                                   &xemu_libretro_d3d11.lod_bias8) : 0;
+
+        if (!r->motion) {
+            want = 0;
+        } else if (s && (dims & 0xffff)) {
+            want = ((dims & 0xffff) * 256 + s->height / 2) / s->height;
+            want = MIN(MAX(want, 64), 16 * 256);
+        }
+        if (want != r->up_scale8) {
+            r->up_scale8 = want;
+            r->motion_reset = true;
+            retro_atomic_store_relaxed_int(&pg->flush_pending, 1);
+        }
+        if (bias != r->lod_bias8) {
+            int i;
+
+            r->lod_bias8 = bias;
+            for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
+                pg->texture_dirty[i] = true;
+            }
+        }
+    }
     inputs = false;
     cpu = retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.cpu_frames);
     if (cpu != r->disp_cpu_frames) {
@@ -264,8 +304,8 @@ void pgraph_d3d11_present(NV2AState *d)
             }
             r->disp_last_surface = NULL;
         } else {
-            if (!slot_prepare(r, slot, s->width * s->scale,
-                              s->height * s->scale)) {
+            if (!slot_prepare(r, slot, SURF_W(s),
+                              SURF_H(s))) {
                 return;
             }
             ID3D11DeviceContext_CopyResource(

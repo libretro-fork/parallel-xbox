@@ -313,6 +313,7 @@ static float mv_val[MAX_MV][2];
 static struct retro_hw_upscaler_inputs up_inputs;
 static int up_have;
 static unsigned up_w = 640, up_h = 480;
+static unsigned up_rw, up_rh; /* --upscaler-size: the render size asked */
 
 static bool up_get_request(void *handle, struct retro_hw_upscaler_request *rq)
 {
@@ -320,6 +321,14 @@ static bool up_get_request(void *handle, struct retro_hw_upscaler_request *rq)
    memset(rq, 0, sizeof(*rq));
    rq->output_width = rq->render_width = rq->max_render_width = up_w;
    rq->output_height = rq->render_height = rq->max_render_height = up_h;
+   if (up_rw && up_rh)
+   {
+      rq->render_width = up_rw;
+      rq->render_height = up_rh;
+      rq->output_width = rq->max_render_width = up_rw * 2;
+      rq->output_height = rq->max_render_height = up_rh * 2;
+      rq->mip_bias = -2.0f;
+   }
    rq->min_render_width = rq->min_render_height = 1;
    return true;
 }
@@ -2096,6 +2105,11 @@ int main(int argc, char **argv)
 #ifdef _WIN32
       else if (!strcmp(argv[i], "--upscaler"))
          use_upscaler = 1;
+      else if (!strcmp(argv[i], "--upscaler-size") && i + 1 < argc)
+      {
+         use_upscaler = 1;
+         sscanf(argv[++i], "%ux%u", &up_rw, &up_rh);
+      }
       else if (!strcmp(argv[i], "--mv") && i + 1 < argc && nmv < MAX_MV)
       {
          if (sscanf(argv[++i], "%d:%d:%d", &mv_at[nmv], &mv_x[nmv],

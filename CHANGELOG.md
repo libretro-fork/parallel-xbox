@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Direct3D 12: with the temporal upscaler on, frames are rendered at the height it asks for (any size, not only whole multiples of the Xbox's) and textures take its LOD bias; Internal Resolution applies again when it is off.
 - Direct3D 12: support RetroArch's temporal upscaler (DLSS Super Resolution on the `d3d12` driver). While it is on, each frame comes with motion vectors, depth and sub-pixel jitter: the vertex stage is run a second time with the constants the same draw had a frame earlier. See `docs/direct3d12-renderer.md`.
 - Direct3D 11 and 12: points are drawn at their size and point sprites are drawn at all (Dead or Alive 3's were missing): a point goes as an instanced quad whose corners are the sprite's texture coordinates.
 - Add a Direct3D 12 renderer for Windows: Core Options > Video > Graphics API > Direct3D 12, with RetroArch's `d3d12` video driver, and what Auto picks with that driver. It is the Direct3D 11 renderer's front over a Direct3D 12 device layer, with the shaders translated to DXIL in the core (no HLSL, no compiler DLL); frames are handed to RetroArch as textures on its own device with no copy and no wait. See `docs/direct3d12-renderer.md`.

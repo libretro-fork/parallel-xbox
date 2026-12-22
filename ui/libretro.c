@@ -1229,6 +1229,14 @@ static void d3d12_present_video(void)
                                          d3d12_upscaler->handle, &request);
 
     /* the renderer draws motion vectors from its next frame on, or stops */
+    if (upscale) {
+        retro_atomic_store_relaxed_int(
+            &xemu_libretro_d3d12.render_dims,
+            (int)(((request.render_width & 0xffff) << 16) |
+                  (request.render_height & 0xffff)));
+        retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.lod_bias8,
+                                       (int)(request.mip_bias * 256.0f));
+    }
     retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.upscale, upscale);
     nv2a_trigger_display_render();
     memset(&f, 0, sizeof(f));

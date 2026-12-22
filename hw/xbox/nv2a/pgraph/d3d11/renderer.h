@@ -32,6 +32,22 @@
 #define D3D_NAME "d3d11"
 #endif
 
+/* n guest pixels in host pixels: a coordinate, and a size */
+static inline unsigned d3d_scale(unsigned scale8, unsigned n)
+{
+    return (n * scale8) >> 8;
+}
+
+static inline unsigned d3d_scale_size(unsigned scale8, unsigned n)
+{
+    unsigned v = (n * scale8 + 128) >> 8;
+
+    return v || !n ? v : 1;
+}
+
+#define SURF_W(s) d3d_scale_size((s)->scale8, (s)->width)
+#define SURF_H(s) d3d_scale_size((s)->scale8, (s)->height)
+
 typedef struct D3D11Surface {
     QTAILQ_ENTRY(D3D11Surface) entry;
     MemAccessCallback *access_cb;
@@ -42,7 +58,7 @@ typedef struct D3D11Surface {
     bool color, swizzle;
     unsigned width, height, pitch; /* guest pixels and bytes */
     unsigned bpp;                  /* guest bytes per pixel */
-    unsigned scale;                /* host pixels per guest pixel */
+    unsigned scale8;               /* host pixels per guest pixel, in 256ths */
     unsigned guest_format;         /* NV097 surface colour or zeta format */
     DXGI_FORMAT format;
     ID3D11Texture2D *tex;
@@ -158,7 +174,7 @@ typedef struct PGRAPHD3D11State {
     D3D11Texture *texture_entries;
     D3D11Texture *texture_bindings[NV2A_MAX_TEXTURES];
     ID3D11ShaderResourceView *texture_srvs[NV2A_MAX_TEXTURES];
-    unsigned texture_scale[NV2A_MAX_TEXTURES];
+    float texture_scale[NV2A_MAX_TEXTURES];
     Lru sampler_cache;
     D3D11StateObject *sampler_entries;
 
@@ -168,6 +184,11 @@ typedef struct PGRAPHD3D11State {
     bool sibling_retry; /* drawn with a sibling: look again next draw */
     /* the frontend's temporal upscaler takes the frames (motion.c) */
     bool motion, motion_reset;
+    /* host pixels per guest pixel, in 256ths: the Internal Resolution
+     * option's whole multiple, or what brings the picture to the size the
+     * upscaler asks for (up_scale8, 0 without one) */
+    unsigned scale8, up_scale8;
+    int lod_bias8; /* the upscaler's texture LOD bias, in 256ths */
     struct D3D11Motion *mo;
 
     Lru blend_cache, depth_cache, raster_cache;

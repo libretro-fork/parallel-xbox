@@ -325,7 +325,8 @@ static void apply_state(NV2AState *d)
         r->bound_raster = o->object;
     }
 
-    pgraph_apply_scaling_factor(pg, &vw, &vh);
+    vw = d3d_scale_size(r->scale8, vw);
+    vh = d3d_scale_size(r->scale8, vh);
     vp.TopLeftX = 0;
     vp.TopLeftY = 0;
     vp.Width = (float)vw;
@@ -335,12 +336,10 @@ static void apply_state(NV2AState *d)
     ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vp);
     pgraph_apply_anti_aliasing_factor(pg, &xmin, &ymin);
     pgraph_apply_anti_aliasing_factor(pg, &sw, &sh);
-    pgraph_apply_scaling_factor(pg, &xmin, &ymin);
-    pgraph_apply_scaling_factor(pg, &sw, &sh);
-    rc.left = (LONG)xmin;
-    rc.top = (LONG)ymin;
-    rc.right = (LONG)(xmin + sw);
-    rc.bottom = (LONG)(ymin + sh);
+    rc.left = (LONG)d3d_scale(r->scale8, xmin);
+    rc.top = (LONG)d3d_scale(r->scale8, ymin);
+    rc.right = (LONG)d3d_scale(r->scale8, xmin + sw);
+    rc.bottom = (LONG)d3d_scale(r->scale8, ymin + sh);
     ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &rc);
 }
 
@@ -372,8 +371,10 @@ void pgraph_d3d11_clear_surface(NV2AState *d, uint32_t parameter)
     pgraph_apply_anti_aliasing_factor(pg, &w, &h);
     full = !xmin && !ymin && (int)w >= pg->surface_binding_dim.width &&
            (int)h >= pg->surface_binding_dim.height;
-    pgraph_apply_scaling_factor(pg, &xmin, &ymin);
-    pgraph_apply_scaling_factor(pg, &w, &h);
+    w = d3d_scale(r->scale8, xmin + w) - d3d_scale(r->scale8, xmin);
+    h = d3d_scale(r->scale8, ymin + h) - d3d_scale(r->scale8, ymin);
+    xmin = d3d_scale(r->scale8, xmin);
+    ymin = d3d_scale(r->scale8, ymin);
     all_channels = (parameter & NV097_CLEAR_SURFACE_COLOR) ==
                    NV097_CLEAR_SURFACE_COLOR;
 
@@ -1095,7 +1096,7 @@ void pgraph_d3d11_clear_rect(PGRAPHD3D11State *r, D3D11Surface *s,
                                       (ID3D11BlendState **)&o->object);
     }
     clear_pass(r, s->rtv, NULL, rgba, (ID3D11BlendState *)o->object,
-               r->blit_depth, 0, s->width * s->scale, s->height * s->scale, x,
+               r->blit_depth, 0, SURF_W(s), SURF_H(s), x,
                y, w, h);
 }
 
@@ -1133,8 +1134,8 @@ void pgraph_d3d11_clear_depth_rect(PGRAPHD3D11State *r, D3D11Surface *s,
     }
     value[3] = depth;
     clear_pass(r, NULL, s->dsv, value, r->blit_blend, *slot,
-               (unsigned)stencil & 0xff, s->width * s->scale,
-               s->height * s->scale, x, y, w, h);
+               (unsigned)stencil & 0xff, SURF_W(s),
+               SURF_H(s), x, y, w, h);
 }
 
 /* --- Zpass pixel counts -----------------------------------------------------
@@ -1230,8 +1231,6 @@ void pgraph_d3d11_process_pending_reports(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
-    unsigned scale = pg->surface_scale_factor ? pg->surface_scale_factor : 1;
-
     while (r->reports_queued != r->reports_served) {
         const D3D11Report *rep =
             &r->reports[r->reports_served % D3D11_MAX_REPORTS];
@@ -1256,7 +1255,8 @@ void pgraph_d3d11_process_pending_reports(NV2AState *d)
         } else {
             pgraph_write_zpass_pixel_cnt_report(
                 d, rep->parameter,
-                (uint32_t)(r->zpass_sum / ((uint64_t)scale * scale)));
+                (uint32_t)((r->zpass_sum << 16) /
+                           ((uint64_t)r->scale8 * r->scale8)));
         }
         r->reports_served++;
     }

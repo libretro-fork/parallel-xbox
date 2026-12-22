@@ -57,6 +57,10 @@ typedef struct XemuLibretroD3D11 {
     retro_atomic_int_t submitted;
     /* the front's: 1 while the frontend's upscaler takes the frames */
     retro_atomic_int_t upscale;
+    /* ...the size it asks frames to be rendered at, width << 16 | height,
+     * and the texture LOD bias for that size, in 256ths */
+    retro_atomic_int_t render_dims;
+    retro_atomic_int_t lod_bias8;
 } XemuLibretroD3D11;
 
 extern XemuLibretroD3D11 xemu_libretro_d3d11;

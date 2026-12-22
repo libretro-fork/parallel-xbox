@@ -60,8 +60,14 @@ again while the frontend reads.
 - vertices the game moves on the CPU, and a draw with no match, stand still
 - blended draws leave the motion of what is behind them; there is no
   transparency mask
-- the frame is drawn at the core's internal resolution, not at the render
-  size the upscaler asks for, and its texture LOD bias is not applied
+- the frame has the height the upscaler asks for, whatever the Internal
+  Resolution option says: the surfaces' scale is a fraction (in 256ths),
+  the one that brings the picture shown to that height, and every surface
+  is made again when it changes. The width follows from the Xbox's own
+  picture, so a 720 wide one is wider than asked. The texture LOD bias of
+  the request is added to every sampler's.
+- pixels cross between guest memory and a surface at a fractional scale by
+  the nearest one
 - anti-aliased surface modes give vectors in the wrong unit
 - the vertex stage costs twice while the upscaler is on
 

@@ -1670,6 +1670,22 @@ d3d_run() {
        d11_want "$work/gpu_d12_mv.txt" "motion vectors" \
          "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
          "mv_5130_400_250=2.0,0.0" "mv_5130_10_10=0.0,0.0"
+       # ...and at the render size an upscaler asks for, one and a half
+       # times the Xbox's: the frame is that size, the vectors in its pixels,
+       # and what the earlier scenarios read back from surfaces is the same
+       echo "== the upscaler's render size, Direct3D 12"
+       timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+         --opt xemu_memory=64 --upscaler-size 960x720 --frames 5160 --strict \
+         --pixel 5130:600:375 --pixel 5130:15:15 --mv 5130:600:375 \
+         --mv 5130:15:15 --peek 0x300014 --peek 0x300018 --peek 0x300044 \
+         --peek 0x3000a0 >"$work/gpu_d12_size.txt"
+       grep -q "last=960x720" "$work/gpu_d12_size.txt" || {
+         echo "FAIL: Direct3D 12 frames are not the size the upscaler asked for"; exit 1; }
+       d11_want "$work/gpu_d12_size.txt" "render size" \
+         "pixel_5130_600_375=0x00ff00" "pixel_5130_15_15=0x0000ff" \
+         "mv_5130_600_375=3.0,0.0" "mv_5130_15_15=0.0,0.0" \
+         "peek_0x300014=0xff0000ff" "peek_0x300018=0xffff0000" \
+         "peek_0x300044=0xff0000ff" "peek_0x3000a0=0xff0000ff"
      fi
      echo "== a state saved and loaded, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \

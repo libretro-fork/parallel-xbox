@@ -90,7 +90,7 @@ static void zeta_probe(PGRAPHD3D11State *r)
 static void row_to_host(const D3D11Surface *s, const uint8_t *src,
                         uint8_t *dst, unsigned n)
 {
-    unsigned x, k, scale = s->scale;
+    unsigned x, k, scale = 1; /* stretched by the caller */
 
     if (s->color) {
         switch (s->guest_format) {
@@ -148,7 +148,7 @@ static void row_to_host(const D3D11Surface *s, const uint8_t *src,
 static void row_to_guest(const D3D11Surface *s, const uint8_t *src,
                          uint8_t *dst, unsigned n)
 {
-    unsigned x, scale = s->scale;
+    unsigned x, scale = 1;
 
     if (s->color) {
         switch (s->guest_format) {
@@ -206,8 +206,8 @@ static ID3D11Texture2D *make_staging(PGRAPHD3D11State *r,
     ID3D11Texture2D *t = NULL;
 
     memset(&desc, 0, sizeof(desc));
-    desc.Width = s->width * s->scale;
-    desc.Height = s->height * s->scale;
+    desc.Width = SURF_W(s);
+    desc.Height = SURF_H(s);
     desc.MipLevels = 1;
     desc.ArraySize = 1;
     desc.Format = s->format;
@@ -433,8 +433,8 @@ static D3D11Surface *surface_create(NV2AState *d, const D3D11Surface *target)
     s->mv_rtv = NULL;
     s->zeta_with = NULL;
     memset(&desc, 0, sizeof(desc));
-    desc.Width = s->width * s->scale;
-    desc.Height = s->height * s->scale;
+    desc.Width = SURF_W(s);
+    desc.Height = SURF_H(s);
     desc.MipLevels = 1;
     desc.ArraySize = 1;
     desc.Format = s->format;
@@ -490,12 +490,14 @@ void *pgraph_d3d11_scratch(PGRAPHD3D11State *r, size_t size)
 static void surface_upload(NV2AState *d, D3D11Surface *s)
 {
     PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
-    unsigned hb = host_bpp(s), hw = s->width * s->scale;
-    unsigned hh = s->height * s->scale, y, k;
+    unsigned hb = host_bpp(s), hw = SURF_W(s);
+    unsigned hh = SURF_H(s), y, x, last = ~0u;
     size_t host_pitch = (size_t)hw * hb;
     size_t guest_size = (size_t)s->height * s->width * s->bpp;
-    uint8_t *buf = pgraph_d3d11_scratch(r, host_pitch * hh + guest_size);
+    uint8_t *buf = pgraph_d3d11_scratch(
+        r, host_pitch * hh + guest_size + (size_t)s->width * 4);
     uint8_t *host = buf + guest_size;
+    uint8_t *one = host + host_pitch * hh; /* a guest row, a pixel each */
     const uint8_t *src = d->vram_ptr + s->vram_addr;
     unsigned src_pitch = s->pitch;
 
@@ -509,12 +511,25 @@ static void surface_upload(NV2AState *d, D3D11Surface *s)
         src = buf;
         src_pitch = s->width * s->bpp;
     }
-    for (y = 0; y < s->height; y++) {
-        uint8_t *row = host + (size_t)y * s->scale * host_pitch;
+    /* each host pixel from the guest pixel it lies in */
+    for (y = 0; y < hh; y++) {
+        unsigned gy = MIN(s->height - 1, (y << 8) / s->scale8);
+        uint8_t *row = host + (size_t)y * host_pitch;
 
-        row_to_host(s, src + (size_t)y * src_pitch, row, s->width);
-        for (k = 1; k < s->scale; k++) {
-            memcpy(row + k * host_pitch, row, host_pitch);
+        if (gy == last) {
+            memcpy(row, row - host_pitch, host_pitch);
+            continue;
+        }
+        last = gy;
+        if (s->scale8 == 256) {
+            row_to_host(s, src + (size_t)gy * src_pitch, row, s->width);
+            continue;
+        }
+        row_to_host(s, src + (size_t)gy * src_pitch, one, s->width);
+        for (x = 0; x < hw; x++) {
+            memcpy(row + (size_t)x * hb,
+                   one + (size_t)MIN(s->width - 1, (x << 8) / s->scale8) * hb,
+                   hb);
         }
     }
     if (s->color) {
@@ -568,23 +583,35 @@ static void surface_download(NV2AState *d, D3D11Surface *s)
                                      (ID3D11Resource *)s->tex);
     if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)st, 0,
                                           D3D11_MAP_READ, 0, &m))) {
-        if (s->swizzle) {
-            uint8_t *buf = pgraph_d3d11_scratch(
-                r, (size_t)s->width * s->height * s->bpp);
+        /* each guest pixel from the first host pixel of it */
+        unsigned hb = host_bpp(s), hw = SURF_W(s), hh = SURF_H(s), x;
+        size_t rows = s->swizzle ? (size_t)s->width * s->height * s->bpp : 0;
+        uint8_t *buf = pgraph_d3d11_scratch(r, rows + (size_t)s->width * 4);
+        uint8_t *one = buf + rows;
 
-            for (y = 0; y < s->height; y++) {
-                row_to_guest(s, (const uint8_t *)m.pData +
-                                (size_t)y * s->scale * m.RowPitch,
-                             buf + (size_t)y * s->width * s->bpp, s->width);
+        for (y = 0; y < s->height; y++) {
+            const uint8_t *row = (const uint8_t *)m.pData +
+                                 (size_t)MIN(hh - 1,
+                                             d3d_scale(s->scale8, y)) *
+                                     m.RowPitch;
+
+            if (s->scale8 != 256) {
+                for (x = 0; x < s->width; x++) {
+                    memcpy(one + (size_t)x * hb,
+                           row + (size_t)MIN(hw - 1,
+                                             d3d_scale(s->scale8, x)) * hb,
+                           hb);
+                }
+                row = one;
             }
+            row_to_guest(s, row,
+                         s->swizzle ? buf + (size_t)y * s->width * s->bpp
+                                    : dst + (size_t)y * s->pitch,
+                         s->width);
+        }
+        if (s->swizzle) {
             swizzle_rect(buf, s->width, s->height, dst, s->width * s->bpp,
                          s->bpp);
-        } else {
-            for (y = 0; y < s->height; y++) {
-                row_to_guest(s, (const uint8_t *)m.pData +
-                                (size_t)y * s->scale * m.RowPitch,
-                             dst + (size_t)y * s->pitch, s->width);
-            }
         }
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)st, 0);
     }
@@ -700,7 +727,7 @@ static void populate_target(NV2AState *d, bool color, D3D11Surface *t)
     t->width = width;
     t->height = height;
     t->pitch = surface->pitch;
-    t->scale = pg->surface_scale_factor ? pg->surface_scale_factor : 1;
+    t->scale8 = pg->d3d11_renderer_state->scale8;
     t->upload_pending = true;
     t->frame_time = pg->frame_time;
     t->draw_time = pg->draw_time;
@@ -750,7 +777,7 @@ static bool surface_matches(const D3D11Surface *s, const D3D11Surface *t)
     return s->color == t->color && s->guest_format == t->guest_format &&
            s->width == t->width && s->height == t->height &&
            s->pitch == t->pitch && s->swizzle == t->swizzle &&
-           s->scale == t->scale && s->format == t->format;
+           s->scale8 == t->scale8 && s->format == t->format;
 }
 
 static void update_surface_part(NV2AState *d, bool upload, bool color)
@@ -872,7 +899,7 @@ void pgraph_d3d11_surface_update(NV2AState *d, bool upload, bool color_write,
     if (r->color_binding && r->zeta_binding &&
         (r->color_binding->width != r->zeta_binding->width ||
          r->color_binding->height != r->zeta_binding->height ||
-         r->color_binding->scale != r->zeta_binding->scale)) {
+         r->color_binding->scale8 != r->zeta_binding->scale8)) {
         r->zeta_binding = NULL;
         r->targets_dirty = true;
     }
@@ -909,8 +936,8 @@ void pgraph_d3d11_bind_targets(PGRAPHD3D11State *r)
             static const float still[4] = { 0, 0, 0, 0 };
 
             memset(&desc, 0, sizeof(desc));
-            desc.Width = s->width * s->scale;
-            desc.Height = s->height * s->scale;
+            desc.Width = SURF_W(s);
+            desc.Height = SURF_H(s);
             desc.MipLevels = desc.ArraySize = 1;
             desc.Format = DXGI_FORMAT_R16G16_FLOAT;
             desc.SampleDesc.Count = 1;
@@ -944,9 +971,13 @@ void pgraph_d3d11_bind_targets(PGRAPHD3D11State *r)
 
 static void reload_scale(PGRAPHState *pg)
 {
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
     int factor = g_config.display.quality.surface_scale;
 
-    pg->surface_scale_factor = factor < 1 ? 1 : factor;
+    r->scale8 = r->up_scale8 ? r->up_scale8
+                             : (unsigned)(factor < 1 ? 1 : factor) << 8;
+    /* for what asks whether the picture is enlarged */
+    pg->surface_scale_factor = (r->scale8 + 255) >> 8;
 }
 
 void pgraph_d3d11_surface_flush(NV2AState *d)
