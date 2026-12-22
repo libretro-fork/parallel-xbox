@@ -52,9 +52,17 @@ The frontend's `lock_context` is never taken. Where the frontend's device
 cannot open shared textures (Wine's), the renderer reads the frame back and
 it is handed over as memory.
 
+## The video overlay
+
+Movies some games play through the video overlay (PVIDEO) are laid over the
+frame as it is handed over: one pass reads the frame and the overlay's
+picture, converted from YUY2 in memory, and writes the slot's texture, with
+the overlay where its registers put it, scaled as they say, and only over
+the key colour when it is keyed. While an overlay is on, every frame is
+composed again, since its picture changes with no draw.
+
 ## What is not in it
 
-- the video overlay (PVIDEO): movies some games play through it stay unseen
 - Force Texture LOD0, High Resolution Depth Textures, quality filtering and
   the prepared-shader options: they have no effect
 - line width above one pixel, line stipple

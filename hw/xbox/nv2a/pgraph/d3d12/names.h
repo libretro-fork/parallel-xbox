@@ -16,6 +16,7 @@
 #define pgraph_d3d11_bind_targets pgraph_d3d12_bind_targets
 #define pgraph_d3d11_bind_textures pgraph_d3d12_bind_textures
 #define pgraph_d3d11_blit pgraph_d3d12_blit
+#define pgraph_d3d11_overlay pgraph_d3d12_overlay
 #define pgraph_d3d11_check pgraph_d3d12_check
 #define pgraph_d3d11_clear_depth_rect pgraph_d3d12_clear_depth_rect
 #define pgraph_d3d11_clear_rect pgraph_d3d12_clear_rect

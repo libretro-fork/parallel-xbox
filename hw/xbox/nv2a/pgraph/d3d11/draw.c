@@ -40,6 +40,32 @@ static const char blit_opaque_ps_src[] =
     "    color = vec4(texture(tex, uv).rgb, 1.0);\n"
     "}\n";
 
+/* The frame with the video overlay over it: inside rect, where the frame
+ * has the key colour (or anywhere, unkeyed), the video's pixel. */
+static const char overlay_ps_src[] =
+    "#version 450\n"
+    "layout(binding = 0, std140) uniform Overlay {\n"
+    "    vec4 rect;\n"
+    "    vec4 map;\n"
+    "    vec4 key;\n"
+    "};\n"
+    "layout(binding = 0) uniform sampler2D tex;\n"
+    "layout(binding = 1) uniform sampler2D video;\n"
+    "layout(location = 0) in vec2 uv;\n"
+    "layout(location = 0) out vec4 color;\n"
+    "void main() {\n"
+    "    vec2 p = gl_FragCoord.xy;\n"
+    "    vec4 c = texture(tex, uv);\n"
+    "    vec4 v = texture(video, (p - rect.xy) * map.xy + map.zw);\n"
+    "    vec3 d = abs(c.rgb - key.rgb);\n"
+    "    bool keyed = key.a == 0.0 || max(d.r, max(d.g, d.b)) < 0.002;\n"
+    "    if (p.x >= rect.x && p.y >= rect.y && p.x < rect.z &&\n"
+    "        p.y < rect.w && keyed) {\n"
+    "        c = v;\n"
+    "    }\n"
+    "    color = c;\n"
+    "}\n";
+
 /* what a pass of the renderer's own left bound is set again by the next
  * draw */
 static void invalidate_bindings(PGRAPHD3D11State *r)
@@ -1019,6 +1045,62 @@ void pgraph_d3d11_draw_end(NV2AState *d)
 
 /* --- Partial clears: a triangle under the scissor --------------------------- */
 
+void pgraph_d3d11_overlay(PGRAPHD3D11State *r, ID3D11ShaderResourceView *base,
+                          ID3D11ShaderResourceView *video,
+                          ID3D11RenderTargetView *dst, unsigned width,
+                          unsigned height, const float values[12])
+{
+    D3D11_VIEWPORT vp;
+    D3D11_RECT rc;
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11ShaderResourceView *srvs[2];
+    ID3D11ShaderResourceView *none[2] = { NULL, NULL };
+    ID3D11SamplerState *samplers[2];
+
+    if (SUCCEEDED(ID3D11DeviceContext_Map(
+            r->ctx, (ID3D11Resource *)r->overlay_mod.cb, 0,
+            D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        memcpy(m.pData, values, 48);
+        ID3D11DeviceContext_Unmap(r->ctx,
+                                  (ID3D11Resource *)r->overlay_mod.cb, 0);
+    }
+    vp.TopLeftX = 0;
+    vp.TopLeftY = 0;
+    vp.Width = (float)width;
+    vp.Height = (float)height;
+    vp.MinDepth = 0;
+    vp.MaxDepth = 1;
+    rc.left = 0;
+    rc.top = 0;
+    rc.right = (LONG)width;
+    rc.bottom = (LONG)height;
+    srvs[0] = base;
+    srvs[1] = video;
+    samplers[0] = r->blit_sampler;
+    samplers[1] = r->overlay_sampler;
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 2, none);
+    ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 1, &dst, NULL);
+    ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vp);
+    ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &rc);
+    ID3D11DeviceContext_RSSetState(r->ctx, r->blit_raster);
+    ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->blit_depth, 0);
+    ID3D11DeviceContext_OMSetBlendState(r->ctx, r->blit_blend, NULL,
+                                        0xffffffffu);
+    ID3D11DeviceContext_IASetInputLayout(r->ctx, NULL);
+    ID3D11DeviceContext_IASetPrimitiveTopology(
+        r->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(r->ctx, r->blit_vs, NULL, 0);
+    ID3D11DeviceContext_GSSetShader(r->ctx, NULL, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(r->ctx, r->overlay_ps, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(r->ctx, 0, 1,
+                                             &r->overlay_mod.cb);
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 2, srvs);
+    ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, 2, samplers);
+    ID3D11DeviceContext_Draw(r->ctx, 3, 0);
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 2, none);
+    invalidate_bindings(r);
+}
+
 static const char clear_ps_src[] =
     "#version 450\n"
     "layout(binding = 0, std140) uniform Clear {\n"
@@ -1350,6 +1432,14 @@ void pgraph_d3d11_image_blit(NV2AState *d)
 
 /* --- Setup ----------------------------------------------------------------- */
 
+#define RELEASE(p) \
+    do { \
+        if (p) { \
+            IUnknown_Release((IUnknown *)(p)); \
+            (p) = NULL; \
+        } \
+    } while (0)
+
 void pgraph_d3d11_init_draw(PGRAPHState *pg)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
@@ -1406,6 +1496,10 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
     sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
     ID3D11Device_CreateSamplerState(r->device, &sd, &r->blit_sampler);
+    pgraph_d3d11_compile(r, GLSLC_STAGE_FRAGMENT, overlay_ps_src,
+                         &r->overlay_mod, (IUnknown **)&r->overlay_ps);
+    sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    ID3D11Device_CreateSamplerState(r->device, &sd, &r->overlay_sampler);
     memset(&rd, 0, sizeof(rd));
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_NONE;
@@ -1438,16 +1532,40 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
             ID3D11Device_CreateQuery(r->device, &qd, &r->queries[i]);
         }
     }
+#ifdef PGRAPH_D3D12
+    if (r->overlay_ps) {
+        /* the overlay pass's pipeline state now, not at a movie's first
+         * frame: the pass once, a texel to a texel */
+        D3D11_TEXTURE2D_DESC td;
+        ID3D11Texture2D *from = NULL, *to = NULL;
+        ID3D11ShaderResourceView *srv = NULL;
+        ID3D11RenderTargetView *rtv = NULL;
+        float v[12] = { 0 };
+
+        memset(&td, 0, sizeof(td));
+        td.Width = td.Height = 1;
+        td.MipLevels = td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(r->device, &td, NULL,
+                                                   &from)) &&
+            SUCCEEDED(ID3D11Device_CreateTexture2D(r->device, &td, NULL,
+                                                   &to)) &&
+            SUCCEEDED(ID3D11Device_CreateShaderResourceView(
+                r->device, (ID3D11Resource *)from, NULL, &srv)) &&
+            SUCCEEDED(ID3D11Device_CreateRenderTargetView(
+                r->device, (ID3D11Resource *)to, NULL, &rtv))) {
+            pgraph_d3d11_overlay(r, srv, srv, rtv, 1, 1, v);
+        }
+        RELEASE(rtv);
+        RELEASE(srv);
+        RELEASE(to);
+        RELEASE(from);
+    }
+#endif
     invalidate_bindings(r);
 }
-
-#define RELEASE(p) \
-    do { \
-        if (p) { \
-            IUnknown_Release((IUnknown *)(p)); \
-            (p) = NULL; \
-        } \
-    } while (0)
 
 void pgraph_d3d11_finalize_draw(PGRAPHState *pg)
 {
@@ -1474,6 +1592,9 @@ void pgraph_d3d11_finalize_draw(PGRAPHState *pg)
     RELEASE(r->blit_opaque_ps);
     RELEASE(r->clear_ps);
     pgraph_d3d11_module_free(&r->clear_mod);
+    RELEASE(r->overlay_ps);
+    pgraph_d3d11_module_free(&r->overlay_mod);
+    RELEASE(r->overlay_sampler);
     RELEASE(r->blit_sampler);
     RELEASE(r->blit_raster);
     RELEASE(r->blit_depth);

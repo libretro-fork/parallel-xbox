@@ -9,11 +9,16 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "renderer.h"
+#include <math.h>
 
 XemuLibretroD3D11 xemu_libretro_d3d11;
 
 static void slot_release(PGRAPHD3D11State *r, unsigned i)
 {
+    if (r->present[i].rtv) {
+        ID3D11RenderTargetView_Release(r->present[i].rtv);
+        r->present[i].rtv = NULL;
+    }
     if (r->present[i].tex) {
         ID3D11Texture2D_Release(r->present[i].tex);
         r->present[i].tex = NULL;
@@ -67,6 +72,9 @@ static bool slot_prepare(PGRAPHD3D11State *r, unsigned i, unsigned width,
             return false;
         }
     }
+    ID3D11Device_CreateRenderTargetView(r->device,
+                                        (ID3D11Resource *)r->present[i].tex,
+                                        NULL, &r->present[i].rtv);
     if (SUCCEEDED(ID3D11Texture2D_QueryInterface(r->present[i].tex,
                                                  &xemu_IID_IDXGIResource,
                                                  (void **)&res))) {
@@ -89,8 +97,136 @@ static bool slot_prepare(PGRAPHD3D11State *r, unsigned i, unsigned width,
     return true;
 }
 
+/* a texture to sample of this size and format, kept while they stay */
+static bool sampled_texture(PGRAPHD3D11State *r, ID3D11Texture2D **tex,
+                            ID3D11ShaderResourceView **srv, unsigned *dims,
+                            unsigned width, unsigned height,
+                            DXGI_FORMAT format)
+{
+    D3D11_TEXTURE2D_DESC desc;
+
+    if (*srv && *dims == ((width << 16) | height)) {
+        return true;
+    }
+    if (*srv) {
+        ID3D11ShaderResourceView_Release(*srv);
+        *srv = NULL;
+    }
+    if (*tex) {
+        ID3D11Texture2D_Release(*tex);
+        *tex = NULL;
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(ID3D11Device_CreateTexture2D(r->device, &desc, NULL, tex)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(
+            r->device, (ID3D11Resource *)*tex, NULL, srv))) {
+        return false;
+    }
+    *dims = (width << 16) | height;
+    return true;
+}
+
+static bool overlay_on(NV2AState *d)
+{
+    /* a SIZE_IN of all ones is what games leave in a stopped overlay */
+    return (d->pvideo.regs[NV_PVIDEO_BUFFER] & NV_PVIDEO_BUFFER_0_USE) &&
+           d->pvideo.regs[NV_PVIDEO_SIZE_IN] != 0xFFFFFFFF;
+}
+
+static float overlay_scale(unsigned din_dout, unsigned size)
+{
+    float in = floorf((float)din_dout * (size - 1) / (1 << 20) + 0.5f);
+
+    return (in + 1.0f) / size;
+}
+
+/* The slot's frame from base with the video overlay over it. False when
+ * the overlay's registers describe nothing that can be shown. */
+static bool overlay_draw(NV2AState *d, unsigned slot,
+                         ID3D11ShaderResourceView *base)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+    const uint32_t *regs = d->pvideo.regs;
+    hwaddr at = (hwaddr)regs[NV_PVIDEO_BASE] + regs[NV_PVIDEO_OFFSET];
+    unsigned format = regs[NV_PVIDEO_FORMAT];
+    unsigned in_w = GET_MASK(regs[NV_PVIDEO_SIZE_IN],
+                             NV_PVIDEO_SIZE_IN_WIDTH);
+    unsigned in_h = GET_MASK(regs[NV_PVIDEO_SIZE_IN],
+                             NV_PVIDEO_SIZE_IN_HEIGHT);
+    unsigned out_w = GET_MASK(regs[NV_PVIDEO_SIZE_OUT],
+                              NV_PVIDEO_SIZE_OUT_WIDTH);
+    unsigned out_h = GET_MASK(regs[NV_PVIDEO_SIZE_OUT],
+                              NV_PVIDEO_SIZE_OUT_HEIGHT);
+    unsigned out_x = GET_MASK(regs[NV_PVIDEO_POINT_OUT],
+                              NV_PVIDEO_POINT_OUT_X);
+    unsigned out_y = GET_MASK(regs[NV_PVIDEO_POINT_OUT],
+                              NV_PVIDEO_POINT_OUT_Y);
+    unsigned pitch = GET_MASK(format, NV_PVIDEO_FORMAT_PITCH);
+    unsigned key = regs[NV_PVIDEO_COLOR_KEY] & 0xFFFFFF, y;
+    float sx = 1.0f, sy = 1.0f, per = 256.0f / r->scale8, v[12];
+    uint8_t *buf;
+
+    if (!base || !r->present[slot].rtv || !r->overlay_ps || !out_w ||
+        !out_h ||
+        GET_MASK(format, NV_PVIDEO_FORMAT_COLOR) !=
+            NV_PVIDEO_FORMAT_COLOR_LE_CR8YB8CB8YA8) {
+        return false;
+    }
+    if (regs[NV_PVIDEO_DS_DX] != NV_PVIDEO_DIN_DOUT_UNITY) {
+        sx = overlay_scale(regs[NV_PVIDEO_DS_DX], out_w);
+    }
+    if (regs[NV_PVIDEO_DT_DY] != NV_PVIDEO_DIN_DOUT_UNITY) {
+        sy = overlay_scale(regs[NV_PVIDEO_DT_DY], out_h);
+    }
+    /* the hardware caps the input at the output: nothing is scaled */
+    if (in_w > out_w) {
+        in_w = (unsigned)floorf((float)out_w * sx + 0.5f);
+    }
+    if (in_h > out_h) {
+        in_h = (unsigned)floorf((float)out_h * sy + 0.5f);
+    }
+    if (!in_w || !in_h || in_w > 4096 || in_h > 4096 || pitch < ((in_w + 1) / 2) * 4 ||
+        at >= memory_region_size(d->vram) ||
+        (hwaddr)pitch * in_h > memory_region_size(d->vram) - at ||
+        !sampled_texture(r, &r->pv_tex, &r->pv_srv, &r->pv_dims, in_w, in_h,
+                         DXGI_FORMAT_R8G8B8A8_UNORM)) {
+        return false;
+    }
+    buf = pgraph_d3d11_scratch(r, (size_t)in_w * in_h * 4);
+    for (y = 0; y < in_h; y++) {
+        pgraph_yuv422_to_rgba(buf + (size_t)y * in_w * 4,
+                              d->vram_ptr + at + (size_t)y * pitch, in_w,
+                              false);
+    }
+    ID3D11DeviceContext_UpdateSubresource(
+        r->ctx, (ID3D11Resource *)r->pv_tex, 0, NULL, buf, in_w * 4, 0);
+    v[0] = out_x / per;
+    v[1] = out_y / per;
+    v[2] = (out_x + out_w) / per;
+    v[3] = (out_y + out_h) / per;
+    v[4] = per * sx / in_w;
+    v[5] = per * sy / in_h;
+    v[6] = GET_MASK(regs[NV_PVIDEO_POINT_IN], NV_PVIDEO_POINT_IN_S) /
+           16.0f / in_w;
+    v[7] = GET_MASK(regs[NV_PVIDEO_POINT_IN], NV_PVIDEO_POINT_IN_T) /
+           8.0f / in_h;
+    v[8] = GET_MASK(key, NV_PVIDEO_COLOR_KEY_RED) / 255.0f;
+    v[9] = GET_MASK(key, NV_PVIDEO_COLOR_KEY_GREEN) / 255.0f;
+    v[10] = GET_MASK(key, NV_PVIDEO_COLOR_KEY_BLUE) / 255.0f;
+    v[11] = GET_MASK(format, NV_PVIDEO_FORMAT_DISPLAY) ? 1.0f : 0.0f;
+    pgraph_d3d11_overlay(r, base, r->pv_srv, r->present[slot].rtv,
+                         r->present[slot].width, r->present[slot].height, v);
+    return true;
+}
+
 /* the framebuffer the CPU drew, where the CRTC points at no surface */
-static bool present_from_ram(NV2AState *d, unsigned slot)
+static bool present_from_ram(NV2AState *d, unsigned slot, bool overlay)
 {
     PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
     VGADisplayParams params;
@@ -166,6 +302,17 @@ static bool present_from_ram(NV2AState *d, unsigned slot)
                                      (hx << 8) / scale8) * 4, 4);
         }
     }
+    if (overlay &&
+        sampled_texture(r, &r->pv_base, &r->pv_base_srv, &r->pv_base_dims,
+                        hw, hh, DXGI_FORMAT_B8G8R8A8_UNORM)) {
+        /* the overlay pass reads the frame: it cannot be its own target */
+        ID3D11DeviceContext_UpdateSubresource(
+            r->ctx, (ID3D11Resource *)r->pv_base, 0, NULL, buf, (UINT)out,
+            0);
+        if (overlay_draw(d, slot, r->pv_base_srv)) {
+            return true;
+        }
+    }
     ID3D11DeviceContext_UpdateSubresource(
         r->ctx, (ID3D11Resource *)r->present[slot].tex, 0, NULL, buf,
         (UINT)out, 0);
@@ -228,7 +375,7 @@ void pgraph_d3d11_present(NV2AState *d)
     unsigned slot = r->present_next;
     XemuD3D11Frame *f;
     int cpu;
-    bool inputs;
+    bool inputs, overlay = overlay_on(d);
 
     /* not over the frame the frontend is showing */
     if ((unsigned)retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.held) ==
@@ -292,14 +439,15 @@ void pgraph_d3d11_present(NV2AState *d)
         r->disp_last_surface = NULL;
     }
     if (s) {
-        if (s == r->disp_last_surface &&
+        /* the overlay's picture changes with no draw to the surface */
+        if (s == r->disp_last_surface && !overlay && !r->disp_pvideo &&
             s->draw_time == r->disp_last_draw_time && !s->upload_pending) {
             return; /* the frame already out */
         }
         if (s->upload_pending) {
             /* the CPU drew over it: RAM is the picture */
             pgraph_d3d11_surface_update(d, false, false, false);
-            if (!present_from_ram(d, slot)) {
+            if (!present_from_ram(d, slot, overlay)) {
                 return;
             }
             r->disp_last_surface = NULL;
@@ -308,9 +456,11 @@ void pgraph_d3d11_present(NV2AState *d)
                               SURF_H(s))) {
                 return;
             }
-            ID3D11DeviceContext_CopyResource(
-                r->ctx, (ID3D11Resource *)r->present[slot].tex,
-                (ID3D11Resource *)s->tex);
+            if (!overlay || !overlay_draw(d, slot, s->srv)) {
+                ID3D11DeviceContext_CopyResource(
+                    r->ctx, (ID3D11Resource *)r->present[slot].tex,
+                    (ID3D11Resource *)s->tex);
+            }
             inputs = r->motion && slot_inputs(r, slot, s);
             s->frame_time = pg->frame_time;
             r->disp_last_surface = s;
@@ -318,10 +468,11 @@ void pgraph_d3d11_present(NV2AState *d)
         }
     } else {
         r->disp_last_surface = NULL;
-        if (!present_from_ram(d, slot)) {
+        if (!present_from_ram(d, slot, overlay)) {
             return;
         }
     }
+    r->disp_pvideo = overlay;
     if (cpu && r->present[slot].staging) {
         D3D11_MAPPED_SUBRESOURCE m;
         unsigned y;
@@ -405,4 +556,20 @@ void pgraph_d3d11_finalize_display(PGRAPHState *pg)
         xemu_libretro_d3d11.frames[i].shared = NULL;
         xemu_libretro_d3d11.frames[i].serial++;
     }
+    if (r->pv_srv) {
+        ID3D11ShaderResourceView_Release(r->pv_srv);
+    }
+    if (r->pv_tex) {
+        ID3D11Texture2D_Release(r->pv_tex);
+    }
+    if (r->pv_base_srv) {
+        ID3D11ShaderResourceView_Release(r->pv_base_srv);
+    }
+    if (r->pv_base) {
+        ID3D11Texture2D_Release(r->pv_base);
+    }
+    r->pv_srv = r->pv_base_srv = NULL;
+    r->pv_tex = NULL;
+    r->pv_base = NULL;
+    r->pv_dims = r->pv_base_dims = 0;
 }

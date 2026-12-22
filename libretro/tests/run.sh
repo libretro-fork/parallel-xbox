@@ -1697,6 +1697,7 @@ d3d_run() {
        "pixel_4920_328_240=0x00ff00" "pixel_4920_345_240=0x0000ff" \
        "pixel_5020_320_240=0x00ff00" "pixel_5020_328_240=0xff0000" \
        "pixel_5020_345_240=0x0000ff"
+     overlay_check "Direct3D $dn" $d11
      if [ "$dn" = 12 ]; then
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"

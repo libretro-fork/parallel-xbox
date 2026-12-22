@@ -208,8 +208,9 @@ typedef struct PGRAPHD3D11State {
 
     /* own passes: a triangle over the target, sampling one texture */
     ID3D11VertexShader *blit_vs;
-    ID3D11PixelShader *blit_ps, *blit_opaque_ps, *clear_ps;
-    D3D11Module clear_mod;
+    ID3D11PixelShader *blit_ps, *blit_opaque_ps, *clear_ps, *overlay_ps;
+    D3D11Module clear_mod, overlay_mod;
+    ID3D11SamplerState *overlay_sampler;
     ID3D11DepthStencilState *clear_depth[4];
     ID3D11SamplerState *blit_sampler;
     ID3D11RasterizerState *blit_raster;
@@ -227,12 +228,19 @@ typedef struct PGRAPHD3D11State {
     /* the frames handed to the front */
     struct {
         ID3D11Texture2D *tex;
+        ID3D11RenderTargetView *rtv;
         ID3D11Texture2D *staging;
         ID3D11Texture2D *motion, *depth;
         DXGI_FORMAT depth_format;
         unsigned width, height;
     } present[XEMU_D3D11_FRAME_SLOTS];
     unsigned present_next, present_count;
+    /* the video overlay (PVIDEO): its picture, and the frame under it
+     * where that came from memory */
+    ID3D11Texture2D *pv_tex, *pv_base;
+    ID3D11ShaderResourceView *pv_srv, *pv_base_srv;
+    unsigned pv_dims, pv_base_dims; /* width << 16 | height */
+    bool disp_pvideo;
     D3D11Surface *disp_last_surface;
     int disp_cpu_frames;
     int disp_last_draw_time;
@@ -302,6 +310,10 @@ void pgraph_d3d11_flush_draw(NV2AState *d);
 void pgraph_d3d11_blit(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
                        ID3D11RenderTargetView *dst, unsigned width,
                        unsigned height, bool opaque);
+void pgraph_d3d11_overlay(PGRAPHD3D11State *r, ID3D11ShaderResourceView *base,
+                          ID3D11ShaderResourceView *video,
+                          ID3D11RenderTargetView *dst, unsigned width,
+                          unsigned height, const float values[12]);
 void pgraph_d3d11_clear_report_value(NV2AState *d);
 void pgraph_d3d11_get_report(NV2AState *d, uint32_t parameter);
 void pgraph_d3d11_process_pending_reports(NV2AState *d);
