@@ -287,11 +287,15 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
 
     b->initialized = true;
     b->failed = true;
+    b->motion = retro_atomic_load_relaxed_int(&pgraph_d3d11_motion_wanted);
     b->topology = topology_for_state(st);
     if (need_gs) {
         GenGeomGlslOptions go = { .vulkan = true };
 
         src = pgraph_glsl_gen_geom(&st->geom, go);
+        if (b->motion) {
+            src = pgraph_d3d11_motion_source(src, GLSLC_STAGE_GEOMETRY);
+        }
         if (!compile_on(device, GLSLC_STAGE_GEOMETRY, mstring_get_str(src),
                         &b->gsh, (IUnknown **)&b->gs)) {
             mstring_unref(src);
@@ -306,6 +310,9 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
         src = pgraph_glsl_gen_vsh(&st->vsh, vo);
         if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
             src = points_as_quads(src, true, st->psh.point_sprite);
+        }
+        if (b->motion) {
+            src = pgraph_d3d11_motion_source(src, GLSLC_STAGE_VERTEX);
         }
         if (!compile_on(device, GLSLC_STAGE_VERTEX, mstring_get_str(src),
                         &b->vsh, (IUnknown **)&b->vs)) {
@@ -322,12 +329,56 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
         if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
             src = points_as_quads(src, false, false);
         }
+        if (b->motion) {
+            src = pgraph_d3d11_motion_source(src, GLSLC_STAGE_FRAGMENT);
+        }
         if (!compile_on(device, GLSLC_STAGE_FRAGMENT, mstring_get_str(src),
                         &b->psh, (IUnknown **)&b->ps)) {
             mstring_unref(src);
             return;
         }
         mstring_unref(src);
+    }
+    b->prev_loc = b->jitter_loc = 0;
+    if (b->motion) {
+        const GlslcLayout *l = &b->vsh.uniforms;
+        int j = uniform_loc(l, "mvJitter");
+        size_t k, m, first = l->size;
+
+        b->prev_members = 0;
+        for (k = 0; k < l->count; k++) {
+            const GlslcUniform *p = &l->members[k], *c;
+            size_t gap_p = l->size - p->offset, gap_c;
+            int at;
+
+            if (strncmp(p->name, "prev_", 5) ||
+                (at = uniform_loc(l, p->name + 5)) <= 0 ||
+                b->prev_members == D3D11_PREV_MEMBERS) {
+                continue;
+            }
+            c = &l->members[at - 1];
+            gap_c = l->size - c->offset;
+            /* a member reaches to the next one */
+            for (m = 0; m < l->count; m++) {
+                size_t o = l->members[m].offset;
+
+                if (o > p->offset && o - p->offset < gap_p) {
+                    gap_p = o - p->offset;
+                }
+                if (o > c->offset && o - c->offset < gap_c) {
+                    gap_c = o - c->offset;
+                }
+            }
+            b->prev_map[b->prev_members].from = (uint32_t)c->offset;
+            b->prev_map[b->prev_members].to = (uint32_t)p->offset;
+            b->prev_map[b->prev_members].bytes = (uint32_t)MIN(gap_p, gap_c);
+            b->prev_members++;
+            first = MIN(first, p->offset);
+        }
+        if (j > 0 && b->prev_members) {
+            b->prev_loc = (int)first;
+            b->jitter_loc = (int)l->members[j - 1].offset;
+        }
     }
     for (i = 0; i < VshUniform__COUNT; i++) {
         b->vsh_locs[i] = uniform_loc(&b->vsh.uniforms, VshUniformInfo[i].name);
@@ -497,6 +548,11 @@ static void spec_land(PGRAPHD3D11State *r)
             memcpy(b->vsh_locs, job->built.vsh_locs, sizeof(b->vsh_locs));
             memcpy(b->psh_locs, job->built.psh_locs, sizeof(b->psh_locs));
             b->topology = job->built.topology;
+            b->motion = job->built.motion;
+            b->prev_loc = job->built.prev_loc;
+            b->jitter_loc = job->built.jitter_loc;
+            b->prev_members = job->built.prev_members;
+            memcpy(b->prev_map, job->built.prev_map, sizeof(b->prev_map));
             b->failed = job->built.failed;
             b->initialized = true;
         } else {
@@ -576,6 +632,37 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
                                        &vsh_values);
     apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &vsh_values,
                    VshUniform__COUNT);
+    if (b->prev_loc > 0 && r->color_binding &&
+        (size_t)b->jitter_loc + 16 <= b->vsh.ubo_size) {
+        /* the constants this draw had a frame ago behind its own, and the
+         * frame's jitter in clip space */
+        size_t n = (size_t)b->prev_loc;
+        const uint8_t *was = pgraph_d3d11_motion_prev(r, b, b->vsh.ubo, n);
+        float j[4] = { 0, 0, 0, 0 };
+        unsigned k;
+
+        pgraph_d3d11_motion_jitter(r, &j[0], &j[1]);
+        j[0] *= 2.0f / (float)(r->color_binding->width *
+                               r->color_binding->scale);
+        j[1] *= 2.0f / (float)(r->color_binding->height *
+                               r->color_binding->scale);
+        for (k = 0; k < b->prev_members; k++) {
+            uint8_t *to = b->vsh.ubo + b->prev_map[k].to;
+            const uint8_t *from = was + b->prev_map[k].from;
+            size_t bytes = b->prev_map[k].bytes;
+
+            if (b->prev_map[k].from + bytes <= n &&
+                b->prev_map[k].to + bytes <= b->vsh.ubo_size &&
+                memcmp(to, from, bytes)) {
+                memcpy(to, from, bytes);
+                b->vsh.ubo_dirty = true;
+            }
+        }
+        if (memcmp(b->vsh.ubo + b->jitter_loc, j, sizeof(j))) {
+            memcpy(b->vsh.ubo + b->jitter_loc, j, sizeof(j));
+            b->vsh.ubo_dirty = true;
+        }
+    }
     pgraph_glsl_set_psh_uniform_values(pg, b->psh_locs, &psh_values);
     for (i = 0; i < 4; i++) {
         psh_values.texScale[i] = (float)r->texture_scale[i];
@@ -600,6 +687,10 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
 
         r->sibling_retry = false;
         b = container_of(node, D3D11ShaderBinding, node);
+        if (b->initialized && b->motion != r->motion) {
+            /* built before the upscaler came or went */
+            binding_release(b);
+        }
         if (!b->initialized) {
             spec_land(r);
             if (!b->initialized) {

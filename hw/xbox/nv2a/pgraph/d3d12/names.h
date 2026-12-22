@@ -8,6 +8,7 @@
 #define PGRAPH_D3D12_NAMES_H
 
 #define PGRAPHD3D11State PGRAPHD3D12State
+#define D3D11Motion D3D12Motion
 #define d3d11_renderer_state d3d12_renderer_state
 #define xemu_libretro_d3d11 xemu_libretro_d3d12
 #define pgraph_d3d11_bind_shaders pgraph_d3d12_bind_shaders
@@ -44,6 +45,13 @@
 #define pgraph_d3d11_init_textures pgraph_d3d12_init_textures
 #define pgraph_d3d11_mark_textures_possibly_dirty pgraph_d3d12_mark_textures_possibly_dirty
 #define pgraph_d3d11_module_free pgraph_d3d12_module_free
+#define pgraph_d3d11_motion_finalize pgraph_d3d12_motion_finalize
+#define pgraph_d3d11_motion_frame pgraph_d3d12_motion_frame
+#define pgraph_d3d11_motion_init pgraph_d3d12_motion_init
+#define pgraph_d3d11_motion_jitter pgraph_d3d12_motion_jitter
+#define pgraph_d3d11_motion_prev pgraph_d3d12_motion_prev
+#define pgraph_d3d11_motion_source pgraph_d3d12_motion_source
+#define pgraph_d3d11_motion_wanted pgraph_d3d12_motion_wanted
 #define pgraph_d3d11_nop pgraph_d3d12_nop
 #define pgraph_d3d11_poll_pending_report pgraph_d3d12_poll_pending_report
 #define pgraph_d3d11_pre_savevm_trigger pgraph_d3d12_pre_savevm_trigger

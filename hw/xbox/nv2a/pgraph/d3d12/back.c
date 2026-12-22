@@ -94,7 +94,8 @@ typedef struct X12Tex {
     ID3D12Resource *res;  /* NULL: staging */
     D3D12_RESOURCE_STATES state;
     unsigned planes;
-    bool frame;           /* handed to the frontend: left a copy source */
+    bool frame;           /* handed to the frontend: left in rest */
+    D3D12_RESOURCE_STATES rest;
     /* staging */
     ID3D12Resource *rb;   /* read: the planes as the GPU copies them out */
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[2];
@@ -169,7 +170,7 @@ typedef struct X12Heap {
 } X12Heap;
 
 typedef struct X12PsoKey {
-    unsigned vs, gs, ps, blend, depth, raster, layout, topo, rt, ds;
+    unsigned vs, gs, ps, blend, depth, raster, layout, topo, rt, ds, rt2;
 } X12PsoKey;
 
 typedef struct X12Pso {
@@ -210,7 +211,7 @@ struct X12 {
         unsigned at;
     } parked[X12_PARKED];
     unsigned n_parked;
-    X12Tex *frames[8];
+    X12Tex *frames[16];
 
     X12Heap rtv, dsv, srv, sampler;
     ID3D12DescriptorHeap *vis_srv, *vis_sampler;
@@ -247,7 +248,7 @@ struct X12 {
     X12Buffer *cb[2], *ib, *vb[16];
     unsigned vb_stride[16], vb_offset[16];
     UINT64 cb_set[2];
-    X12View *srvs[4], *rt, *ds;
+    X12View *srvs[4], *rt, *rt2, *ds;
     X12StateObj *samplers[4], *blend, *depth, *raster;
     X12Layout *layout;
     unsigned topology, ref;
@@ -377,7 +378,7 @@ static void submit(X12 *x)
     }
     for (i = 0; i < ARRAY_SIZE(x->frames); i++) {
         if (x->frames[i]) {
-            transition(x, x->frames[i], D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition(x, x->frames[i], x->frames[i]->rest);
         }
     }
     ID3D12GraphicsCommandList_Close(x->list);
@@ -867,6 +868,13 @@ HRESULT x12_tex(void *xv, const D3D11_TEXTURE2D_DESC *desc, unsigned depth,
     }
     if (desc->MiscFlags & D3D11_RESOURCE_MISC_SHARED) {
         t->frame = true;
+        /* the colour as the interface's required_state has it; an
+         * upscaler's inputs for any stage to read */
+        t->rest = (desc->BindFlags & D3D11_BIND_DEPTH_STENCIL)
+                      ? X12_REST_DEPTH
+                      : (desc->BindFlags & D3D11_BIND_RENDER_TARGET)
+                            ? D3D12_RESOURCE_STATE_COPY_SOURCE
+                            : X12_REST_READ;
         for (i = 0; i < ARRAY_SIZE(x->frames); i++) {
             if (!x->frames[i]) {
                 x->frames[i] = t;
@@ -1289,8 +1297,9 @@ static ID3D12PipelineState *pso_make(X12 *x, const X12PsoKey *k)
     }
     d.PrimitiveTopologyType = (D3D12_PRIMITIVE_TOPOLOGY_TYPE)k->topo;
     if (k->rt) {
-        d.NumRenderTargets = 1;
+        d.NumRenderTargets = k->rt2 ? 2 : 1;
         d.RTVFormats[0] = (DXGI_FORMAT)k->rt;
+        d.RTVFormats[1] = (DXGI_FORMAT)k->rt2;
     }
     d.DSVFormat = (DXGI_FORMAT)k->ds;
     d.SampleDesc.Count = 1;
@@ -1335,6 +1344,7 @@ static ID3D12PipelineState *pso_get(X12 *x)
     k.ps = x->ps->o.id;
     k.blend = x->blend ? x->blend->o.id : 0;
     k.rt = x->rt ? x->rt->format : 0;
+    k.rt2 = x->rt && x->rt2 ? x->rt2->format : 0;
     k.ds = x->ds ? x->ds->format : 0;
     k.depth = x->depth && k.ds ? x->depth->o.id : 0;
     k.raster = x->raster ? x->raster->o.id : 0;
@@ -1478,6 +1488,7 @@ void x12_targets(void *xv, unsigned n, void *const *rtv, void *dsv)
     X12 *x = xv;
 
     hold(&x->rt, n && rtv ? rtv[0] : NULL);
+    hold(&x->rt2, n > 1 && rtv ? rtv[1] : NULL);
     hold(&x->ds, dsv);
     /* a texture that is the target reads as none */
     x->dirty |= D_TARGETS | D_PSO | D_SRV | D_SCISSOR;
@@ -1555,6 +1566,7 @@ void x12_clear_state(void *xv)
         hold(&x->samplers[i], NULL);
     }
     hold(&x->rt, NULL);
+    hold(&x->rt2, NULL);
     hold(&x->ds, NULL);
     hold(&x->blend, NULL);
     hold(&x->depth, NULL);
@@ -1653,20 +1665,26 @@ static bool apply(X12 *x, bool indexed)
     if (x->rt) {
         transition(x, x->rt->tex, D3D12_RESOURCE_STATE_RENDER_TARGET);
     }
+    if (x->rt && x->rt2) {
+        transition(x, x->rt2->tex, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
     if (x->ds) {
         transition(x, x->ds->tex, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     }
     if (x->dirty & D_TARGETS) {
-        D3D12_CPU_DESCRIPTOR_HANDLE rt, ds;
+        D3D12_CPU_DESCRIPTOR_HANDLE rt[2], ds;
 
         if (x->rt) {
-            rt = heap_at(&x->rtv, x->rt->index);
+            rt[0] = heap_at(&x->rtv, x->rt->index);
+        }
+        if (x->rt && x->rt2) {
+            rt[1] = heap_at(&x->rtv, x->rt2->index);
         }
         if (x->ds) {
             ds = heap_at(&x->dsv, x->ds->index);
         }
         ID3D12GraphicsCommandList_OMSetRenderTargets(
-            l, x->rt ? 1 : 0, x->rt ? &rt : NULL, FALSE,
+            l, x->rt ? (x->rt2 ? 2 : 1) : 0, x->rt ? rt : NULL, FALSE,
             x->ds ? &ds : NULL);
     }
     if (x->dirty & D_PSO) {

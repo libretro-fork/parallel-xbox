@@ -707,6 +707,7 @@ SOURCES_TARGET += \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/display.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/draw.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/motion.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/renderer.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/shaders.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d11/surface.c \
@@ -715,6 +716,7 @@ SOURCES_TARGET += \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/back.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/display.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/draw.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/motion.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/renderer.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/shaders.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/surface.c \

@@ -40,6 +40,31 @@ frontend's queue is told to wait for the renderer's fence
 (`ID3D12CommandQueue::Wait`) and the texture is handed over with
 `set_texture`. No thread waits and nothing is copied by the core.
 
+## Temporal upscaler
+
+With RetroArch's temporal upscaler on (DLSS Super Resolution, on its
+`d3d12` driver), the renderer hands over what it needs beside each frame
+(`RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE`): motion vectors,
+depth and the frame's sub-pixel jitter. Nothing changes while it is off.
+
+The NV2A is sent vertices and the constants its vertex stage places them
+with, and no camera, so a surface's motion is found by running the vertex
+stage twice (`pgraph/d3d11/motion.c`): once as the draw has it, once with
+the constants the same draw had in the frame before, matched by its shader
+state and its place among the frame's draws with that state. The pixel
+stage writes the difference, in pixels, to a second target; the stages are
+the generators', rewritten as text. A frame's motion vectors and depth are
+copied into textures of the frame's slot, since the surfaces are drawn into
+again while the frontend reads.
+
+- vertices the game moves on the CPU, and a draw with no match, stand still
+- blended draws leave the motion of what is behind them; there is no
+  transparency mask
+- the frame is drawn at the core's internal resolution, not at the render
+  size the upscaler asks for, and its texture LOD bias is not applied
+- anti-aliased surface modes give vectors in the wrong unit
+- the vertex stage costs twice while the upscaler is on
+
 ## What is not in it
 
 - everything the Direct3D 11 renderer lacks
@@ -52,7 +77,9 @@ frontend's queue is told to wait for the renderer's fence
 
 `libretro/tests/run.sh` runs the Direct3D 11 scenarios on it when
 `HARNESS_D3D12` names the DLL that has `D3D12CreateDevice`: `d3d12.dll` on
-Windows, `libvkd3d-utils-1.dll` for vkd3d under Wine. vkd3d does not copy
+Windows, `libvkd3d-utils-1.dll` for vkd3d under Wine; and with them a
+triangle moved by a constant, whose motion vectors the harness reads as the
+upscaler's (`--upscaler`, `--mv`). vkd3d does not copy
 a depth-stencil surface's stencil plane to or from memory, which the
 renderer finds out at start; the tests then expect the stencil bytes of
 the surfaces read back to be zero. Not run in CI, which has no Direct3D

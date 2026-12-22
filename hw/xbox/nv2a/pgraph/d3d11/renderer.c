@@ -81,6 +81,7 @@ static void pgraph_d3d11_init(NV2AState *d, Error **errp)
     pgraph_d3d11_init_textures(d);
     pgraph_d3d11_init_shaders(pg);
     pgraph_d3d11_init_draw(pg);
+    pgraph_d3d11_motion_init(r);
     pgraph_d3d11_init_display(d);
     pg->uniform_attrs = 0;
     pg->swizzle_attrs = 0;
@@ -100,6 +101,7 @@ static void pgraph_d3d11_finalize(NV2AState *d)
     pgraph_d3d11_finalize_textures(pg);
     pgraph_d3d11_finalize_shaders(pg);
     pgraph_d3d11_finalize_draw(pg);
+    pgraph_d3d11_motion_finalize(r);
     ID3D11DeviceContext_Release(r->ctx);
     ID3D11Device_Release(r->device);
     g_free(r);

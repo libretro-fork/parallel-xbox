@@ -356,6 +356,21 @@ static void surface_destroy(NV2AState *d, D3D11Surface *s)
         r->disp_last_surface = NULL;
     }
     QTAILQ_REMOVE(&r->surfaces, s, entry);
+    {
+        D3D11Surface *o;
+
+        QTAILQ_FOREACH (o, &r->surfaces, entry) {
+            if (o->zeta_with == s) {
+                o->zeta_with = NULL;
+            }
+        }
+    }
+    if (s->mv_rtv) {
+        ID3D11RenderTargetView_Release(s->mv_rtv);
+    }
+    if (s->mv_tex) {
+        ID3D11Texture2D_Release(s->mv_tex);
+    }
     if (s->copy_srv) {
         for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
             if (r->texture_srvs[i] == s->copy_srv) {
@@ -414,6 +429,9 @@ static D3D11Surface *surface_create(NV2AState *d, const D3D11Surface *target)
     s = g_malloc(sizeof(*s));
     *s = *target;
     s->readback = NULL;
+    s->mv_tex = NULL;
+    s->mv_rtv = NULL;
+    s->zeta_with = NULL;
     memset(&desc, 0, sizeof(desc));
     desc.Width = s->width * s->scale;
     desc.Height = s->height * s->scale;
@@ -880,6 +898,44 @@ void pgraph_d3d11_bind_targets(PGRAPHD3D11State *r)
                 memset(&r->texture_srvs[i], 0xff,
                        sizeof(r->texture_srvs[i]));
             }
+        }
+    }
+    if (r->motion && r->color_binding) {
+        D3D11Surface *s = r->color_binding;
+        ID3D11RenderTargetView *both[2];
+
+        if (!s->mv_tex && s->format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+            D3D11_TEXTURE2D_DESC desc;
+            static const float still[4] = { 0, 0, 0, 0 };
+
+            memset(&desc, 0, sizeof(desc));
+            desc.Width = s->width * s->scale;
+            desc.Height = s->height * s->scale;
+            desc.MipLevels = desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            desc.SampleDesc.Count = 1;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET |
+                             D3D11_BIND_SHADER_RESOURCE;
+            if (SUCCEEDED(ID3D11Device_CreateTexture2D(r->device, &desc,
+                                                       NULL, &s->mv_tex))) {
+                ID3D11Device_CreateRenderTargetView(
+                    r->device, (ID3D11Resource *)s->mv_tex, NULL,
+                    &s->mv_rtv);
+            }
+            if (s->mv_rtv) {
+                ID3D11DeviceContext_ClearRenderTargetView(r->ctx, s->mv_rtv,
+                                                          still);
+            }
+        }
+        if (r->zeta_binding) {
+            s->zeta_with = r->zeta_binding;
+        }
+        if (s->mv_rtv) {
+            both[0] = rtv;
+            both[1] = s->mv_rtv;
+            ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 2, both, dsv);
+            r->targets_dirty = false;
+            return;
         }
     }
     ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 1, &rtv, dsv);

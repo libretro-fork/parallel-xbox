@@ -1660,6 +1660,17 @@ d3d_run() {
        "pixel_4920_328_240=0x00ff00" "pixel_4920_345_240=0x0000ff" \
        "pixel_5020_320_240=0x00ff00" "pixel_5020_328_240=0xff0000" \
        "pixel_5020_345_240=0x0000ff"
+     if [ "$dn" = 12 ]; then
+       # A triangle a constant of the vertex stage moves two pixels a frame
+       echo "== motion vectors for a temporal upscaler, Direct3D 12"
+       timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+         --opt xemu_memory=64 --upscaler --frames 5160 --strict \
+         --pixel 5130:400:250 --pixel 5130:10:10 --mv 5130:400:250 \
+         --mv 5130:10:10 >"$work/gpu_d12_mv.txt"
+       d11_want "$work/gpu_d12_mv.txt" "motion vectors" \
+         "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
+         "mv_5130_400_250=2.0,0.0" "mv_5130_10_10=0.0,0.0"
+     fi
      echo "== a state saved and loaded, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \

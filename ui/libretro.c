@@ -1175,6 +1175,9 @@ static void d3d11_present_video(void)
 }
 
 static struct retro_hw_render_interface_d3d12 *d3d12_if;
+/* the frontend's temporal upscaler, NULL without one: the renderer then
+ * draws as it always has (pgraph/d3d11/motion.c) */
+static const struct retro_hw_render_upscaler_interface *d3d12_upscaler;
 
 static void d3d12_context_reset(void)
 {
@@ -1187,6 +1190,13 @@ static void d3d12_context_reset(void)
         return;
     }
     d3d12_if = (struct retro_hw_render_interface_d3d12 *)iface;
+    d3d12_upscaler = NULL;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE,
+                    &d3d12_upscaler) ||
+        (d3d12_upscaler && d3d12_upscaler->interface_version !=
+                               RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION)) {
+        d3d12_upscaler = NULL;
+    }
     /* the renderer draws on the frontend's device, with a queue of its
      * own: the device is free-threaded and one per adapter */
     if (!xemu_libretro_d3d12.adapter && d3d12_if->device) {
@@ -1213,7 +1223,13 @@ static void d3d12_present_video(void)
     ID3D12Fence *fence = (ID3D12Fence *)xemu_libretro_d3d12.fence;
     XemuD3D11Frame f;
     int latest = 0, tries;
+    struct retro_hw_upscaler_request request;
+    static struct retro_hw_upscaler_inputs inputs;
+    bool upscale = d3d12_upscaler && d3d12_upscaler->get_request(
+                                         d3d12_upscaler->handle, &request);
 
+    /* the renderer draws motion vectors from its next frame on, or stops */
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.upscale, upscale);
     nv2a_trigger_display_render();
     memset(&f, 0, sizeof(f));
     for (tries = 0; tries < 4; tries++) {
@@ -1243,6 +1259,24 @@ static void d3d12_present_video(void)
         d3d12_if->queue, fence,
         (UINT64)(unsigned)retro_atomic_load_acquire_int(
             &xemu_libretro_d3d12.submitted));
+    if (upscale && f.inputs) {
+        memset(&inputs, 0, sizeof(inputs));
+        inputs.flags = f.inputs == 2 ? RETRO_HW_UPSCALER_RESET : 0;
+        inputs.motion_vectors.image = (uint64_t)(uintptr_t)f.motion;
+        inputs.motion_vectors.format = DXGI_FORMAT_R16G16_FLOAT;
+        inputs.motion_vectors.state = X12_REST_READ;
+        inputs.motion_vectors.width = f.width;
+        inputs.motion_vectors.height = f.height;
+        inputs.depth.image = (uint64_t)(uintptr_t)f.depth;
+        inputs.depth.format = f.depth_format;
+        inputs.depth.state = X12_REST_DEPTH;
+        inputs.depth.width = f.width;
+        inputs.depth.height = f.height;
+        inputs.jitter_x = f.jitter_x;
+        inputs.jitter_y = f.jitter_y;
+        inputs.mv_scale_x = inputs.mv_scale_y = 1.0f;
+        d3d12_upscaler->set_inputs(d3d12_upscaler->handle, &inputs);
+    }
     d3d12_if->set_texture(d3d12_if->handle, (ID3D12Resource *)f.shared,
                           DXGI_FORMAT_B8G8R8A8_UNORM);
     video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
@@ -1358,6 +1392,8 @@ static void context_destroy(void)
     if (use_d3d12) {
         /* nothing of the frontend's is kept but the device, which stays */
         d3d12_if = NULL;
+        d3d12_upscaler = NULL;
+        retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.upscale, 0);
         return;
     }
     if (use_d3d11) {
@@ -3639,6 +3675,14 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
         if (environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
             use_d3d11 = true;
             use_d3d12 = want_d3d12;
+            if (use_d3d12) {
+                /* asked here so that the frontend makes the context for
+                 * its upscaler; answered in context_reset */
+                const struct retro_hw_render_upscaler_interface *u = NULL;
+
+                environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE,
+                           &u);
+            }
             use_vulkan = false;
             LRLOG_INFO("[xemu] Using Direct3D %d HW rendering\n",
                        use_d3d12 ? 12 : 11);

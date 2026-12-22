@@ -16,11 +16,23 @@
 
 #define XEMU_D3D11_FRAME_SLOTS 4
 
+/* Direct3D 12: the D3D12_RESOURCE_STATES an upscaler's inputs are left
+ * in, readable by any stage (and, the depth, as depth) */
+#define X12_REST_READ 0xC0
+#define X12_REST_DEPTH 0xE0
+
 typedef struct XemuD3D11Frame {
     void *shared;        /* the texture's shared handle */
     uint8_t *pixels;     /* BGRA rows, when cpu_frames was asked for */
     unsigned width, height;
     unsigned serial;     /* changes when the slot's texture is remade */
+    /* for the frontend's temporal upscaler, when inputs is set: the
+     * frame's motion vectors (RG16F, pixels moved since the frame before)
+     * and depth, complete when the frame is */
+    void *motion, *depth;
+    unsigned depth_format; /* DXGI_FORMAT to read the depth as */
+    unsigned inputs;       /* 1: there are; 2: nothing before applies */
+    float jitter_x, jitter_y;
 } XemuD3D11Frame;
 
 typedef struct XemuLibretroD3D11 {
@@ -43,6 +55,8 @@ typedef struct XemuLibretroD3D11 {
      * the value submitted had when the frame was published or after */
     void *fence;
     retro_atomic_int_t submitted;
+    /* the front's: 1 while the frontend's upscaler takes the frames */
+    retro_atomic_int_t upscale;
 } XemuLibretroD3D11;
 
 extern XemuLibretroD3D11 xemu_libretro_d3d11;

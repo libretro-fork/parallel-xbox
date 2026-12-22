@@ -168,11 +168,25 @@ static void apply_state(NV2AState *d)
     key[0] = blend & (NV_PGRAPH_BLEND_EQN | NV_PGRAPH_BLEND_EN |
                       NV_PGRAPH_BLEND_SFACTOR | NV_PGRAPH_BLEND_DFACTOR);
     key[1] = mask;
+    key[2] = r->motion;
     o = pgraph_d3d11_state_lookup(&r->blend_cache, key);
     if (!o->object) {
         D3D11_BLEND_DESC desc;
 
         memset(&desc, 0, sizeof(desc));
+        if (r->motion) {
+            /* motion vectors beside the colour: what is blended over a
+             * surface leaves that surface's */
+            desc.IndependentBlendEnable = TRUE;
+            desc.RenderTarget[1].SrcBlend = D3D11_BLEND_ONE;
+            desc.RenderTarget[1].DestBlend = D3D11_BLEND_ZERO;
+            desc.RenderTarget[1].BlendOp = D3D11_BLEND_OP_ADD;
+            desc.RenderTarget[1].SrcBlendAlpha = D3D11_BLEND_ONE;
+            desc.RenderTarget[1].DestBlendAlpha = D3D11_BLEND_ZERO;
+            desc.RenderTarget[1].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            desc.RenderTarget[1].RenderTargetWriteMask =
+                (blend & NV_PGRAPH_BLEND_EN) ? 0 : 3;
+        }
         desc.RenderTarget[0].BlendEnable = !!(blend & NV_PGRAPH_BLEND_EN);
         desc.RenderTarget[0].SrcBlend = blend_factor(sfactor, false);
         desc.RenderTarget[0].DestBlend = blend_factor(dfactor, false);
@@ -370,6 +384,12 @@ void pgraph_d3d11_clear_surface(NV2AState *d, uint32_t parameter)
         if (full && all_channels) {
             ID3D11DeviceContext_ClearRenderTargetView(
                 r->ctx, r->color_binding->rtv, rgba);
+            if (r->motion && r->color_binding->mv_rtv) {
+                static const float still[4] = { 0, 0, 0, 0 };
+
+                ID3D11DeviceContext_ClearRenderTargetView(
+                    r->ctx, r->color_binding->mv_rtv, still);
+            }
         } else {
             pgraph_d3d11_clear_rect(r, r->color_binding, rgba, xmin, ymin, w,
                                     h, parameter);

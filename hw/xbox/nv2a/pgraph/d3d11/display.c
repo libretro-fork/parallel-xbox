@@ -22,6 +22,14 @@ static void slot_release(PGRAPHD3D11State *r, unsigned i)
         ID3D11Texture2D_Release(r->present[i].staging);
         r->present[i].staging = NULL;
     }
+    if (r->present[i].motion) {
+        ID3D11Texture2D_Release(r->present[i].motion);
+        r->present[i].motion = NULL;
+    }
+    if (r->present[i].depth) {
+        ID3D11Texture2D_Release(r->present[i].depth);
+        r->present[i].depth = NULL;
+    }
     r->present[i].width = r->present[i].height = 0;
 }
 
@@ -154,6 +162,53 @@ static bool present_from_ram(NV2AState *d, unsigned slot)
     return true;
 }
 
+/* The frame's motion vectors and depth into the slot's own textures, for
+ * the frontend's upscaler: the surfaces are drawn into again while it
+ * reads. False when the frame has none. */
+static bool slot_inputs(PGRAPHD3D11State *r, unsigned i, D3D11Surface *s)
+{
+    D3D11Surface *z = s->zeta_with;
+    D3D11_TEXTURE2D_DESC desc;
+
+    if (!s->mv_tex || !z || z->width != s->width ||
+        z->height != s->height || z->scale != s->scale) {
+        return false;
+    }
+    if (r->present[i].depth && r->present[i].depth_format != z->format) {
+        ID3D11Texture2D_Release(r->present[i].depth);
+        r->present[i].depth = NULL;
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = s->width * s->scale;
+    desc.Height = s->height * s->scale;
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.SampleDesc.Count = 1;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    if (!r->present[i].motion) {
+        desc.Format = DXGI_FORMAT_R16G16_FLOAT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                     &r->present[i].motion);
+    }
+    if (!r->present[i].depth) {
+        desc.Format = z->format;
+        desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                     &r->present[i].depth);
+        r->present[i].depth_format = z->format;
+    }
+    if (!r->present[i].motion || !r->present[i].depth) {
+        return false;
+    }
+    ID3D11DeviceContext_CopyResource(r->ctx,
+                                     (ID3D11Resource *)r->present[i].motion,
+                                     (ID3D11Resource *)s->mv_tex);
+    ID3D11DeviceContext_CopyResource(r->ctx,
+                                     (ID3D11Resource *)r->present[i].depth,
+                                     (ID3D11Resource *)z->tex);
+    return true;
+}
+
 void pgraph_d3d11_present(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -163,6 +218,7 @@ void pgraph_d3d11_present(NV2AState *d)
     unsigned slot = r->present_next;
     XemuD3D11Frame *f;
     int cpu;
+    bool inputs;
 
     /* not over the frame the frontend is showing */
     if ((unsigned)retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.held) ==
@@ -178,6 +234,17 @@ void pgraph_d3d11_present(NV2AState *d)
               !s->width || !s->height)) {
         s = NULL;
     }
+    inputs = !!retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.upscale);
+    if (inputs != r->motion) {
+        /* the upscaler came or went: the stages are built again as they
+         * are met, and the first frame has nothing before it */
+        r->motion = inputs;
+        retro_atomic_store_relaxed_int(&pgraph_d3d11_motion_wanted, inputs);
+        r->shader_binding = NULL;
+        r->targets_dirty = true;
+        r->motion_reset = true;
+    }
+    inputs = false;
     cpu = retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.cpu_frames);
     if (cpu != r->disp_cpu_frames) {
         /* the front now reads memory: the frame out has none */
@@ -204,6 +271,7 @@ void pgraph_d3d11_present(NV2AState *d)
             ID3D11DeviceContext_CopyResource(
                 r->ctx, (ID3D11Resource *)r->present[slot].tex,
                 (ID3D11Resource *)s->tex);
+            inputs = r->motion && slot_inputs(r, slot, s);
             s->frame_time = pg->frame_time;
             r->disp_last_surface = s;
             r->disp_last_draw_time = s->draw_time;
@@ -232,6 +300,39 @@ void pgraph_d3d11_present(NV2AState *d)
             ID3D11DeviceContext_Unmap(
                 r->ctx, (ID3D11Resource *)r->present[slot].staging, 0);
         }
+    }
+    f->inputs = 0;
+    if (inputs) {
+        IDXGIResource *res = NULL;
+        HANDLE h = NULL;
+
+        if (SUCCEEDED(ID3D11Texture2D_QueryInterface(
+                r->present[slot].motion, &xemu_IID_IDXGIResource,
+                (void **)&res))) {
+            IDXGIResource_GetSharedHandle(res, &h);
+            IDXGIResource_Release(res);
+        }
+        f->motion = h;
+        h = NULL;
+        if (SUCCEEDED(ID3D11Texture2D_QueryInterface(
+                r->present[slot].depth, &xemu_IID_IDXGIResource,
+                (void **)&res))) {
+            IDXGIResource_GetSharedHandle(res, &h);
+            IDXGIResource_Release(res);
+        }
+        f->depth = h;
+        f->depth_format =
+            r->present[slot].depth_format == DXGI_FORMAT_R16_TYPELESS
+                ? DXGI_FORMAT_R16_UNORM
+                : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+        pgraph_d3d11_motion_jitter(r, &f->jitter_x, &f->jitter_y);
+        f->inputs = f->motion && f->depth ? (r->motion_reset ? 2 : 1) : 0;
+        r->motion_reset = false;
+    } else if (r->motion) {
+        r->motion_reset = true;
+    }
+    if (r->motion) {
+        pgraph_d3d11_motion_frame(r);
     }
     /* submitted before the other device is told of it */
     ID3D11DeviceContext_Flush(r->ctx);

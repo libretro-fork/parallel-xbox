@@ -89,6 +89,7 @@
  *              its Morton order puts the centre texels.
  *   frame 4900: one 32-pixel point on blue.
  *   frame 5000: the point as a sprite of the palettized texture.
+ *   frames 5100..5199: a triangle moved two pixels a frame by a constant.
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -1838,6 +1839,26 @@ void gpu_main(void)
             method(NV097_SET_BEGIN_END, 0);
             method(NV097_SET_POINT_SMOOTH_ENABLE, 0);
             method(NV097_SET_TEXTURE_CONTROL0 + 3 * 64, 0);
+            disable_texture();
+        }
+        if (frame >= 5100 && frame < 5200) {
+            /* The textured triangle moved two pixels right a frame by the
+             * viewport offset, a constant of the vertex stage: a renderer
+             * drawing for a temporal upscaler gives its pixels that motion
+             * and the cleared ones none. */
+            float off = (float)(frame - 5100) * 2.0f;
+            u32 bits;
+
+            __builtin_memcpy(&bits, &off, 4);
+            if (frame == 5100) {
+                texture_alias_at(0xc000000bu, 32, 0x3f000000u, 0, TEX_P8);
+            }
+            method(NV097_SET_VIEWPORT_OFFSET, bits);
+            clear(SURF_D, 0xff0000ffu);
+            triangle();
+        }
+        if (frame == 5200) {
+            method(NV097_SET_VIEWPORT_OFFSET, 0);
             disable_texture();
         }
         method(NV097_FLIP_INCREMENT_WRITE, 0);

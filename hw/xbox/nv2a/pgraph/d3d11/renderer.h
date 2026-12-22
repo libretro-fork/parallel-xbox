@@ -58,6 +58,11 @@ typedef struct D3D11Surface {
     ID3D11ShaderResourceView *copy_srv;
     int copy_time;
     bool copy_opaque;
+    /* colour: the motion vectors drawn beside it, and the zeta surface
+     * last drawn with it (motion.c) */
+    ID3D11Texture2D *mv_tex;
+    ID3D11RenderTargetView *mv_rtv;
+    struct D3D11Surface *zeta_with;
 } D3D11Surface;
 
 typedef struct D3D11TextureKey {
@@ -89,11 +94,21 @@ typedef struct D3D11Module {
 } D3D11Module;
 
 #define D3D11_LAYOUT_SLOTS 8
+#define D3D11_PREV_MEMBERS 64
 
 typedef struct D3D11ShaderBinding {
     LruNode node;
     ShaderState state;
     bool initialized, failed;
+    bool motion;          /* built to write motion vectors (motion.c) */
+    /* in the vertex stage's block: where its own constants end, the
+     * jitter, and each constant's place among those of the frame before
+     * (the compiler lays out only what a stage reads) */
+    int prev_loc, jitter_loc;
+    struct {
+        uint32_t from, to, bytes;
+    } prev_map[D3D11_PREV_MEMBERS];
+    unsigned prev_members;
     ID3D11VertexShader *vs;
     ID3D11GeometryShader *gs;
     ID3D11PixelShader *ps;
@@ -151,6 +166,9 @@ typedef struct PGRAPHD3D11State {
     D3D11ShaderBinding *shader_entries;
     D3D11ShaderBinding *shader_binding;
     bool sibling_retry; /* drawn with a sibling: look again next draw */
+    /* the frontend's temporal upscaler takes the frames (motion.c) */
+    bool motion, motion_reset;
+    struct D3D11Motion *mo;
 
     Lru blend_cache, depth_cache, raster_cache;
     D3D11StateObject *blend_entries, *depth_entries, *raster_entries;
@@ -189,6 +207,8 @@ typedef struct PGRAPHD3D11State {
     struct {
         ID3D11Texture2D *tex;
         ID3D11Texture2D *staging;
+        ID3D11Texture2D *motion, *depth;
+        DXGI_FORMAT depth_format;
         unsigned width, height;
     } present[XEMU_D3D11_FRAME_SLOTS];
     unsigned present_next, present_count;
@@ -238,6 +258,17 @@ bool pgraph_d3d11_compile(PGRAPHD3D11State *r, GlslcStage stage,
                           const char *glsl, D3D11Module *mod,
                           IUnknown **shader);
 void pgraph_d3d11_module_free(D3D11Module *mod);
+
+/* motion.c */
+extern retro_atomic_int_t pgraph_d3d11_motion_wanted;
+void pgraph_d3d11_motion_init(PGRAPHD3D11State *r);
+void pgraph_d3d11_motion_finalize(PGRAPHD3D11State *r);
+const uint8_t *pgraph_d3d11_motion_prev(PGRAPHD3D11State *r,
+                                        const void *binding,
+                                        const uint8_t *ubo, size_t size);
+void pgraph_d3d11_motion_frame(PGRAPHD3D11State *r);
+void pgraph_d3d11_motion_jitter(PGRAPHD3D11State *r, float *x, float *y);
+MString *pgraph_d3d11_motion_source(MString *src, GlslcStage stage);
 
 /* draw.c */
 void pgraph_d3d11_init_draw(PGRAPHState *pg);

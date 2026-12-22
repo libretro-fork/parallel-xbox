@@ -304,6 +304,53 @@ static int d12_setup(void)
    return 1;
 }
 
+/* --upscaler: the frontend's temporal upscaler interface, taking every
+ * frame; --mv N:X:Y prints the motion vector a frame handed over there */
+static int use_upscaler;
+#define MAX_MV 8
+static int mv_at[MAX_MV], mv_x[MAX_MV], mv_y[MAX_MV], mv_done[MAX_MV], nmv;
+static float mv_val[MAX_MV][2];
+static struct retro_hw_upscaler_inputs up_inputs;
+static int up_have;
+static unsigned up_w = 640, up_h = 480;
+
+static bool up_get_request(void *handle, struct retro_hw_upscaler_request *rq)
+{
+   (void)handle;
+   memset(rq, 0, sizeof(*rq));
+   rq->output_width = rq->render_width = rq->max_render_width = up_w;
+   rq->output_height = rq->render_height = rq->max_render_height = up_h;
+   rq->min_render_width = rq->min_render_height = 1;
+   return true;
+}
+
+static void up_set_inputs(void *handle,
+      const struct retro_hw_upscaler_inputs *inputs)
+{
+   (void)handle;
+   up_have = inputs != NULL;
+   if (inputs)
+      up_inputs = *inputs;
+}
+
+static struct retro_hw_render_upscaler_interface up_iface = {
+   RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION, NULL, up_get_request,
+   up_set_inputs
+};
+
+static float half_to_float(unsigned h)
+{
+   int e = (h >> 10) & 31, m = h & 1023;
+   float v = e ? (float)(1024 + m) / 1024.0f : (float)m / 1024.0f;
+   int n = e ? e - 15 : -14;
+   while (n > 0) { v *= 2.0f; n--; }
+   while (n < 0) { v *= 0.5f; n++; }
+   return (h & 0x8000) ? -v : v;
+}
+
+static void d12_read(ID3D12Resource *tex, unsigned w, unsigned h,
+      unsigned bytes, unsigned char *px);
+
 /* The texture the core handed over, copied out on the harness's queue as
  * a frontend copies it, as RGBA rows */
 static void d12_frame(unsigned w, unsigned h, unsigned char **out)
@@ -311,16 +358,7 @@ static void d12_frame(unsigned w, unsigned h, unsigned char **out)
    static unsigned char *px;
    static size_t cap;
    size_t need = (size_t)w * h * 4;
-   D3D12_RESOURCE_DESC desc, bd;
-   D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
-   D3D12_HEAP_PROPERTIES hp;
-   D3D12_TEXTURE_COPY_LOCATION src, dst;
-   ID3D12Resource *buf = NULL;
-   ID3D12CommandList *lists[1];
-   UINT64 total = 0;
-   unsigned char *p = NULL;
    unsigned x, y;
-   HANDLE ev;
    *out = NULL;
    if (!d12_texture)
       return;
@@ -329,6 +367,34 @@ static void d12_frame(unsigned w, unsigned h, unsigned char **out)
       px = (unsigned char *)realloc(px, need);
       cap = need;
    }
+   d12_read(d12_texture, w, h, 4, px);
+   for (y = 0; y < h; y++)
+      for (x = 0; x < w; x++)
+      {
+         unsigned char *p = px + ((size_t)y * w + x) * 4, t = p[0];
+         p[0] = p[2];
+         p[2] = t;
+         p[3] = 255;
+      }
+   *out = px;
+}
+
+/* w x h texels of @bytes each from a texture's first subresource */
+static void d12_read(ID3D12Resource *d12_texture, unsigned w, unsigned h,
+      unsigned bytes, unsigned char *px)
+{
+   size_t need = (size_t)w * h * bytes;
+   D3D12_RESOURCE_DESC desc, bd;
+   D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
+   D3D12_HEAP_PROPERTIES hp;
+   D3D12_TEXTURE_COPY_LOCATION src, dst;
+   ID3D12Resource *buf = NULL;
+   ID3D12CommandList *lists[1];
+   UINT64 total = 0;
+   unsigned char *p = NULL;
+   unsigned y;
+   HANDLE ev;
+   memset(px, 0, need);
    /* the method returns its structure through a pointer */
    ((void (STDMETHODCALLTYPE *)(ID3D12Resource *, D3D12_RESOURCE_DESC *))
       (void *)d12_texture->lpVtbl->GetDesc)(d12_texture, &desc);
@@ -371,19 +437,10 @@ static void d12_frame(unsigned w, unsigned h, unsigned char **out)
    if (SUCCEEDED(ID3D12Resource_Map(buf, 0, NULL, (void **)&p)))
    {
       for (y = 0; y < h && y < desc.Height; y++)
-      {
-         const unsigned char *s = p + fp.Offset +
-            (size_t)y * fp.Footprint.RowPitch;
-         for (x = 0; x < w && x < desc.Width; x++)
-         {
-            px[(y * w + x) * 4 + 0] = s[x * 4 + 2];
-            px[(y * w + x) * 4 + 1] = s[x * 4 + 1];
-            px[(y * w + x) * 4 + 2] = s[x * 4 + 0];
-            px[(y * w + x) * 4 + 3] = 255;
-         }
-      }
+         memcpy(px + (size_t)y * w * bytes,
+               p + fp.Offset + (size_t)y * fp.Footprint.RowPitch,
+               (size_t)(w < desc.Width ? w : (unsigned)desc.Width) * bytes);
       ID3D12Resource_Unmap(buf, 0, NULL);
-      *out = px;
    }
    ID3D12Resource_Release(buf);
 }
@@ -1436,6 +1493,15 @@ static bool env_cb(unsigned cmd, void *data)
             RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION;
          return true;
       }
+#ifdef _WIN32
+      case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE &
+           ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+         if (!use_upscaler || !use_d3d12)
+            return false;
+         *(const struct retro_hw_render_upscaler_interface **)data =
+            &up_iface;
+         return true;
+#endif
       case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE &
            ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 #ifdef _WIN32
@@ -1538,7 +1604,36 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
       unsigned char *vpx = NULL;
 #ifdef _WIN32
       if (use_d3d12 && data == RETRO_HW_FRAME_BUFFER_VALID)
+      {
+         int k;
          d12_frame(w, h, &vpx);
+         up_w = w;
+         up_h = h;
+         /* the frame's motion vectors, where one was asked for */
+         for (k = 0; k < nmv; k++)
+         {
+            static unsigned char *mv;
+            static size_t mv_cap;
+            size_t need = (size_t)w * h * 4;
+            const unsigned char *t;
+            if (run_no_cb < mv_at[k] || mv_done[k] || !up_have
+                  || !up_inputs.motion_vectors.image
+                  || !up_inputs.depth.image)
+               continue;
+            if (need > mv_cap)
+            {
+               mv = (unsigned char *)realloc(mv, need);
+               mv_cap = need;
+            }
+            d12_read((ID3D12Resource *)(uintptr_t)
+                  up_inputs.motion_vectors.image, w, h, 4, mv);
+            t = mv + ((size_t)mv_y[k] * w + mv_x[k]) * 4;
+            mv_val[k][0] = half_to_float(t[0] | (t[1] << 8));
+            mv_val[k][1] = half_to_float(t[2] | (t[3] << 8));
+            mv_done[k] = 1;
+         }
+         up_have = 0;
+      }
       else if (use_d3d11)
          d11_frame(data, w, h, pitch, &vpx);
       else
@@ -1998,6 +2093,16 @@ int main(int argc, char **argv)
          use_d3d11 = 1;
       else if (!strcmp(argv[i], "--d3d12"))
          use_d3d11 = use_d3d12 = 1;
+#ifdef _WIN32
+      else if (!strcmp(argv[i], "--upscaler"))
+         use_upscaler = 1;
+      else if (!strcmp(argv[i], "--mv") && i + 1 < argc && nmv < MAX_MV)
+      {
+         if (sscanf(argv[++i], "%d:%d:%d", &mv_at[nmv], &mv_x[nmv],
+                  &mv_y[nmv]) == 3)
+            nmv++;
+      }
+#endif
       else if (!strcmp(argv[i], "--vulkan-v1"))
          use_vulkan = vulkan_v1 = 1;
       else if (!strcmp(argv[i], "--vulkan-refuse-negotiation"))
@@ -2503,6 +2608,16 @@ int main(int argc, char **argv)
             memcpy(&v, ram + peek[k], 4);
          printf("peek_0x%lx=0x%08x\n", peek[k], v);
       }
+#ifdef _WIN32
+      for (k = 0; k < nmv; k++)
+      {
+         if (mv_done[k])
+            printf("mv_%d_%d_%d=%.1f,%.1f\n", mv_at[k], mv_x[k], mv_y[k],
+                  mv_val[k][0], mv_val[k][1]);
+         else
+            printf("mv_%d_%d_%d=none\n", mv_at[k], mv_x[k], mv_y[k]);
+      }
+#endif
       for (k = 0; k < npixels; k++)
       {
          if (pixel_x[k] >= 0)
