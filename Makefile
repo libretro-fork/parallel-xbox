@@ -550,6 +550,20 @@ $(SPVDXBCTEST): $(CORE_DIR)/libretro/tests/test-spv-dxbc.c \
 spvdxbctest: $(SPVDXBCTEST)
 	$(SPVDXBCTEST) $(CORE_DIR)/libretro/tests/data/spv-dxbc
 
+# SPIR-V to DXIL against the same modules (libretro/tests/test-spv-dxil.c)
+SPVDXILTEST := $(CORE_DIR)/libretro/tests/spvdxiltest$(if $(filter win,$(platform)),.exe,)
+$(SPVDXILTEST): $(CORE_DIR)/libretro/tests/test-spv-dxil.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.h \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c
+	$(CC) -O2 $(ARCH_CFLAGS) -I$(CORE_DIR) \
+		-isystem $(CORE_DIR)/deps/spirv-headers/include -o $@ \
+		$(CORE_DIR)/libretro/tests/test-spv-dxil.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c
+spvdxiltest: $(SPVDXILTEST)
+	$(SPVDXILTEST) $(CORE_DIR)/libretro/tests/data/spv-dxbc
+
 FILEIOTEST := $(CORE_DIR)/libretro/tests/fileiotest$(if $(filter win,$(platform)),.exe,)
 FILEIOTEST_GC := -Wl,--gc-sections
 ifeq ($(platform),osx)
@@ -576,7 +590,7 @@ $(QCOWINPUTTEST): $(CORE_DIR)/libretro/tests/test-qcow2-input-view.c \
 qcowinputtest: $(QCOWINPUTTEST)
 .PHONY: qcowinputtest
 
-.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest fileiotest FORCE spvdxbctest
+.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest fileiotest FORCE spvdxbctest spvdxiltest
 
 -include $(ALL_OBJECTS:.o=.d)
 
