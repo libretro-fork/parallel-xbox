@@ -190,6 +190,7 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_AR },
             { "opengl", OPTION_VAL_OPENGL_AR },
 #ifdef _WIN32
@@ -197,7 +198,7 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -487,6 +488,7 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_AST },
             { "opengl", OPTION_VAL_OPENGL_AST },
 #ifdef _WIN32
@@ -494,7 +496,7 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -784,6 +786,7 @@ struct retro_core_option_v2_definition option_defs_be[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_BE },
             { "opengl", OPTION_VAL_OPENGL_BE },
 #ifdef _WIN32
@@ -791,7 +794,7 @@ struct retro_core_option_v2_definition option_defs_be[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -1081,6 +1084,7 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_BG },
             { "opengl", OPTION_VAL_OPENGL_BG },
 #ifdef _WIN32
@@ -1088,7 +1092,7 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -1245,7 +1249,7 @@ struct retro_core_options_v2 options_bg = {
 #define XEMU_HARD_FPU_LABEL_CA "Emulació del maquinari FPU"
 #define XEMU_HARD_FPU_INFO_0_CA "Fes servir l'amfitrió FPU per l'emulació de x87. És més ràpid però pot provocar alguna imprecisió."
 #define XEMU_RENDERER_LABEL_CA "API de gràfics (Cal reiniciar)"
-#define XEMU_RENDERER_INFO_0_CA "El motor de renderització utilitzat per dibuixar la GPU emulada. Vulkan és l'opció predeterminada; OpenGL és l'alternativa per als controladors en què Vulkan no funciona correctament. Els canvis s'apliquen després de reiniciar RetroArch. Android utilitza sempre Vulkan, mentre que macOS utilitza sempre OpenGL."
+#define XEMU_RENDERER_INFO_0_CA "El motor de renderització utilitzat per dibuixar la GPU emulada. Auto fa servir el del controlador de vídeo de RetroArch (vulkan, glcore o d3d11), i Vulkan amb qualsevol altre controlador. Els canvis s'apliquen després de reiniciar RetroArch. Android utilitza sempre Vulkan, mentre que macOS utilitza sempre OpenGL."
 #define OPTION_VAL_VULKAN_CA NULL
 #define OPTION_VAL_OPENGL_CA NULL
 #define XEMU_ASPECT_RATIO_LABEL_CA "Relació d'aspecte"
@@ -1378,6 +1382,7 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_CA },
             { "opengl", OPTION_VAL_OPENGL_CA },
 #ifdef _WIN32
@@ -1385,7 +1390,7 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -1542,7 +1547,7 @@ struct retro_core_options_v2 options_ca = {
 #define XEMU_HARD_FPU_LABEL_CHS "硬件 FPU 模拟"
 #define XEMU_HARD_FPU_INFO_0_CHS "使用宿主机的 FPU 来模拟 x87 指令。速度更快，但可能会有轻微的精度偏差。"
 #define XEMU_RENDERER_LABEL_CHS "图形 API (需重启)"
-#define XEMU_RENDERER_INFO_0_CHS "用于绘制模拟 GPU 的渲染器。默认为 Vulkan；当驱动程序无法正常运行 Vulkan 时可回退使用 OpenGL。在重启 RetroArch 后生效。Android 始终使用 Vulkan，macOS 始终使用 OpenGL。"
+#define XEMU_RENDERER_INFO_0_CHS "用于绘制模拟 GPU 的渲染器。“自动”使用 RetroArch 视频驱动（vulkan、glcore 或 d3d11）对应的渲染器，其他驱动则使用 Vulkan。在重启 RetroArch 后生效。Android 始终使用 Vulkan，macOS 始终使用 OpenGL。"
 #define OPTION_VAL_VULKAN_CHS NULL
 #define OPTION_VAL_OPENGL_CHS NULL
 #define XEMU_ASPECT_RATIO_LABEL_CHS "宽高比"
@@ -1675,6 +1680,7 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_CHS },
             { "opengl", OPTION_VAL_OPENGL_CHS },
 #ifdef _WIN32
@@ -1682,7 +1688,7 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -1972,6 +1978,7 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_CHT },
             { "opengl", OPTION_VAL_OPENGL_CHT },
 #ifdef _WIN32
@@ -1979,7 +1986,7 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -2269,6 +2276,7 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_CS },
             { "opengl", OPTION_VAL_OPENGL_CS },
 #ifdef _WIN32
@@ -2276,7 +2284,7 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -2566,6 +2574,7 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_CY },
             { "opengl", OPTION_VAL_OPENGL_CY },
 #ifdef _WIN32
@@ -2573,7 +2582,7 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -2863,6 +2872,7 @@ struct retro_core_option_v2_definition option_defs_da[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_DA },
             { "opengl", OPTION_VAL_OPENGL_DA },
 #ifdef _WIN32
@@ -2870,7 +2880,7 @@ struct retro_core_option_v2_definition option_defs_da[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -3027,7 +3037,7 @@ struct retro_core_options_v2 options_da = {
 #define XEMU_HARD_FPU_LABEL_DE "Hardware-FPU-Emulation"
 #define XEMU_HARD_FPU_INFO_0_DE "Für die x87-Emulation die Host-FPU verwenden. Schneller, aber möglicherweise mit geringfügigen Ungenauigkeiten."
 #define XEMU_RENDERER_LABEL_DE "Grafik-API (Neustart)"
-#define XEMU_RENDERER_INFO_0_DE "Renderer für die Darstellung der emulierten GPU. Vulkan ist die Standardeinstellung; OpenGL dient als Ausweichlösung bei Treibern, mit denen Vulkan Probleme verursacht. Änderung wird nach einem Neustart von RetroArch wirksam. Unter Android wird immer Vulkan verwendet, unter macOS immer OpenGL."
+#define XEMU_RENDERER_INFO_0_DE "Renderer für die Darstellung der emulierten GPU. Auto verwendet den des Videotreibers von RetroArch (vulkan, glcore oder d3d11) und bei jedem anderen Treiber Vulkan. Änderung wird nach einem Neustart von RetroArch wirksam. Unter Android wird immer Vulkan verwendet, unter macOS immer OpenGL."
 #define OPTION_VAL_VULKAN_DE NULL
 #define OPTION_VAL_OPENGL_DE NULL
 #define XEMU_ASPECT_RATIO_LABEL_DE "Bildseitenverhältnis"
@@ -3160,6 +3170,7 @@ struct retro_core_option_v2_definition option_defs_de[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_DE },
             { "opengl", OPTION_VAL_OPENGL_DE },
 #ifdef _WIN32
@@ -3167,7 +3178,7 @@ struct retro_core_option_v2_definition option_defs_de[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -3457,6 +3468,7 @@ struct retro_core_option_v2_definition option_defs_el[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_EL },
             { "opengl", OPTION_VAL_OPENGL_EL },
 #ifdef _WIN32
@@ -3464,7 +3476,7 @@ struct retro_core_option_v2_definition option_defs_el[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -3754,6 +3766,7 @@ struct retro_core_option_v2_definition option_defs_en[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_EN },
             { "opengl", OPTION_VAL_OPENGL_EN },
 #ifdef _WIN32
@@ -3761,7 +3774,7 @@ struct retro_core_option_v2_definition option_defs_en[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -4051,6 +4064,7 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_EO },
             { "opengl", OPTION_VAL_OPENGL_EO },
 #ifdef _WIN32
@@ -4058,7 +4072,7 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -4215,7 +4229,7 @@ struct retro_core_options_v2 options_eo = {
 #define XEMU_HARD_FPU_LABEL_ES "Emulación de FPU de hardware"
 #define XEMU_HARD_FPU_INFO_0_ES "Utiliza la FPU del host para emular el código x87. Es más rápido, pero tendrá pequeñas pérdidas de precisión."
 #define XEMU_RENDERER_LABEL_ES "API de gráficos (es necesario reiniciar)"
-#define XEMU_RENDERER_INFO_0_ES "El renderizador con el que se dibujará la GPU emulada. Vulkan es el predeterminado, OpenGL es el de respaldo para aquellos controladores en los que Vulkan dé problemas. Es necesario reiniciar RetroArch. Android utilizará siempre Vulkan y macOS utilizará OpenGL."
+#define XEMU_RENDERER_INFO_0_ES "El renderizador con el que se dibujará la GPU emulada. Auto utiliza el del controlador de vídeo de RetroArch (vulkan, glcore o d3d11) y Vulkan con cualquier otro controlador. Es necesario reiniciar RetroArch. Android utilizará siempre Vulkan y macOS utilizará OpenGL."
 #define OPTION_VAL_VULKAN_ES NULL
 #define OPTION_VAL_OPENGL_ES NULL
 #define XEMU_ASPECT_RATIO_LABEL_ES "Relación de aspecto"
@@ -4348,6 +4362,7 @@ struct retro_core_option_v2_definition option_defs_es[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_ES },
             { "opengl", OPTION_VAL_OPENGL_ES },
 #ifdef _WIN32
@@ -4355,7 +4370,7 @@ struct retro_core_option_v2_definition option_defs_es[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -4645,6 +4660,7 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_FA },
             { "opengl", OPTION_VAL_OPENGL_FA },
 #ifdef _WIN32
@@ -4652,7 +4668,7 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -4942,6 +4958,7 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_FI },
             { "opengl", OPTION_VAL_OPENGL_FI },
 #ifdef _WIN32
@@ -4949,7 +4966,7 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -5106,7 +5123,7 @@ struct retro_core_options_v2 options_fi = {
 #define XEMU_HARD_FPU_LABEL_FR "Émulation matérielle de FPU"
 #define XEMU_HARD_FPU_INFO_0_FR "Utiliser la FPU de l'hôte pour l'émulation x87. Plus rapide, mais peut entraîner de légères imprécisions."
 #define XEMU_RENDERER_LABEL_FR "API graphique (redémarrage)"
-#define XEMU_RENDERER_INFO_0_FR "Le moteur de rendu utilisé pour afficher le processeur graphique émulé. Vulkan est l'option par défaut ; OpenGL sert d'alternative lorsque Vulkan ne fonctionne pas correctement. La modification prend effet après le redémarrage de RetroArch. Android utilise toujours Vulkan, tandis que macOS utilise toujours OpenGL."
+#define XEMU_RENDERER_INFO_0_FR "Le moteur de rendu utilisé pour afficher le processeur graphique émulé. Auto utilise celui du pilote vidéo de RetroArch (vulkan, glcore ou d3d11), et Vulkan avec tout autre pilote. La modification prend effet après le redémarrage de RetroArch. Android utilise toujours Vulkan, tandis que macOS utilise toujours OpenGL."
 #define OPTION_VAL_VULKAN_FR NULL
 #define OPTION_VAL_OPENGL_FR NULL
 #define XEMU_ASPECT_RATIO_LABEL_FR "Rapport d'aspect"
@@ -5239,6 +5256,7 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_FR },
             { "opengl", OPTION_VAL_OPENGL_FR },
 #ifdef _WIN32
@@ -5246,7 +5264,7 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -5403,7 +5421,7 @@ struct retro_core_options_v2 options_fr = {
 #define XEMU_HARD_FPU_LABEL_GA "Aithris FPU trí Chrua-earraí"
 #define XEMU_HARD_FPU_INFO_0_GA "Bain úsáid as FPU an óstaigh le haghaidh aithrise x87. Bíonn sé níos tapúla, ach d’fhéadfadh mion-mhíchruinneas a bheith i gceist."
 #define XEMU_RENDERER_LABEL_GA "API Grafaice (Atosaigh)"
-#define XEMU_RENDERER_INFO_0_GA "An t-inneall rindreála a úsáidtear chun an GPU insamhlaithe a tharraingt. Is é Vulkan an rogha réamhshocraithe; úsáidtear OpenGL mar rogha chúltaca i gcás tiománaithe nach n-oibríonn i gceart le Vulkan. Tiocfaidh an t-athrú i bhfeidhm tar éis RetroArch a atosú. Úsáideann Android Vulkan i gcónaí, agus úsáideann macOS OpenGL i gcónaí."
+#define XEMU_RENDERER_INFO_0_GA "An t-inneall rindreála a úsáidtear chun an GPU insamhlaithe a tharraingt. Úsáideann Auto inneall thiománaí físe RetroArch (vulkan, glcore nó d3d11), agus Vulkan le haon tiománaí eile. Tiocfaidh an t-athrú i bhfeidhm tar éis RetroArch a atosú. Úsáideann Android Vulkan i gcónaí, agus úsáideann macOS OpenGL i gcónaí."
 #define OPTION_VAL_VULKAN_GA NULL
 #define OPTION_VAL_OPENGL_GA NULL
 #define XEMU_ASPECT_RATIO_LABEL_GA "Cóimheas Gnéithe"
@@ -5536,6 +5554,7 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_GA },
             { "opengl", OPTION_VAL_OPENGL_GA },
 #ifdef _WIN32
@@ -5543,7 +5562,7 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -5833,6 +5852,7 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_GL },
             { "opengl", OPTION_VAL_OPENGL_GL },
 #ifdef _WIN32
@@ -5840,7 +5860,7 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -6130,6 +6150,7 @@ struct retro_core_option_v2_definition option_defs_he[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_HE },
             { "opengl", OPTION_VAL_OPENGL_HE },
 #ifdef _WIN32
@@ -6137,7 +6158,7 @@ struct retro_core_option_v2_definition option_defs_he[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -6427,6 +6448,7 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_HR },
             { "opengl", OPTION_VAL_OPENGL_HR },
 #ifdef _WIN32
@@ -6434,7 +6456,7 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -6724,6 +6746,7 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_HU },
             { "opengl", OPTION_VAL_OPENGL_HU },
 #ifdef _WIN32
@@ -6731,7 +6754,7 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -7021,6 +7044,7 @@ struct retro_core_option_v2_definition option_defs_id[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_ID },
             { "opengl", OPTION_VAL_OPENGL_ID },
 #ifdef _WIN32
@@ -7028,7 +7052,7 @@ struct retro_core_option_v2_definition option_defs_id[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -7318,6 +7342,7 @@ struct retro_core_option_v2_definition option_defs_it[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_IT },
             { "opengl", OPTION_VAL_OPENGL_IT },
 #ifdef _WIN32
@@ -7325,7 +7350,7 @@ struct retro_core_option_v2_definition option_defs_it[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -7615,6 +7640,7 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_JA },
             { "opengl", OPTION_VAL_OPENGL_JA },
 #ifdef _WIN32
@@ -7622,7 +7648,7 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -7912,6 +7938,7 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_KO },
             { "opengl", OPTION_VAL_OPENGL_KO },
 #ifdef _WIN32
@@ -7919,7 +7946,7 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -8209,6 +8236,7 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_NL },
             { "opengl", OPTION_VAL_OPENGL_NL },
 #ifdef _WIN32
@@ -8216,7 +8244,7 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -8506,6 +8534,7 @@ struct retro_core_option_v2_definition option_defs_no[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_NO },
             { "opengl", OPTION_VAL_OPENGL_NO },
 #ifdef _WIN32
@@ -8513,7 +8542,7 @@ struct retro_core_option_v2_definition option_defs_no[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -8803,6 +8832,7 @@ struct retro_core_option_v2_definition option_defs_or[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_OR },
             { "opengl", OPTION_VAL_OPENGL_OR },
 #ifdef _WIN32
@@ -8810,7 +8840,7 @@ struct retro_core_option_v2_definition option_defs_or[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -9100,6 +9130,7 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_PL },
             { "opengl", OPTION_VAL_OPENGL_PL },
 #ifdef _WIN32
@@ -9107,7 +9138,7 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -9397,6 +9428,7 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_PT_BR },
             { "opengl", OPTION_VAL_OPENGL_PT_BR },
 #ifdef _WIN32
@@ -9404,7 +9436,7 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -9694,6 +9726,7 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_PT_PT },
             { "opengl", OPTION_VAL_OPENGL_PT_PT },
 #ifdef _WIN32
@@ -9701,7 +9734,7 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -9991,6 +10024,7 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_RU },
             { "opengl", OPTION_VAL_OPENGL_RU },
 #ifdef _WIN32
@@ -9998,7 +10032,7 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -10155,7 +10189,7 @@ struct retro_core_options_v2 options_ru = {
 #define XEMU_HARD_FPU_LABEL_SK "Hardvérová emulácia FPU"
 #define XEMU_HARD_FPU_INFO_0_SK "Použije FPU hostiteľa na emuláciu x87. Rýchlejšie, ale môže mať drobné nepresnosti."
 #define XEMU_RENDERER_LABEL_SK "Grafické API (reštart)"
-#define XEMU_RENDERER_INFO_0_SK "Renderer, ktorým sa kreslí emulované GPU. Vulkan je predvolený; OpenGL je záloha pre ovládače, kde Vulkan nefunguje správne. Prejaví sa po reštarte RetroArchu. Android vždy používa Vulkan, macOS vždy OpenGL."
+#define XEMU_RENDERER_INFO_0_SK "Renderer, ktorým sa kreslí emulované GPU. Auto použije renderer video ovládača RetroArchu (vulkan, glcore alebo d3d11) a pri inom ovládači Vulkan. Prejaví sa po reštarte RetroArchu. Android vždy používa Vulkan, macOS vždy OpenGL."
 #define OPTION_VAL_VULKAN_SK NULL
 #define OPTION_VAL_OPENGL_SK NULL
 #define XEMU_ASPECT_RATIO_LABEL_SK "Pomer strán"
@@ -10288,6 +10322,7 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_SK },
             { "opengl", OPTION_VAL_OPENGL_SK },
 #ifdef _WIN32
@@ -10295,7 +10330,7 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -10585,6 +10620,7 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_SR },
             { "opengl", OPTION_VAL_OPENGL_SR },
 #ifdef _WIN32
@@ -10592,7 +10628,7 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -10749,7 +10785,7 @@ struct retro_core_options_v2 options_sr = {
 #define XEMU_HARD_FPU_LABEL_SV "Maskinvaruemulering av FPU"
 #define XEMU_HARD_FPU_INFO_0_SV "Använd värddatorns FPU för x87-emulering. Det går snabbare men kan ge mindre avvikelser."
 #define XEMU_RENDERER_LABEL_SV "Grafik-API (starta om)"
-#define XEMU_RENDERER_INFO_0_SV "Den renderare som används för den emulerade GPU:n. Vulkan är standard; OpenGL används när Vulkan inte fungerar korrekt med grafikdrivrutinen. Ändringen börjar gälla när RetroArch har startats om. Android använder alltid Vulkan och macOS alltid OpenGL."
+#define XEMU_RENDERER_INFO_0_SV "Den renderare som används för den emulerade GPU:n. Auto använder den som hör till RetroArchs videodrivrutin (vulkan, glcore eller d3d11) och Vulkan med alla andra drivrutiner. Ändringen börjar gälla när RetroArch har startats om. Android använder alltid Vulkan och macOS alltid OpenGL."
 #define OPTION_VAL_VULKAN_SV NULL
 #define OPTION_VAL_OPENGL_SV NULL
 #define XEMU_ASPECT_RATIO_LABEL_SV "Bildformat"
@@ -10882,6 +10918,7 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_SV },
             { "opengl", OPTION_VAL_OPENGL_SV },
 #ifdef _WIN32
@@ -10889,7 +10926,7 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -11179,6 +11216,7 @@ struct retro_core_option_v2_definition option_defs_th[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_TH },
             { "opengl", OPTION_VAL_OPENGL_TH },
 #ifdef _WIN32
@@ -11186,7 +11224,7 @@ struct retro_core_option_v2_definition option_defs_th[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -11476,6 +11514,7 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_TR },
             { "opengl", OPTION_VAL_OPENGL_TR },
 #ifdef _WIN32
@@ -11483,7 +11522,7 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -11773,6 +11812,7 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_TT },
             { "opengl", OPTION_VAL_OPENGL_TT },
 #ifdef _WIN32
@@ -11780,7 +11820,7 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -12070,6 +12110,7 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_UK },
             { "opengl", OPTION_VAL_OPENGL_UK },
 #ifdef _WIN32
@@ -12077,7 +12118,7 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -12367,6 +12408,7 @@ struct retro_core_option_v2_definition option_defs_val[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_VAL },
             { "opengl", OPTION_VAL_OPENGL_VAL },
 #ifdef _WIN32
@@ -12374,7 +12416,7 @@ struct retro_core_option_v2_definition option_defs_val[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",
@@ -12531,7 +12573,7 @@ struct retro_core_options_v2 options_val = {
 #define XEMU_HARD_FPU_LABEL_VN "Mô phỏng bộ xử lý dấu phẩy động bằng phần cứng"
 #define XEMU_HARD_FPU_INFO_0_VN "Sử dụng bộ xử lý dấu phẩy động của máy chủ để mô phỏng x87. Tốc độ nhanh hơn nhưng có thể có một số sai lệch nhỏ."
 #define XEMU_RENDERER_LABEL_VN "Giao diện lập trình đồ họa (cần khởi động lại)"
-#define XEMU_RENDERER_INFO_0_VN "Bộ kết xuất được dùng để vẽ hình ảnh từ bộ xử lý đồ họa mô phỏng. Vulkan là lựa chọn mặc định; OpenGL là phương án thay thế cho các trình điều khiển gặp lỗi với Vulkan. Thiết lập có hiệu lực sau khi khởi động lại RetroArch. Trên Android luôn sử dụng Vulkan, trên macOS luôn sử dụng OpenGL."
+#define XEMU_RENDERER_INFO_0_VN "Bộ kết xuất được dùng để vẽ hình ảnh từ bộ xử lý đồ họa mô phỏng. Auto dùng bộ kết xuất của trình điều khiển video của RetroArch (vulkan, glcore hoặc d3d11), và Vulkan với mọi trình điều khiển khác. Thiết lập có hiệu lực sau khi khởi động lại RetroArch. Trên Android luôn sử dụng Vulkan, trên macOS luôn sử dụng OpenGL."
 #define OPTION_VAL_VULKAN_VN NULL
 #define OPTION_VAL_OPENGL_VN NULL
 #define XEMU_ASPECT_RATIO_LABEL_VN "Tỷ lệ khung hình"
@@ -12664,6 +12706,7 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", OPTION_VAL_VULKAN_VN },
             { "opengl", OPTION_VAL_OPENGL_VN },
 #ifdef _WIN32
@@ -12671,7 +12714,7 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
     {
         "xemu_aspect_ratio",

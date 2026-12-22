@@ -1,8 +1,8 @@
 # Direct3D 11 renderer
 
-Windows only. Core Options > Video > Graphics API (Restart) > Direct3D 11
-selects it; RetroArch then has to use its `d3d11` video driver. Vulkan stays
-the default.
+Windows only. With Core Options > Video > Graphics API (Restart) on Auto,
+the default, it is the renderer whenever RetroArch's video driver is
+`d3d11`; choosing Direct3D 11 there makes RetroArch use that driver.
 
 ## Shaders
 

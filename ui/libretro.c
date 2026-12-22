@@ -138,6 +138,7 @@ static bool use_vulkan = false;
  * frames over as shared textures (pgraph/d3d11/libretro_shared.h) */
 static bool use_d3d11 = false;
 static bool opt_renderer_d3d11 = false;
+static bool opt_renderer_auto = true;
 #define use_gl (!use_vulkan && !use_d3d11)
 static struct retro_rumble_interface rumble;
 /* Graphics API option: Vulkan unless set to OpenGL (read at load) */
@@ -1609,6 +1610,7 @@ static void update_variables(void)
     var.key = "xemu_renderer";
     var.value = NULL;
     if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        opt_renderer_auto = !strcmp(var.value, "auto");
         opt_renderer_d3d11 = !strcmp(var.value, "d3d11");
         opt_renderer_vulkan = !opt_renderer_d3d11 &&
                               strcmp(var.value, "opengl") != 0;
@@ -3476,14 +3478,24 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 
     /* Query the frontend's preferred HW render context */
     unsigned preferred_hw = RETRO_HW_CONTEXT_OPENGL_CORE;
-    if (environ_cb) {
+    bool preferred_known = environ_cb &&
         environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred_hw);
-    }
     LRLOG_INFO("[xemu] Frontend preferred HW render: %u\n", preferred_hw);
 
-    /* The Graphics API option decides, not the frontend's video driver:
-     * RetroArch's preferred context only follows its own driver setting */
+    /* The Graphics API option decides. Auto takes the renderer of the
+     * frontend's video driver, so that driver is not switched under the
+     * user: Direct3D 11 or OpenGL where that is what it draws with, and
+     * Vulkan for Vulkan, for a driver the core has no renderer for and
+     * for a frontend that does not say. */
     bool want_vulkan = opt_renderer_vulkan;
+    bool auto_d3d11 = false;
+    if (opt_renderer_auto) {
+        auto_d3d11 = preferred_known &&
+                     preferred_hw == RETRO_HW_CONTEXT_D3D11;
+        want_vulkan = !(preferred_known &&
+                        (preferred_hw == RETRO_HW_CONTEXT_OPENGL ||
+                         preferred_hw == RETRO_HW_CONTEXT_OPENGL_CORE));
+    }
 #ifdef __ANDROID__
     /* No GL renderer in the Android build: Vulkan, whatever is preferred */
     want_vulkan = true;
@@ -3495,7 +3507,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 #endif
     bool want_d3d11 = false;
 #ifdef _WIN32
-    want_d3d11 = opt_renderer_d3d11;
+    want_d3d11 = opt_renderer_auto ? auto_d3d11 : opt_renderer_d3d11;
+#else
+    (void)auto_d3d11;
 #endif
     if (emu_started_once) {
         /* the machine was started on Vulkan or Direct3D 11 (checked above)

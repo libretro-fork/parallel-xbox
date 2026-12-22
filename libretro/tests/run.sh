@@ -1527,6 +1527,13 @@ case $core in
   set -e
   case $r in
   0) grep -E "pixel_|peek_" "$work/gpu_d11.txt"; gpu_check "$work/gpu_d11.txt" "Direct3D 11"
+     # Graphics API on Auto, its default: the renderer of the frontend's driver
+     echo "== Graphics API Auto on a Direct3D 11 frontend"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --d3d11 \
+       --frames 60 --strict --pixel 25 >"$work/gpu_d11_auto.txt" 2>&1
+     grep -q "Using Direct3D 11 HW rendering" "$work/gpu_d11_auto.txt" || {
+       echo "FAIL: Auto did not pick Direct3D 11 on a Direct3D 11 frontend"; exit 1; }
+     d11_want "$work/gpu_d11_auto.txt" "Auto" "pixel_25=0xff0000"
      echo "== the display at 2x, Direct3D 11"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_surface_scale=2 --frames 485 --strict \

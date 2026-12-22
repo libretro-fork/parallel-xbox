@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Graphics API gains Auto and defaults to it: the core renders with the API of RetroArch's video driver (Vulkan, OpenGL, or Direct3D 11 on Windows) instead of making RetroArch switch drivers, and with Vulkan when the driver is one it has no renderer for. A saved choice of Vulkan, OpenGL or Direct3D 11 is kept. On Windows this makes the new Direct3D 11 renderer the one used with RetroArch's `d3d11` driver.
+
 - Add a Direct3D 11 renderer for Windows: Core Options > Video > Graphics API > Direct3D 11, with RetroArch's `d3d11` video driver. The shader generators' output is translated to DXBC in the core (no HLSL, no compiler DLL). The renderer draws on a device of its own and hands frames to the frontend's as shared textures, so neither waits for the other. It is a first version: Vulkan stays the default, and the video overlay, the texture quality options and the prepared-shader paths are not in it yet. See docs/direct3d11-renderer.md.
 
 - Update libretro-common to RetroArch's current copy (only the files the core builds or includes). BIOS, MCPX ROM and EEPROM images and the OpenGL shader list are now read through one mapped open each instead of separate size, open and read calls; behaviour is unchanged.

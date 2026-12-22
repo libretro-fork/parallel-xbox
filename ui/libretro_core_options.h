@@ -314,10 +314,11 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xemu_renderer",
         "Graphics API (Restart)",
         NULL,
-        "The renderer the emulated GPU is drawn with. Vulkan is the default; OpenGL is the fallback for drivers where Vulkan misbehaves. Takes effect after RetroArch is restarted. Android always uses Vulkan, macOS always OpenGL.",
+        "The renderer the emulated GPU is drawn with. Auto uses the one of RetroArch's video driver (vulkan, glcore or d3d11), and Vulkan with any other driver. Takes effect after RetroArch is restarted. Android always uses Vulkan, macOS always OpenGL.",
         NULL,
         "video",
         {
+            { "auto", "Auto" },
             { "vulkan", "Vulkan" },
             { "opengl", "OpenGL" },
 #ifdef _WIN32
@@ -325,7 +326,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 #endif
             { NULL, NULL },
         },
-        "vulkan"
+        "auto"
     },
 #if !defined(__ANDROID__) && !defined(XEMU_DISABLE_READY_GL)
     {
