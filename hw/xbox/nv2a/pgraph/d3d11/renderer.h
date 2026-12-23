@@ -219,6 +219,7 @@ typedef struct PGRAPHD3D11State {
      * option's whole multiple, or what brings the picture to the size the
      * upscaler asks for (up_scale8, 0 without one) */
     unsigned scale8, up_scale8;
+    unsigned replaced_readbacks;   /* surfaces sent to RAM at a new one */
     int lod_bias8; /* the upscaler's texture LOD bias, in 256ths */
     struct PgraphMotion *mo;
 

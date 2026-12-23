@@ -100,6 +100,10 @@
  *   frames 5500/5520: a triangle through a vertex program that passes its
  *              red on, then through one first met there that swaps red
  *              and green.
+ *   frames 5560-5599: a surface cleared while bound linear and drawn to
+ *              while bound swizzled, each frame; at 5600 the CPU reads
+ *              the last clear's colour beside the triangle and the screen
+ *              goes green (red when it is another).
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -175,6 +179,7 @@ typedef unsigned int u32;
 #define C_H          (1u << C_LOG_H)
 #define ZETA_B       (SURF_B + 0x200000u)
 #define SURF_D       0x01A00000u   /* shown from frame 105 */
+#define SURF_I       0x01E00000u   /* C_W x C_H, swizzled and not by turns */
 #define SURF_F       0x02000000u   /* CPU border, two offset GPU tiles */
 #define SURF_H       0x02800000u   /* direct-layer limit and fallback */
 #define VIDEO_DATA   0x02C00000u
@@ -2019,6 +2024,51 @@ void gpu_main(void)
             method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0);
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (16u << 8));
+        }
+        if (frame >= 5560 && frame < 5600) {
+            /* One surface cleared while it is bound linear and drawn to
+             * while it is bound swizzled, as a game clears and draws a
+             * cube map's faces and their depth buffer: the same picture,
+             * which a renderer keeps without a trip to RAM. At 5600 the
+             * CPU reads the last clear's colour in two corners the
+             * triangle leaves alone: green. */
+            static const u32 v[12] = {
+                0x41000000u, 0x40800000u, 0, 0x3F800000u,   /* 8, 4 */
+                0x41800000u, 0x40800000u, 0, 0x3F800000u,   /* 16, 4 */
+                0x41000000u, 0x41400000u, 0, 0x3F800000u,   /* 8, 12 */
+            };
+
+            method(NV097_SET_SURFACE_CLIP_H, C_W << 16);
+            method(NV097_SET_SURFACE_CLIP_V, C_H << 16);
+            method(NV097_SET_SURFACE_PITCH, (C_W * 4) | ((C_W * 4) << 16));
+            method(NV097_SET_SURFACE_COLOR_OFFSET, SURF_I);
+            method(NV097_SET_COLOR_CLEAR_VALUE, 0xFF000000u | (frame << 8));
+            method(NV097_SET_CLEAR_RECT_H, (C_W - 1) << 16);
+            method(NV097_SET_CLEAR_RECT_V, (C_H - 1) << 16);
+            method(NV097_CLEAR_SURFACE, 0xF0);
+            method(NV097_SET_SURFACE_FORMAT, 0x08u | (2u << 4) | (2u << 8) |
+                                                 ((u32)C_LOG_W << 16) |
+                                                 ((u32)C_LOG_H << 24));
+            method(NV097_SET_BEGIN_END, 5);
+            push(0x40000000u | (12u << 18) | NV097_INLINE_ARRAY);
+            for (u32 i = 0; i < 12; i++) {
+                push(v[i]);
+            }
+            method(NV097_SET_BEGIN_END, 0);
+            method(NV097_SET_SURFACE_CLIP_H, (u32)WIDTH << 16);
+            method(NV097_SET_SURFACE_CLIP_V, (u32)HEIGHT << 16);
+            method(NV097_SET_SURFACE_FORMAT, 0x08u | (2u << 4) | (1u << 8));
+            method(NV097_SET_SURFACE_PITCH, PITCH | ((u32)PITCH << 16));
+            method(NV097_SET_SURFACE_COLOR_OFFSET, SURF_D);
+        }
+        if (frame == 5600) {
+            u32 last = 0xFF000000u | (5599u << 8);
+            int ok;
+
+            texture_cpu_barrier();
+            ok = rd32(SURF_I) == last &&
+                 rd32(SURF_I + (C_W * C_H - 1) * 4) == last;
+            clear(SURF_D, ok ? 0xff00ff00u : 0xffff0000u);
         }
         method(NV097_FLIP_INCREMENT_WRITE, 0);
         kick();

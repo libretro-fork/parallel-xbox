@@ -143,6 +143,13 @@ static void pgraph_d3d11_process_pending(NV2AState *d)
     pfifo_renderer_work_unlock(d);
     if (retro_atomic_load_relaxed_int(&r->seed_writeback_pending)) {
         pgraph_d3d11_seed_write(pg);
+        /* the content goes: what the session cost, beside its seed line */
+        info_report("nv2a: " D3D_NAME ": %u surfaces read back to RAM as "
+                    "another took their place", r->replaced_readbacks);
+        r->replaced_readbacks = 0;
+#ifdef PGRAPH_D3D12
+        x12_report();
+#endif
         pgraph_clear_and_notify(&r->seed_writeback_complete,
                                 &r->seed_writeback_pending);
     }

@@ -65,6 +65,8 @@ void x12_flush(void *x);
 /* Whether the bound state has its pipeline state. If not it is being made
  * on a worker: a draw now would make it itself, and wait for the driver. */
 int x12_pso_ready(void *x);
+void x12_report(void);
+void x12_warm(void *x, void *vs, void *gs, void *ps, unsigned topology);
 void x12_clear_state(void *x);
 struct SpvDxbcResult;
 int x12_spv_to_dxil(const uint32_t *words, size_t num_words,

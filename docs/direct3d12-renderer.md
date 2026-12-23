@@ -101,7 +101,24 @@ again while the frontend reads.
   a draw: a sibling's own pipeline state the first time it meets a blend,
   depth, rasterizer, layout or target combination, a state that has no
   sibling, and the renderer's own blit and clear passes. In the first 400
-  frames of a Dead or Alive 3 fight that is about half of them.
+  frames of a Dead or Alive 3 fight that is about half of them. Shaders the
+  worker has just built go through a pipeline state of no use but this one
+  there (`x12_warm`), so that the driver compiles them on the worker and a
+  pipeline state a draw then makes with them finds them compiled, where
+  the driver keeps what it compiled; one a draw makes with shaders the
+  front compiled at that draw is still compiled there.
+- the renderer waits for the GPU where it reads a surface back for the CPU,
+  and where a ring of allocators, upload pages or descriptor tables has
+  come round to an entry the GPU still uses.
+
+## What a session cost
+
+When the content is closed the log has, beside the shader seed's line, how
+many surfaces went to RAM because another took their place, how many
+command lists were submitted, how often the renderer waited for the GPU and
+for which of the reasons above, and how many pipeline states were made at a
+draw (and how many of those with shaders the driver had not compiled yet)
+against how many ahead. A report of stutter is read from those lines.
 - uploads larger than a page and the first page of a kind allocate
 
 ## Tests

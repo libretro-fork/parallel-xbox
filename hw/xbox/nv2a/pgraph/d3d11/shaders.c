@@ -761,6 +761,13 @@ static void spec_worker_fn(void *opaque)
         if ((unsigned)retro_atomic_load_acquire_int(&spec_gen_live) ==
             job->gen) {
             binding_build(job->device, job->gen, &job->built, false);
+#ifdef PGRAPH_D3D12
+            /* and what the driver makes of them, here and not at a draw */
+            if (!job->built.failed) {
+                x12_warm(job->device, job->built.vs, job->built.gs,
+                         job->built.ps, job->built.topology);
+            }
+#endif
         }
         /* as many slots as the ring holds numbers: always room */
         retro_spsc_write(&spec_out, &slot, sizeof(slot));

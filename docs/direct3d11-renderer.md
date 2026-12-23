@@ -102,6 +102,13 @@ composed again, since its picture changes with no draw.
 - GPU tiles inside a framebuffer the CPU draws are composed at the Xbox's
   resolution, not the internal one
 - a surface the CPU reads is read back whole
+- a surface replaced by one of another format, size or pitch at its address
+  goes to RAM first, which waits for the GPU. One that only changes between
+  swizzled and not is the same picture and stays where it is, as on the
+  other renderers: a game that draws a cube map's faces binds their depth
+  buffer so by turns (Dead or Alive 3, some 1500 trips in its first five
+  thousand frames before). The log counts these trips when the content is
+  closed.
 
 ## Tests
 

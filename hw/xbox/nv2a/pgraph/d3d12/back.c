@@ -155,6 +155,9 @@ typedef struct X12Shader {
     X12Obj o;
     size_t size;
     bool used; /* in a pipeline state */
+    /* ...that the driver has made: it has compiled this. Set by the
+     * draw thread and by whichever worker warms it. */
+    retro_atomic_int_t compiled;
     uint8_t bytes[1];
 } X12Shader;
 
@@ -305,7 +308,18 @@ static void retire_drain(X12 *x)
 
 static void submit(X12 *x);
 
-static void wait_for(X12 *x, unsigned value)
+/* What a session cost the draw thread, for the log when the device goes:
+ * the times it stood still for the GPU, by what it needed (W_*), and the
+ * pipeline states it made itself, apart by whether the driver had already
+ * compiled their shaders. */
+enum {
+    W_RETIRE, W_ALLOCATOR, W_PAGE, W_READBACK, W_SRV_TABLES,
+    W_SAMPLER_TABLES, W_END, W_SITES
+};
+static unsigned st_waits[W_SITES], st_submits, st_pso_cold, st_pso_warm,
+                st_pso_ahead;
+
+static void wait_for(X12 *x, unsigned value, int site)
 {
     if ((int)(value - x->submitted) > 0) {
         submit(x);
@@ -313,6 +327,7 @@ static void wait_for(X12 *x, unsigned value)
     if ((int)(completed(x) - value) >= 0) {
         return;
     }
+    st_waits[site]++;
     if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(x->fence, value,
                                                    x->event))) {
         WaitForSingleObject(x->event, 2000);
@@ -326,7 +341,7 @@ static void retire(X12 *x, void *p)
         return;
     }
     if (x->retire_w - x->retire_r == X12_RETIRE) {
-        wait_for(x, x->retire[x->retire_r % X12_RETIRE].fence);
+        wait_for(x, x->retire[x->retire_r % X12_RETIRE].fence, W_RETIRE);
         retire_drain(x);
     }
     x->retire[x->retire_w % X12_RETIRE].p = p;
@@ -375,6 +390,8 @@ static void submit(X12 *x)
     unsigned i, pick = x->n_alloc;
     X12Query *q = x->q_open;
 
+    st_submits++;
+
     if (q) {
         /* a query lies within one list: the rest of it in the next */
         query_segment_end(x, q);
@@ -409,7 +426,7 @@ static void submit(X12 *x)
             x->n_alloc++;
         } else {
             pick = (x->cur_alloc + 1) % x->n_alloc;
-            wait_for(x, x->alloc[pick].fence);
+            wait_for(x, x->alloc[pick].fence, W_ALLOCATOR);
         }
     }
     x->cur_alloc = pick;
@@ -518,7 +535,7 @@ static void pages_next(X12 *x, X12Pages *pg)
     }
     if (pg->n > 1) {
         i = (pg->cur + 1) % pg->n;
-        wait_for(x, pg->p[i].fence);
+        wait_for(x, pg->p[i].fence, W_PAGE);
         pg->cur = i;
     }
 }
@@ -1030,7 +1047,7 @@ HRESULT x12_map(void *xv, void *res, D3D11_MAP how,
         if (how != D3D11_MAP_READ || !t->rb) {
             return S_OK;
         }
-        wait_for(x, t->rb_fence);
+        wait_for(x, t->rb_fence, W_READBACK);
         if (FAILED(ID3D12Resource_Map(t->rb, 0, NULL, (void **)&p))) {
             return E_FAIL;
         }
@@ -1342,6 +1359,156 @@ static unsigned topology_type(unsigned t)
     }
 }
 
+/* --- Shaders the driver has compiled ----------------------------------------
+ *
+ * A shader here is bytes until a pipeline state is made with it: that is
+ * where the driver compiles it, and what a draw waits for when the pipeline
+ * state is made at the draw. So the thread that builds a state's shaders
+ * (the front's worker) has the driver compile them too, by making one
+ * pipeline state with them that nothing draws with: plain blending, no
+ * depth, an input layout read off the vertex stage's own signature. The
+ * pipeline states draws do ask for differ from it in fixed state, which a
+ * driver that keeps its compiled shaders by their bytes does not compile
+ * again for. */
+static bool shader_compiled(X12Shader *s)
+{
+    return retro_atomic_load_relaxed_int(&s->compiled) != 0;
+}
+
+static void shaders_compiled(X12Shader *vs, X12Shader *gs, X12Shader *ps)
+{
+    retro_atomic_store_relaxed_int(&vs->compiled, 1);
+    if (gs) {
+        retro_atomic_store_relaxed_int(&gs->compiled, 1);
+    }
+    retro_atomic_store_relaxed_int(&ps->compiled, 1);
+}
+
+/* A part of a shader's container: its bytes, and how many */
+static const uint8_t *shader_part(const X12Shader *s, const char *tag,
+                                  uint32_t *len)
+{
+    uint32_t n, i, off;
+
+    if (s->size < 32) {
+        return NULL;
+    }
+    memcpy(&n, s->bytes + 28, 4);
+    for (i = 0; i < n && 32 + (size_t)(i + 1) * 4 <= s->size; i++) {
+        memcpy(&off, s->bytes + 32 + i * 4, 4);
+        if ((size_t)off + 8 > s->size) {
+            return NULL;
+        }
+        memcpy(len, s->bytes + off + 4, 4);
+        if (!memcmp(s->bytes + off, tag, 4)) {
+            return (size_t)off + 8 + *len <= s->size ? s->bytes + off + 8
+                                                    : NULL;
+        }
+    }
+    return NULL;
+}
+
+void x12_warm(void *xv, void *vsv, void *gsv, void *psv, unsigned topology)
+{
+    X12 *x = xv;
+    X12Shader *vs = vsv, *gs = gsv, *ps = psv;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
+    D3D12_INPUT_ELEMENT_DESC el[16];
+    ID3D12PipelineState *pso = NULL;
+    const uint8_t *sig;
+    uint32_t len = 0, n = 0, i, used = 0;
+
+    if (!vs || !ps ||
+        (shader_compiled(vs) && shader_compiled(ps) &&
+         (!gs || shader_compiled(gs)))) {
+        return;
+    }
+    memset(&d, 0, sizeof(d));
+    memset(el, 0, sizeof(el));
+    d.pRootSignature = x->root;
+    d.VS.pShaderBytecode = vs->bytes;
+    d.VS.BytecodeLength = vs->size;
+    if (gs) {
+        d.GS.pShaderBytecode = gs->bytes;
+        d.GS.BytecodeLength = gs->size;
+    }
+    d.PS.pShaderBytecode = ps->bytes;
+    d.PS.BytecodeLength = ps->size;
+    /* every attribute the vertex stage reads, four of its kind each */
+    sig = shader_part(vs, "ISG1", &len);
+    if (sig && len >= 8) {
+        memcpy(&n, sig, 4);
+    }
+    for (i = 0; i < n && used < 16 && 8 + (size_t)(i + 1) * 32 <= len; i++) {
+        const uint8_t *e = sig + 8 + i * 32;
+        uint32_t name, index, sysval, ctype;
+
+        memcpy(&name, e + 4, 4);
+        memcpy(&index, e + 8, 4);
+        memcpy(&sysval, e + 12, 4);
+        memcpy(&ctype, e + 16, 4);
+        if (sysval || name >= len) {
+            continue;
+        }
+        el[used].SemanticName = (const char *)sig + name;
+        el[used].SemanticIndex = index;
+        el[used].Format = ctype == 1 ? DXGI_FORMAT_R32G32B32A32_UINT
+                        : ctype == 2 ? DXGI_FORMAT_R32G32B32A32_SINT
+                                     : DXGI_FORMAT_R32G32B32A32_FLOAT;
+        el[used].AlignedByteOffset = used * 16;
+        used++;
+    }
+    d.InputLayout.pInputElementDescs = el;
+    d.InputLayout.NumElements = used;
+    for (i = 0; i < 8; i++) {
+        d.BlendState.RenderTarget[i].SrcBlend = D3D12_BLEND_ONE;
+        d.BlendState.RenderTarget[i].DestBlend = D3D12_BLEND_ZERO;
+        d.BlendState.RenderTarget[i].BlendOp = D3D12_BLEND_OP_ADD;
+        d.BlendState.RenderTarget[i].SrcBlendAlpha = D3D12_BLEND_ONE;
+        d.BlendState.RenderTarget[i].DestBlendAlpha = D3D12_BLEND_ZERO;
+        d.BlendState.RenderTarget[i].BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        d.BlendState.RenderTarget[i].LogicOp = D3D12_LOGIC_OP_NOOP;
+        d.BlendState.RenderTarget[i].RenderTargetWriteMask = 0xf;
+    }
+    d.SampleMask = 0xffffffffu;
+    d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    d.RasterizerState.DepthClipEnable = TRUE;
+    d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    d.DepthStencilState.FrontFace.StencilFailOp = D3D12_STENCIL_OP_KEEP;
+    d.DepthStencilState.FrontFace.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
+    d.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_KEEP;
+    d.DepthStencilState.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    d.DepthStencilState.BackFace = d.DepthStencilState.FrontFace;
+    d.PrimitiveTopologyType = topology_type(topology);
+    /* the targets a state draws to: the picture, and the motion vectors
+     * where the pixel stage writes them */
+    d.NumRenderTargets = 1;
+    d.RTVFormats[0] = DXGI_FORMAT_B8G8R8A8_UNORM;
+    sig = shader_part(ps, "OSG1", &len);
+    n = 0;
+    if (sig && len >= 8) {
+        memcpy(&n, sig, 4);
+    }
+    for (i = 0; i < n && 8 + (size_t)(i + 1) * 32 <= len; i++) {
+        uint32_t sysval, index;
+
+        memcpy(&index, sig + 8 + i * 32 + 8, 4);
+        memcpy(&sysval, sig + 8 + i * 32 + 12, 4);
+        if (sysval == 64 && index == 1) {
+            d.NumRenderTargets = 2;
+            d.RTVFormats[1] = DXGI_FORMAT_R16G16_FLOAT;
+        }
+    }
+    d.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    d.SampleDesc.Count = 1;
+    if (SUCCEEDED(ID3D12Device_CreateGraphicsPipelineState(
+            x->dev, &d, &x12_IID_PipelineState, (void **)&pso)) && pso) {
+        ID3D12PipelineState_Release(pso);
+        shaders_compiled(vs, gs, ps);
+    }
+}
+
 /* --- Pipeline states made ahead ---------------------------------------------
  *
  * Making one is where the driver compiles. The front asks, before a draw,
@@ -1484,7 +1651,11 @@ static unsigned pso_land(X12 *x)
 
         retro_spsc_read(&pso_out, &slot, sizeof(slot));
         job = &pso_jobs[slot % X12_PSO_JOBS];
+        if (job->pso) {
+            shaders_compiled(job->vs, job->gs, job->ps);
+        }
         if (job->x == x && !pso_find(x, &job->key)) {
+            st_pso_ahead++;
             pso_insert(x, &job->key, job->pso);
         } else if (job->pso) {
             ID3D12PipelineState_Release(job->pso);
@@ -1572,7 +1743,16 @@ static ID3D12PipelineState *pso_get(X12 *x)
         return p->pso;
     }
     /* not asked for ahead, or no other shaders to draw with meanwhile */
+    if (shader_compiled(x->vs) && shader_compiled(x->ps) &&
+        (!x->gs || shader_compiled(x->gs))) {
+        st_pso_warm++;
+    } else {
+        st_pso_cold++;
+    }
     pso = pso_make(x, &k);
+    if (pso) {
+        shaders_compiled(x->vs, x->gs, x->ps);
+    }
     pso_insert(x, &k, pso);
     return pso;
 }
@@ -1787,7 +1967,7 @@ static void srv_table(X12 *x)
 
         x->seg_fence[prev] = pending(x);
         if ((int)(completed(x) - x->seg_fence[seg]) < 0) {
-            wait_for(x, x->seg_fence[seg]);
+            wait_for(x, x->seg_fence[seg], W_SRV_TABLES);
         }
     }
     for (i = 0; i < 4; i++) {
@@ -1823,7 +2003,7 @@ static void sampler_table(X12 *x)
     if (!x->combos[at].used || tries == X12_SAMPLER_TABLES) {
         if (x->n_combos >= X12_SAMPLER_TABLES * 3 / 4) {
             /* nearly full: every table over, once nothing reads them */
-            wait_for(x, pending(x));
+            wait_for(x, pending(x), W_SAMPLER_TABLES);
             memset(x->combos, 0, sizeof(x->combos));
             x->n_combos = 0;
             at = (h ^ (h >> 13)) % X12_SAMPLER_TABLES;
@@ -2093,6 +2273,26 @@ void x12_addref(void *o)
     InterlockedIncrement(&((X12Obj *)o)->refs);
 }
 
+/* The counters above into the log, when the renderer goes */
+void x12_report(void)
+{
+    info_report("nv2a: d3d12: %u submits, %u waits for the GPU (retired %u, "
+                "allocators %u, upload pages %u, readbacks %u, texture "
+                "tables %u, sampler tables %u)",
+                st_submits,
+                st_waits[W_RETIRE] + st_waits[W_ALLOCATOR] +
+                    st_waits[W_PAGE] + st_waits[W_READBACK] +
+                    st_waits[W_SRV_TABLES] + st_waits[W_SAMPLER_TABLES],
+                st_waits[W_RETIRE], st_waits[W_ALLOCATOR], st_waits[W_PAGE],
+                st_waits[W_READBACK], st_waits[W_SRV_TABLES],
+                st_waits[W_SAMPLER_TABLES]);
+    info_report("nv2a: d3d12: pipeline states: %u made at a draw, %u of "
+                "them with shaders not compiled yet; %u made ahead",
+                st_pso_cold + st_pso_warm, st_pso_cold, st_pso_ahead);
+    memset(st_waits, 0, sizeof(st_waits));
+    st_submits = st_pso_cold = st_pso_warm = st_pso_ahead = 0;
+}
+
 static void device_free(X12 *x)
 {
     unsigned i;
@@ -2102,7 +2302,7 @@ static void device_free(X12 *x)
     while (pso_land(x)) {
         Sleep(1);
     }
-    wait_for(x, pending(x));
+    wait_for(x, pending(x), W_END);
     for (i = 0; i < X12_PSOS; i++) {
         if (x->psos[i].pso) {
             ID3D12PipelineState_Release(x->psos[i].pso);

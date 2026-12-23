@@ -1491,10 +1491,10 @@ overlay_check() {
     ov_what=$1; shift
     echo "== the video overlay and flat shading, $ov_what"
     timeout 900 $h "$(path "$core")" "$(path "$work/sysg")" $gpu "$@" \
-      --guest-frames 0x30000c --frames 5540 --strict \
+      --guest-frames 0x30000c --frames 5630 --strict \
       --pixel 5410:200:150 --pixel 5410:440:350 --pixel 5430:320:200 \
       --pixel 5450:320:200 --pixel 5505:320:250 --pixel 5525:320:250 \
-      --pixel 5525:20:20 \
+      --pixel 5525:20:20 --pixel 5615:320:250 \
       --pixel 470:32:120 --pixel 470:10:120 --pixel 480:10:120 \
       --pixel 484:10:120 --pixel 505:10:120 --pixel 5305:90:310 \
       --pixel 5305:120:310 --pixel 5305:72:310 --pixel 5305:90:340 \
@@ -1524,6 +1524,21 @@ overlay_check() {
         grep -q "^$want$" "$work/gpu_overlay.txt" || {
             echo "FAIL: $ov_what vertex programs: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
     done
+    # A surface cleared while bound linear and drawn to while bound swizzled
+    # (frames 5560 to 5599) keeps its picture: the CPU reads the last
+    # clear's colour beside the triangle at 5600. On Direct3D it
+    # stays on the GPU meanwhile: each trip to RAM there was a wait for
+    # the GPU, some 1500 of them in Dead or Alive 3's first five thousand
+    # frames, where the depth buffer of a cube map's faces is bound so.
+    grep -q "^pixel_5615_320_250=0x00ff00$" "$work/gpu_overlay.txt" || {
+        echo "FAIL: $ov_what: a surface bound swizzled and not by turns lost its picture: $(grep "^pixel_5615_320_250=" "$work/gpu_overlay.txt")"; exit 1; }
+    case "$ov_what" in
+    Direct3D*)
+        n=$(sed -n 's/.*: \([0-9]*\) surfaces read back to RAM as another took their place.*/\1/p' "$work/gpu_overlay.txt" | tail -1)
+        [ -n "$n" ] && [ "$n" -lt 20 ] || {
+            echo "FAIL: $ov_what: ${n:-no count of} surfaces read back to RAM as another took their place, fewer than 20 expected"; exit 1; }
+        ;;
+    esac
     [ "${noflat:-}" = all ] && return 0
     for want in \
       "pixel_5410_200_150=0x00ff00" "pixel_5410_440_350=0x00ff00" \

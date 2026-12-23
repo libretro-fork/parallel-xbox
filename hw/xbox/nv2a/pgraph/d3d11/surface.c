@@ -408,6 +408,7 @@ static void surface_destroy(NV2AState *d, D3D11Surface *s)
 static void surface_evict(NV2AState *d, D3D11Surface *s)
 {
     if (s->draw_dirty) {
+        d->pgraph.d3d11_renderer_state->replaced_readbacks++;
         surface_download(d, s);
     }
     surface_destroy(d, s);
@@ -818,6 +819,12 @@ static void update_surface_part(NV2AState *d, bool upload, bool color)
             return;
         }
         found = pgraph_d3d11_surface_get(d, target.vram_addr);
+        if (found && found->swizzle != target.swizzle &&
+            found->size == target.size) {
+            /* the same picture in another order in RAM: kept, as the
+             * other renderers keep it, with no trip to RAM and back */
+            found->swizzle = target.swizzle;
+        }
         if (found && !surface_matches(found, &target)) {
             surface_evict(d, found);
             found = NULL;
