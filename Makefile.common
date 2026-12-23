@@ -721,5 +721,14 @@ SOURCES_TARGET += \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/renderer.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/shaders.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/surface.c \
-	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/texture.c
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d12/texture.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-sm3.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/back.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/display.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/draw.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/motion.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/renderer.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/shaders.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/surface.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d9/texture.c
 endif

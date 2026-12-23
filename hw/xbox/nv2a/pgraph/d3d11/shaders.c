@@ -237,8 +237,14 @@ static MString *points_as_quads(MString *src, bool vertex, bool sprite)
     mstring_append_fmt(
         out,
         "  {\n"
+#ifdef PGRAPH_D3D9
+        /* no bits in shader model 3 */
+        "    float pn = float(gl_VertexIndex);\n"
+        "    vec2 pc = vec2(pn - 2.0 * floor(pn * 0.5), floor(pn * 0.5));\n"
+#else
         "    vec2 pc = vec2(float(gl_VertexIndex & 1),\n"
         "                   float((gl_VertexIndex >> 1) & 1));\n"
+#endif
         "    oPos.xy += (pc - vec2(0.5)) * 2.0 * max(oPts.x, 1.0) * oPos.w /\n"
         "               (surfaceSize * pointScale);\n"
         "%s"
@@ -264,8 +270,47 @@ static MString *source_replace(MString *src, const char *what,
     return out;
 }
 
+#ifdef PGRAPH_D3D9
+/* Shader model 3 has no register for a vertex's number: the back feeds it
+ * as an input of its own (X9_INDEX_LOCATION), which a vertex array of the
+ * guest's at that location gives way to. */
+static MString *vertex_number_input(MString *src)
+{
+    static const char decl[] = "layout(location = 15) in vec4 v15;\n";
+    static const char first[] = "\nvoid main()";
+    const char *s = mstring_get_str(src), *p, *m = strstr(s, first);
+    MString *out;
+
+    if (!strstr(s, "gl_VertexIndex") || !m) {
+        return src;
+    }
+    out = mstring_from_fmt("%.*s\nlayout(location = %d) in float "
+                           "x9VertexNumber;\n",
+                           (int)(m - s), s, X9_INDEX_LOCATION);
+    for (s = m; (p = strstr(s, "gl_VertexIndex")); s = p + 14) {
+        mstring_append_fmt(out, "%.*s", (int)(p - s), s);
+        mstring_append(out, "int(x9VertexNumber)");
+    }
+    mstring_append(out, s);
+    mstring_unref(src);
+    return source_replace(out, decl, "vec4 v15 = vec4(0.0, 0.0, 0.0, 1.0);\n");
+}
+#endif
+
 static D3D11_PRIMITIVE_TOPOLOGY topology_for_state(const ShaderState *st)
 {
+#ifdef PGRAPH_D3D9
+    /* no geometry stage: quads are drawn as the triangles they are
+     * (draw.c), and a polygon mode is the device's fill mode */
+    switch (st->geom.primitive_mode) {
+    case PRIM_TYPE_QUADS:
+        return D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    case PRIM_TYPE_QUAD_STRIP:
+        return D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+    default:
+        break;
+    }
+#endif
     switch (st->geom.primitive_mode) {
     case PRIM_TYPE_POINTS:
         /* a quad an instance (points_as_quads) */
@@ -296,7 +341,11 @@ static D3D11_PRIMITIVE_TOPOLOGY topology_for_state(const ShaderState *st)
 static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
 {
     const ShaderState *st = &b->state;
+#ifdef PGRAPH_D3D9
+    bool need_gs = false;
+#else
     bool need_gs = pgraph_glsl_need_geom(&st->geom);
+#endif
     MString *src;
     int i;
 
@@ -322,9 +371,16 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
         GenVshGlslOptions vo = { .vulkan = true, .prefix_outputs = need_gs,
                                  .ubo_binding = 0 };
 
+#ifdef PGRAPH_D3D9
+        src = pgraph_glsl_gen_vsh_sm3(&st->vsh, vo);
+#else
         src = pgraph_glsl_gen_vsh(&st->vsh, vo);
+#endif
         if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
             src = points_as_quads(src, true, st->psh.point_sprite);
+#ifdef PGRAPH_D3D9
+            src = vertex_number_input(src);
+#endif
         }
         if (b->motion) {
             src = pgraph_d3d11_motion_source(src, GLSLC_STAGE_VERTEX);
@@ -340,7 +396,11 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
         GenPshGlslOptions po = { .vulkan = true, .ubo_binding = 0,
                                  .tex_binding = 0, .depth24_float = true };
 
+#ifdef PGRAPH_D3D9
+        src = pgraph_glsl_gen_psh_sm3(&st->psh, po);
+#else
         src = pgraph_glsl_gen_psh(&st->psh, po);
+#endif
         /* host pixels a guest pixel as a fraction (update_uniforms) */
         src = source_replace(src, "ivec2 surfaceScale", "vec2 surfaceScale");
         if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
@@ -403,6 +463,9 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
     for (i = 0; i < PshUniform__COUNT; i++) {
         b->psh_locs[i] = uniform_loc(&b->psh.uniforms, PshUniformInfo[i].name);
     }
+#ifdef PGRAPH_D3D9
+    b->tex_size_loc = uniform_loc(&b->psh.uniforms, "sm3TexSize");
+#endif
     b->failed = false;
 }
 
@@ -568,6 +631,9 @@ static void spec_land(PGRAPHD3D11State *r)
             b->motion = job->built.motion;
             b->prev_loc = job->built.prev_loc;
             b->jitter_loc = job->built.jitter_loc;
+#ifdef PGRAPH_D3D9
+            b->tex_size_loc = job->built.tex_size_loc;
+#endif
             b->prev_members = job->built.prev_members;
             memcpy(b->prev_map, job->built.prev_map, sizeof(b->prev_map));
             b->failed = job->built.failed;
@@ -619,6 +685,14 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
 {
     ShaderState sib = b->state;
 
+#ifdef PGRAPH_D3D9
+    /* The dynamic siblings need more registers than shader model 3 has:
+     * a state is built where it is first met */
+    (void)sib;
+    (void)hash;
+    binding_build(r->device, b);
+    return b;
+#endif
     if (spec_start() && pgraph_glsl_psh_canonicalize_dynamic(&sib.psh)) {
         uint64_t sh = xxh3_64((const uint8_t *)&sib, sizeof(sib), 0);
         /* b was the last one looked up: not the one this evicts */
@@ -709,6 +783,13 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
     }
     apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
                    PshUniform__COUNT);
+#ifdef PGRAPH_D3D9
+    if (b->tex_size_loc > 0) {
+        uniform_write(&b->psh, &b->psh.uniforms, b->psh.ubo, b->psh.ubo_size,
+                      &b->psh.ubo_dirty, b->tex_size_loc, r->texture_size,
+                      sizeof(r->texture_size));
+    }
+#endif
     flush_cb(r, b->vsh.cb, b->vsh.ubo, b->vsh.ubo_size, &b->vsh.ubo_dirty);
     flush_cb(r, b->psh.cb, b->psh.ubo, b->psh.ubo_size, &b->psh.ubo_dirty);
 }

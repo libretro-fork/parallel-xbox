@@ -236,6 +236,142 @@ static void d11_frame(const void *data, unsigned w, unsigned h, size_t pitch,
    }
 }
 
+/* --d3d9 (Windows): a Direct3D 9 device (Ex where there is one) and the
+ * version 1 render interface. The harness draws nothing, so the device is
+ * never in use when the core asks for it. */
+#include <d3d9.h>
+#include <libretro_d3d9.h>
+static IDirect3DDevice9 *d9_dev;
+static IDirect3DTexture9 *d9_tex;
+static struct retro_hw_render_interface_d3d9 d9_iface;
+static int d9_locks, d9_frames_tex;
+
+static bool d9_lock(void *handle)
+{
+   (void)handle;
+   d9_locks++;
+   return false;
+}
+
+static void d9_unlock(void *handle)
+{
+   (void)handle;
+   d9_locks--;
+}
+
+static void d9_set_texture(void *handle, LPDIRECT3DTEXTURE9 texture)
+{
+   (void)handle;
+   if (d9_locks != 1)
+      fprintf(stderr, "d3d9: set_texture without the device held\n");
+   if (texture)
+      IDirect3DTexture9_AddRef(texture);
+   if (d9_tex)
+      IDirect3DTexture9_Release(d9_tex);
+   d9_tex = texture;
+}
+
+static unsigned d9_sync_index(void *handle) { (void)handle; return 0; }
+static unsigned d9_sync_mask(void *handle) { (void)handle; return 1; }
+static void d9_wait_sync(void *handle) { (void)handle; }
+
+static int d9_setup(void)
+{
+   typedef HRESULT (WINAPI *create_ex_t)(UINT, IDirect3D9Ex **);
+   HMODULE lib = LoadLibraryA("d3d9.dll");
+   create_ex_t create_ex = lib
+      ? (create_ex_t)(void *)GetProcAddress(lib, "Direct3DCreate9Ex") : NULL;
+   IDirect3D9Ex *ex = NULL;
+   IDirect3D9 *d3d = NULL;
+   D3DPRESENT_PARAMETERS pp;
+   HWND win = CreateWindowExA(0, "STATIC", "harness", WS_POPUP, 0, 0, 16, 16,
+         NULL, NULL, NULL, NULL);
+   memset(&pp, 0, sizeof(pp));
+   pp.Windowed = TRUE;
+   pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+   pp.BackBufferWidth = pp.BackBufferHeight = 16;
+   pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+   pp.hDeviceWindow = win;
+   if (create_ex && SUCCEEDED(create_ex(D3D_SDK_VERSION, &ex)) && ex
+         && FAILED(IDirect3D9Ex_CreateDeviceEx(ex, 0, D3DDEVTYPE_HAL, win,
+               D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE
+               | D3DCREATE_MULTITHREADED, &pp, NULL,
+               (IDirect3DDevice9Ex **)&d9_dev)))
+      d9_dev = NULL;
+   if (!d9_dev)
+   {
+      d3d = Direct3DCreate9(D3D_SDK_VERSION);
+      if (!d3d || FAILED(IDirect3D9_CreateDevice(d3d, 0, D3DDEVTYPE_HAL,
+                  win, D3DCREATE_HARDWARE_VERTEXPROCESSING
+                  | D3DCREATE_FPU_PRESERVE | D3DCREATE_MULTITHREADED, &pp,
+                  &d9_dev)))
+         return 0;
+   }
+   d9_iface.interface_type = RETRO_HW_RENDER_INTERFACE_D3D9;
+   d9_iface.interface_version = RETRO_HW_RENDER_INTERFACE_D3D9_VERSION;
+   d9_iface.device = d9_dev;
+   d9_iface.lock_context = d9_lock;
+   d9_iface.unlock_context = d9_unlock;
+   d9_iface.set_texture = d9_set_texture;
+   d9_iface.get_sync_index = d9_sync_index;
+   d9_iface.get_sync_index_mask = d9_sync_mask;
+   d9_iface.wait_sync_index = d9_wait_sync;
+   return 1;
+}
+
+/* as d11_frame: the texture the core handed over, or its memory */
+static void d9_frame(const void *data, unsigned w, unsigned h, size_t pitch,
+      unsigned char **out)
+{
+   static unsigned char *px;
+   static size_t cap;
+   size_t need = (size_t)w * h * 4;
+   IDirect3DSurface9 *rt = NULL, *mem = NULL;
+   D3DSURFACE_DESC desc;
+   D3DLOCKED_RECT lr;
+   unsigned x, y;
+   if (data != RETRO_HW_FRAME_BUFFER_VALID)
+   {
+      d11_frame(data, w, h, pitch, out);
+      return;
+   }
+   *out = NULL;
+   if (need > cap)
+   {
+      px = (unsigned char *)realloc(px, need);
+      cap = need;
+   }
+   if (!d9_tex || FAILED(IDirect3DTexture9_GetSurfaceLevel(d9_tex, 0, &rt)))
+      return;
+   d9_frames_tex++;
+   IDirect3DSurface9_GetDesc(rt, &desc);
+   if (SUCCEEDED(IDirect3DDevice9_CreateOffscreenPlainSurface(d9_dev,
+               desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &mem,
+               NULL))
+         && SUCCEEDED(IDirect3DDevice9_GetRenderTargetData(d9_dev, rt, mem))
+         && SUCCEEDED(IDirect3DSurface9_LockRect(mem, &lr, NULL,
+               D3DLOCK_READONLY)))
+   {
+      for (y = 0; y < h && y < desc.Height; y++)
+      {
+         const unsigned char *s = (const unsigned char *)lr.pBits +
+            y * lr.Pitch;
+         for (x = 0; x < w && x < desc.Width; x++)
+         {
+            px[(y * w + x) * 4 + 0] = s[x * 4 + 2];
+            px[(y * w + x) * 4 + 1] = s[x * 4 + 1];
+            px[(y * w + x) * 4 + 2] = s[x * 4 + 0];
+            px[(y * w + x) * 4 + 3] = 255;
+         }
+      }
+      IDirect3DSurface9_UnlockRect(mem);
+      *out = px;
+   }
+   if (mem)
+      IDirect3DSurface9_Release(mem);
+   IDirect3DSurface9_Release(rt);
+}
+
 /* --d3d12 (Windows): a Direct3D 12 device and the version 1 render
  * interface. HARNESS_D3D12 names the DLL D3D12CreateDevice comes from
  * (vkd3d's, where Wine has no Direct3D 12 of its own). */
@@ -455,6 +591,7 @@ static void d12_read(ID3D12Resource *d12_texture, unsigned w, unsigned h,
 }
 #endif
 static int use_d3d12; /* with use_d3d11: the frame paths are shared */
+static int use_d3d9;  /* likewise */
 static int vulkan_v1; /* --vulkan-v1: negotiation interface version 1 */
 static int vulkan_refuse_negotiation;
 static int vulkan_mismatch_device;
@@ -1454,7 +1591,8 @@ static bool env_cb(unsigned cmd, void *data)
          *(unsigned *)data = 2;
          return true;
       case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-         *(unsigned *)data = use_d3d12 ? RETRO_HW_CONTEXT_D3D12
+         *(unsigned *)data = use_d3d9 ? RETRO_HW_CONTEXT_D3D9
+                           : use_d3d12 ? RETRO_HW_CONTEXT_D3D12
                            : use_d3d11 ? RETRO_HW_CONTEXT_D3D11
                            : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
                                         : RETRO_HW_CONTEXT_OPENGL_CORE;
@@ -1463,7 +1601,8 @@ static bool env_cb(unsigned cmd, void *data)
       {
          struct retro_hw_render_callback *cb =
             (struct retro_hw_render_callback *)data;
-         if (cb->context_type != (use_d3d12 ? RETRO_HW_CONTEXT_D3D12
+         if (cb->context_type != (use_d3d9 ? RETRO_HW_CONTEXT_D3D9
+                                : use_d3d12 ? RETRO_HW_CONTEXT_D3D12
                                 : use_d3d11 ? RETRO_HW_CONTEXT_D3D11
                                 : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
                                              : RETRO_HW_CONTEXT_OPENGL_CORE))
@@ -1514,6 +1653,14 @@ static bool env_cb(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE &
            ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 #ifdef _WIN32
+         if (use_d3d9 && d9_dev)
+         {
+            *(const struct retro_hw_render_interface **)data =
+               (const struct retro_hw_render_interface *)&d9_iface;
+            return true;
+         }
+         if (use_d3d9)
+            return false;
          if (use_d3d12 && d12_dev)
          {
             *(const struct retro_hw_render_interface **)data =
@@ -1643,6 +1790,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
          }
          up_have = 0;
       }
+      else if (use_d3d9)
+         d9_frame(data, w, h, pitch, &vpx);
       else if (use_d3d11)
          d11_frame(data, w, h, pitch, &vpx);
       else
@@ -2102,6 +2251,8 @@ int main(int argc, char **argv)
          use_d3d11 = 1;
       else if (!strcmp(argv[i], "--d3d12"))
          use_d3d11 = use_d3d12 = 1;
+      else if (!strcmp(argv[i], "--d3d9"))
+         use_d3d11 = use_d3d9 = 1;
 #ifdef _WIN32
       else if (!strcmp(argv[i], "--upscaler"))
          use_upscaler = 1;
@@ -2314,7 +2465,12 @@ int main(int argc, char **argv)
       return 3;
    }
 #ifdef _WIN32
-   if (!use_d3d12 && use_d3d11 && !d11_setup())
+   if (use_d3d9 && !d9_setup())
+   {
+      fprintf(stderr, "harness: no Direct3D 9 device\n");
+      return 3;
+   }
+   if (!use_d3d12 && !use_d3d9 && use_d3d11 && !d11_setup())
    {
       fprintf(stderr, "harness: no Direct3D 11 device\n");
       return 3;

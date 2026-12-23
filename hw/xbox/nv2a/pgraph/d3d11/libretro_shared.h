@@ -65,6 +65,10 @@ typedef struct XemuLibretroD3D11 {
 
 extern XemuLibretroD3D11 xemu_libretro_d3d11;
 extern XemuLibretroD3D11 xemu_libretro_d3d12;
+/* Direct3D 9: adapter is the frontend's adapter ordinal + 1; a frame's
+ * shared handle is a Direct3D9Ex one, and there is none without Ex on
+ * both devices (cpu_frames) */
+extern XemuLibretroD3D11 xemu_libretro_d3d9;
 
 /* The interface ids used, here so that no import library is needed for
  * them */

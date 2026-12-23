@@ -15,9 +15,17 @@
 static const char blit_vs_src[] =
     "#version 450\n"
     "layout(location = 0) out vec2 uv;\n"
+#ifdef PGRAPH_D3D9
+    /* the vertex's number, from the back (X9_INDEX_LOCATION) */
+    "layout(location = 15) in float number;\n"
+    "void main() {\n"
+    "    float x = number == 1.0 ? 2.0 : 0.0;\n"
+    "    float y = number == 2.0 ? 2.0 : 0.0;\n"
+#else
     "void main() {\n"
     "    float x = float((gl_VertexIndex & 1) << 1);\n"
     "    float y = float(gl_VertexIndex & 2);\n"
+#endif
     "    uv = vec2(x, y);\n"
     "    gl_Position = vec4(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);\n"
     "}\n";
@@ -350,6 +358,28 @@ static void apply_state(NV2AState *d)
                                        (ID3D11RasterizerState *)o->object);
         r->bound_raster = o->object;
     }
+#ifdef PGRAPH_D3D9
+    {
+        /* what the other renderers' shaders do the device does here */
+        unsigned mode =
+            GET_MASK(setupraster, NV_PGRAPH_SETUPRASTER_FRONTFACEMODE);
+        unsigned prim = pg->primitive_mode;
+        bool filled = prim != PRIM_TYPE_POINTS && prim != PRIM_TYPE_LINES &&
+                      prim != PRIM_TYPE_LINE_LOOP &&
+                      prim != PRIM_TYPE_LINE_STRIP;
+
+        x9_fixed(r->ctx,
+                 GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
+                          NV_PGRAPH_CONTROL_3_SHADEMODE) !=
+                     NV_PGRAPH_CONTROL_3_SHADEMODE_SMOOTH,
+                 !filled ? 0 : mode == POLY_MODE_LINE ? 1
+                             : mode == POLY_MODE_POINT ? 2 : 0,
+                 !!(control_0 & NV_PGRAPH_CONTROL_0_ALPHATESTENABLE),
+                 (int)(GET_MASK(control_0, NV_PGRAPH_CONTROL_0_ALPHAFUNC) &
+                       7) + 1,
+                 (int)GET_MASK(control_0, NV_PGRAPH_CONTROL_0_ALPHAREF));
+    }
+#endif
 
     vw = d3d_scale_size(r->scale8, vw);
     vh = d3d_scale_size(r->scale8, vh);
@@ -478,7 +508,11 @@ static unsigned attr_format(const VertexAttribute *attr)
         return attr->count == 2 ? AF_S2N
              : attr->count == 4 ? AF_S4N : AF_FLOAT4;
     case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP:
+#ifdef PGRAPH_D3D9
+        return AF_FLOAT4; /* no integers in a shader model 3 vertex */
+#else
         return AF_CMP;
+#endif
     default:
         return AF_FLOAT4;
     }
@@ -492,6 +526,17 @@ static void attr_to_float4(const VertexAttribute *attr, const uint8_t *p,
 
     out[0] = out[1] = out[2] = 0.0f;
     out[3] = 1.0f;
+#ifdef PGRAPH_D3D9
+    if (attr->format == NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP) {
+        /* 11, 11 and 10 signed bits */
+        uint32_t v = ldl_le_p(p);
+
+        out[0] = MAX((float)((int32_t)(v << 21) >> 21) / 1023.0f, -1.0f);
+        out[1] = MAX((float)((int32_t)(v << 10) >> 21) / 1023.0f, -1.0f);
+        out[2] = MAX((float)((int32_t)v >> 22) / 511.0f, -1.0f);
+        return;
+    }
+#endif
     for (c = 0; c < n; c++) {
         switch (attr->format) {
         case NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D:
@@ -820,6 +865,22 @@ static unsigned convert_primitive(PGRAPHD3D11State *r, unsigned mode,
             o[n++] = IDX(i);
         }
         o[n++] = IDX(0);
+#ifdef PGRAPH_D3D9
+    } else if (mode == PRIM_TYPE_QUADS) {
+        /* two triangles a quad, its last vertex in both */
+        if (count < 4) {
+            return 0;
+        }
+        o = index_scratch(r, (size_t)(count / 4) * 6);
+        for (i = 0; i + 3 < count; i += 4) {
+            o[n++] = IDX(i);
+            o[n++] = IDX(i + 1);
+            o[n++] = IDX(i + 3);
+            o[n++] = IDX(i + 1);
+            o[n++] = IDX(i + 2);
+            o[n++] = IDX(i + 3);
+        }
+#endif
     } else {
         return 0;
     }

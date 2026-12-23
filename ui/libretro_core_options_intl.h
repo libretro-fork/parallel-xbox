@@ -196,6 +196,7 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -495,6 +496,7 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -794,6 +796,7 @@ struct retro_core_option_v2_definition option_defs_be[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -1093,6 +1096,7 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -1392,6 +1396,7 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -1691,6 +1696,7 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -1990,6 +1996,7 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -2289,6 +2296,7 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -2588,6 +2596,7 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -2887,6 +2896,7 @@ struct retro_core_option_v2_definition option_defs_da[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -3186,6 +3196,7 @@ struct retro_core_option_v2_definition option_defs_de[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -3485,6 +3496,7 @@ struct retro_core_option_v2_definition option_defs_el[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -3784,6 +3796,7 @@ struct retro_core_option_v2_definition option_defs_en[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -4083,6 +4096,7 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -4382,6 +4396,7 @@ struct retro_core_option_v2_definition option_defs_es[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -4681,6 +4696,7 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -4980,6 +4996,7 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -5279,6 +5296,7 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -5578,6 +5596,7 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -5877,6 +5896,7 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -6176,6 +6196,7 @@ struct retro_core_option_v2_definition option_defs_he[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -6475,6 +6496,7 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -6774,6 +6796,7 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -7073,6 +7096,7 @@ struct retro_core_option_v2_definition option_defs_id[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -7372,6 +7396,7 @@ struct retro_core_option_v2_definition option_defs_it[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -7671,6 +7696,7 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -7970,6 +7996,7 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -8269,6 +8296,7 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -8568,6 +8596,7 @@ struct retro_core_option_v2_definition option_defs_no[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -8867,6 +8896,7 @@ struct retro_core_option_v2_definition option_defs_or[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -9166,6 +9196,7 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -9465,6 +9496,7 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -9764,6 +9796,7 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -10063,6 +10096,7 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -10362,6 +10396,7 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -10661,6 +10696,7 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -10960,6 +10996,7 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -11259,6 +11296,7 @@ struct retro_core_option_v2_definition option_defs_th[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -11558,6 +11596,7 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -11857,6 +11896,7 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -12156,6 +12196,7 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -12455,6 +12496,7 @@ struct retro_core_option_v2_definition option_defs_val[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },
@@ -12754,6 +12796,7 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
 #ifdef _WIN32
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
+            { "d3d9", "Direct3D 9" },
 #endif
             { NULL, NULL },
         },

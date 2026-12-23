@@ -771,6 +771,10 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             continue;
         }
         state = pgraph_get_texture_shape(pg, i);
+#ifdef PGRAPH_D3D9
+        r->texture_size[i][0] = (float)state.width;
+        r->texture_size[i][1] = (float)state.height;
+#endif
         addr = pgraph_get_texture_phys_addr(pg, i);
         palette_addr = pgraph_get_texture_palette_phys_addr_length(
             pg, i, &palette_length);
@@ -794,6 +798,10 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
 
             if (v) {
                 srvs[i] = v;
+#ifdef PGRAPH_D3D9
+                r->texture_size[i][0] = (float)SURF_W(s);
+                r->texture_size[i][1] = (float)SURF_H(s);
+#endif
                 r->texture_bindings[i] = NULL;
                 r->texture_scale[i] =
                     kelvin_color_format_info_map[state.color_format].linear

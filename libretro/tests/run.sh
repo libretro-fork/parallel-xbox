@@ -36,7 +36,7 @@ case $core in
     MINGW*|MSYS*)
         cc=${CC:-gcc}
         ${cc} -O2 -std=gnu99 -Wall -I"$here/../../deps/vulkan-headers" -I"$here/../../libretro-common/include" \
-            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -ld3d11 -static
+            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -ld3d11 -ld3d9 -static
         h="$work/bin/harness.exe"
         # Embedded VFS URIs bypass MSYS automatic argument conversion.
         path() { cygpath -m "$1"; }
@@ -45,7 +45,7 @@ case $core in
         cc=${CC:-cc}
         ${HARNESS_CC:-x86_64-w64-mingw32-gcc} -O2 -std=gnu99 -Wall \
             -I"$here/../../deps/vulkan-headers" -I"$here/../../libretro-common/include" \
-            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -ld3d11 -static
+            -o "$work/bin/harness.exe" "$here/harness.c" -lopengl32 -lgdi32 -ld3d11 -ld3d9 -static
         h="wine $work/bin/harness.exe"
         path() { winepath -w "$1"; }
         ;;
@@ -1545,7 +1545,8 @@ esac
 # RetroArch's d3d11 driver gives one (Wine's will do; where it cannot open
 # the renderer's shared textures the frames come through memory): the
 # scenarios the other two renderers are held to, at the same frames. The
-# Direct3D 12 renderer, the same front over another device, runs them too.
+# Direct3D 12 renderer, the same front over another device, runs them too,
+# and so does the Direct3D 9 one.
 d11_want() {
     d11_log=$1; d11_what=$2; shift 2
     for want in "$@"; do
@@ -1575,6 +1576,8 @@ d3d_run() {
   case $r in
   0) grep -E "pixel_|peek_" "$work/gpu_d${dn}.txt"; nost=
      grep -q "does not copy the stencil plane" "$work/gpu_d${dn}.txt" && nost=nostencil
+     # Direct3D 9 reads a depth buffer's depth back, never its stencil
+     [ "$dn" = 9 ] && nost=nostencil
      gpu_check "$work/gpu_d${dn}.txt" "Direct3D $dn" $nost
      # Graphics API on Auto, its default: the renderer of the frontend's driver
      echo "== Graphics API Auto on a Direct3D $dn frontend"
@@ -1743,6 +1746,8 @@ d3d_run() {
 case $core in
 *.dll)
   d3d_run 11
+  # Direct3D 9, the same front once more, for hardware with no Direct3D 11
+  d3d_run 9
   # Direct3D 12 where HARNESS_D3D12 names the DLL with D3D12CreateDevice:
   # d3d12.dll on Windows, libvkd3d-utils-1.dll for vkd3d under Wine
   if [ -n "${HARNESS_D3D12:-}" ]; then d3d_run 12; fi ;;

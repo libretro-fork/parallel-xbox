@@ -28,6 +28,11 @@
 #include "../d3d12/names.h"
 #include "../d3d12/back.h"
 #define D3D_NAME "d3d12"
+#elif defined(PGRAPH_D3D9)
+/* ...or the Direct3D 9 back's */
+#include "../d3d9/names.h"
+#include "../d3d9/back.h"
+#define D3D_NAME "d3d9"
 #else
 #define D3D_NAME "d3d11"
 #endif
@@ -121,6 +126,9 @@ typedef struct D3D11ShaderBinding {
      * jitter, and each constant's place among those of the frame before
      * (the compiler lays out only what a stage reads) */
     int prev_loc, jitter_loc;
+#ifdef PGRAPH_D3D9
+    int tex_size_loc; /* sm3TexSize */
+#endif
     struct {
         uint32_t from, to, bytes;
     } prev_map[D3D11_PREV_MEMBERS];
@@ -175,6 +183,10 @@ typedef struct PGRAPHD3D11State {
     D3D11Texture *texture_bindings[NV2A_MAX_TEXTURES];
     ID3D11ShaderResourceView *texture_srvs[NV2A_MAX_TEXTURES];
     float texture_scale[NV2A_MAX_TEXTURES];
+#ifdef PGRAPH_D3D9
+    /* a stage's texture in texels: shader model 3 cannot ask */
+    float texture_size[NV2A_MAX_TEXTURES][4];
+#endif
     Lru sampler_cache;
     D3D11StateObject *sampler_entries;
 

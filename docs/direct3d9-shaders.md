@@ -1,8 +1,8 @@
 # Direct3D 9 shaders
 
-Groundwork for a Direct3D 9 renderer, meant for hardware with no Direct3D
-11 or 12. There is no such renderer yet: this is how its shaders are made,
-and what is tested of them.
+How the Direct3D 9 renderer
+([direct3d9-renderer.md](direct3d9-renderer.md)) gets its shaders, and
+what is tested of them.
 
 ## Bytecode written in the core
 

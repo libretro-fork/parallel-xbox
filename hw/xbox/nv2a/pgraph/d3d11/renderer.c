@@ -46,6 +46,21 @@ static void pgraph_d3d11_init(NV2AState *d, Error **errp)
     r = g_malloc0(sizeof(*r));
     r->device = x;
     r->ctx = x;
+#elif defined(PGRAPH_D3D9)
+static void pgraph_d3d11_init(NV2AState *d, Error **errp)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHD3D11State *r;
+    /* a device of its own on the frontend's adapter, as on Direct3D 11 */
+    void *x = x9_create(xemu_libretro_d3d11.adapter, &xemu_libretro_d3d11);
+
+    if (!x) {
+        error_setg(errp, "No Direct3D 9 device with shader model 3");
+        return;
+    }
+    r = g_malloc0(sizeof(*r));
+    r->device = x;
+    r->ctx = x;
 #else
 static void pgraph_d3d11_init(NV2AState *d, Error **errp)
 {
@@ -170,6 +185,9 @@ static PGRAPHRenderer pgraph_d3d11_renderer = {
 #ifdef PGRAPH_D3D12
     .type = CONFIG_DISPLAY_RENDERER_DIRECT3D12,
     .name = "Direct3D 12",
+#elif defined(PGRAPH_D3D9)
+    .type = CONFIG_DISPLAY_RENDERER_DIRECT3D9,
+    .name = "Direct3D 9",
 #else
     .type = CONFIG_DISPLAY_RENDERER_DIRECT3D11,
     .name = "Direct3D 11",
