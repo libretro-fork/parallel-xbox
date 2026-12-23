@@ -10,6 +10,8 @@ static inline void shader_objects_begin_rendering(PGRAPHState *pg,unsigned w,uns
 { assert(!"unexpected object rendering in classic query oracle"); }
 static inline void shader_objects_bind_draw(PGRAPHState *pg)
 { assert(!"unexpected object draw in classic query oracle"); }
+static inline void shader_objects_bind_clear(PGRAPHState *pg)
+{ assert(!"unexpected object clear in classic query oracle"); }
 static inline void shader_objects_unbind(PGRAPHVkState *r)
 { assert(!r->shader_objects.draw && !r->shader_objects.rendering);r->shader_objects.bound=false; }
 #endif

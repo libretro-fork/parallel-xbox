@@ -21,7 +21,7 @@ has_so='shader_objects_begin_rendering' in '\n'.join(parts)
 header=(repo/'libretro/tests/vk-query-fixture.h').read_text()
 needle='    bool host_query_reset,in_command_buffer,in_render_pass,in_draw;'
 assert header.count(needle)==1
-header=header.replace(needle,needle+'\n    struct {bool draw,rendering,bound;} shader_objects;')
+header=header.replace(needle,needle+'\n    struct {bool draw,rendering,bound,enabled,clear_draw;void *clear_vertex,*clear_fragment;} shader_objects;')
 header=header.replace('#include "../../hw/xbox/nv2a/nv2a_regs.h"','#include "'+(repo/'hw/xbox/nv2a/nv2a_regs.h').as_posix()+'"')
 code=code.replace('#include "vk-query-fixture.h"',header)
 code='#define HAVE_OBJECT_ROUTE %d\n' % has_so+code
