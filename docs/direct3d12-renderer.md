@@ -32,6 +32,26 @@ DXIL, written in the core from the generators' SPIR-V
 root signature is written as its container here too: no HLSL, no compiler
 or serializer DLL.
 
+A container is signed here with the hash the runtime checks, so nothing
+stands between the translator and the driver's compiler: what it writes
+has to be what the DirectX Shader Compiler's validator (`dxil.dll`,
+`IDxcValidator`) passes, or a real driver refuses the pipeline state
+(`0x80004005`) where Wine's layer draws with it. The validator checks the
+module, and that the container's signature and validation parts are byte
+for byte what its own writers make from the module's metadata for the
+module's validator version (1.0 here): a name once for each element but
+one for all the elements of a system value, the elements by register, an
+output's second mask what its first leaves and an input's empty, no
+padding after the names; resources listed constant buffers, samplers,
+textures; `SV_IsFrontFace` an unsigned integer. The containers
+`test-spv-dxil.c` records passed it, and that test checks those rules.
+To check a change: build `libdxil` from the compiler's source
+(github.com/microsoft/DirectXShaderCompiler, target `dxildll`), and run
+the new containers through `IDxcValidator::Validate`; every stage of
+every state in the seed dictionary, with and without motion vectors, and
+every container the renderer makes over the test ROM and a Dead or Alive 3
+attract loop did.
+
 ## Frames
 
 The frontend's device is used as it is: it is free-threaded and the one

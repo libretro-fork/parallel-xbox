@@ -3446,9 +3446,7 @@ static uint32_t md_sig(Ctx *c, const Sig *list, unsigned n)
 
         o[0] = md_i32(m, i);
         o[1] = md_str(m, s->name);
-        /* a boolean is declared as one and read as an integer */
-        o[2] = md_i8(m, s->kind == 13 ? 1 : s->ctype == 3 ? 9
-                        : s->ctype == 2 ? 4 : 5);
+        o[2] = md_i8(m, s->ctype == 3 ? 9 : s->ctype == 2 ? 4 : 5);
         o[3] = md_i8(m, s->kind);
         o[4] = md_i32(m, s->index);
         o[4] = md_node(m, 1, &o[4]);
@@ -3640,29 +3638,68 @@ static void part_end(Buf *b, size_t start)
     b_patch(b, start - 4, (uint32_t)(b->n - start));
 }
 
-static void b_sig(Buf *b, const char *tag, const Sig *s, unsigned n)
+/* A signature part, byte for byte as the compiler's own writer makes it for
+ * a module of this validator version (DxilContainerAssembler.cpp,
+ * DxilProgramSignatureWriter): the validator rebuilds the part from the
+ * module's metadata and compares, and a driver is handed only what would
+ * pass it. A name once for each element, in the elements' order, but one
+ * for all the elements of a system value; the elements by register; an output's second mask what it never writes, an
+ * input's nothing; no padding. */
+static void b_sig(Buf *b, const char *tag, const Sig *s, unsigned n,
+                  int output)
 {
     size_t start = part_begin(b, tag), names;
-    unsigned i;
+    uint32_t off[MAX_SIG];
+    uint8_t order[MAX_SIG];
+    unsigned i, k;
 
     b_u32(b, n);
     b_u32(b, 8);
     names = 8 + (size_t)n * 32;
     for (i = 0; i < n; i++) {
-        b_u32(b, 0); /* stream */
-        b_u32(b, (uint32_t)names);
-        b_u32(b, s[i].index);
-        b_u32(b, s[i].sysval);
-        b_u32(b, s[i].ctype);
-        b_u32(b, s[i].reg);
-        b_u32(b, s[i].mask | (s[i].rw << 8));
-        b_u32(b, 0); /* minimum precision: none */
+        order[i] = (uint8_t)i;
+        for (k = 0; k < i; k++) {
+            if (s[i].kind && s[k].kind == s[i].kind) {
+                break;
+            }
+        }
+        if (k < i) {
+            off[i] = off[k];
+            continue;
+        }
+        off[i] = (uint32_t)names;
         names += strlen(s[i].name) + 1;
     }
-    for (i = 0; i < n; i++) {
-        b_put(b, s[i].name, strlen(s[i].name) + 1);
+    /* by register, then by name (its offset): few, and nearly in order */
+    for (i = 1; i < n; i++) {
+        uint8_t e = order[i];
+
+        for (k = i; k > 0 && (s[order[k - 1]].reg > s[e].reg ||
+                              (s[order[k - 1]].reg == s[e].reg &&
+                               off[order[k - 1]] > off[e])); k--) {
+            order[k] = order[k - 1];
+        }
+        order[k] = e;
     }
-    part_end(b, start);
+    for (i = 0; i < n; i++) {
+        const Sig *e = &s[order[i]];
+        uint32_t mask = (1u << e->cols) - 1;
+
+        b_u32(b, 0); /* stream */
+        b_u32(b, off[order[i]]);
+        b_u32(b, e->index);
+        b_u32(b, e->sysval);
+        b_u32(b, e->ctype);
+        b_u32(b, e->reg);
+        b_u32(b, mask | (output ? (~mask & 0xffu) << 8 : 0));
+        b_u32(b, 0); /* minimum precision: none */
+    }
+    for (i = 0; i < n; i++) {
+        if (start + off[i] == b->n) {
+            b_put(b, s[i].name, strlen(s[i].name) + 1);
+        }
+    }
+    b_patch(b, start - 4, (uint32_t)(b->n - start));
 }
 
 static void build_container(Ctx *c, Buf *b)
@@ -3692,11 +3729,11 @@ static void build_container(Ctx *c, Buf *b)
     for (part = 0; part < 5; part++) {
         b_patch(b, offsets + part * 4, (uint32_t)b->n);
         if (part == 1) {
-            b_sig(b, tags[1], c->isig, c->n_isig);
+            b_sig(b, tags[1], c->isig, c->n_isig, 0);
             continue;
         }
         if (part == 2) {
-            b_sig(b, tags[2], c->osig, c->n_osig);
+            b_sig(b, tags[2], c->osig, c->n_osig, 1);
             continue;
         }
         start = part_begin(b, tags[part]);
@@ -3722,17 +3759,18 @@ static void build_container(Ctx *c, Buf *b)
             b_u32(b, nres);
             if (nres) {
                 b_u32(b, 16);
-                for (i = 0; i < c->n_smp; i++) {
-                    b_u32(b, 1);
-                    b_u32(b, 0);
-                    b_u32(b, c->srv_bind[i]);
-                    b_u32(b, c->srv_bind[i]);
-                }
+                /* in the order the compiler's writer has them */
                 for (i = 0; i < c->n_cb; i++) {
                     b_u32(b, 2);
                     b_u32(b, 0);
                     b_u32(b, c->cb_bind[i]);
                     b_u32(b, c->cb_bind[i]);
+                }
+                for (i = 0; i < c->n_smp; i++) {
+                    b_u32(b, 1);
+                    b_u32(b, 0);
+                    b_u32(b, c->srv_bind[i]);
+                    b_u32(b, c->srv_bind[i]);
                 }
                 for (i = 0; i < c->n_srv; i++) {
                     b_u32(b, 3);

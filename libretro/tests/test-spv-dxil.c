@@ -3,10 +3,18 @@
  * dashboard): each must translate to a container whose parts add up, with
  * a program header that matches its stage, bitcode whose blocks nest and
  * end where their lengths say, signed with a checksum that matches, and
- * byte for byte the container recorded here. A changed digest is a changed
- * translation: check the new output (vkd3d-compiler -x dxbc-dxil -b
- * d3d-asm disassembles it, -b spirv-binary converts it back to SPIR-V for
- * spirv-val) before recording it.
+ * byte for byte the container recorded here. The containers recorded
+ * passed the DirectX Shader Compiler's validator (IDxcValidator of a
+ * libdxil built from its source), which is what a driver's compiler is
+ * owed: a real driver refused every pipeline state while the signature
+ * parts were not what that validator rebuilds from the module and the
+ * front face was declared a boolean. What it rebuilds is checked here too,
+ * as far as it went wrong: a signature part ends with its last name, its
+ * elements are in register order, an input's second mask is empty and an
+ * output's is what its first leaves, the front face is an unsigned
+ * integer, and the resources are listed constant buffers first.
+ * A changed digest is a changed translation: run the new output through
+ * that validator before recording it.
  *
  *   test-spv-dxil <data dir> [--print]
  */
@@ -22,14 +30,17 @@ static const struct {
     unsigned stage; /* the program type in the version word */
     const char *digest;
 } cases[] = {
-    { "vs-vertexid", 1, "0521080dbb2ebc9dc96ff57cbcff1960" },
-    { "ps-plain", 0, "40bf0a84721d3ab2a463768edce8c1e5" },
-    { "gs-triangle", 2, "3ff5ad7a9d3674b2e9a8835e0a8488d7" },
+    { "vs-vertexid", 1, "d5d781e80c32efc2bf16990416d4f11c" },
+    { "ps-plain", 0, "ba081d6b6c206beeb17332be028a2e8a" },
+    { "gs-triangle", 2, "503538eaef0e5033ad30bbb192022d49" },
     /* quads: a function with out parameters */
-    { "gs-quad", 2, "81a6de70ea2ee3c278586b5f7a55744c" },
-    { "vs-switch-phi", 1, "fea1f7c58d729bc9b4053c9b49549f6c" },
-    { "ps-loop-sample", 0, "126a7cac1e540bd91d58dcbc57321ce8" },
-    { "ps-calls", 0, "6de5846c4ad9b09fbb82476d48cc0962" },
+    { "gs-quad", 2, "e5ce04052e5cbfcd45e4583c83e395f6" },
+    { "vs-switch-phi", 1, "bef4169abc6722a386ae2db09b39075c" },
+    { "ps-loop-sample", 0, "7ee3621ea21b30a4c7ceb0604016d342" },
+    { "ps-calls", 0, "ed943c9c6469f7369557c2f113603782" },
+    /* a state's pixel stage drawing for an upscaler: the front face, a
+     * constant buffer, samplers and textures, two targets and the depth */
+    { "ps-face-targets-depth", 0, "31a1526a25f21580a322cc7da5f14414" },
 };
 
 static unsigned rd32(const unsigned char *p)
@@ -141,6 +152,37 @@ static unsigned walk(Bits *b, unsigned width, unsigned id, unsigned depth,
     return records;
 }
 
+/* A signature part as the compiler's writer has it for these modules */
+static void check_signature(const char *name, const unsigned char *p,
+                            unsigned len, int output)
+{
+    unsigned n = rd32(p), i, end = 8 + n * 32, last_reg = 0;
+
+    CHECK(rd32(p + 4) == 8, "%s: signature offset", name);
+    for (i = 0; i < n; i++) {
+        const unsigned char *e = p + 8 + i * 32;
+        unsigned off = rd32(e + 4), reg = rd32(e + 20), mask = e[24];
+        const char *sem = (const char *)p + off;
+
+        CHECK(off >= 8 + n * 32 && off < len, "%s: name offset", name);
+        if (off >= len) {
+            return;
+        }
+        if (off + strlen(sem) + 1 > end) {
+            end = off + (unsigned)strlen(sem) + 1;
+        }
+        CHECK(!i || reg >= last_reg, "%s: elements not by register", name);
+        last_reg = reg;
+        CHECK(e[25] == (output ? (~mask & 0xffu) : 0),
+              "%s: %s: second mask %02x beside %02x", name, sem, e[25],
+              mask);
+        CHECK(strcmp(sem, "SV_IsFrontFace") || rd32(e + 16) == 1,
+              "%s: the front face is not an unsigned integer", name);
+    }
+    CHECK(end == len, "%s: signature part of %u bytes, %u used", name, len,
+          end);
+}
+
 static void check_container(const char *name, const SpvDxilResult *r,
                             unsigned stage)
 {
@@ -164,8 +206,10 @@ static void check_container(const char *name, const SpvDxilResult *r,
             return;
         }
         len = rd32(b + off + 4);
-        CHECK(off + 8 + len <= r->size && !(len & 3), "%s: part %u size",
-              name, i);
+        /* (a signature part is as long as its names) */
+        CHECK(off + 8 + len <= r->size &&
+              (!(len & 3) || !memcmp(b + off + 1, "SG1", 3)),
+              "%s: part %u size", name, i);
         if (off + 8 + len > r->size) {
             return;
         }
@@ -213,14 +257,35 @@ static void check_container(const char *name, const SpvDxilResult *r,
             seen |= 1;
             CHECK(len >= 8 && 8 + rd32(b + off + 8) * 32 <= len,
                   "%s: input signature", name);
+            if (len >= 8 && 8 + rd32(b + off + 8) * 32 <= len) {
+                check_signature(name, b + off + 8, len, 0);
+            }
         } else if (!memcmp(b + off, "OSG1", 4)) {
             seen |= 2;
             CHECK(len >= 8 && 8 + rd32(b + off + 8) * 32 <= len &&
                   rd32(b + off + 8) > 0, "%s: output signature", name);
+            if (len >= 8 && 8 + rd32(b + off + 8) * 32 <= len) {
+                check_signature(name, b + off + 8, len, 1);
+            }
         } else if (!memcmp(b + off, "PSV0", 4)) {
             seen |= 4;
             CHECK(len >= 32 && rd32(b + off + 8) == 24,
                   "%s: validation record", name);
+            if (len >= 40 && rd32(b + off + 36)) {
+                /* constant buffers (2), samplers (1), textures (3) */
+                static const unsigned char rank[4] = { 9, 1, 0, 2 };
+                unsigned nres = rd32(b + off + 36), k, last = 0;
+
+                CHECK(rd32(b + off + 40) == 16 && 36 + nres * 16 <= len,
+                      "%s: resource table", name);
+                for (k = 0; k < nres && 36 + (k + 1) * 16 <= len; k++) {
+                    unsigned ty = rd32(b + off + 44 + k * 16);
+
+                    CHECK(ty >= 1 && ty <= 3 && rank[ty] >= last,
+                          "%s: resources out of order", name);
+                    last = ty <= 3 ? rank[ty] : 9;
+                }
+            }
         } else if (!memcmp(b + off, "SFI0", 4)) {
             seen |= 8;
         }
