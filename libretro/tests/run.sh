@@ -811,6 +811,17 @@ t() { echo "== $1"; shift; timeout 300 "$@"; }
 # default where the core has the JIT (a game's DSP programs make its sound).
 vp="--opt xemu_use_dsp=disabled"
 
+# The core's folder in the system directory is made at load, also where the
+# BIOS is missing and the load ends there: a user has the folder to put
+# the files in.
+rm -rf "$work/sysnone"
+mkdir -p "$work/sysnone"
+$h "$(path "$core")" "$(path "$work/sysnone")" --frames 1 >"$work/sysnone.txt" 2>&1 || true
+grep -q "Xbox BIOS not found" "$work/sysnone.txt" || {
+  echo "FAIL: a load with no BIOS did not end at the BIOS"; exit 1; }
+[ -d "$work/sysnone/parallel-xbox" ] || {
+  echo "FAIL: system/parallel-xbox was not made at load"; exit 1; }
+
 # SSL offsets are physical addresses; zero must play the same source bytes.
 for source_address in normal zero; do
   t "SSL source address $source_address" $h "$(path "$core")" "$(path "$work/stream-$source_address")" \

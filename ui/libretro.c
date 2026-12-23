@@ -3807,6 +3807,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
         snprintf(base_path, sizeof(base_path), "%s/parallel-xbox/", system_dir);
         extern void libretro_settings_set_base_path(const char *path);
         libretro_settings_set_base_path(base_path);
+        /* made here, before anything is looked for in it: where the BIOS
+         * is missing the load ends below, and the folder to put it in is
+         * then there */
+        if (g_mkdir_with_parents(base_path, 0755) != 0) {
+            LRLOG_WARN("[xemu] Cannot make %s: %s\n", base_path,
+                       g_strerror(errno));
+        }
         LRLOG_INFO("[xemu] Shader cache base path: %s\n", base_path);
         {
             /* the folder's name before: nothing is read from it any more */
