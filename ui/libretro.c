@@ -1267,8 +1267,27 @@ static void d3d12_present_video(void)
         latest = 0;
     }
     if (!d3d12_if || !latest || !fence || !f.shared || latest == shown) {
+        static unsigned waited;
+
+        /* once, where a black picture has no other word in the log: the
+         * renderer has handed no frame over, or the device is gone */
+        if (!shown && d3d12_if && ++waited == 600) {
+            HRESULT gone = ID3D12Device_GetDeviceRemovedReason(d3d12_if->device);
+
+            LRLOG_ERROR("[xemu] Direct3D 12: no frame from the renderer in 600 presents (frames published %d, fence %s, device removed reason 0x%08lx)\n",
+                        latest >> 2, fence ? "there" : "none",
+                        (unsigned long)gone);
+        }
         video_cb(NULL, width, height, 0);
         return;
+    }
+    if (!shown) {
+        LRLOG_INFO("[xemu] Direct3D 12: first frame handed over, %ux%u, interface version %u, required state 0x%x, upscaler %s, device removed reason 0x%08lx\n",
+                   f.width, f.height, d3d12_if->interface_version,
+                   (unsigned)d3d12_if->required_state,
+                   upscale ? "on" : "off",
+                   (unsigned long)ID3D12Device_GetDeviceRemovedReason(
+                       d3d12_if->device));
     }
     shown = latest;
     width = f.width;
