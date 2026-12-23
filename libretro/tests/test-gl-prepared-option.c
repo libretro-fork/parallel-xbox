@@ -22,6 +22,8 @@
 #define OPTION_VISIBLE 0
 #endif
 static bool use_vulkan;
+/* the glue's: OpenGL is what neither Vulkan nor Direct3D took */
+#define use_gl (!use_vulkan)
 static retro_environment_t environ_cb;
 /* UI_OPTION */
 static const char *frontend_value;

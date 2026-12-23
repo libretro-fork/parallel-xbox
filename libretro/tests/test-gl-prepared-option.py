@@ -27,13 +27,14 @@ update=function(ui,'static void update_variables(void)\n{');populate=function(ui
 assert update.count('update_gl_prepared_shader_option();')==1
 assert populate.count('latch_gl_prepared_shader_option();')==1
 assert load.index('use_vulkan = want_vulkan;')<load.index('populate_config(opt_dvd_path);')<load.index('emu_started_once = true;')
-assert 'if (emu_started_once && !emu_started_vulkan)' in load and 'restart RetroArch to load another game' in load
+assert 'if (emu_started_once && !emu_started_vulkan && !emu_started_d3d11)' in load and 'restart RetroArch to load another game' in load
 start=ui.index('/* Preparation is an opt-in startup/GPU-work tradeoff')
 end=ui.index('static bool context_ready',start)
 vk_start=ui.find('#if !defined(__ANDROID__) && !defined(XEMU_DISABLE_READY_VK)',start,end)
 # Keep the GL unit's original contract separate from the independent Vulkan latch.
 ui_code=ui[start:vk_start if vk_start>=0 else end]
 assert 'update_vk_prepared_vertex_option' not in ui_code
+assert ui_code.count('use_gl && !gl_prepared_shaders.latched')==1 and '#define use_gl (!use_vulkan && !use_d3d11)' in ui
 
 shader=(root/'hw/xbox/nv2a/pgraph/gl/shaders.c').read_text();init=function(shader,'void pgraph_gl_init_shaders(')
 predicate=re.search(r'const bool prepare = [^;]+;',init)[0]
@@ -60,8 +61,8 @@ with tempfile.TemporaryDirectory(prefix='gl-prepared-option-') as tmp:
   result=run(defines);assert result.returncode==0,(name,result.returncode,result.stdout,result.stderr);print(name+': '+result.stdout.decode(),end='',flush=True)
  faults=[
   ('live pending value leaked',dict(ui_variant=ui_code.replace('return gl_prepared_shaders.enabled;','return gl_prepared_shaders.pending;'))),
-  ('latched value replaced',dict(ui_variant=ui_code.replace('!use_vulkan && !gl_prepared_shaders.latched','!use_vulkan'))),
-  ('Vulkan incorrectly latches',dict(ui_variant=ui_code.replace('!use_vulkan && !gl_prepared_shaders.latched','!gl_prepared_shaders.latched'))),
+  ('latched value replaced',dict(ui_variant=ui_code.replace('use_gl && !gl_prepared_shaders.latched','use_gl'))),
+  ('Vulkan incorrectly latches',dict(ui_variant=ui_code.replace('use_gl && !gl_prepared_shaders.latched','!gl_prepared_shaders.latched'))),
   ('frontend option ignored',dict(ui_variant=ui_code.replace('!strcmp(var.value, "enabled")','(!strcmp(var.value, "enabled") && false)'))),
   ('SSO capability ignored',dict(predicate_variant=predicate.replace('gl_sso_enabled() && ',''))),
  ]

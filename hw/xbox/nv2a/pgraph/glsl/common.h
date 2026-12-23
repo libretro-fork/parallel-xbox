@@ -100,6 +100,11 @@ typedef struct UniformInfo {
 MString *pgraph_glsl_get_vtx_header(MString *out, bool location, bool smooth,
                                     bool in, bool prefix, bool array);
 
+/* The two below are defined here for the generator sources that are built
+ * a function at a time with this header and no common.c (libretro/tests);
+ * and only where qemu/mstring.h is the real one, as other tests put a bare
+ * MString in its place and include this header through a renderer's. */
+#ifdef MSTRING_H
 /* text with every from in it replaced; takes over the text given */
 static inline MString *pgraph_glsl_replace_all(MString *text, const char *from,
                                                const char *to)
@@ -143,6 +148,7 @@ static inline MString *pgraph_glsl_get_vtx_header_sm3(MString *out,
     mstring_unref(all);
     return out;
 }
+#endif /* MSTRING_H */
 
 typedef struct PGRAPHState PGRAPHState;
 
