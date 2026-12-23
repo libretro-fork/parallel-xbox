@@ -3877,9 +3877,19 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     }
 
     /* Query the frontend's preferred HW render context */
-    unsigned preferred_hw = RETRO_HW_CONTEXT_OPENGL_CORE;
-    bool preferred_known = environ_cb &&
+    /* RetroArch with driver switching disabled writes the context of its
+     * video driver and returns false ("will be ignored"): that driver is
+     * then the only one there is, and its context the one to ask for. The
+     * answer is known whenever one was written. */
+    unsigned preferred_hw = RETRO_HW_CONTEXT_NONE;
+    bool preferred_known;
+    if (environ_cb) {
         environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred_hw);
+    }
+    preferred_known = preferred_hw != RETRO_HW_CONTEXT_NONE;
+    if (!preferred_known) {
+        preferred_hw = RETRO_HW_CONTEXT_OPENGL_CORE;
+    }
     LRLOG_INFO("[xemu] Frontend preferred HW render: %u\n", preferred_hw);
 
     /* The Graphics API option decides. Auto takes the renderer of the

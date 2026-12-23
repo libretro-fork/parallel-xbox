@@ -1794,7 +1794,10 @@ static bool env_cb(unsigned cmd, void *data)
                            : use_d3d11 ? RETRO_HW_CONTEXT_D3D11
                            : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
                                         : RETRO_HW_CONTEXT_OPENGL_CORE;
-         return true;
+         /* as RetroArch with driver switching disabled, which this is
+          * (SET_HW_RENDER takes one context type): the driver's context
+          * written, and false */
+         return false;
       case RETRO_ENVIRONMENT_SET_HW_RENDER:
       {
          struct retro_hw_render_callback *cb =

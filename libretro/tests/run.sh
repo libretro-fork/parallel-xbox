@@ -1788,9 +1788,12 @@ d3d_run() {
        "pixel_5020_345_240=0x0000ff"
      # The Graphics API option names another API than the video driver
      # draws with, and the driver does not switch: the content starts on
-     # the driver's own. It was refused ("Failed to load content").
+     # the driver's own. It was refused ("Failed to load content"), also
+     # at Auto: RetroArch with driver switching disabled writes its
+     # driver's context for GET_PREFERRED_HW_RENDER and returns false, as
+     # the harness does, and the core took that for no answer.
      echo "== an option for another API than the driver's, Direct3D $dn"
-     for other in d3d9 d3d11 d3d12 vulkan opengl; do
+     for other in auto d3d9 d3d11 d3d12 vulkan opengl; do
        [ "$other" = "d3d$dn" ] && continue
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu \
          --d3d$dn --opt xemu_renderer=$other --frames 140 --strict \
