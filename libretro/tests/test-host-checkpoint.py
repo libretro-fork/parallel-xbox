@@ -11,6 +11,7 @@ def fn(file, signature):
         depth += (s[end] == "{") - (s[end] == "}"); end += 1
     return s[a:end]
 parts = [fn("cpu-common.c", signature) for signature in (
+    "static void breakpoint_inserted(void)",
     "int cpu_breakpoint_insert(", "void cpu_breakpoint_insert_host(",
     "void cpu_breakpoint_remove_by_ref(", "void cpu_breakpoint_remove_all(")]
 parts.append(fn("accel/tcg/cpu-exec.c", "static bool check_for_breakpoints_slow("))
@@ -23,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix="host-checkpoint-") as temporary:
     p = Path(temporary); exe = p / ("test.exe" if os.name == "nt" else "test")
     command = shlex.split(os.environ.get("CC", "cc")) + ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-I" + str(r / "include"), "-I" + str(r / "libretro-common/include")]
     command += shlex.split(os.environ.get("CFLAGS", ""))
-    for name, body in [("positive", code), ("debug-injected", code.replace("cpu->exception_index = EXCP_INTERRUPT;", "cpu->exception_index = EXCP_DEBUG;", 1)), ("static-freed", code.replace("bp->flags = 0;", "g_free(bp);", 1))]:
+    for name, body in [("positive", code), ("debug-injected", code.replace("cpu->exception_index = EXCP_INTERRUPT;", "cpu->exception_index = EXCP_DEBUG;", 1)), ("static-freed", code.replace("bp->flags = 0;", "g_free(bp);", 1)), ("jumps-kept", code.replace("        xd_ret_cache_purge();", "", 1))]:
         source = p / (name + ".c"); source.write_text(body)
         subprocess.run(command + [str(source), "-o", str(exe)], check=True)
         result = subprocess.run(shlex.split(os.environ.get("CHECKPOINT_RUNNER", "")) + [str(exe)], capture_output=True, text=True)

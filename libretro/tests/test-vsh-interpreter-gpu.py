@@ -131,9 +131,10 @@ def prepare(r, p, mutation=''):
     def add_ready_owners(c):
         needle='static VkDevice device;';assert c.count(needle)==1
         c=c.replace(needle,needle+'''
-    /* Test-only bounded owners. No word/source clone: each new entry takes its
+    /* Test-only bounded owners (a worker of two meets 138 distinct sources in
+     * a batch, one of four fewer). No word/source clone: each new entry takes its
      * first MString and compiled module; later cases borrow that final owner. */
-    static struct PrototypeReady {MString *source;GlslcResult module;VkPipeline pipeline;} ready[128];
+    static struct PrototypeReady {MString *source;GlslcResult module;VkPipeline pipeline;} ready[256];
     static unsigned ready_count,ready_pipeline_builds,ready_pipeline_reuses;
     ''')
         first=c.index('  if(!glslc_compile(GLSLC_STAGE_VERTEX,mstring_get_str(interpreted)')
@@ -141,7 +142,7 @@ def prepare(r, p, mutation=''):
         c=c[:first]+'''  unsigned ready_index=0;
       for(;ready_index<ready_count;ready_index++)if(!strcmp(mstring_get_str(ready[ready_index].source),mstring_get_str(interpreted)))break;
       if(ready_index==ready_count){
-       assert(ready_count<128);
+       assert(ready_count<256);
        ready[ready_index].source=interpreted;
        if(!glslc_compile(GLSLC_STAGE_VERTEX,mstring_get_str(interpreted),&glopts,&ready[ready_index].module)){fprintf(stderr,"INTERPRETER: %s\\n",ready[ready_index].module.error);abort();}
        ready_count++;

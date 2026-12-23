@@ -32,6 +32,12 @@ static void g_free(void *p) { assert(p != static_node); frees++; free(p); }
 static bool arch_accept;
 static bool arch_check(CPUState *cpu) { arch_checks++; return arch_accept; }
 void cpu_breakpoint_remove_by_ref(CPUState *, CPUBreakpoint *);
+/* the direct CPU core is running: a breakpoint added, by a debugger or as
+ * a host node, makes it forget the computed jumps it remembers */
+#define XD_AVAILABLE 1
+static bool xd_active = true;
+static unsigned purges;
+static __attribute__((unused)) void xd_ret_cache_purge(void) { purges++; }
 /* PRODUCTION */
 int main(void)
 {
@@ -41,7 +47,7 @@ int main(void)
     uint32_t flags=0x55;
     assert(!check_for_breakpoints_slow(&cpu,0xa0736,&flags) && flags==0x55);
     cpu_breakpoint_insert_host(&cpu,0xa0736,&owned);
-    assert(owned.flags==BP_HOST_YIELD && allocations==0);
+    assert(owned.flags==BP_HOST_YIELD && allocations==0 && purges==1);
     assert(!check_for_breakpoints_slow(&cpu,0xb0736,&flags) && flags==0x55);
     assert(!check_for_breakpoints_slow(&cpu,0xa0735,&flags));
     assert(flags==(CF_NO_GOTO_TB|CF_BP_PAGE|1));
@@ -51,7 +57,8 @@ int main(void)
     cpu.singlestep_enabled=1; cpu.exception_index=0;
     assert(!check_for_breakpoints_slow(&cpu,0xa0736,&flags) && !cpu.exception_index);
     cpu.singlestep_enabled=0;
-    assert(cpu_breakpoint_insert(&cpu,0xa0736,BP_GDB,&gdb)==0);
+    assert(cpu_breakpoint_insert(&cpu,0xa0736,BP_GDB,&gdb)==0 && purges==2);
+    xd_active=false;
     cpu.exception_index=0;
     assert(check_for_breakpoints_slow(&cpu,0xa0736,&flags));
     assert(cpu.exception_index==EXCP_DEBUG);
@@ -60,6 +67,7 @@ int main(void)
     cpu_breakpoint_remove_by_ref(&cpu,&owned);
     assert(owned.flags==0 && QTAILQ_EMPTY(&cpu.breakpoints) && frees==1);
     assert(cpu_breakpoint_insert(&cpu,0xa0736,BP_CPU,&hardware)==0);
+    assert(purges==2); /* the other CPU cores remember none */
     flags=0x55; cpu.exception_index=0; arch_accept=false;
     assert(!check_for_breakpoints_slow(&cpu,0xa0736,&flags));
     assert(!cpu.exception_index && arch_checks==1 && flags==0x55);
