@@ -43,7 +43,7 @@ def main():
     out = a.output.resolve()
     rom = root / 'libretro/tests/rom'
     system = out / 'system'
-    xemu = system / 'xemu'
+    xemu = system / 'parallel-xbox'
     xemu.mkdir(parents=True, exist_ok=True)
     bios = xemu / 'Complex_4627v1.03.bin'
     boot = xemu / 'mcpx_1.0.bin'

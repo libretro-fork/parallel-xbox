@@ -23,10 +23,10 @@ else
     trap 'rm -rf "$work"' EXIT
     trap 'exit 1' INT TERM HUP
 fi
-mkdir -p "$work/bin" "$work/sys/xemu" "$work/sysb/xemu" "$work/sysd/xemu" \
-    "$work/syss/xemu" "$work/sysp/xemu" "$work/sysg/xemu" "$work/sysv/xemu" \
-    "$work/sysr/xemu" "$work/sysf/xemu" "$work/syswork/xemu" "$work/sysa/xemu" "$work/syse/xemu" \
-    "$work/sysh/xemu" "$work/sysc/xemu" "$work/sysw/xemu" "$work/syshc/xemu"
+mkdir -p "$work/bin" "$work/sys/parallel-xbox" "$work/sysb/parallel-xbox" "$work/sysd/parallel-xbox" \
+    "$work/syss/parallel-xbox" "$work/sysp/parallel-xbox" "$work/sysg/parallel-xbox" "$work/sysv/parallel-xbox" \
+    "$work/sysr/parallel-xbox" "$work/sysf/parallel-xbox" "$work/syswork/parallel-xbox" "$work/sysa/parallel-xbox" "$work/syse/parallel-xbox" \
+    "$work/sysh/parallel-xbox" "$work/sysc/parallel-xbox" "$work/sysw/parallel-xbox" "$work/syshc/parallel-xbox"
 
 # The harness's paths, as the core's OS spells them
 path() { echo "$1"; }
@@ -669,140 +669,140 @@ if command -v qemu-img >/dev/null 2>&1; then
 else
     echo "qcow2 writes: skipped, no qemu-img to make and check the images"
 fi
-nasm -f bin -o "$work/sys/xemu/mcpx_1.0.bin" "$here/rom/bootrom.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysr/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysr/xemu/Complex_4627v1.03.bin" "$here/rom/rep.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysc/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysc/xemu/Complex_4627v1.03.bin" "$here/rom/cf.asm"
-mkdir -p "$work/syscs/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syscs/xemu/"
-nasm -f bin -DSTI_BOUNDARY -I"$here/rom/" -o "$work/syscs/xemu/Complex_4627v1.03.bin" "$here/rom/cf.asm"
-mkdir -p "$work/systwo/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/systwo/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/systwo/xemu/Complex_4627v1.03.bin" "$here/rom/two-page.asm"
-mkdir -p "$work/sysshuf/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysshuf/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysshuf/xemu/Complex_4627v1.03.bin" "$here/rom/sse-shuffle.asm"
-mkdir -p "$work/sysft0/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysft0/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysft0/xemu/Complex_4627v1.03.bin" "$here/rom/x87-scratch.asm"
-mkdir -p "$work/sysmmx/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysmmx/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysmmx/xemu/Complex_4627v1.03.bin" "$here/rom/mmx-tags.asm"
-mkdir -p "$work/sysmmxscalar/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysmmxscalar/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysmmxscalar/xemu/Complex_4627v1.03.bin" "$here/rom/mmx-scalar.asm"
-mkdir -p "$work/sysfsw/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysfsw/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysfsw/xemu/Complex_4627v1.03.bin" "$here/rom/x87-status.asm"
-mkdir -p "$work/sysdvdprofile/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysdvdprofile/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysdvdprofile/xemu/Complex_4627v1.03.bin" "$here/rom/dvd-profile.asm"
-mkdir -p "$work/sysdvdpio/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysdvdpio/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysdvdpio/xemu/Complex_4627v1.03.bin" "$here/rom/dvd-pio-phase.asm"
+nasm -f bin -o "$work/sys/parallel-xbox/mcpx_1.0.bin" "$here/rom/bootrom.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysr/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysr/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/rep.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysc/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysc/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/cf.asm"
+mkdir -p "$work/syscs/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syscs/parallel-xbox/"
+nasm -f bin -DSTI_BOUNDARY -I"$here/rom/" -o "$work/syscs/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/cf.asm"
+mkdir -p "$work/systwo/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/systwo/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/systwo/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/two-page.asm"
+mkdir -p "$work/sysshuf/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysshuf/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysshuf/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/sse-shuffle.asm"
+mkdir -p "$work/sysft0/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysft0/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysft0/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/x87-scratch.asm"
+mkdir -p "$work/sysmmx/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysmmx/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysmmx/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/mmx-tags.asm"
+mkdir -p "$work/sysmmxscalar/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysmmxscalar/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysmmxscalar/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/mmx-scalar.asm"
+mkdir -p "$work/sysfsw/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysfsw/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysfsw/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/x87-status.asm"
+mkdir -p "$work/sysdvdprofile/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysdvdprofile/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysdvdprofile/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/dvd-profile.asm"
+mkdir -p "$work/sysdvdpio/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysdvdpio/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysdvdpio/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/dvd-pio-phase.asm"
 
-mkdir -p "$work/sysxd/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxd/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysxd/xemu/Complex_4627v1.03.bin" "$here/rom/direct-core.asm"
-mkdir -p "$work/sysd3d8/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysd3d8/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysd3d8/xemu/Complex_4627v1.03.bin" "$here/rom/d3d8-state.asm"
+mkdir -p "$work/sysxd/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysxd/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysxd/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/direct-core.asm"
+mkdir -p "$work/sysd3d8/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysd3d8/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysd3d8/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/d3d8-state.asm"
 # (the code Ninja Gaiden Black's Unlocked FPS puts into the game, as it is)
-mkdir -p "$work/sysngb/xemu" "$work/ngb"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysngb/xemu/"
+mkdir -p "$work/sysngb/parallel-xbox" "$work/ngb"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysngb/parallel-xbox/"
 nasm -f bin -o "$work/ngb/ngb-fps-code.bin" "$here/../../patches/ngb/xemu-ngb-fps-code.asm"
-nasm -f bin -I"$here/rom/" -I"$work/ngb/" -o "$work/sysngb/xemu/Complex_4627v1.03.bin" "$here/rom/ngb-fps.asm"
-mkdir -p "$work/sysxdbp/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxdbp/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysxdbp/xemu/Complex_4627v1.03.bin" "$here/rom/direct-breakpoint.asm"
-mkdir -p "$work/sysxdfp/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysxdfp/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysxdfp/xemu/Complex_4627v1.03.bin" "$here/rom/direct-fp.asm"
-mkdir -p "$work/sysfcmov80/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysfcmov80/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysfcmov80/xemu/Complex_4627v1.03.bin" "$here/rom/fcmov-80.asm"
-mkdir -p "$work/sysfpload/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysfpload/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysfpload/xemu/Complex_4627v1.03.bin" "$here/rom/x87-load-precision.asm"
-mkdir -p "$work/sysgpio/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysgpio/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysgpio/xemu/Complex_4627v1.03.bin" "$here/rom/gpio-fixed.asm"
-mkdir -p "$work/syspf/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syspf/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/syspf/xemu/Complex_4627v1.03.bin" "$here/rom/logic-parity.asm"
-mkdir -p "$work/sysap/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysap/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysap/xemu/Complex_4627v1.03.bin" "$here/rom/arithmetic-parity.asm"
-mkdir -p "$work/sysapd/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysapd/xemu/"
-nasm -f bin -DDEFINED_FLAGS -I"$here/rom/" -o "$work/sysapd/xemu/Complex_4627v1.03.bin" "$here/rom/arithmetic-parity.asm"
-mkdir -p "$work/syssb/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syssb/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/syssb/xemu/Complex_4627v1.03.bin" "$here/rom/sub-byte-carry.asm"
-mkdir -p "$work/sysec/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysec/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysec/xemu/Complex_4627v1.03.bin" "$here/rom/entry-compare.asm"
-mkdir -p "$work/sysei/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysei/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysei/xemu/Complex_4627v1.03.bin" "$here/rom/entry-invalidate.asm"
-mkdir -p "$work/sysaddzero/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysaddzero/xemu/"
-nasm -f bin -I "$here/rom/" -o "$work/sysaddzero/xemu/Complex_4627v1.03.bin" "$here/rom/add-zero.asm"
-mkdir -p "$work/sysdl/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysdl/xemu/"
-nasm -f bin -I "$here/rom/" -o "$work/sysdl/xemu/Complex_4627v1.03.bin" "$here/rom/delay-loop.asm"
-mkdir -p "$work/syssubzero/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syssubzero/xemu/"
-nasm -f bin -I "$here/rom/" -o "$work/syssubzero/xemu/Complex_4627v1.03.bin" "$here/rom/sub-zero.asm"
-mkdir -p "$work/sysselfsub/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysselfsub/xemu/"
-nasm -f bin -I "$here/rom/" -o "$work/sysselfsub/xemu/Complex_4627v1.03.bin" "$here/rom/self-sub.asm"
-mkdir -p "$work/syscrypto/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syscrypto/xemu/"
-nasm -f bin -o "$work/syscrypto/xemu/Complex_4627v1.03.bin" "$here/rom/crypto-ud.asm"
-mkdir -p "$work/sysahf/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysahf/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysahf/xemu/Complex_4627v1.03.bin" "$here/rom/sahf.asm"
+nasm -f bin -I"$here/rom/" -I"$work/ngb/" -o "$work/sysngb/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/ngb-fps.asm"
+mkdir -p "$work/sysxdbp/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysxdbp/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysxdbp/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/direct-breakpoint.asm"
+mkdir -p "$work/sysxdfp/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysxdfp/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysxdfp/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/direct-fp.asm"
+mkdir -p "$work/sysfcmov80/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysfcmov80/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysfcmov80/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/fcmov-80.asm"
+mkdir -p "$work/sysfpload/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysfpload/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysfpload/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/x87-load-precision.asm"
+mkdir -p "$work/sysgpio/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysgpio/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysgpio/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/gpio-fixed.asm"
+mkdir -p "$work/syspf/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syspf/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/syspf/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/logic-parity.asm"
+mkdir -p "$work/sysap/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysap/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysap/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/arithmetic-parity.asm"
+mkdir -p "$work/sysapd/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysapd/parallel-xbox/"
+nasm -f bin -DDEFINED_FLAGS -I"$here/rom/" -o "$work/sysapd/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/arithmetic-parity.asm"
+mkdir -p "$work/syssb/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syssb/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/syssb/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/sub-byte-carry.asm"
+mkdir -p "$work/sysec/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysec/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysec/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/entry-compare.asm"
+mkdir -p "$work/sysei/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysei/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysei/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/entry-invalidate.asm"
+mkdir -p "$work/sysaddzero/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysaddzero/parallel-xbox/"
+nasm -f bin -I "$here/rom/" -o "$work/sysaddzero/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/add-zero.asm"
+mkdir -p "$work/sysdl/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysdl/parallel-xbox/"
+nasm -f bin -I "$here/rom/" -o "$work/sysdl/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/delay-loop.asm"
+mkdir -p "$work/syssubzero/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syssubzero/parallel-xbox/"
+nasm -f bin -I "$here/rom/" -o "$work/syssubzero/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/sub-zero.asm"
+mkdir -p "$work/sysselfsub/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysselfsub/parallel-xbox/"
+nasm -f bin -I "$here/rom/" -o "$work/sysselfsub/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/self-sub.asm"
+mkdir -p "$work/syscrypto/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syscrypto/parallel-xbox/"
+nasm -f bin -o "$work/syscrypto/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/crypto-ud.asm"
+mkdir -p "$work/sysahf/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysahf/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysahf/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/sahf.asm"
 
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysf/xemu/"
-nasm -f bin -I"$here/rom/" -o "$work/sysf/xemu/Complex_4627v1.03.bin" "$here/rom/rep-stos.asm"
-nasm -f bin -I"$here/rom/" -o "$work/sys/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysf/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysf/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/rep-stos.asm"
+nasm -f bin -I"$here/rom/" -o "$work/sys/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
 for source_address in zero normal; do
-  mkdir -p "$work/stream-$source_address/xemu"
-  cp "$work/sys/xemu/mcpx_1.0.bin" "$work/stream-$source_address/xemu/"
+  mkdir -p "$work/stream-$source_address/parallel-xbox"
+  cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/stream-$source_address/parallel-xbox/"
   case $source_address in zero) pcm_define=-DPCM=0;; normal) pcm_define=;; esac
   nasm -f bin -DSTREAM $pcm_define -I"$here/rom/" \
-    -o "$work/stream-$source_address/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+    -o "$work/stream-$source_address/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
 done
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysb/xemu/"
-nasm -f bin -DBUSY -I"$here/rom/" -o "$work/sysb/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syss/xemu/"
-nasm -f bin -DSPIN -I"$here/rom/" -o "$work/syss/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-mkdir -p "$work/syswait/xemu"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syswait/xemu/"
-nasm -f bin -DPROVEN_WAIT -I"$here/rom/" -o "$work/syswait/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysp/xemu/"
-nasm -f bin -DPAD -I"$here/rom/" -o "$work/sysp/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysg/xemu/"
-nasm -f bin -DGPU -I"$here/rom/" -o "$work/sysg/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysv/xemu/"
-nasm -f bin -DDVD -I"$here/rom/" -o "$work/sysv/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysh/xemu/"
-nasm -f bin -DHDD -I"$here/rom/" -o "$work/sysh/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syshc/xemu/"
-nasm -f bin -DHDDCACHE -I"$here/rom/" -o "$work/syshc/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysa/xemu/"
-nasm -f bin -DACI -I"$here/rom/" -o "$work/sysa/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syse/xemu/"
-nasm -f bin -DEP -I"$here/rom/" -o "$work/syse/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysd/xemu/"
-nasm -f bin -DDSP -DGP_PASSES=16 -I"$here/rom/" -o "$work/sysd/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/sysw/xemu/"
-nasm -f bin -DDSP -DGP_PASSES=16 -DGPWRITE -I"$here/rom/" -o "$work/sysw/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysb/parallel-xbox/"
+nasm -f bin -DBUSY -I"$here/rom/" -o "$work/sysb/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syss/parallel-xbox/"
+nasm -f bin -DSPIN -I"$here/rom/" -o "$work/syss/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+mkdir -p "$work/syswait/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syswait/parallel-xbox/"
+nasm -f bin -DPROVEN_WAIT -I"$here/rom/" -o "$work/syswait/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysp/parallel-xbox/"
+nasm -f bin -DPAD -I"$here/rom/" -o "$work/sysp/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysg/parallel-xbox/"
+nasm -f bin -DGPU -I"$here/rom/" -o "$work/sysg/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysv/parallel-xbox/"
+nasm -f bin -DDVD -I"$here/rom/" -o "$work/sysv/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysh/parallel-xbox/"
+nasm -f bin -DHDD -I"$here/rom/" -o "$work/sysh/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syshc/parallel-xbox/"
+nasm -f bin -DHDDCACHE -I"$here/rom/" -o "$work/syshc/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysa/parallel-xbox/"
+nasm -f bin -DACI -I"$here/rom/" -o "$work/sysa/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syse/parallel-xbox/"
+nasm -f bin -DEP -I"$here/rom/" -o "$work/syse/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysd/parallel-xbox/"
+nasm -f bin -DDSP -DGP_PASSES=16 -I"$here/rom/" -o "$work/sysd/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysw/parallel-xbox/"
+nasm -f bin -DDSP -DGP_PASSES=16 -DGPWRITE -I"$here/rom/" -o "$work/sysw/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
 
-cp "$work/sys/xemu/mcpx_1.0.bin" "$work/syswork/xemu/"
-nasm -f bin -DEXITWORK -I"$here/rom/" -o "$work/syswork/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syswork/parallel-xbox/"
+nasm -f bin -DEXITWORK -I"$here/rom/" -o "$work/syswork/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
 
 t() { echo "== $1"; shift; timeout 300 "$@"; }
 
@@ -1874,7 +1874,7 @@ d3d_run() {
      { head -c 65536 /dev/zero; printf 'MICROSOFT*XBOX*MEDIA'
        head -c 2008 /dev/zero; printf 'MICROSOFT*XBOX*MEDIA'
        head -c 2048 /dev/zero; } >"$work/seedtest.iso"
-     rm -f "$work/sysg/xemu/shader_seeds/seedtest_iso.seed"
+     rm -f "$work/sysg/parallel-xbox/shader_seeds/seedtest_iso.seed"
      for pass in first second; do
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" \
          "$(path "$work/seedtest.iso")" $gpu $d11 --frames 485 --strict \
@@ -1894,7 +1894,7 @@ d3d_run() {
      # built ahead, and none is refused.
      echo "== shader states built ahead from the dictionary, Direct3D $dn"
      cp "$work/seedtest.iso" "$work/gundamos"
-     rm -f "$work/sysg/xemu/shader_seeds/gundamos.seed"
+     rm -f "$work/sysg/parallel-xbox/shader_seeds/gundamos.seed"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" \
        "$(path "$work/gundamos")" $gpu $d11 --frames 485 --strict \
        --pixel 460:320:120 >"$work/gpu_d${dn}_dict.txt" 2>&1
@@ -2617,7 +2617,7 @@ sr=$(( $(sed -n 's/^peek_0x300010=//p' "$work/aci-load.txt") ))
     echo "FAIL: AC97 PCM out status $sr after the load: halted"; exit 1; }
 
 # Reuse the ACI system after its original firmware has finished its tests.
-nasm -f bin -DACI_PAYLOAD -I"$here/rom/" -o "$work/sysa/xemu/Complex_4627v1.03.bin" "$here/rom/flash.asm"
+nasm -f bin -DACI_PAYLOAD -I"$here/rom/" -o "$work/sysa/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/flash.asm"
 aci_mixer_test() {
     source_name=$1
     set -- --peek 0x300008 --peek 0x30000c --peek 0x300018
@@ -2655,8 +2655,8 @@ hdd_test() {
     done
 }
 echo "== the HDD, a raw image the core makes: written and read by the guest"
-img="$work/sysh/xemu/xbox_hdd.img"
-rm -f "$work/sysh/xemu/xbox_hdd."*
+img="$work/sysh/parallel-xbox/xbox_hdd.img"
+rm -f "$work/sysh/parallel-xbox/xbox_hdd."*
 hdd_test "$work/sysh"
 grep "wrote the bundled one" "$work/sysh/hdd-rw1.txt" >/dev/null || {
     echo "FAIL: no HDD was made"; exit 1; }
@@ -2677,18 +2677,18 @@ case $core in
     ;;
 esac
 echo "== the HDD, a qcow2 image: written and read by the guest in place"
-mkdir -p "$work/sysq/xemu"
-cp "$work/sysh/xemu/mcpx_1.0.bin" "$work/sysh/xemu/Complex_4627v1.03.bin" "$work/sysq/xemu/"
-rm -f "$work/sysq/xemu/xbox_hdd."*
-cp "$here/../../data/xbox_hdd.qcow2" "$work/sysq/xemu/xbox_hdd.qcow2"
+mkdir -p "$work/sysq/parallel-xbox"
+cp "$work/sysh/parallel-xbox/mcpx_1.0.bin" "$work/sysh/parallel-xbox/Complex_4627v1.03.bin" "$work/sysq/parallel-xbox/"
+rm -f "$work/sysq/parallel-xbox/xbox_hdd."*
+cp "$here/../../data/xbox_hdd.qcow2" "$work/sysq/parallel-xbox/xbox_hdd.qcow2"
 hdd_test "$work/sysq"
-[ ! -e "$work/sysq/xemu/xbox_hdd.img" ] || {
+[ ! -e "$work/sysq/parallel-xbox/xbox_hdd.img" ] || {
     echo "FAIL: the qcow2 HDD was copied to a raw one"; exit 1; }
 if command -v qemu-img >/dev/null 2>&1; then
-    qemu-img check "$work/sysq/xemu/xbox_hdd.qcow2" || {
+    qemu-img check "$work/sysq/parallel-xbox/xbox_hdd.qcow2" || {
         echo "FAIL: qemu-img check of the qcow2 HDD the guest wrote"; exit 1; }
     rm -f "$work/sysq/hdd.raw"
-    qemu-img convert -O raw "$work/sysq/xemu/xbox_hdd.qcow2" "$work/sysq/hdd.raw"
+    qemu-img convert -O raw "$work/sysq/parallel-xbox/xbox_hdd.qcow2" "$work/sysq/hdd.raw"
     words=$(od -An -tx4 -j 8588886016 -N 8 "$work/sysq/hdd.raw" | tr -s ' ')
     rm -f "$work/sysq/hdd.raw"
     [ "$words" = " c8400000 c8400001" ] || {
@@ -2710,14 +2710,14 @@ fi
 # as it was.
 case $core in
 *.so)
-    hdd="$work/syshc/xemu/xbox_hdd.img"
+    hdd="$work/syshc/parallel-xbox/xbox_hdd.img"
     x_words() { od -An -tx4 -j 1048576 -N 8 "$hdd" | tr -s ' '; }
     # a word put in Y by hand, which no guest here writes: 4 KB into it
     y_put() { printf 'NGBY' | dd of="$hdd" bs=1 seek=787353600 conv=notrunc 2>/dev/null; }
     y_word() { od -An -c -j 787353600 -N 4 "$hdd" | tr -d ' '; }
     for after in 300 1200; do
         echo "== a session killed $after frames after it wrote the HDD's caches, then the next load"
-        rm -f "$work/syshc/xemu/xbox_hdd."*
+        rm -f "$work/syshc/parallel-xbox/xbox_hdd."*
         set +e
         timeout 300 $h "$(path "$core")" "$(path "$work/syshc")" $vp --frames 1000000 \
           --die-after $after >/dev/null 2>&1

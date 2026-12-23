@@ -77,7 +77,7 @@ def main():
         '-lopengl32', '-lgdi32', '-static',
     ], cwd=repo, env=env, check=True)
     system = output / 'system'
-    roms = system / 'xemu'
+    roms = system / 'parallel-xbox'
     roms.mkdir(parents=True)
     subprocess.run(['C:/msys64/usr/bin/nasm.exe', '-f', 'bin', '-o', str(roms / 'mcpx_1.0.bin'),
                     str(repo / 'libretro/tests/rom/bootrom.asm')],

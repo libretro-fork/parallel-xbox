@@ -37,7 +37,7 @@ for n in range(len(encrypted)):
 env = dict(os.environ, EGL_PLATFORM="surfaceless", LIBGL_ALWAYS_SOFTWARE="1")
 for size in (256 * 1024, 1024 * 1024):
     sysdir = work / str(size)
-    xemu = sysdir / "xemu"
+    xemu = sysdir / "parallel-xbox"
     xemu.mkdir(parents=True)
     flash = bytearray(size)
     # Xcodes: RAM marker, attempted ROM-disable PCI write, exit.
@@ -68,7 +68,7 @@ for size in (256 * 1024, 1024 * 1024):
 # Signature failure must unmap the overlay and reach a BIOS-installed
 # address-zero payload, rather than execute the corrupt decrypted 2BL.
 sysdir = work / "signature-failure"
-xemu = sysdir / "xemu"
+xemu = sysdir / "parallel-xbox"
 xemu.mkdir(parents=True)
 flash = bytearray(256 * 1024)
 commands = [(3, 0, 0x100005c7), (3, 4, 0x494c0000),
@@ -87,7 +87,7 @@ print("MCPX HLE signature-failure payload: PASS")
 
 # Endless Xcode branch must return control to the host with the CPU halted.
 sysdir = work / "xcode-loop"
-xemu = sysdir / "xemu"
+xemu = sysdir / "parallel-xbox"
 xemu.mkdir(parents=True)
 struct.pack_into("<BII", flash, 0x80, 9, 0, 0xfffffff7)
 (xemu / "Complex_4627v1.03.bin").write_bytes(flash)

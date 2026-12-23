@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The core's folder in RetroArch's system directory is `system/parallel-xbox/`, no longer `system/xemu/`: the boot ROM, the BIOS, the EEPROM, the hard disk, the Chihiro files and the shader seeds are read from and written to it. Nothing is read from `system/xemu/` any more; move its files over, the hard disk included, or the games' saves on it are not found. The log says so when the old folder still has a hard disk.
 - Direct3D 12: the picture was black on real hardware. The driver refused every pipeline state of a game (`pipeline state refused (0x80004005)` in the log): the shaders the core writes for Direct3D 12 declared the front face as a boolean, and their signature and resource tables were not laid out as the DirectX Shader Compiler's validator requires. They now pass that validator.
 - Direct3D 11 and 12: a vertex program a game uses for the first time is drawn through a prebuilt vertex stage that runs any program while its own shader is compiled on the worker, instead of compiling its vertex shader at the draw. A draw that needs a pixel shader nothing has compiled yet still compiles it there.
 - Windows: content failed to load when Core Options > Video > Graphics API named another API than RetroArch's video driver draws with (Direct3D 11 chosen, `d3d12` driver) and the driver does not switch. The core now starts on the driver's own Direct3D in that case, also with RetroArch's driver switching disabled, where Auto did not find the driver's API either.

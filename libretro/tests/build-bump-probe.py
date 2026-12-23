@@ -175,7 +175,7 @@ def main():
         if not shutil.which(tool):
             parser.error(f"missing build tool: {tool}")
     rom = Path(__file__).resolve().parent / "rom"
-    system = output / "system" / "xemu"
+    system = output / "system" / "parallel-xbox"
     system.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="bump-probe-") as folder:
         folder = Path(folder)

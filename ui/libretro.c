@@ -2262,15 +2262,15 @@ static void populate_config(const char *dvd_path)
         xemu_settings_set_string(&g_config.sys.files.eeprom_path, opt_eeprom_path);
     }
 
-    /* Chihiro files live in system/xemu/Chihiro/. The media board flash and
+    /* Chihiro files live in system/parallel-xbox/Chihiro/. The media board flash and
      * the EEPROMs are found next to the BIOS by their MAME names; only the
      * optional network firmware needs its own path. */
     if (system_dir[0]) {
         char path[4096];
-        snprintf(path, sizeof(path), "%s/xemu/Chihiro/chihiro_xbox_bios.bin",
+        snprintf(path, sizeof(path), "%s/parallel-xbox/Chihiro/chihiro_xbox_bios.bin",
                  system_dir);
         xemu_settings_set_string(&g_config.chihiro.roms.bios_path, path);
-        snprintf(path, sizeof(path), "%s/xemu/Chihiro/ver1305.bin", system_dir);
+        snprintf(path, sizeof(path), "%s/parallel-xbox/Chihiro/ver1305.bin", system_dir);
         if (g_file_test(path, G_FILE_TEST_IS_REGULAR)) {
             xemu_settings_set_string(&g_config.chihiro.roms.net_firmware_path,
                                      path);
@@ -3804,19 +3804,33 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     /* Set shader cache base path */
     if (system_dir[0]) {
         char base_path[4096];
-        snprintf(base_path, sizeof(base_path), "%s/xemu/", system_dir);
+        snprintf(base_path, sizeof(base_path), "%s/parallel-xbox/", system_dir);
         extern void libretro_settings_set_base_path(const char *path);
         libretro_settings_set_base_path(base_path);
         LRLOG_INFO("[xemu] Shader cache base path: %s\n", base_path);
+        {
+            /* the folder's name before: nothing is read from it any more */
+            char old_path[4096];
+            FILE *probe;
+
+            snprintf(old_path, sizeof(old_path), "%s/xemu/xbox_hdd.qcow2",
+                     system_dir);
+            probe = fopen(old_path, "rb");
+            if (probe) {
+                fclose(probe);
+                LRLOG_WARN("[xemu] %s/xemu/ is no longer read: move its files (the hard disk with its saves too) to %s/parallel-xbox/\n",
+                           system_dir, system_dir);
+            }
+        }
     }
 
     /* Auto-populate BIOS paths from system directory if not set by options.
-     * Each file is looked for in system/xemu/ and then in system/ itself,
+     * Each file is looked for in system/parallel-xbox/ and then in system/ itself,
      * where an older core info file had them (boardsofcanada), and the BIOS
      * under both of the names it goes by. The first one there is used; when
      * none is, the path stays the first place, for the message below. */
     if (system_dir[0]) {
-        static const char *const dirs[] = { "xemu/", "" };
+        static const char *const dirs[] = { "parallel-xbox/", "" };
         static const char *const bootrom_names[] = { "mcpx_1.0.bin", NULL };
         static const char *const bios_names[] = { "Complex_4627v1.03.bin", "Complex_4627.bin", NULL };
         static const char *const hdd_names[] = { "xbox_hdd.img", "xbox_hdd.qcow2", NULL };
@@ -3850,7 +3864,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
                 }
             }
             if (!found) {
-                snprintf(files[i].path, files[i].size, "%s/xemu/%s",
+                snprintf(files[i].path, files[i].size, "%s/parallel-xbox/%s",
                          system_dir, files[i].names[0]);
             }
             LRLOG_INFO("[xemu] Auto-set %s: %s\n", files[i].what, files[i].path);
@@ -3881,7 +3895,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
         f = fopen(opt_bios_path, "rb");
         if (!f) {
             LRLOG_ERROR("[xemu] Xbox BIOS not found: %s\n", opt_bios_path);
-            LRLOG_ERROR("[xemu] Place Complex_4627v1.03.bin in RetroArch system/xemu/ directory\n");
+            LRLOG_ERROR("[xemu] Place Complex_4627v1.03.bin in RetroArch system/parallel-xbox/ directory\n");
             return false;
         }
         fclose(f);

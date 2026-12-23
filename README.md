@@ -32,7 +32,7 @@ The core is built by libretro's buildbot for Windows and Linux (x86_64, aarch64)
 
 ## Setup
 
-Put these files into RetroArch's system directory, under `system/xemu/`:
+Put these files into RetroArch's system directory, under `system/parallel-xbox/`:
 
 | File | What it is |
 |---|---|
@@ -44,7 +44,7 @@ The boot ROM and the BIOS are Microsoft's and have to be dumped from your own co
 
 The HLE fallback independently implements the boot ROM's documented Xcode and RC4 behavior; it contains no Microsoft ROM instructions. It targets MCPX 1.0 BIOSes such as the configured Complex 4627 image. It does not replace the flash BIOS or implement MCPX 1.1/FBL boot, and is not instruction-, timing-, or register-exact. A supplied boot ROM keeps the existing emulated-ROM path; a malformed or unreadable supplied file is reported as an error. See [implementation and testing notes](docs/mcpx-hle.md).
 
-For Sega Chihiro games, these files go under `system/xemu/Chihiro/` (MAME's names; the Chihiro BIOS includes its boot code, and the hard disk is written as for an Xbox):
+For Sega Chihiro games, these files go under `system/parallel-xbox/Chihiro/` (MAME's names; the Chihiro BIOS includes its boot code, and the hard disk is written as for an Xbox):
 
 | File | What it is |
 |---|---|
