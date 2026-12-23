@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Direct3D 11 and 12: a vertex program a game uses for the first time is drawn through a prebuilt vertex stage that runs any program while its own shader is compiled on the worker, instead of compiling its vertex shader at the draw. A draw that needs a pixel shader nothing has compiled yet still compiles it there.
 - Windows: content failed to load when Core Options > Video > Graphics API named another API than RetroArch's video driver draws with (Direct3D 11 chosen, `d3d12` driver) and the driver does not switch. The core now starts on the driver's own Direct3D in that case, also with RetroArch's driver switching disabled, where Auto did not find the driver's API either.
 - Direct3D 9, 11 and 12: a shader stage is compiled once and shared by every state that has the same one, instead of once per state. A game's first play compiles fewer shaders at draws (Dead or Alive 3's first fight on Direct3D 11: 26, from 37) and the worker has a third of the work for an arcade game's dictionary states.
 - Direct3D 9: a lost device (a lock screen, another application's full screen, a driver reset) left the picture frozen until the content was restarted. The renderer starts over on a new device as soon as one can be made.

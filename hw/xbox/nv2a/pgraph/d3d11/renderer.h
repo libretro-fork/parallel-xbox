@@ -136,6 +136,9 @@ typedef struct D3D11ShaderBinding {
      * (the compiler lays out only what a stage reads) */
     int prev_loc, jitter_loc;
     bool drawn; /* a draw asked for it: it goes into the game's seed */
+    /* a vertex stage that runs the program it is handed (shaders.c): the
+     * program's and its controls' places in the stage's block, 0: none */
+    int code_loc, flags_loc;
 #ifdef PGRAPH_D3D9
     int tex_size_loc; /* sm3TexSize */
 #endif

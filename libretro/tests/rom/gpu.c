@@ -95,6 +95,11 @@
  *   frames 5300/5310: a 32 x 32 overlay, white in its top left quarter,
  *              shown twice its size at (68, 300), keyed over a red square
  *              and then unkeyed; off at 5320.
+ *   frames 5400/5420/5440: flat shading, a quad's and a triangle's
+ *              provoking vertex.
+ *   frames 5500/5520: a triangle through a vertex program that passes its
+ *              red on, then through one first met there that swaps red
+ *              and green.
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -1971,6 +1976,46 @@ void gpu_main(void)
             method(NV097_SET_BEGIN_END, 0);
             method(0x037Cu, 0x1D01u);
             method(0x09FCu, 0);
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (16u << 8));
+        }
+        if (frame == 5500 || frame == 5520) {
+            /* Vertex programs: mov oPos, v0 and mov oD0, v3, the colour
+             * as it is at 5500 and as .yxzw at 5520, a program the
+             * renderer has not met before that draw. Red vertices: red,
+             * then green. */
+            static const u32 tri[15] = {
+                0x43200000u, 0x42C80000u, 0, 0x3F800000u, 0xFFFF0000u,
+                0x43F00000u, 0x42C80000u, 0, 0x3F800000u, 0xFFFF0000u,
+                0x43A00000u, 0x43C80000u, 0, 0x3F800000u, 0xFFFF0000u,
+            };
+
+            clear(SURF_D, 0xff0000ffu);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4,
+                   0u | (4u << 4) | (20u << 8));
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (20u << 8));
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 4); /* diffuse */
+            method(0x1E94u, 2); /* SET_TRANSFORM_EXECUTION_MODE: program */
+            method(0x1E98u, 0); /* ..._PROGRAM_CXT_WRITE_EN */
+            method(0x1E9Cu, 0); /* ..._PROGRAM_LOAD */
+            push((8u << 18) | 0x0B00u); /* SET_TRANSFORM_PROGRAM */
+            push(0x00000000u);
+            push(0x0020001Bu);
+            push(0x0836106Cu);
+            push(0x2070F800u); /* mov oPos, v0 */
+            push(0x00000000u);
+            push(frame == 5500 ? 0x0020061Bu : 0x0020064Bu);
+            push(0x0836106Cu);
+            push(0x2070F819u); /* mov oD0, v3[.yxzw], the last */
+            method(0x1EA0u, 0); /* ..._PROGRAM_START */
+            method(NV097_SET_BEGIN_END, 5);
+            push(0x40000000u | (15u << 18) | NV097_INLINE_ARRAY);
+            for (u32 i = 0; i < 15; i++) {
+                push(tri[i]);
+            }
+            method(NV097_SET_BEGIN_END, 0);
+            method(0x1E94u, 0); /* fixed function */
             method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0);
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (16u << 8));

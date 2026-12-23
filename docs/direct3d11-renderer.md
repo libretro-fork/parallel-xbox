@@ -41,7 +41,27 @@ geometry stages, a new combiner setup the vertex stage it was already
 drawn under, so a state built where it is first met mostly compiles one
 stage, or none: only a draw that compiled something counts as built at a
 draw in the log line at shutdown, which also says how many stages were
-compiled and how many were had from another state. The table of stages is
+compiled and how many were had from another state. A vertex program met for the first time has one more way round a compile
+at its draw (Direct3D 11 and 12): the vertex stage that runs any program.
+It is the generators' interpreter (`glsl/vsh-interpreter.inc`, the stage
+the Vulkan renderer's Prepared Shaders build at startup), which reads the
+program's words and its point, fog and specular controls from its block of
+values and runs them, so it is one stage for every program drawn with the
+same vertex format. In the cache it is the state with no program and a
+program length of -1 (`runs_any_state`); it is built by the worker the
+first time a program has nothing else to draw with, kept in the game's
+seed file, and built ahead from the seed and the dictionary. A first
+meeting goes, in this order: the sibling if it is built; the state itself
+if all its stages are other states' already; the any-program stage if it
+and the pixel stage are there; and only then a compile at the draw. The
+log line at shutdown counts the first meetings drawn through it. It is not
+used while a temporal upscaler takes the frames (nothing rewrites it to
+run a program twice for motion vectors), nor on Direct3D 9, whose shader
+model has neither the integers nor the loop. `XEMU_D3D_VSH_ANY=1` in the
+environment sends every draw with a vertex program through it, for the
+tests.
+
+The table of stages is
 written by the draw thread and the worker with no lock (a slot is claimed,
 filled, published, and not touched again); it is emptied on the draw
 thread when the renderer is gone and the worker has nothing in hand.

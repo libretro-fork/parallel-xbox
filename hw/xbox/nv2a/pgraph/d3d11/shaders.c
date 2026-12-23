@@ -173,7 +173,7 @@ static bool stage_stale;
 /* false: nothing built. *compiled: by this call, not found. */
 static bool stage_get(ID3D11Device *device, unsigned gen, GlslcStage stage,
                       const char *glsl, D3D11Module *mod, IUnknown **shader,
-                      unsigned *compiled)
+                      unsigned *compiled, bool only_shared)
 {
     uint64_t hash = xxh3_64((const uint8_t *)glsl, strlen(glsl),
                             (uint64_t)stage + 1);
@@ -190,6 +190,11 @@ static bool stage_get(ID3D11Device *device, unsigned gen, GlslcStage stage,
             retro_atomic_inc_int(&stage_shared);
             return true;
         }
+    }
+    if (only_shared) {
+        memset(mod, 0, sizeof(*mod));
+        *shader = NULL;
+        return false;
     }
     if (!compile_on(device, stage, glsl, mod, shader)) {
         return false;
@@ -443,10 +448,46 @@ static D3D11_PRIMITIVE_TOPOLOGY topology_for_state(const ShaderState *st)
     }
 }
 
+/* --- The vertex stage that runs any program ----------------------------------
+ * A vertex program met for the first time has no stage of its own yet, and
+ * a stage is compiled for it on the worker. Until that lands its draws go
+ * through one that reads the program from its block of values and runs it
+ * (glsl/vsh-interpreter.inc), which is the same stage for every program
+ * with the same vertex format: compiled once, and from then on no new
+ * program makes a draw wait for a compiler. In the cache it is the state
+ * with this for a program length and no program. */
+#define VSH_RUNS_ANY (-1)
+
+static bool binding_runs_any(const ShaderState *st)
+{
+    return !st->vsh.is_fixed_function &&
+           st->vsh.programmable.program_length == VSH_RUNS_ANY;
+}
+
+/* false: the state has no vertex program, or is such a stage's already */
+static bool runs_any_state(ShaderState *st)
+{
+#ifdef PGRAPH_D3D9
+    /* shader model 3 has neither the integers nor the loop */
+    (void)st;
+    return false;
+#else
+    if (st->vsh.is_fixed_function || binding_runs_any(st)) {
+        return false;
+    }
+    memset(&st->vsh.programmable, 0, sizeof(st->vsh.programmable));
+    st->vsh.programmable.program_length = VSH_RUNS_ANY;
+    return true;
+#endif
+}
+
+static void binding_release(D3D11ShaderBinding *b);
+
 /* The state's three stages. On the device alone (see compile_on).
- * Returns how many of them had to be compiled. */
+ * Returns how many of them had to be compiled. only_shared: none is; the
+ * state is left unbuilt unless every stage of it is there already. */
 static unsigned binding_build(ID3D11Device *device, unsigned gen,
-                              D3D11ShaderBinding *b)
+                              D3D11ShaderBinding *b, bool only_shared)
 {
     unsigned compiled = 0;
     const ShaderState *st = &b->state;
@@ -471,9 +512,9 @@ static unsigned binding_build(ID3D11Device *device, unsigned gen,
         }
         if (!stage_get(device, gen, GLSLC_STAGE_GEOMETRY,
                        mstring_get_str(src), &b->gsh, (IUnknown **)&b->gs,
-                       &compiled)) {
+                       &compiled, only_shared)) {
             mstring_unref(src);
-            return compiled;
+            goto unbuilt;
         }
         mstring_unref(src);
     }
@@ -482,9 +523,20 @@ static unsigned binding_build(ID3D11Device *device, unsigned gen,
                                  .ubo_binding = 0 };
 
 #ifdef PGRAPH_D3D9
+        if (binding_runs_any(st)) {
+            goto unbuilt;
+        }
         src = pgraph_glsl_gen_vsh_sm3(&st->vsh, vo);
 #else
-        src = pgraph_glsl_gen_vsh(&st->vsh, vo);
+        if (binding_runs_any(st)) {
+            if (b->motion) {
+                /* nothing rewrites it to run a program twice */
+                goto unbuilt;
+            }
+            src = pgraph_glsl_gen_vsh_interpreter_dynamic(&st->vsh, vo);
+        } else {
+            src = pgraph_glsl_gen_vsh(&st->vsh, vo);
+        }
 #endif
         if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
             src = points_as_quads(src, true, st->psh.point_sprite);
@@ -497,9 +549,9 @@ static unsigned binding_build(ID3D11Device *device, unsigned gen,
         }
         if (!stage_get(device, gen, GLSLC_STAGE_VERTEX,
                        mstring_get_str(src), &b->vsh, (IUnknown **)&b->vs,
-                       &compiled)) {
+                       &compiled, only_shared)) {
             mstring_unref(src);
-            return compiled;
+            goto unbuilt;
         }
         mstring_unref(src);
     }
@@ -522,9 +574,9 @@ static unsigned binding_build(ID3D11Device *device, unsigned gen,
         }
         if (!stage_get(device, gen, GLSLC_STAGE_FRAGMENT,
                        mstring_get_str(src), &b->psh, (IUnknown **)&b->ps,
-                       &compiled)) {
+                       &compiled, only_shared)) {
             mstring_unref(src);
-            return compiled;
+            goto unbuilt;
         }
         mstring_unref(src);
     }
@@ -578,7 +630,30 @@ static unsigned binding_build(ID3D11Device *device, unsigned gen,
 #ifdef PGRAPH_D3D9
     b->tex_size_loc = uniform_loc(&b->psh.uniforms, "sm3TexSize");
 #endif
+    b->code_loc = b->flags_loc = 0;
+    if (binding_runs_any(st)) {
+        int c = uniform_loc(&b->vsh.uniforms, "vpCode");
+        int f = uniform_loc(&b->vsh.uniforms, "vpFlags");
+
+        if (c <= 0 || f <= 0 ||
+            b->vsh.uniforms.members[c - 1].offset +
+                VSH_INTERPRETER_FLAGS_OFFSET > b->vsh.ubo_size ||
+            b->vsh.uniforms.members[f - 1].offset + 4 > b->vsh.ubo_size) {
+            return compiled;
+        }
+        /* never 0: the block has the constants before them */
+        b->code_loc = (int)b->vsh.uniforms.members[c - 1].offset;
+        b->flags_loc = (int)b->vsh.uniforms.members[f - 1].offset;
+    }
     b->failed = false;
+    return compiled;
+unbuilt:
+    if (only_shared) {
+        /* as it was found: asked for again, and built then */
+        binding_release(b);
+        b->initialized = false;
+        b->failed = false;
+    }
     return compiled;
 }
 
@@ -685,7 +760,7 @@ static void spec_worker_fn(void *opaque)
         job = &spec_jobs[slot % SPEC_SLOTS];
         if ((unsigned)retro_atomic_load_acquire_int(&spec_gen_live) ==
             job->gen) {
-            binding_build(job->device, job->gen, &job->built);
+            binding_build(job->device, job->gen, &job->built, false);
         }
         /* as many slots as the ring holds numbers: always room */
         retro_spsc_write(&spec_out, &slot, sizeof(slot));
@@ -745,6 +820,8 @@ static void spec_land(PGRAPHD3D11State *r)
             b->motion = job->built.motion;
             b->prev_loc = job->built.prev_loc;
             b->jitter_loc = job->built.jitter_loc;
+            b->code_loc = job->built.code_loc;
+            b->flags_loc = job->built.flags_loc;
 #ifdef PGRAPH_D3D9
             b->tex_size_loc = job->built.tex_size_loc;
 #endif
@@ -827,8 +904,44 @@ static bool spec_queue(PGRAPHD3D11State *r, uint64_t hash,
     return true;
 }
 
+/* The worker has the state, or its result waits to be landed */
+static bool spec_pending(uint64_t hash)
+{
+    unsigned i;
+
+    for (i = 0; i < SPEC_SLOTS; i++) {
+        if (spec_jobs[i].busy && spec_jobs[i].hash == hash &&
+            spec_jobs[i].gen == spec_gen) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* states built at the draw that first met them, for the log at shutdown */
 static unsigned built_at_draw;
+/* ...and first meetings drawn through the stage that runs any program */
+static unsigned met_through_any;
+
+/* The program the draw has, and what of its state the stage reads beside
+ * it, into the block of the stage that runs any */
+static void runs_any_program(D3D11ShaderBinding *ab, const VshState *vsh)
+{
+    uint32_t flags = pgraph_glsl_vsh_interpreter_flags(vsh);
+    uint8_t *code = ab->vsh.ubo + ab->code_loc;
+    uint8_t *fl = ab->vsh.ubo + ab->flags_loc;
+
+    if (memcmp(code, vsh->programmable.program_data,
+               VSH_INTERPRETER_FLAGS_OFFSET)) {
+        memcpy(code, vsh->programmable.program_data,
+               VSH_INTERPRETER_FLAGS_OFFSET);
+        ab->vsh.ubo_dirty = true;
+    }
+    if (memcmp(fl, &flags, sizeof(flags))) {
+        memcpy(fl, &flags, sizeof(flags));
+        ab->vsh.ubo_dirty = true;
+    }
+}
 
 /* The binding to draw an unbuilt state with. */
 static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
@@ -842,26 +955,110 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
      * a state is built where it is first met */
     (void)sib;
     (void)hash;
-    built_at_draw += !!binding_build(r->device, spec_gen, b);
+    built_at_draw += !!binding_build(r->device, spec_gen, b, false);
     return b;
 #endif
-    if (spec_start() && pgraph_glsl_psh_canonicalize_dynamic(&sib.psh)) {
+    if (spec_start()) {
+        const ShaderState own = b->state;
+        bool cover = pgraph_glsl_psh_canonicalize_dynamic(&sib.psh);
         uint64_t sh = xxh3_64((const uint8_t *)&sib, sizeof(sib), 0);
-        /* b was the last one looked up: not the one this evicts */
-        LruNode *node = lru_lookup(&r->shader_cache, sh, &sib);
-        D3D11ShaderBinding *sb = container_of(node, D3D11ShaderBinding, node);
+        bool waited_for = spec_pending(hash);
+        LruNode *node;
 
-        if (sb->initialized && !sb->failed) {
-            spec_queue(r, hash, &b->state);
-            r->sibling_retry = true;
-            return sb;
+        if (cover) {
+            /* b was the last one looked up: not the one this evicts */
+            D3D11ShaderBinding *sb;
+
+            node = lru_lookup(&r->shader_cache, sh, &sib);
+            sb = container_of(node, D3D11ShaderBinding, node);
+            if (sb->initialized && !sb->failed) {
+                spec_queue(r, hash, &own);
+                r->sibling_retry = true;
+                return sb;
+            }
+            cover = !sb->initialized;
         }
-        if (!sb->initialized) {
+        if (!waited_for) {
+            /* every stage of it may be another state's already */
+            binding_build(r->device, spec_gen, b, true);
+            if (b->initialized) {
+                return b;
+            }
+        }
+        if (!r->motion && runs_any_state(&sib)) {
+            /* ...or its pixels' are, under the stage that runs any vertex
+             * program */
+            uint64_t ah = xxh3_64((const uint8_t *)&sib, sizeof(sib), 0);
+            D3D11ShaderBinding *ab;
+
+            node = lru_lookup(&r->shader_cache, ah, &sib);
+            ab = container_of(node, D3D11ShaderBinding, node);
+            if (ab->initialized && ab->motion != r->motion) {
+                binding_release(ab);
+                ab->initialized = false;
+            }
+            if (!ab->initialized && !spec_pending(ah)) {
+                binding_build(r->device, spec_gen, ab, true);
+            }
+            if (ab->initialized && !ab->failed) {
+                spec_queue(r, hash, &own);
+                runs_any_program(ab, &own.vsh);
+                met_through_any += !waited_for;
+                r->sibling_retry = true;
+                return ab;
+            }
+            if (!ab->initialized) {
+                spec_queue(r, ah, &sib);
+            }
+            /* the lookups above may have moved it */
+            node = lru_lookup(&r->shader_cache, hash, &own);
+            b = container_of(node, D3D11ShaderBinding, node);
+        }
+        if (cover) {
+            sib = own;
+            pgraph_glsl_psh_canonicalize_dynamic(&sib.psh);
             spec_queue(r, sh, &sib);
         }
     }
-    built_at_draw += !!binding_build(r->device, spec_gen, b);
+    built_at_draw += !!binding_build(r->device, spec_gen, b, false);
     return b;
+}
+
+/* XEMU_D3D_VSH_ANY=1, for the tests: every draw with a vertex program goes
+ * through the stage that runs any, built where it is first asked for. */
+static bool runs_any_always;
+
+static D3D11ShaderBinding *runs_any_instead(PGRAPHD3D11State *r,
+                                            D3D11ShaderBinding *b)
+{
+    ShaderState any = b->state;
+    const VshState vsh = b->state.vsh;
+    D3D11ShaderBinding *ab;
+    LruNode *node;
+
+    if (b->code_loc) {
+        /* a first meeting's: its program is in already */
+        return b;
+    }
+    if (!runs_any_state(&any)) {
+        return b;
+    }
+    node = lru_lookup(&r->shader_cache,
+                      xxh3_64((const uint8_t *)&any, sizeof(any), 0), &any);
+    ab = container_of(node, D3D11ShaderBinding, node);
+    if (ab->initialized && ab->motion != r->motion) {
+        binding_release(ab);
+    }
+    if (!ab->initialized) {
+        binding_build(r->device, spec_gen, ab, false);
+    }
+    if (ab->failed) {
+        return ab;
+    }
+    runs_any_program(ab, &vsh);
+    met_through_any++;
+    r->sibling_retry = true;
+    return ab;
 }
 
 static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
@@ -970,6 +1167,9 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
                 b = binding_first_meeting(r, b, hash);
             }
         }
+        if (runs_any_always && !r->motion && !b->failed) {
+            b = runs_any_instead(r, b);
+        }
         b->drawn = true;
         if (b != r->shader_binding) {
             r->shader_binding = b;
@@ -1046,7 +1246,7 @@ static bool seed_read;
 /* a seed's states into the queue, newest first; with covers, what covers
  * them instead: one dynamic sibling draws for many states */
 static unsigned seed_take(GHashTable *seen, const ShaderState *from,
-                          unsigned n, bool covers, unsigned out,
+                          unsigned n, bool covers, bool any, unsigned out,
                           unsigned limit)
 {
     unsigned i;
@@ -1057,7 +1257,13 @@ static unsigned seed_take(GHashTable *seen, const ShaderState *from,
         if (covers && !pgraph_glsl_psh_canonicalize_dynamic(&st.psh)) {
             continue;
         }
+        if (any && !runs_any_state(&st)) {
+            continue;
+        }
 #ifdef PGRAPH_D3D9
+        if (binding_runs_any(&st)) {
+            continue;
+        }
         /* a cover another renderer kept: shader model 3 has no stage that
          * works a combiner out as it runs, and no draw here asks for one */
         if (st.psh.combiner_dynamic || st.psh.alpha_dynamic) {
@@ -1079,6 +1285,9 @@ static unsigned seed_take(GHashTable *seen, const ShaderState *from,
 static void seed_load(void)
 {
     unsigned n = 0, nd = 0, i, out = 0;
+#ifndef PGRAPH_D3D9
+    unsigned any;
+#endif
     ShaderState *local = pgraph_seed_read(PGRAPH_SEED_D3D_STATES,
                                           sizeof(ShaderState), &n);
     ShaderState *dict = pgraph_seed_dict_read(PGRAPH_SEED_VK_STATES,
@@ -1102,11 +1311,18 @@ static void seed_load(void)
     seen = pgraph_seed_hash_set_new();
     seed_states = g_malloc_n(SEED_QUEUE_MAX, sizeof(ShaderState));
 #ifndef PGRAPH_D3D9
-    out = seed_take(seen, local, n, true, out, SEED_QUEUE_MAX / 4);
-    out = seed_take(seen, dict, nd, true, out, SEED_QUEUE_MAX / 2);
+    /* ...under the stage that runs any vertex program, for the programs
+     * neither names */
+    out = seed_take(seen, local, n, true, true, out, SEED_QUEUE_MAX / 16);
+    out = seed_take(seen, dict, nd, true, true, out, SEED_QUEUE_MAX / 8);
+    any = out;
+    out = seed_take(seen, local, n, true, false, out,
+                    any + SEED_QUEUE_MAX / 4);
+    out = seed_take(seen, dict, nd, true, false, out,
+                    any + SEED_QUEUE_MAX / 2);
 #endif
-    out = seed_take(seen, local, n, false, out, SEED_QUEUE_MAX);
-    out = seed_take(seen, dict, nd, false, out, SEED_QUEUE_MAX);
+    out = seed_take(seen, local, n, false, false, out, SEED_QUEUE_MAX);
+    out = seed_take(seen, dict, nd, false, false, out, SEED_QUEUE_MAX);
     g_hash_table_destroy(seen);
     g_free(local);
     g_free(dict);
@@ -1171,10 +1387,12 @@ void pgraph_d3d11_seed_write(PGRAPHState *pg)
 
         info_report("nv2a: " D3D_NAME ": shader seed: %u states (%u new), "
                     "%u built ahead, %u built at a draw; "
-                    "%d stages compiled, %d shared",
+                    "%d stages compiled, %d shared; "
+                    "%u first drawn through the stage for any program",
                     total, added, seed_count, built_at_draw,
                     retro_atomic_load_relaxed_int(&stage_compiled),
-                    retro_atomic_load_relaxed_int(&stage_shared));
+                    retro_atomic_load_relaxed_int(&stage_shared),
+                    met_through_any);
     }
     g_array_free(states, TRUE);
 }
@@ -1202,6 +1420,11 @@ void pgraph_d3d11_init_shaders(PGRAPHState *pg)
     spec_land(NULL);
     stage_stale = true;
     stage_sweep();
+    {
+        const char *e = getenv("XEMU_D3D_VSH_ANY");
+
+        runs_any_always = e && e[0] == '1';
+    }
 }
 
 void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
@@ -1213,7 +1436,7 @@ void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
     g_free(seed_states);
     seed_states = NULL;
     seed_read = false;
-    seed_count = built_at_draw = 0;
+    seed_count = built_at_draw = met_through_any = 0;
     retro_atomic_store_relaxed_int(&stage_compiled, 0);
     retro_atomic_store_relaxed_int(&stage_shared, 0);
     /* what is queued is skipped, what is being built lands later */

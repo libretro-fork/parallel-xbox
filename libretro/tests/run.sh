@@ -1468,6 +1468,9 @@ gpu_check() {
 # smooth whatever the shade mode, so the colours are not checked there
 # (all); vkd3d has no primitive with adjacency, which a quad is drawn as
 # on Direct3D 12 (quad).
+# Then vertex programs: a red triangle through one that passes its colour
+# on at 5500, and at 5520 through one not met before that swaps red and
+# green.
 # The frames are the ROM's own count of its vertical blanks (0x30000c):
 # on a slow host (lavapipe on two cores) the guest waits on the GPU past a
 # vertical blank now and then and is up to twenty frames behind the
@@ -1477,9 +1480,10 @@ overlay_check() {
     ov_what=$1; shift
     echo "== the video overlay and flat shading, $ov_what"
     timeout 900 $h "$(path "$core")" "$(path "$work/sysg")" $gpu "$@" \
-      --guest-frames 0x30000c --frames 5460 --strict \
+      --guest-frames 0x30000c --frames 5540 --strict \
       --pixel 5410:200:150 --pixel 5410:440:350 --pixel 5430:320:200 \
-      --pixel 5450:320:200 \
+      --pixel 5450:320:200 --pixel 5505:320:250 --pixel 5525:320:250 \
+      --pixel 5525:20:20 \
       --pixel 470:32:120 --pixel 470:10:120 --pixel 480:10:120 \
       --pixel 484:10:120 --pixel 505:10:120 --pixel 5305:90:310 \
       --pixel 5305:120:310 --pixel 5305:72:310 --pixel 5305:90:340 \
@@ -1502,6 +1506,12 @@ overlay_check() {
       "pixel_5325_72_310=0x0000ff" "pixel_5325_90_310=0xff0000"; do
         grep -q "^$want$" "$work/gpu_overlay.txt" || {
             echo "FAIL: $ov_what overlay: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
+    done
+    for want in \
+      "pixel_5505_320_250=0xff0000" "pixel_5525_320_250=0x00ff00" \
+      "pixel_5525_20_20=0x0000ff"; do
+        grep -q "^$want$" "$work/gpu_overlay.txt" || {
+            echo "FAIL: $ov_what vertex programs: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
     done
     [ "${noflat:-}" = all ] && return 0
     for want in \
@@ -1809,6 +1819,23 @@ d3d_run() {
      case "$dn:${HARNESS_D3D12:-}" in 12:*vkd3d*) noflat=quad ;; esac
      overlay_check "Direct3D $dn" $d11
      noflat=
+     if [ "$dn" != 9 ]; then
+       # A vertex program met for the first time is drawn through the stage
+       # that runs any program while its own is built (XEMU_D3D_VSH_ANY=1:
+       # every draw with a program is): the same pixels.
+       echo "== vertex programs through the stage that runs any, Direct3D $dn"
+       XEMU_D3D_VSH_ANY=1 timeout 900 $h "$(path "$core")" \
+         "$(path "$work/sysg")" $gpu $d11 \
+         --guest-frames 0x30000c --frames 5540 --strict \
+         --pixel 5505:320:250 --pixel 5525:320:250 --pixel 5525:20:20 \
+         >"$work/gpu_d${dn}_any.txt" 2>&1
+       d11_want "$work/gpu_d${dn}_any.txt" "any-program stage" \
+         "pixel_5505_320_250=0xff0000" "pixel_5525_320_250=0x00ff00" \
+         "pixel_5525_20_20=0x0000ff"
+       grep -Eq "[1-9][0-9]* first drawn through the stage for any program" \
+         "$work/gpu_d${dn}_any.txt" || {
+         echo "FAIL: Direct3D $dn: no draw went through the stage that runs any program: $(grep 'shader seed' "$work/gpu_d${dn}_any.txt")"; exit 1; }
+     fi
      if [ "$dn" = 12 ]; then
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"
