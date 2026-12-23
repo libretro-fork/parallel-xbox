@@ -1468,11 +1468,16 @@ gpu_check() {
 # smooth whatever the shade mode, so the colours are not checked there
 # (all); vkd3d has no primitive with adjacency, which a quad is drawn as
 # on Direct3D 12 (quad).
+# The frames are the ROM's own count of its vertical blanks (0x30000c):
+# on a slow host (lavapipe on two cores) the guest waits on the GPU past a
+# vertical blank now and then and is up to twenty frames behind the
+# frontend's by frame 5300, which showed the picture of an earlier frame
+# at 5305 in one run of five.
 overlay_check() {
     ov_what=$1; shift
     echo "== the video overlay and flat shading, $ov_what"
     timeout 900 $h "$(path "$core")" "$(path "$work/sysg")" $gpu "$@" \
-      --frames 5460 --strict \
+      --guest-frames 0x30000c --frames 5460 --strict \
       --pixel 5410:200:150 --pixel 5410:440:350 --pixel 5430:320:200 \
       --pixel 5450:320:200 \
       --pixel 470:32:120 --pixel 470:10:120 --pixel 480:10:120 \

@@ -63,6 +63,13 @@
  *                       refuse device negotiation (expect load failure)
  *     --vulkan-mismatch-device
  *                       return a different device (expect idle callbacks)
+ *     --guest-frames A  the frames of --frames, --pixel, --shot and --mv are
+ *                       the guest's own: the 32-bit count it keeps at
+ *                       address A of its RAM (the display test ROM counts
+ *                       its vertical blanks). A guest that a slow host
+ *                       GPU made miss some is then looked at where its
+ *                       work is, not where it would have been. Runs go on
+ *                       until the count reaches --frames, 1800 more at most
  *     --strict          exit 1 unless every run gave one frame's worth of
  *                       audio in one batch and a video call, none of them
  *                       ending in silence after sound (samples run short)
@@ -606,6 +613,10 @@ static uint64_t audio_hash = 1469598103934665603ull;
 static uint64_t video_hash = 1469598103934665603ull;
 static int hash_video;
 static int run_no_cb;
+/* --guest-frames: where the guest counts its frames, and the count to end at */
+static long guest_clock_addr = -1;
+static int guest_target;
+static unsigned char pixel_done[64];
 #define MAX_SHOTS 32
 static int shot_at[MAX_SHOTS], nshots;
 static char shot_done[MAX_SHOTS];
@@ -2290,6 +2301,8 @@ int main(int argc, char **argv)
          runahead = atoi(argv[++i]);
       else if (!strcmp(argv[i], "--strict"))
          strict = 1;
+      else if (!strcmp(argv[i], "--guest-frames") && i + 1 < argc)
+         guest_clock_addr = strtol(argv[++i], NULL, 0);
       else if (!strcmp(argv[i], "--state-out") && i + 1 < argc)
          state_out = argv[++i];
       else if (!strcmp(argv[i], "--state-in") && i + 1 < argc)
@@ -2494,10 +2507,30 @@ int main(int argc, char **argv)
       csv = fopen(csvpath, "w");
 
    t0 = now_us();
+   if (guest_clock_addr >= 0)
+   {
+      guest_target = frames;
+      frames += 1800;
+   }
    for (run_no = 0; run_no < frames; run_no++)
    {
       int64_t a, d;
-      run_no_cb = run_no;
+      /* the frame the oracles count in: the run, or the guest's own */
+      int clock = run_no;
+      if (guest_clock_addr >= 0)
+      {
+         const unsigned char *ram = (const unsigned char *)
+            p_mem_data(RETRO_MEMORY_SYSTEM_RAM);
+         if (ram && (size_t)guest_clock_addr + 4
+               <= p_mem_size(RETRO_MEMORY_SYSTEM_RAM))
+            clock = (int)(ram[guest_clock_addr]
+                  | (ram[guest_clock_addr + 1] << 8)
+                  | (ram[guest_clock_addr + 2] << 16)
+                  | ((unsigned)ram[guest_clock_addr + 3] << 24));
+         if (clock >= guest_target)
+            break;
+      }
+      run_no_cb = clock;
       stick_on = stick_len && run_no >= stick_first &&
                  run_no < stick_first + stick_len;
       if (run_no == rt_runs)
@@ -2611,8 +2644,12 @@ int main(int argc, char **argv)
          _exit(9);
       d = now_us() - a;
       for (k = 0; k < npixels; k++)
-         if (pixel_at[k] == run_no)
+         if (guest_clock_addr >= 0 ? (!pixel_done[k % 64]
+                  && clock >= pixel_at[k]) : pixel_at[k] == run_no)
+         {
             pixel_val[k] = pixel_x[k] < 0 ? shown_px : pixel_shown[k];
+            pixel_done[k % 64] = 1;
+         }
       if (st_cpu_us)
          st_cpu_us[run_no] = d;
       if (d > run_max)
@@ -2685,6 +2722,8 @@ int main(int argc, char **argv)
          }
       }
    }
+   if (guest_clock_addr >= 0)
+      frames = run_no; /* the runs it took */
    if (stutter)
    {
       /* the last frames' GPU timestamps, then the per-frame GPU times:
