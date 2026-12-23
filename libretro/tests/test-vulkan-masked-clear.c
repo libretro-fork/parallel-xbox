@@ -95,7 +95,11 @@ typedef struct {
         VkFormat vk_format;
     } host_fmt;
     VkImageView image_view;
+    /* the renderer keeps motion vectors beside a colour surface while the
+     * frontend's upscaler takes the frames: not here */
+    VkImageView mv_view;bool mv_zeta;uint64_t mv_zeta_addr,vram_addr;
 } SurfaceBinding;
+#define PGRAPH_VK_MOTION_FORMAT VK_FORMAT_R16G16_SFLOAT
 struct XemuVkFramebufferEntry {
     VkImageView color, zeta;
     VkRenderPass render_pass;
@@ -126,6 +130,7 @@ typedef struct {
         VkShaderEXT clear_vertex, clear_fragment;
         unsigned unbinds;
     } shader_objects;
+    bool motion;
 } PGRAPHVkState;
 typedef struct {
     PGRAPHVkState *vk_renderer_state;

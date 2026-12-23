@@ -125,6 +125,7 @@ static ShaderModuleInfo *pgraph_vk_prepare_shader_object_metadata(VkShaderStageF
 static ShaderModuleInfo *pgraph_vk_install_shader_object_metadata(PGRAPHVkState*r,ShaderModuleInfo*m){(void)r;(void)m;assert(false);return NULL;}
 static void pgraph_vk_discard_shader_object_metadata(VkDevice d,ShaderModuleInfo*m){(void)d;(void)m;assert(false);}
 VKAPI_ATTR void VKAPI_CALL vkDestroyShaderEXT(VkDevice d,VkShaderEXT o,const VkAllocationCallbacks *a){(void)d;(void)o;(void)a;assert(false);}
+static bool vk_motion; /* no upscaler takes the frames */
 /* PRODUCTION */
 static void clean_owners(void) {
     for(unsigned j=0;j<VK_PRE_REQUESTS;j++)for(unsigned i=0;i<2;i++)assert(!sources[j][i].refs && !modules[j][i].refs);

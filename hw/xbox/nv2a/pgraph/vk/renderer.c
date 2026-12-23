@@ -19,6 +19,7 @@
 
 #include "hw/xbox/nv2a/nv2a_int.h"
 #include "renderer.h"
+#include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 
 #include "gloffscreen.h"
 
@@ -43,6 +44,10 @@ static void pgraph_vk_init(NV2AState *d, Error **errp)
     PGRAPHState *pg = &d->pgraph;
 
     pg->vk_renderer_state = (PGRAPHVkState *)g_malloc0(sizeof(PGRAPHVkState));
+    /* for as long as this renderer lives: the glue starts it over when the
+     * frontend's upscaler comes or goes (ui/libretro.c) */
+    pg->vk_renderer_state->motion =
+        retro_atomic_load_relaxed_int(&xemu_libretro_vk_upscale) != 0;
 
     /* The frontend's Vulkan context, and with it the device this renderer
      * may be sharing (libretro_shared.h), is there: the machine starts, and
@@ -74,6 +79,14 @@ static void pgraph_vk_init(NV2AState *d, Error **errp)
     r->shader_objects.enabled = pgraph_vk_prepared_vertex_enabled() &&
         xemu_libretro_vk.shader_object && xemu_libretro_vk.dynamic_rendering &&
         xemu_vk_shader_object_dispatch_ready(&xemu_libretro_vk.features);
+    if (r->motion) {
+        /* Pipelines with the motion vectors' target beside the colour: the
+         * shader object route and its prepared stages draw without one. */
+        r->shader_objects.enabled = false;
+        r->motion_reset = true;
+        r->motion_lod_bias8 =
+            retro_atomic_load_relaxed_int(&xemu_libretro_vk_lod_bias8);
+    }
     r->shader_objects.features = xemu_libretro_vk.features;
     pgraph_vk_init_command_buffers(pg);
     pgraph_vk_init_buffers(d);
@@ -240,6 +253,11 @@ static void pgraph_vk_flip_stall(NV2AState *d)
     pgraph_vk_debug_frame_terminator();
     pgraph_vk_seed_service(&d->pgraph);
     pgraph_vk_libpump_step(&d->pgraph);
+    if (d->pgraph.vk_renderer_state->motion) {
+        /* the frame's draws become the ones before (glsl/motion.c) */
+        pgraph_motion_frame(d->pgraph.vk_renderer_state->mo);
+        d->pgraph.vk_renderer_state->motion_flipped = true;
+    }
 
     /* Optional cache save marks coalesce on the persistent worker every
      * 600 flips. Lifecycle teardown also drains it and makes a final save. */
@@ -393,6 +411,39 @@ bool nv2a_vk_libretro_get_frame(VkImage *image, VkImageView *view,
     *format = VK_FORMAT_R8G8B8A8_UNORM;
     *width = f->width;
     *height = f->height;
+    return true;
+}
+
+/* What the frame just taken (nv2a_vk_libretro_get_frame) brings for the
+ * frontend's temporal upscaler: its motion vectors and depth, images of the
+ * frame's own slot in SHADER_READ_ONLY_OPTIMAL, complete when its colour
+ * is. False for a frame without them. */
+bool nv2a_vk_libretro_frame_inputs(XemuLibretroVkInputs *in)
+{
+    NV2AState *d = g_nv2a;
+    PGRAPHVkState *r = d ? d->pgraph.vk_renderer_state : NULL;
+    const struct PGRAPHVkFrameImage *f;
+    int id;
+
+    /* the claim this thread took on the frame's slot keeps it as it is */
+    if (!r || r->device != xemu_libretro_vk.device ||
+        !(id = retro_atomic_load_relaxed_int(&r->display.handoff.reading))) {
+        return false;
+    }
+    f = &r->display.frames[id - 1];
+    if (!f->inputs) {
+        return false;
+    }
+    in->motion = f->mv_image;
+    in->motion_view = f->mv_view;
+    in->depth = f->depth_image;
+    in->depth_view = f->depth_view;
+    in->depth_format = f->depth_format;
+    in->width = f->width;
+    in->height = f->height;
+    in->reset = f->inputs == 2;
+    in->jitter_x = f->jitter_x;
+    in->jitter_y = f->jitter_y;
     return true;
 }
 

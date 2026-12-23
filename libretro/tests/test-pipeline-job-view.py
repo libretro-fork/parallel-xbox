@@ -73,7 +73,7 @@ int main(void) {
         assert(local.vi.pVertexBindingDescriptions==(nb?caller.binding_descriptions:NULL));
         assert(local.vi.pVertexAttributeDescriptions==(na?caller.attribute_descriptions:NULL));
         assert(local.ci.pStages==local.stages && local.ci.pVertexInputState==&local.vi);
-        assert(local.ci.pColorBlendState==&local.cb && local.cb.pAttachments==&local.cba);
+        assert(local.ci.pColorBlendState==&local.cb && local.cb.pAttachments==local.cba);
         /* Simulate a full queued job: the key is copied once, then all
          * driver pointers must be rebound before release publication. */
         pump_d=pump_w_local;
@@ -88,7 +88,7 @@ int main(void) {
         for(unsigned i=0;i<nb;i++) assert(queued->vi.pVertexBindingDescriptions[i].stride==generation+1+i);
         for(unsigned i=0;i<na;i++) assert(queued->vi.pVertexAttributeDescriptions[i].offset==generation+1+i);
         assert(queued->ci.pStages==queued->stages && queued->ci.pVertexInputState==&queued->vi);
-        assert(queued->cb.pAttachments==&queued->cba);
+        assert(queued->cb.pAttachments==queued->cba);
         memset(queued,0xa5,sizeof(*queued));
         cases++;
     }

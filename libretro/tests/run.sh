@@ -1545,6 +1545,68 @@ case $r in
      grep -q "^$want$" "$work/gpu_vk.txt" || { echo "FAIL: Vulkan overlay: $want"; exit 1; }
    done
    overlay_check "Vulkan" --vulkan --opt xemu_renderer=vulkan
+   # For the frontend's temporal upscaler: a triangle a constant of the
+   # vertex stage moves two pixels a frame has that motion and what is
+   # cleared none, from 5150 with shaders the worker built; from 5210 it is
+   # drawn depth tested over a cleared depth buffer, and the depth handed
+   # over is nearer in it than around it (before, drawn without a depth
+   # buffer, the far plane's everywhere)
+   vk_up="--vulkan --opt xemu_renderer=vulkan --opt xemu_memory=64"
+   vk_want() {
+     vk_log=$1; vk_what=$2; shift 2
+     for want in "$@"; do
+       grep -q "^$want$" "$vk_log" || {
+         echo "FAIL: Vulkan $vk_what: $want expected, $(grep "^${want%%=*}=" "$vk_log")"; exit 1; }
+     done
+   }
+   echo "== motion vectors and depth for a temporal upscaler, Vulkan"
+   timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $vk_up \
+     --upscaler --frames 5270 --strict \
+     --pixel 5130:400:250 --pixel 5130:10:10 --mv 5130:400:250 \
+     --mv 5130:10:10 --mv 5153:440:250 --mv 5185:480:250 \
+     --mv 5240:400:250 --mv 5240:10:10 --pixel 5240:400:250 \
+     >"$work/gpu_vk_mv.txt"
+   vk_want "$work/gpu_vk_mv.txt" "motion vectors" \
+     "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
+     "mv_5130_400_250=2.0,0.0" "mv_5130_10_10=0.0,0.0" \
+     "mv_5153_440_250=2.0,0.0" "mv_5185_480_250=2.0,0.0" \
+     "depth_5130_400_250=far" "pixel_5240_400_250=0x00ff00" \
+     "mv_5240_400_250=2.0,0.0" "depth_5240_400_250=nearer" \
+     "mv_5240_10_10=0.0,0.0" "depth_5240_10_10=far"
+   # ...at the whole scale nearest the render size an upscaler asks for,
+   # twice the Xbox's for one and a half times: the frame is that size, the
+   # vectors in its pixels, and what the earlier scenarios read back from
+   # surfaces is the same
+   echo "== the upscaler's render size, Vulkan"
+   timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $vk_up \
+     --upscaler-size 960x720 --frames 5160 --strict \
+     --pixel 5130:800:500 --pixel 5130:20:20 --mv 5130:800:500 \
+     --mv 5130:20:20 --peek 0x300014 --peek 0x300018 --peek 0x300044 \
+     --peek 0x3000a0 >"$work/gpu_vk_size.txt"
+   grep -q "last=1280x960" "$work/gpu_vk_size.txt" || {
+     echo "FAIL: Vulkan frames are not at the scale nearest the size the upscaler asked for"; exit 1; }
+   vk_want "$work/gpu_vk_size.txt" "render size" \
+     "pixel_5130_800_500=0x00ff00" "pixel_5130_20_20=0x0000ff" \
+     "mv_5130_800_500=4.0,0.0" "mv_5130_20_20=0.0,0.0" \
+     "peek_0x300014=0xff0000ff" "peek_0x300018=0xffff0000" \
+     "peek_0x300044=0xff0000ff" "peek_0x3000a0=0xff0000ff"
+   # ...and turned on and then off while the content runs: the renderer
+   # starts over each time, the first frame it hands over says that
+   # nothing before it applies, and the picture stays. The frames around 5150
+   # are the ones in which the triangle's state goes from its sibling's
+   # shaders to its own: its motion is matched through that.
+   echo "== the upscaler turned on and off, Vulkan"
+   timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $vk_up \
+     --upscaler-from 5120 --upscaler-until 5170 --frames 5195 --strict \
+     --pixel 5110:300:250 --pixel 5185:480:250 --pixel 5185:10:10 \
+     --mv 5130:400:250 --mv 5151:440:250 --mv 5152:440:250 \
+     --mv 5153:440:250 --mv 5175:480:250 >"$work/gpu_vk_toggle.txt"
+   vk_want "$work/gpu_vk_toggle.txt" "upscaler on and off" \
+     "pixel_5110_300_250=0x00ff00" "mv_5130_400_250=2.0,0.0" \
+     "mv_5151_440_250=2.0,0.0" "mv_5152_440_250=2.0,0.0" \
+     "mv_5153_440_250=2.0,0.0" "mv_5175_480_250=none" \
+     "upscaler_resets=1" "pixel_5185_480_250=0x00ff00" \
+     "pixel_5185_10_10=0x0000ff"
    echo "== GPU byte reinterpretation, Vulkan"
    timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --vulkan \
      --opt xemu_renderer=vulkan --frames 655 --strict \

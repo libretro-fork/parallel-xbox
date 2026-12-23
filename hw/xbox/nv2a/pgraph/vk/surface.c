@@ -30,6 +30,7 @@
 #include "qemu/compiler.h"
 #include "ui/xemu-settings.h"
 #include "renderer.h"
+#include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 #include "libretro/dsp-ownership.h"
 #include "hw/xbox/nv2a/pgraph/vram-ranges.h"
 #include "hw/xbox/nv2a/pgraph/scanout.h"
@@ -77,6 +78,11 @@ void pgraph_vk_reload_surface_scale_factor(PGRAPHState *pg)
     unsigned old_scale = pg->surface_scale_factor;
     int factor = g_config.display.quality.surface_scale;
     PGRAPHVkState *r = pg->vk_renderer_state;
+    if (r->motion && r->motion_scale) {
+        /* the scale nearest the render size the frontend's upscaler asks
+         * for, whatever the Internal Resolution option says (display.c) */
+        factor = r->motion_scale;
+    }
     pg->surface_scale_factor = MIN(MAX(factor, 1), r->reserved_surface_scale);
     if ((old_scale > 1) != (pg->surface_scale_factor > 1)) {
         /* Re-select only when entering/leaving native-resolution sampling. */
@@ -1505,9 +1511,59 @@ static void create_surface_image(PGRAPHState *pg, SurfaceBinding *surface)
                                &surface->image_view));
     surface->image_seq = ++r->texture_binding_seq;
 
+    if (r->motion && surface->color &&
+        !((uintptr_t)surface >= (uintptr_t)r->scanout_modes &&
+          (uintptr_t)surface < (uintptr_t)(r->scanout_modes +
+                                           ARRAY_SIZE(r->scanout_modes)))) {
+        /* the surface's motion vectors, drawn beside its colour for the
+         * frontend's temporal upscaler: made, pooled and retired as the
+         * surface image is. Not for a composed scanout, which is never
+         * drawn to. */
+        surface->mv_ci = image_create_info;
+        surface->mv_ci.format = PGRAPH_VK_MOTION_FORMAT;
+        surface->mv_ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                               VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if (!pgraph_vk_image_pool_get(r, &surface->mv_ci, &surface->mv_image,
+                                      &surface->mv_allocation)) {
+            XemuVkMemoryRequest alloc_create_info = {
+                .host = false,
+            };
+            VK_CHECK(xemu_vk_create_image(r->allocator, &surface->mv_ci,
+                                    &alloc_create_info, &surface->mv_image,
+                                    &surface->mv_allocation));
+        }
+        image_view_create_info.image = surface->mv_image;
+        image_view_create_info.format = PGRAPH_VK_MOTION_FORMAT;
+        image_view_create_info.subresourceRange.aspectMask =
+            VK_IMAGE_ASPECT_COLOR_BIT;
+        VK_CHECK(vkCreateImageView(r->device, &image_view_create_info, NULL,
+                                   &surface->mv_view));
+    }
+
     // FIXME: Go right into main command buffer
     VkCommandBuffer cmd = pgraph_vk_begin_single_time_commands(pg);
     pgraph_vk_begin_debug_marker(r, cmd, RGBA_RED, __func__);
+
+    if (surface->mv_image) {
+        /* nothing has moved yet */
+        static const VkClearColorValue still;
+        VkImageSubresourceRange all = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .levelCount = 1,
+            .layerCount = 1,
+        };
+        pgraph_vk_transition_image_layout(
+            pg, cmd, surface->mv_image, PGRAPH_VK_MOTION_FORMAT,
+            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vkCmdClearColorImage(cmd, surface->mv_image,
+                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &still, 1,
+                             &all);
+        pgraph_vk_transition_image_layout(
+            pg, cmd, surface->mv_image, PGRAPH_VK_MOTION_FORMAT,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    }
 
     pgraph_vk_transition_image_layout(
         pg, cmd, surface->image, surface->host_fmt.vk_format,
@@ -1534,6 +1590,13 @@ static void migrate_surface_image(SurfaceBinding *dst, SurfaceBinding *src)
     dst->image_scratch = src->image_scratch;
     dst->image_scratch_current_layout = src->image_scratch_current_layout;
     dst->allocation_scratch = src->allocation_scratch;
+    dst->mv_ci = src->mv_ci;
+    dst->mv_image = src->mv_image;
+    dst->mv_view = src->mv_view;
+    dst->mv_allocation = src->mv_allocation;
+    src->mv_image = VK_NULL_HANDLE;
+    src->mv_view = VK_NULL_HANDLE;
+    src->mv_allocation = VK_NULL_HANDLE;
 
     src->image = VK_NULL_HANDLE;
     src->image_view = VK_NULL_HANDLE;
@@ -1558,6 +1621,19 @@ static void destroy_surface_image(PGRAPHVkState *r, SurfaceBinding *surface)
     surface->image_view = VK_NULL_HANDLE;
     surface->image = VK_NULL_HANDLE;
     surface->allocation = VK_NULL_HANDLE;
+    if (surface->mv_image) {
+        struct XemuVkTrashEntry e3 = {
+            .image_view = surface->mv_view,
+            .image = surface->mv_image,
+            .allocation = surface->mv_allocation,
+            .image_ci = surface->mv_ci,
+            .pool_ok = true,
+        };
+        pgraph_vk_trash_push(r, &e3);
+        surface->mv_view = VK_NULL_HANDLE;
+        surface->mv_image = VK_NULL_HANDLE;
+        surface->mv_allocation = VK_NULL_HANDLE;
+    }
     if (surface->image_scratch) {
         struct XemuVkTrashEntry e2 = {
             .image = surface->image_scratch,
@@ -3195,6 +3271,12 @@ void pgraph_vk_init_surfaces(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
+    if (r->motion) {
+        /* what the draws of the frame before had, for the motion vectors
+         * beside each colour surface (glsl/motion.c) */
+        r->mo = pgraph_motion_new();
+    }
+
     // Make sure all surface format types are supported. We don't expect issue
     // with these, and therefore have no fallback mechanism.
     bool color_formats_supported = check_surface_internal_formats_supported(
@@ -3271,6 +3353,8 @@ void pgraph_vk_finalize_surfaces(PGRAPHState *pg)
 
     pgraph_vk_surface_flush(container_of(pg, NV2AState, pgraph));
     obj_pool_finalize(&r->surface_pool);
+    pgraph_motion_free(r->mo);
+    r->mo = NULL;
 }
 
 void pgraph_vk_surface_flush(NV2AState *d)

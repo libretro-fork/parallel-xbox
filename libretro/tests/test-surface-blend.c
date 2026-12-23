@@ -28,6 +28,7 @@ typedef struct {
     Lru pipeline_cache;
     struct {bool enabled,draw;VkPhysicalDeviceFeatures features;} shader_objects;
     bool dyn_blend,dyn_cull_front,dyn_vertex_input;VkCommandBuffer command_buffer;
+    bool motion; /* no upscaler takes the frames */
     unsigned num_active_vertex_binding_descriptions,num_active_vertex_attribute_descriptions;
     VkVertexInputBindingDescription vertex_binding_descriptions[16];VkVertexInputAttributeDescription vertex_attribute_descriptions[16];
     struct {bool valid;uint32_t blend,blendcolor,control_0,control_1,control_2,topology,setupraster;} dyn_last;

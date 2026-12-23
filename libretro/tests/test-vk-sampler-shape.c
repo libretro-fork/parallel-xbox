@@ -20,7 +20,7 @@
 _Static_assert(sizeof(VkSamplerCacheKey)==24 && offsetof(VkSamplerCacheKey,cubemap)==21 && offsetof(VkSamplerCacheKey,border)==22,"memory key layout");
 /* TABLES */
 typedef struct {VkFormat vk_format;} VkColorFormatInfo;
-typedef struct {VkDevice device;VkPhysicalDeviceProperties device_props;VkPhysicalDeviceFeatures enabled_physical_device_features;VkFormatProperties texture_format_properties[66];bool custom_border_color_extension_enabled;struct{bool used;VkSamplerCacheKey key;VkSampler sampler;}sampler_cache[VK_SAMPLER_CACHE_SIZE];unsigned sampler_cache_n;} PGRAPHVkState;
+typedef struct {int motion_lod_bias8;VkDevice device;VkPhysicalDeviceProperties device_props;VkPhysicalDeviceFeatures enabled_physical_device_features;VkFormatProperties texture_format_properties[66];bool custom_border_color_extension_enabled;struct{bool used;VkSamplerCacheKey key;VkSampler sampler;}sampler_cache[VK_SAMPLER_CACHE_SIZE];unsigned sampler_cache_n;} PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;uint32_t regs[0x2000/4];} PGRAPHState;
 static bool force_texture_lod0,force_quality_filtering;
 static uint32_t pgraph_reg_r(PGRAPHState*p,unsigned off){assert(off/4<ARRAY_SIZE(p->regs));return p->regs[off/4];}

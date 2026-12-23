@@ -55,6 +55,7 @@ static void binding_evict(Lru *l,LruNode *node){
 static void module_init(Lru *l,LruNode *node,const void *key){ShaderModuleCacheEntry *e=container_of(node,ShaderModuleCacheEntry,node);memcpy(&e->key,key,sizeof(e->key));e->module_info=module_owner;}
 static bool module_compare(Lru *l,LruNode *node,const void *key){return memcmp(&container_of(node,ShaderModuleCacheEntry,node)->key,key,sizeof(ShaderModuleCacheKey));}
 static void module_evict(Lru *l,LruNode *node){unref(container_of(node,ShaderModuleCacheEntry,node)->module_info);}
+static bool vk_motion; /* no upscaler takes the frames */
 /* PRODUCTION */
 int main(void){
     PGRAPHVkState *r=calloc(1,sizeof(*r));assert(r);

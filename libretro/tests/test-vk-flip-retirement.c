@@ -9,7 +9,8 @@ typedef int VkResult;
 #define VK_NOT_READY 1
 #define VK_CHECK(s) assert((s)==VK_SUCCESS)
 #define VK_FINISH_REASON_FLIP_STALL 7
-typedef struct {unsigned slot;bool slot_fence_pending[2];unsigned slot_fence[2],slot_submit[2],settled_submit;int device;} PGRAPHVkState;
+typedef struct {unsigned slot;bool slot_fence_pending[2];unsigned slot_fence[2],slot_submit[2],settled_submit;int device;bool motion,motion_flipped;void *mo;} PGRAPHVkState;
+static void pgraph_motion_frame(void *mo){(void)mo;} /* no upscaler takes the frames */
 typedef struct {PGRAPHVkState *vk_renderer_state;unsigned surface_scale_factor;bool host_flip_pending;} PGRAPHState;
 typedef struct {PGRAPHState pgraph;} NV2AState;
 typedef struct {struct {bool (*flip_stall_ready)(NV2AState*);}ops;} PGRAPHRenderer;

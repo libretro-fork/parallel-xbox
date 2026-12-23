@@ -146,6 +146,71 @@ static int use_vulkan;
 /* --d3d11 (Windows): a Direct3D 11 device and the version 1 render
  * interface, as a frontend that draws on the core's thread hands them */
 static int use_d3d11;
+static int run_no_cb;
+/* --upscaler: the frontend's temporal upscaler interface, taking every
+ * frame; --mv N:X:Y prints the motion vector a frame handed over there */
+static int use_upscaler;
+#define MAX_MV 8
+static int mv_at[MAX_MV], mv_x[MAX_MV], mv_y[MAX_MV], mv_done[MAX_MV], nmv;
+static float mv_val[MAX_MV][2];
+static int mv_depth[MAX_MV]; /* Vulkan: 1 the depth cleared to, 2 nearer */
+static struct retro_hw_upscaler_inputs up_inputs;
+static int up_have;
+static unsigned up_w = 640, up_h = 480;
+static unsigned up_rw, up_rh; /* --upscaler-size: the render size asked */
+/* --upscaler-from N, --upscaler-until N: the runs it takes frames in, as a
+ * user turning it on and off while the content runs */
+static int up_from, up_until;
+static int up_resets; /* frames handed over as the first of a history */
+
+static bool up_get_request(void *handle, struct retro_hw_upscaler_request *rq)
+{
+   (void)handle;
+   if (run_no_cb < up_from || (up_until && run_no_cb >= up_until))
+      return false;
+   memset(rq, 0, sizeof(*rq));
+   rq->output_width = rq->render_width = rq->max_render_width = up_w;
+   rq->output_height = rq->render_height = rq->max_render_height = up_h;
+   if (up_rw && up_rh)
+   {
+      rq->render_width = up_rw;
+      rq->render_height = up_rh;
+      rq->output_width = rq->max_render_width = up_rw * 2;
+      rq->output_height = rq->max_render_height = up_rh * 2;
+      rq->mip_bias = -2.0f;
+   }
+   rq->min_render_width = rq->min_render_height = 1;
+   return true;
+}
+
+static void up_set_inputs(void *handle,
+      const struct retro_hw_upscaler_inputs *inputs)
+{
+   (void)handle;
+   up_have = inputs != NULL;
+   if (inputs)
+   {
+      up_inputs = *inputs;
+      if (inputs->flags & RETRO_HW_UPSCALER_RESET)
+         up_resets++;
+   }
+}
+
+static struct retro_hw_render_upscaler_interface up_iface = {
+   RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION, NULL, up_get_request,
+   up_set_inputs
+};
+
+static float half_to_float(unsigned h)
+{
+   int e = (h >> 10) & 31, m = h & 1023;
+   float v = e ? (float)(1024 + m) / 1024.0f : (float)m / 1024.0f;
+   int n = e ? e - 15 : -14;
+   while (n > 0) { v *= 2.0f; n--; }
+   while (n < 0) { v *= 0.5f; n++; }
+   return (h & 0x8000) ? -v : v;
+}
+
 #ifdef _WIN32
 #define COBJMACROS
 #include <d3d11.h>
@@ -447,59 +512,6 @@ static int d12_setup(void)
    return 1;
 }
 
-/* --upscaler: the frontend's temporal upscaler interface, taking every
- * frame; --mv N:X:Y prints the motion vector a frame handed over there */
-static int use_upscaler;
-#define MAX_MV 8
-static int mv_at[MAX_MV], mv_x[MAX_MV], mv_y[MAX_MV], mv_done[MAX_MV], nmv;
-static float mv_val[MAX_MV][2];
-static struct retro_hw_upscaler_inputs up_inputs;
-static int up_have;
-static unsigned up_w = 640, up_h = 480;
-static unsigned up_rw, up_rh; /* --upscaler-size: the render size asked */
-
-static bool up_get_request(void *handle, struct retro_hw_upscaler_request *rq)
-{
-   (void)handle;
-   memset(rq, 0, sizeof(*rq));
-   rq->output_width = rq->render_width = rq->max_render_width = up_w;
-   rq->output_height = rq->render_height = rq->max_render_height = up_h;
-   if (up_rw && up_rh)
-   {
-      rq->render_width = up_rw;
-      rq->render_height = up_rh;
-      rq->output_width = rq->max_render_width = up_rw * 2;
-      rq->output_height = rq->max_render_height = up_rh * 2;
-      rq->mip_bias = -2.0f;
-   }
-   rq->min_render_width = rq->min_render_height = 1;
-   return true;
-}
-
-static void up_set_inputs(void *handle,
-      const struct retro_hw_upscaler_inputs *inputs)
-{
-   (void)handle;
-   up_have = inputs != NULL;
-   if (inputs)
-      up_inputs = *inputs;
-}
-
-static struct retro_hw_render_upscaler_interface up_iface = {
-   RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION, NULL, up_get_request,
-   up_set_inputs
-};
-
-static float half_to_float(unsigned h)
-{
-   int e = (h >> 10) & 31, m = h & 1023;
-   float v = e ? (float)(1024 + m) / 1024.0f : (float)m / 1024.0f;
-   int n = e ? e - 15 : -14;
-   while (n > 0) { v *= 2.0f; n--; }
-   while (n < 0) { v *= 0.5f; n++; }
-   return (h & 0x8000) ? -v : v;
-}
-
 static void d12_read(ID3D12Resource *tex, unsigned w, unsigned h,
       unsigned bytes, unsigned char *px);
 
@@ -612,7 +624,6 @@ static long wav_frames;
 static uint64_t audio_hash = 1469598103934665603ull;
 static uint64_t video_hash = 1469598103934665603ull;
 static int hash_video;
-static int run_no_cb;
 /* --guest-frames: where the guest counts its frames, and the count to end at */
 static long guest_clock_addr = -1;
 static int guest_target;
@@ -1351,6 +1362,176 @@ static void vk_frame(unsigned w, unsigned h, unsigned char **px_out)
    vk_wait_fence(vk_sync_index);
 }
 
+/* what vk_read_input reads with, until vk_teardown */
+static VkCommandBuffer vk_in_cmd;
+static VkFence vk_in_fence;
+static VkBuffer vk_in_buf;
+static VkDeviceMemory vk_in_mem;
+static unsigned char *vk_in_ptr;
+static VkDeviceSize vk_in_size;
+
+/* One of the images the core handed the upscaler (set_inputs), copied out
+ * on the frontend's queue behind the frame's own commands, as a frontend's
+ * upscaler reads it: bytes a pixel of the aspect. */
+static const unsigned char *vk_read_input(
+      const struct retro_hw_upscaler_image *img, VkImageAspectFlags aspect,
+      VkImageAspectFlags all, unsigned bytes)
+{
+   VkCommandBuffer cmd = vk_in_cmd;
+   VkFence fence = vk_in_fence;
+   VkBuffer buf = vk_in_buf;
+   VkDeviceMemory mem = vk_in_mem;
+   unsigned char *ptr = vk_in_ptr;
+   VkDeviceSize size = vk_in_size;
+   VkDeviceSize need = (VkDeviceSize)img->width * img->height * bytes;
+   VkCommandBufferBeginInfo bi;
+   VkImageMemoryBarrier b;
+   VkBufferImageCopy region;
+   VkSubmitInfo si;
+
+   if (!cmd)
+   {
+      VkCommandBufferAllocateInfo cai;
+      VkFenceCreateInfo fci;
+      memset(&cai, 0, sizeof(cai));
+      cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+      cai.commandPool = vk_pool;
+      cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+      cai.commandBufferCount = 1;
+      p_vkAllocateCommandBuffers(vk_device, &cai, &cmd);
+      memset(&fci, 0, sizeof(fci));
+      fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+      p_vkCreateFence(vk_device, &fci, NULL, &fence);
+      vk_in_cmd = cmd;
+      vk_in_fence = fence;
+   }
+   if (size < need)
+   {
+      VkBufferCreateInfo bci;
+      VkMemoryRequirements req;
+      VkMemoryAllocateInfo mai;
+      if (ptr)
+         p_vkUnmapMemory(vk_device, mem);
+      p_vkDestroyBuffer(vk_device, buf, NULL);
+      p_vkFreeMemory(vk_device, mem, NULL);
+      memset(&bci, 0, sizeof(bci));
+      bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+      bci.size = need;
+      bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      p_vkCreateBuffer(vk_device, &bci, NULL, &buf);
+      p_vkGetBufferMemoryRequirements(vk_device, buf, &req);
+      memset(&mai, 0, sizeof(mai));
+      mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+      mai.allocationSize = req.size;
+      mai.memoryTypeIndex = vk_memory_type(req.memoryTypeBits,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+            | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+      if (p_vkAllocateMemory(vk_device, &mai, NULL, &mem) != VK_SUCCESS
+            || p_vkBindBufferMemory(vk_device, buf, mem, 0) != VK_SUCCESS
+            || p_vkMapMemory(vk_device, mem, 0, VK_WHOLE_SIZE, 0,
+               (void **)&ptr) != VK_SUCCESS)
+      {
+         fprintf(stderr, "harness: no memory to read an upscaler input\n");
+         exit(1);
+      }
+      vk_in_buf = buf;
+      vk_in_mem = mem;
+      vk_in_ptr = ptr;
+      vk_in_size = need;
+   }
+   memset(&bi, 0, sizeof(bi));
+   bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+   p_vkBeginCommandBuffer(cmd, &bi);
+   memset(&b, 0, sizeof(b));
+   b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   b.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+   b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+   b.oldLayout = (VkImageLayout)img->state;
+   b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+   b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+   b.image = (VkImage)img->image;
+   b.subresourceRange.aspectMask = all;
+   b.subresourceRange.levelCount = 1;
+   b.subresourceRange.layerCount = 1;
+   p_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+   memset(&region, 0, sizeof(region));
+   region.imageSubresource.aspectMask = aspect;
+   region.imageSubresource.layerCount = 1;
+   region.imageExtent.width = img->width;
+   region.imageExtent.height = img->height;
+   region.imageExtent.depth = 1;
+   p_vkCmdCopyImageToBuffer(cmd, b.image,
+         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
+   b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+   b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+   b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.newLayout = (VkImageLayout)img->state;
+   p_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+   p_vkEndCommandBuffer(cmd);
+   memset(&si, 0, sizeof(si));
+   si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+   si.commandBufferCount = 1;
+   si.pCommandBuffers = &cmd;
+   vk_lock(NULL);
+   p_vkQueueSubmit(vk_queue, 1, &si, fence);
+   vk_unlock(NULL);
+   p_vkWaitForFences(vk_device, 1, &fence, VK_TRUE, UINT64_MAX);
+   p_vkResetFences(vk_device, 1, &fence);
+   return ptr;
+}
+
+/* The motion vectors a frame handed the upscaler, where one was asked
+ * for, and whether its depth there is the far plane's or nearer */
+static void vk_frame_inputs(unsigned w, unsigned h)
+{
+   int k;
+   for (k = 0; k < nmv; k++)
+   {
+      const unsigned char *t;
+      VkFormat zf = (VkFormat)up_inputs.depth.format;
+      VkImageAspectFlags za = VK_IMAGE_ASPECT_DEPTH_BIT;
+      unsigned zb = zf == VK_FORMAT_D16_UNORM ? 2 : 4;
+      uint32_t z = 0, zmax;
+      if (run_no_cb < mv_at[k] || mv_done[k] || !up_have
+            || !up_inputs.motion_vectors.image || !up_inputs.depth.image
+            || up_inputs.motion_vectors.width != w
+            || up_inputs.motion_vectors.height != h
+            || up_inputs.depth.width != w || up_inputs.depth.height != h
+            || up_inputs.motion_vectors.format != VK_FORMAT_R16G16_SFLOAT
+            || !up_inputs.motion_vectors.view || !up_inputs.depth.view)
+         continue;
+      t = vk_read_input(&up_inputs.motion_vectors, VK_IMAGE_ASPECT_COLOR_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT, 4)
+         + ((size_t)mv_y[k] * w + mv_x[k]) * 4;
+      mv_val[k][0] = half_to_float(t[0] | (t[1] << 8));
+      mv_val[k][1] = half_to_float(t[2] | (t[3] << 8));
+      if (zf == VK_FORMAT_D24_UNORM_S8_UINT
+            || zf == VK_FORMAT_D32_SFLOAT_S8_UINT
+            || zf == VK_FORMAT_D16_UNORM_S8_UINT)
+         za |= VK_IMAGE_ASPECT_STENCIL_BIT;
+      t = vk_read_input(&up_inputs.depth, VK_IMAGE_ASPECT_DEPTH_BIT, za, zb)
+         + ((size_t)mv_y[k] * w + mv_x[k]) * zb;
+      memcpy(&z, t, zb);
+      if (zf == VK_FORMAT_D32_SFLOAT_S8_UINT || zf == VK_FORMAT_D32_SFLOAT)
+      {
+         float f;
+         memcpy(&f, &z, 4);
+         mv_depth[k] = f >= 1.0f ? 1 : 2;
+      }
+      else
+      {
+         zmax = zb == 2 ? 0xffffu : 0xffffffu;
+         mv_depth[k] = (z & zmax) == zmax ? 1 : 2;
+      }
+      mv_done[k] = 1;
+   }
+   up_have = 0;
+}
+
 /* --stutter: the statistics of a series of times (us), run-indexed, with
  * -1 for runs without one */
 static int cmp_i64(const void *a, const void *b)
@@ -1430,6 +1611,12 @@ static void vk_teardown(void)
       p_vkDestroyBuffer(vk_device, vk_readback[i], NULL);
       p_vkFreeMemory(vk_device, vk_readback_mem[i], NULL);
    }
+   if (vk_in_fence)
+      p_vkDestroyFence(vk_device, vk_in_fence, NULL);
+   if (vk_in_ptr)
+      p_vkUnmapMemory(vk_device, vk_in_mem);
+   p_vkDestroyBuffer(vk_device, vk_in_buf, NULL);
+   p_vkFreeMemory(vk_device, vk_in_mem, NULL);
    p_vkDestroyCommandPool(vk_device, vk_pool, NULL);
    if (vk_ts_pool)
       p_vkDestroyQueryPool(vk_device, vk_ts_pool, NULL);
@@ -1652,15 +1839,13 @@ static bool env_cb(unsigned cmd, void *data)
             RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION;
          return true;
       }
-#ifdef _WIN32
       case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE &
            ~RETRO_ENVIRONMENT_EXPERIMENTAL:
-         if (!use_upscaler || !use_d3d12)
+         if (!use_upscaler || !(use_d3d12 || use_vulkan))
             return false;
          *(const struct retro_hw_render_upscaler_interface **)data =
             &up_iface;
          return true;
-#endif
       case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE &
            ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 #ifdef _WIN32
@@ -1807,7 +1992,15 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
          d11_frame(data, w, h, pitch, &vpx);
       else
 #endif
-      vk_frame(w, h, hash_video ? &vpx : NULL);
+      {
+         vk_frame(w, h, hash_video ? &vpx : NULL);
+         if (use_upscaler && data == RETRO_HW_FRAME_BUFFER_VALID)
+         {
+            up_w = w;
+            up_h = h;
+            vk_frame_inputs(w, h);
+         }
+      }
       if (!hash_video || !vpx)
          return;
       video_hash = fnv(video_hash, vpx, (size_t)w * h * 4);
@@ -2264,9 +2457,18 @@ int main(int argc, char **argv)
          use_d3d11 = use_d3d12 = 1;
       else if (!strcmp(argv[i], "--d3d9"))
          use_d3d11 = use_d3d9 = 1;
-#ifdef _WIN32
       else if (!strcmp(argv[i], "--upscaler"))
          use_upscaler = 1;
+      else if (!strcmp(argv[i], "--upscaler-from") && i + 1 < argc)
+      {
+         use_upscaler = 1;
+         up_from = atoi(argv[++i]);
+      }
+      else if (!strcmp(argv[i], "--upscaler-until") && i + 1 < argc)
+      {
+         use_upscaler = 1;
+         up_until = atoi(argv[++i]);
+      }
       else if (!strcmp(argv[i], "--upscaler-size") && i + 1 < argc)
       {
          use_upscaler = 1;
@@ -2278,7 +2480,6 @@ int main(int argc, char **argv)
                   &mv_y[nmv]) == 3)
             nmv++;
       }
-#endif
       else if (!strcmp(argv[i], "--vulkan-v1"))
          use_vulkan = vulkan_v1 = 1;
       else if (!strcmp(argv[i], "--vulkan-refuse-negotiation"))
@@ -2817,7 +3018,6 @@ int main(int argc, char **argv)
             memcpy(&v, ram + peek[k], 4);
          printf("peek_0x%lx=0x%08x\n", peek[k], v);
       }
-#ifdef _WIN32
       for (k = 0; k < nmv; k++)
       {
          if (mv_done[k])
@@ -2825,8 +3025,13 @@ int main(int argc, char **argv)
                   mv_val[k][0], mv_val[k][1]);
          else
             printf("mv_%d_%d_%d=none\n", mv_at[k], mv_x[k], mv_y[k]);
+         if (mv_done[k] && use_vulkan)
+            printf("depth_%d_%d_%d=%s\n", mv_at[k], mv_x[k], mv_y[k],
+                  mv_depth[k] == 1 ? "far" : mv_depth[k] == 2 ? "nearer"
+                  : "none");
       }
-#endif
+      if (use_upscaler)
+         printf("upscaler_resets=%d\n", up_resets);
       for (k = 0; k < npixels; k++)
       {
          if (pixel_x[k] >= 0)

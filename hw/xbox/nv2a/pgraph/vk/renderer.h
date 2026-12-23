@@ -187,8 +187,22 @@ typedef struct SurfaceBinding {
     VkImageLayout image_scratch_current_layout;
     XemuVkAllocation allocation_scratch;
 
+    /* A colour surface's motion vectors, while the frontend's temporal
+     * upscaler takes the frames (PGRAPHVkState.motion): drawn beside the
+     * colour, in COLOR_ATTACHMENT_OPTIMAL between uses; and the depth
+     * surface last bound with it (draw.c create_frame_buffer) */
+    VkImage mv_image;
+    VkImageView mv_view;
+    XemuVkAllocation mv_allocation;
+    VkImageCreateInfo mv_ci;
+    bool mv_zeta;
+    hwaddr mv_zeta_addr;
+    float mv_jitter[2]; /* its last draw's sub-pixel offset, in pixels */
+
     bool initialized;
 } SurfaceBinding;
+
+#define PGRAPH_VK_MOTION_FORMAT VK_FORMAT_R16G16_SFLOAT
 
 /* Immutable same-device creation inputs. A worker job owns this snapshot
  * through the driver's synchronous create call; lifecycle quiescence pins
@@ -221,6 +235,14 @@ typedef struct ShaderModuleInfo {
     VkDeviceSize uniform_staged_offset;
     uint64_t uniform_staged_epoch;
     bool uniform_staged_valid;
+    /* a vertex stage that writes motion vectors (shaders.c
+     * vk_motion_map): its own constants end at mv_own */
+    struct {
+        uint32_t to, from, bytes;
+    } mv_map[VshUniform__COUNT];
+    uint32_t mv_own, mv_jitter;
+    uint16_t mv_members;
+    bool mv_mapped;
     uint16_t ready_vertex_index; /* bank slot+1, zero for ordinary modules */
     uint8_t ready_geometry_index; /* finite GS slot+1, zero for ordinary owners */
     uint8_t ready_fragment_index; /* finite 2D FS slot+1, zero for ordinary owners */
@@ -245,6 +267,9 @@ typedef struct ShaderModuleCacheKey {
         struct {
             uint16_t ready_kind, ready_version;
             bool ready_float32;
+            /* the stage also writes motion vectors (motion.c); in the
+             * padding here, as below: the key keeps its size */
+            bool motion;
             VshState state;
             GenVshGlslOptions glsl_opts;
         } vsh;
@@ -252,11 +277,13 @@ typedef struct ShaderModuleCacheKey {
             GeomState state;
             GenGeomGlslOptions glsl_opts;
             uint16_t ready_kind, ready_version;
+            bool motion;
         } geom;
         struct {
             PshState state;
             GenPshGlslOptions glsl_opts;
             uint16_t ready_kind, ready_version;
+            bool motion;
         } psh;
     };
 } ShaderModuleCacheKey;
@@ -454,6 +481,15 @@ typedef struct PGRAPHVkDisplayState {
         VkFramebuffer framebuffer;
         int width, height;
         bool ready;
+        /* the frame's motion vectors and depth for the frontend's
+         * upscaler, copies the surfaces are drawn past: inputs 0 none,
+         * 1 with them, 2 and nothing before this frame applies */
+        VkImage mv_image, depth_image;
+        VkDeviceMemory mv_memory, depth_memory;
+        VkImageView mv_view, depth_view;
+        VkFormat depth_format;
+        int inputs;
+        float jitter_x, jitter_y;
         uint64_t retire_at; /* display submission serial protecting last frontend read */
     } frames[XEMU_LIBRETRO_VK_FRAMES], retired[XEMU_LIBRETRO_VK_FRAMES * 2];
     // Each sync index's command buffer, fence and, where the renderer has a
@@ -484,6 +520,12 @@ typedef struct PGRAPHVkDisplayState {
     retro_atomic_64_t published;
     PGRAPHVkFrameHandoff handoff;
     unsigned next_slot;
+    /* the frame being drawn goes to the frontend's upscaler with its
+     * motion vectors, and the depth surface drawn with it or NULL
+     * (display.c) */
+    struct SurfaceBinding *motion_depth;
+    bool motion_inputs;
+    VkFormat motion_depth_format; /* 0: the frame goes without */
     /* The display mode the last frame was drawn in (present_scanout) */
     uint32_t last_line_offset;
     unsigned int last_mode_width, last_mode_height, last_scale;
@@ -775,6 +817,16 @@ typedef struct PGRAPHVkState {
     VkRenderPass render_pass;
     GArray *render_passes; // RenderPass
     bool in_render_pass;
+
+    /* The frontend's temporal upscaler takes the frames (motion.c): fixed
+     * for the renderer's life. Every stage also writes motion vectors,
+     * into a second colour target. */
+    bool motion;
+    bool motion_reset;       /* the next frame has none before it */
+    bool motion_flipped;     /* a flip ended the frame being shown */
+    unsigned motion_scale;   /* the surface scale its render size asks */
+    int motion_lod_bias8;    /* the texture LOD bias it asks, in 1/256 */
+    struct PgraphMotion *mo; /* the constants of the frame before */
     bool in_draw;
 
     /* Exact graphics-layout owners; jobs/cache entries borrow until teardown. */

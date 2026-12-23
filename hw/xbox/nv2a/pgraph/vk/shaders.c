@@ -28,6 +28,7 @@
 #include "hw/xbox/nv2a/pgraph/spv/vsh.h"
 #include "hw/xbox/nv2a/pgraph/spv/psh.h"
 #include "hw/xbox/nv2a/pgraph/glsl/uniform-cache.h"
+#include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 #include <encodings/xxh3.h>
 #include <retro_spsc.h>
 #include <retro_atomic.h>
@@ -70,6 +71,11 @@ static ShaderSource *vk_pre_take_ready(const ShaderModuleCacheKey *key,
 #include "ready-vertex.inc"
 #include "ready-geometry.inc"
 #include "ready-fragment.inc"
+
+/* The stages also write motion vectors, for the frontend's temporal
+ * upscaler (glsl/motion.c): the same for every module of a renderer, set where
+ * it starts, with the worker at rest. */
+static bool vk_motion;
 
 const size_t MAX_UNIFORM_ATTR_VALUES_SIZE = NV2A_VERTEXSHADER_ATTRIBUTES * 4 * sizeof(float);
 
@@ -369,8 +375,59 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
     r->descriptor_set_index++;
 }
 
+/* Where the vertex stage's block takes the constants of the frame before
+ * (its prev_ members, glsl/motion.c) and the frame's jitter. The layout
+ * lists the members the stage reads: one reaches to the next. */
+static void vk_motion_map(ShaderModuleInfo *mod)
+{
+    const ShaderUniformLayout *l = &mod->uniforms;
+    int jitter = uniform_index((ShaderUniformLayout *)l, "mvJitter");
+    size_t first = l->total_size;
+
+    mod->mv_mapped = true;
+    mod->mv_members = 0;
+    for (size_t k = 0; k < l->num_uniforms; k++) {
+        const ShaderUniform *p = &l->uniforms[k], *c;
+        size_t gap_p = l->total_size - p->offset, gap_c;
+        int at;
+
+        if (strncmp(p->name, "prev_", 5) ||
+            (at = uniform_index((ShaderUniformLayout *)l, p->name + 5)) <= 0 ||
+            mod->mv_members == ARRAY_SIZE(mod->mv_map)) {
+            continue;
+        }
+        c = &l->uniforms[at - 1];
+        gap_c = l->total_size - c->offset;
+        for (size_t m = 0; m < l->num_uniforms; m++) {
+            size_t o = l->uniforms[m].offset;
+
+            if (o > p->offset && o - p->offset < gap_p) {
+                gap_p = o - p->offset;
+            }
+            if (o > c->offset && o - c->offset < gap_c) {
+                gap_c = o - c->offset;
+            }
+        }
+        mod->mv_map[mod->mv_members].from = (uint32_t)c->offset;
+        mod->mv_map[mod->mv_members].to = (uint32_t)p->offset;
+        mod->mv_map[mod->mv_members].bytes = (uint32_t)MIN(gap_p, gap_c);
+        mod->mv_members++;
+        first = MIN(first, p->offset);
+    }
+    if (jitter <= 0 || !mod->mv_members ||
+        l->uniforms[jitter - 1].offset + 4 * sizeof(float) > l->total_size) {
+        mod->mv_members = 0;
+        return;
+    }
+    mod->mv_own = (uint32_t)first;
+    mod->mv_jitter = (uint32_t)l->uniforms[jitter - 1].offset;
+}
+
 static void update_shader_uniform_locs(ShaderBinding *binding)
 {
+    if (vk_motion && !binding->vsh.module_info->mv_mapped) {
+        vk_motion_map(binding->vsh.module_info);
+    }
     for (int i = 0; i < ARRAY_SIZE(binding->vsh.uniform_locs); i++) {
         binding->vsh.uniform_locs[i] = uniform_index(
             &binding->vsh.module_info->uniforms, VshUniformInfo[i].name);
@@ -946,6 +1003,7 @@ static inline int vk_pre_state_module_keys(const ShaderState *st,
         keys[n].geom.state = st->geom;
         keys[n].geom.glsl_opts.vulkan = true;
         keys[n].geom.glsl_opts.ui_clamp_stage = pgraph_glsl_ui_clamp_stage(&st->psh);
+        keys[n].geom.motion = vk_motion;
         n++;
     }
     /* The vertex state is copied next; clear only its surrounding bytes. */
@@ -959,6 +1017,7 @@ static inline int vk_pre_state_module_keys(const ShaderState *st,
     keys[n].vsh.glsl_opts.prefix_outputs = need_gs;
     keys[n].vsh.glsl_opts.use_push_constants_for_uniform_attrs = push_constants;
     keys[n].vsh.glsl_opts.ubo_binding = VSH_UBO_BINDING;
+    keys[n].vsh.motion = vk_motion;
     n++;
     return n;
 }
@@ -977,6 +1036,7 @@ static int vk_state_module_keys(const ShaderState *st, bool push_constants,
     keys[n].psh.glsl_opts.vulkan = true;
     keys[n].psh.glsl_opts.ubo_binding = PSH_UBO_BINDING;
     keys[n].psh.glsl_opts.tex_binding = PSH_TEX_BINDING;
+    keys[n].psh.motion = vk_motion;
     n++;
     return n;
 }
@@ -986,8 +1046,18 @@ static MString *vk_module_glsl(const ShaderModuleCacheKey *key)
 {
     switch (key->kind) {
     case VK_SHADER_STAGE_VERTEX_BIT:
+        if (key->vsh.motion) {
+            return pgraph_glsl_motion_source(
+                pgraph_glsl_gen_vsh(&key->vsh.state, key->vsh.glsl_opts),
+                PGRAPH_MOTION_VERTEX);
+        }
         return pgraph_glsl_gen_vsh(&key->vsh.state, key->vsh.glsl_opts);
     case VK_SHADER_STAGE_GEOMETRY_BIT:
+        if (key->geom.motion) {
+            return pgraph_glsl_motion_source(
+                pgraph_glsl_gen_geom(&key->geom.state, key->geom.glsl_opts),
+                PGRAPH_MOTION_GEOMETRY);
+        }
         if (key->geom.ready_kind) {
             assert(key->geom.ready_kind == 1 &&
                    key->geom.ready_version == VK_READY_GEOMETRY_VERSION &&
@@ -1000,6 +1070,11 @@ static MString *vk_module_glsl(const ShaderModuleCacheKey *key)
             assert(key->psh.ready_kind == 1 &&
                    key->psh.ready_version == VK_READY_FRAGMENT_VERSION);
             return pgraph_glsl_gen_psh_ready_vk2d(&key->psh.state, key->psh.glsl_opts);
+        }
+        if (key->psh.motion) {
+            return pgraph_glsl_motion_source(
+                pgraph_glsl_gen_psh(&key->psh.state, key->psh.glsl_opts),
+                PGRAPH_MOTION_FRAGMENT);
         }
         return pgraph_glsl_gen_psh(&key->psh.state, key->psh.glsl_opts);
     default:
@@ -1101,6 +1176,17 @@ static bool vk_module_quad_options(const ShaderModuleCacheKey *key,
 
 static ShaderSource *vk_module_spirv(const ShaderModuleCacheKey *key)
 {
+    if (key->kind == VK_SHADER_STAGE_VERTEX_BIT ? key->vsh.motion :
+        key->kind == VK_SHADER_STAGE_GEOMETRY_BIT ? key->geom.motion :
+                                                    key->psh.motion) {
+        /* the generators' text rewritten (glsl/motion.c): none of the
+         * emitters below writes motion vectors */
+        MString *text = vk_module_glsl(key);
+        ShaderSource *words = pgraph_vk_compile_shader(key->kind,
+                                                      mstring_get_str(text));
+        mstring_unref(text);
+        return words;
+    }
     if (key->kind == VK_SHADER_STAGE_VERTEX_BIT && key->vsh.glsl_opts.vulkan) {
         SpvVshOptions vertex = {
             .spirv_1_6 = pgraph_vk_spirv_1_6,
@@ -2360,6 +2446,52 @@ static void set_psh_texscale_values(PGRAPHState *pg,
     }
 }
 
+/* The constants this draw had a frame ago behind its own, and the frame's
+ * jitter in clip space (glsl/motion.c) */
+static bool vk_motion_uniforms(PGRAPHState *pg, ShaderBinding *binding)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    ShaderModuleInfo *mod = binding->vsh.module_info;
+    uint8_t *ubo = mod->uniforms.allocation;
+    size_t own = mod->mv_own, size = mod->uniforms.total_size;
+    const uint8_t *was;
+    float j[4] = { 0, 0, 0, 0 };
+    unsigned int w, h;
+    bool changed = false;
+
+    if (!mod->mv_members || !r->color_binding) {
+        return false;
+    }
+    /* matched by the vertex stage, whose block this is: the draw keeps
+     * its match when its state goes from a sibling's stages to its own */
+    was = pgraph_motion_prev(r->mo, mod, ubo, own);
+    w = MAX(r->color_binding->image_ci.extent.width, 1);
+    h = MAX(r->color_binding->image_ci.extent.height, 1);
+    pgraph_motion_jitter(r->mo, &j[0], &j[1]);
+    r->color_binding->mv_jitter[0] = j[0];
+    r->color_binding->mv_jitter[1] = j[1];
+    j[0] *= 2.0f / (float)w;
+    j[1] *= 2.0f / (float)h;
+    for (unsigned k = 0; k < mod->mv_members; k++) {
+        size_t from = mod->mv_map[k].from, to = mod->mv_map[k].to;
+        size_t bytes = mod->mv_map[k].bytes;
+
+        if (from + bytes <= own && to + bytes <= size &&
+            memcmp(ubo + to, was + from, bytes)) {
+            memcpy(ubo + to, was + from, bytes);
+            changed = true;
+        }
+    }
+    if (memcmp(ubo + mod->mv_jitter, j, sizeof(j))) {
+        memcpy(ubo + mod->mv_jitter, j, sizeof(j));
+        changed = true;
+    }
+    if (changed) {
+        mod->uniform_staged_valid = false;
+    }
+    return changed;
+}
+
 /* Uniform sections tracked by their pgraph dirty markers
  * (glsl/uniform-cache.h; on VK only this path reads and clears them): a
  * clean section is not re-read, compared or copied, and no whole-block hash
@@ -2380,6 +2512,7 @@ static void update_shader_uniforms_tracked(PGRAPHState *pg)
     }
 
     if (vk_ready_vertex_parameters(pg, binding)) changed |= 1;
+    if (r->motion && vk_motion_uniforms(pg, binding)) changed |= 1;
 
     PshUniformValues psh_values;
     pgraph_glsl_set_psh_uniform_values(pg, binding->psh.uniform_locs,
@@ -2853,6 +2986,7 @@ void pgraph_vk_init_shaders(PGRAPHState *pg)
         (r->device_props.limits.maxPushConstantsSize >=
          MAX_UNIFORM_ATTR_VALUES_SIZE);
     vk_spec_push_constants = r->use_push_constants_for_uniform_attrs;
+    vk_motion = r->motion;
     vk_ready_vertex_init(r);
     if (!r->ready_vertex.ready || !vk_ready_geometry_init(r) || !vk_ready_fragment_init(r)) {
         vk_ready_fragment_decline(r);

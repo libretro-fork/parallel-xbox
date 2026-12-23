@@ -49,7 +49,7 @@ depth and the frame's sub-pixel jitter. Nothing changes while it is off.
 
 The NV2A is sent vertices and the constants its vertex stage places them
 with, and no camera, so a surface's motion is found by running the vertex
-stage twice (`pgraph/d3d11/motion.c`): once as the draw has it, once with
+stage twice (`pgraph/glsl/motion.c`): once as the draw has it, once with
 the constants the same draw had in the frame before, matched by its shader
 state and its place among the frame's draws with that state. The pixel
 stage writes the difference, in pixels, to a second target; the stages are

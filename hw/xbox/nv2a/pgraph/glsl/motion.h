@@ -19,4 +19,17 @@ enum {
  * expected. */
 MString *pgraph_glsl_motion_source(MString *src, int stage);
 
+typedef struct PgraphMotion PgraphMotion;
+
+PgraphMotion *pgraph_motion_new(void);
+void pgraph_motion_free(PgraphMotion *mo);
+/* The draw about to go, its vertex constants in ubo: kept for the next
+ * frame. Returns what the same draw of the frame before had, or ubo. */
+const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
+                                  const uint8_t *ubo, size_t size);
+/* A frame was shown: its draws become the ones before */
+void pgraph_motion_frame(PgraphMotion *mo);
+/* this frame's sub-pixel offset, in pixels, each in [-0.5, 0.5] */
+void pgraph_motion_jitter(const PgraphMotion *mo, float *x, float *y);
+
 #endif

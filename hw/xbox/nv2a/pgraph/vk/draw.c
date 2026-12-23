@@ -379,13 +379,13 @@ static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
 {
     NV2A_VK_DPRINTF("Creating render pass");
 
-    VkAttachmentDescription attachments[2];
+    VkAttachmentDescription attachments[3];
     int num_attachments = 0;
 
     bool color = state->color_format != VK_FORMAT_UNDEFINED;
     bool zeta = state->zeta_format != VK_FORMAT_UNDEFINED;
 
-    VkAttachmentReference color_reference;
+    VkAttachmentReference color_reference[2];
     if (color) {
         attachments[num_attachments] = (VkAttachmentDescription){
             .format = state->color_format,
@@ -397,7 +397,7 @@ static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
             .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         };
-        color_reference = (VkAttachmentReference){
+        color_reference[0] = (VkAttachmentReference){
             num_attachments, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
         };
         num_attachments++;
@@ -417,6 +417,17 @@ static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
         };
         depth_reference = (VkAttachmentReference){
             num_attachments, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        num_attachments++;
+    }
+
+    if (color && r->motion) {
+        /* the colour surface's motion vectors, the second colour target
+         * (surface.c): behind the others, which keep their numbers */
+        attachments[num_attachments] = attachments[0];
+        attachments[num_attachments].format = PGRAPH_VK_MOTION_FORMAT;
+        color_reference[1] = (VkAttachmentReference){
+            num_attachments, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
         };
         num_attachments++;
     }
@@ -453,8 +464,8 @@ static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
 
     VkSubpassDescription subpass = {
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-        .colorAttachmentCount = color ? 1 : 0,
-        .pColorAttachments = color ? &color_reference : NULL,
+        .colorAttachmentCount = color ? 1 + r->motion : 0,
+        .pColorAttachments = color ? color_reference : NULL,
         .pDepthStencilAttachment = zeta ? &depth_reference : NULL,
     };
 
@@ -546,6 +557,13 @@ static void create_frame_buffer(PGRAPHState *pg)
     unsigned int width = binding->width, height = binding->height;
     pgraph_apply_scaling_factor(pg, &width, &height);
 
+    if (r->motion && r->color_binding) {
+        /* the depth the frame's motion vectors go to the upscaler with */
+        r->color_binding->mv_zeta = r->zeta_binding != NULL;
+        r->color_binding->mv_zeta_addr =
+            r->zeta_binding ? r->zeta_binding->vram_addr : 0;
+    }
+
     r->framebuffer_use_counter++;
     for (int i = 0; i < r->framebuffer_cache_n; i++) {
         struct XemuVkFramebufferEntry *e = &r->framebuffer_cache[i];
@@ -571,13 +589,17 @@ static void create_frame_buffer(PGRAPHState *pg)
         retire_framebuffer_entry(r, oldest);
     }
 
-    VkImageView attachments[2];
+    VkImageView attachments[3];
     int attachment_count = 0;
     if (color) {
         attachments[attachment_count++] = color;
     }
     if (zeta) {
         attachments[attachment_count++] = zeta;
+    }
+    if (color && r->motion) {
+        /* as lasting as the colour view it belongs to */
+        attachments[attachment_count++] = r->color_binding->mv_view;
     }
     VkFramebufferCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
@@ -734,12 +756,16 @@ static void create_clear_pipeline(PGRAPHState *pg)
         .srcAlphaBlendFactor = VK_BLEND_FACTOR_CONSTANT_ALPHA,
     };
 
+    /* the motion vectors beside the colour are left as they are */
+    VkPipelineColorBlendAttachmentState color_blend_attachments[2] = {
+        color_blend_attachment,
+    };
     VkPipelineColorBlendStateCreateInfo color_blending = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .logicOpEnable = VK_FALSE,
         .logicOp = VK_LOGIC_OP_COPY,
-        .attachmentCount = r->color_binding ? 1 : 0,
-        .pAttachments = r->color_binding ? &color_blend_attachment : NULL,
+        .attachmentCount = r->color_binding ? 1 + r->motion : 0,
+        .pAttachments = r->color_binding ? color_blend_attachments : NULL,
     };
 
     VkDynamicState dynamic_states[] = { VK_DYNAMIC_STATE_VIEWPORT,
@@ -1051,7 +1077,7 @@ typedef struct {
     VkPipelineMultisampleStateCreateInfo ms;
     VkPipelineDepthStencilStateCreateInfo ds;
     VkPipelineColorBlendStateCreateInfo cb;
-    VkPipelineColorBlendAttachmentState cba;
+    VkPipelineColorBlendAttachmentState cba[2]; /* [1]: motion vectors */
     VkPipelineDynamicStateCreateInfo dyn;
     VkDynamicState dyn_states[24];
     union {
@@ -1101,7 +1127,7 @@ static void lib_job_link(LibJob *job)
     job->ci.pRasterizationState = pre ? &job->raster : NULL;
     job->ci.pMultisampleState = post ? &job->ms : NULL;
     job->ci.pDepthStencilState = (post && job->ds.sType) ? &job->ds : NULL;
-    job->cb.pAttachments = job->cb.attachmentCount ? &job->cba : NULL;
+    job->cb.pAttachments = job->cb.attachmentCount ? job->cba : NULL;
     job->ci.pColorBlendState = post ? &job->cb : NULL;
     job->dyn.pDynamicStates = job->dyn_states;
     job->ci.pDynamicState = &job->dyn;
@@ -2295,7 +2321,13 @@ static void pipeline_job_fill(PGRAPHState *pg, const ShaderState *st,
         pgraph_argb_pack32_to_rgba_float(blend_color, blend_constant);
     }
 
-    job->cba = color_blend_attachment;
+    job->cba[0] = color_blend_attachment;
+    /* motion vectors beside the colour: what is blended over a surface
+     * leaves that surface's */
+    job->cba[1] = (VkPipelineColorBlendAttachmentState){
+        .colorWriteMask = color_blend_attachment.blendEnable ? 0 :
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT,
+    };
     job->cb = (VkPipelineColorBlendStateCreateInfo){
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .logicOpEnable = VK_FALSE,
@@ -2306,6 +2338,8 @@ static void pipeline_job_fill(PGRAPHState *pg, const ShaderState *st,
         .blendConstants[2] = blend_constant[2],
         .blendConstants[3] = blend_constant[3],
     };
+
+    job->cb.attachmentCount += job->cb.attachmentCount && r->motion;
 
     int num_dynamic_states = fill_dynamic_states(r, job->dyn_states, true);
 
@@ -3622,6 +3656,14 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
         VkBool32 blend_enable = (blend & NV_PGRAPH_BLEND_EN) ? VK_TRUE :
                                                                VK_FALSE;
         vkCmdSetColorBlendEnableEXT(cmd, 0, 1, &blend_enable);
+        if (r->motion) {
+            /* the motion vectors' target, as pipeline_job_fill has it */
+            VkColorComponentFlags mv_mask = blend_enable ? 0 :
+                VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+            VkBool32 mv_blend = VK_FALSE;
+            vkCmdSetColorWriteMaskEXT(cmd, 1, 1, &mv_mask);
+            vkCmdSetColorBlendEnableEXT(cmd, 1, 1, &mv_blend);
+        }
 
         uint32_t sfactor = GET_MASK(blend, NV_PGRAPH_BLEND_SFACTOR);
         uint32_t dfactor = GET_MASK(blend, NV_PGRAPH_BLEND_DFACTOR);
@@ -3638,6 +3680,9 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
             .alphaBlendOp = pgraph_blend_equation_vk_map[equation],
         };
         vkCmdSetColorBlendEquationEXT(cmd, 0, 1, &eq);
+        if (r->motion) {
+            vkCmdSetColorBlendEquationEXT(cmd, 1, 1, &eq);
+        }
     }
 
     if (r->dyn_cull_front || r->shader_objects.draw) {
@@ -4665,7 +4710,7 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
     };
 
     int num_attachments = 0;
-    VkClearAttachment attachments[2];
+    VkClearAttachment attachments[3];
 
     if (write_color && r->color_binding) {
         const bool clear_all_color_channels =
@@ -4681,6 +4726,13 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
             pgraph_get_clear_color(
                 pg, attachments[num_attachments].clearValue.color.float32);
             num_attachments++;
+            if (r->motion) {
+                /* what is cleared stands still */
+                attachments[num_attachments++] = (VkClearAttachment){
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .colorAttachment = 1,
+                };
+            }
         } else {
             float blend_constants[4];
             pgraph_get_clear_color(pg, blend_constants);

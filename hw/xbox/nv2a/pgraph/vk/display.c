@@ -18,6 +18,7 @@
  */
 
 #include "renderer.h"
+#include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 #include "hw/xbox/nv2a/pgraph/spv/display.h"
 #include "hw/xbox/nv2a/pgraph/swizzle.h"
 #include "ui/libretro-crosshair.h"
@@ -1092,7 +1093,68 @@ static void destroy_frame_image(PGRAPHVkState *r, struct PGRAPHVkFrameImage *f)
     vkDestroyImageView(r->device, f->view, NULL);
     vkDestroyImage(r->device, f->image, NULL);
     vkFreeMemory(r->device, f->memory, NULL);
+    if (f->mv_image != VK_NULL_HANDLE) {
+        vkDestroyImageView(r->device, f->mv_view, NULL);
+        vkDestroyImage(r->device, f->mv_image, NULL);
+        vkFreeMemory(r->device, f->mv_memory, NULL);
+    }
+    if (f->depth_image != VK_NULL_HANDLE) {
+        vkDestroyImageView(r->device, f->depth_view, NULL);
+        vkDestroyImage(r->device, f->depth_image, NULL);
+        vkFreeMemory(r->device, f->depth_memory, NULL);
+    }
     memset(f, 0, sizeof(*f));
+}
+
+/* One of a frame's images for the frontend's temporal upscaler: the size
+ * of the frame, copied into and then sampled */
+static void create_input_image(PGRAPHState *pg, int width, int height,
+                               VkFormat format, VkImageAspectFlags aspect,
+                               VkImage *image, VkDeviceMemory *memory,
+                               VkImageView *view)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    VkImageCreateInfo image_create_info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .extent.width = width,
+        .extent.height = height,
+        .extent.depth = 1,
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .format = format,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        /* copied into; the frontend samples it or copies it out */
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VkMemoryRequirements memory_requirements;
+    VK_CHECK(vkCreateImage(r->device, &image_create_info, NULL, image));
+    vkGetImageMemoryRequirements(r->device, *image, &memory_requirements);
+    VkMemoryAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = memory_requirements.size,
+        .memoryTypeIndex =
+            pgraph_vk_get_memory_type(pg, memory_requirements.memoryTypeBits,
+                                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+    };
+    VK_CHECK(vkAllocateMemory(r->device, &alloc_info, NULL, memory));
+    VK_CHECK(vkBindImageMemory(r->device, *image, *memory, 0));
+    VkImageViewCreateInfo image_view_create_info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = *image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = format,
+        /* of a depth image, its depth */
+        .subresourceRange.aspectMask = aspect,
+        .subresourceRange.levelCount = 1,
+        .subresourceRange.layerCount = 1,
+    };
+    VK_CHECK(vkCreateImageView(r->device, &image_view_create_info, NULL,
+                               view));
 }
 
 static void create_frame_image(PGRAPHState *pg, struct PGRAPHVkFrameImage *f,
@@ -1397,6 +1459,10 @@ static void draw_crosshairs(VkCommandBuffer cmd, int width, int height)
  * has been and the frontend holds neither a current nor an acquiring claim
  * on it. Resized images retire against the replacement submission serial.
  */
+/* A frame drawn without a depth surface goes to the frontend's upscaler
+ * with one at the far plane, in this format */
+#define MOTION_FLAT_DEPTH_FORMAT VK_FORMAT_D16_UNORM
+
 static struct PGRAPHVkFrameImage *frame_image_for_slot(PGRAPHState *pg,
                                                        unsigned slot)
 {
@@ -1412,7 +1478,9 @@ static struct PGRAPHVkFrameImage *frame_image_for_slot(PGRAPHState *pg,
     }
 
     if (f->image != VK_NULL_HANDLE &&
-        (f->width != disp->width || f->height != disp->height)) {
+        (f->width != disp->width || f->height != disp->height ||
+         (f->depth_format && disp->motion_depth_format &&
+          f->depth_format != disp->motion_depth_format))) {
         /* The frontend's last sampling commands precede the replacement
          * display submission. Retire against its fence serial, not age. */
         bool kept = false;
@@ -1502,6 +1570,160 @@ static void destroy_frame_images(PGRAPHState *pg)
     }
 }
 
+static void input_image_barrier(VkCommandBuffer cmd, VkImage image,
+                                VkImageAspectFlags aspect,
+                                VkImageLayout from, VkImageLayout to,
+                                VkAccessFlags src_access,
+                                VkAccessFlags dst_access,
+                                VkPipelineStageFlags src_stage,
+                                VkPipelineStageFlags dst_stage)
+{
+    VkImageMemoryBarrier barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = src_access,
+        .dstAccessMask = dst_access,
+        .oldLayout = from,
+        .newLayout = to,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = image,
+        .subresourceRange.aspectMask = aspect,
+        .subresourceRange.levelCount = 1,
+        .subresourceRange.layerCount = 1,
+    };
+    vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1,
+                         &barrier);
+}
+
+/* The depth surface the frame's motion vectors go to the frontend's
+ * upscaler with: the one last drawn with the colour, of its size and at
+ * rest as an attachment. NULL when the frame was drawn without. */
+static SurfaceBinding *motion_depth_surface(NV2AState *d, SurfaceBinding *s)
+{
+    SurfaceBinding *z;
+
+    if (!s->mv_zeta) {
+        return NULL;
+    }
+    z = pgraph_vk_surface_get(d, s->mv_zeta_addr);
+    if (!z || z->color || !z->image || z->in_shader_read ||
+        z->image_ci.extent.width != s->image_ci.extent.width ||
+        z->image_ci.extent.height != s->image_ci.extent.height) {
+        return NULL;
+    }
+    return z;
+}
+
+/* The frame's motion vectors and depth into its slot's own images: the
+ * surfaces are drawn into again while the frontend reads. In the frame's
+ * command buffer, ahead of the display pass; the frontend's earlier reads
+ * of the slot's images come before on the queue. */
+static void motion_frame_inputs(PGRAPHState *pg, VkCommandBuffer cmd,
+                                struct PGRAPHVkFrameImage *f,
+                                SurfaceBinding *s, SurfaceBinding *z)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    VkFormat zf = z ? z->host_fmt.vk_format : MOTION_FLAT_DEPTH_FORMAT;
+    VkImageAspectFlags za = z ? z->host_fmt.aspect : VK_IMAGE_ASPECT_DEPTH_BIT;
+    VkImageCopy region = {
+        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+        .extent = { f->width, f->height, 1 },
+    };
+
+    if (f->mv_image == VK_NULL_HANDLE) {
+        create_input_image(pg, f->width, f->height, PGRAPH_VK_MOTION_FORMAT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, &f->mv_image,
+                           &f->mv_memory, &f->mv_view);
+    }
+    if (f->depth_image == VK_NULL_HANDLE) {
+        create_input_image(pg, f->width, f->height, zf,
+                           VK_IMAGE_ASPECT_DEPTH_BIT, &f->depth_image,
+                           &f->depth_memory, &f->depth_view);
+        f->depth_format = zf;
+    }
+
+    input_image_barrier(cmd, f->mv_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                        VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                        VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT);
+    input_image_barrier(cmd, f->depth_image, za, VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                        VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT);
+    input_image_barrier(cmd, s->mv_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                        VK_ACCESS_TRANSFER_READ_BIT,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT);
+    vkCmdCopyImage(cmd, s->mv_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   f->mv_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                   &region);
+    if (z) {
+        input_image_barrier(cmd, z->image, za,
+                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                            VK_ACCESS_TRANSFER_READ_BIT,
+                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT);
+        region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        vkCmdCopyImage(cmd, z->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       f->depth_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       1, &region);
+        input_image_barrier(cmd, z->image, za,
+                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            VK_ACCESS_TRANSFER_READ_BIT,
+                            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
+    } else {
+        static const VkClearDepthStencilValue far_plane = { 1.0f, 0 };
+        VkImageSubresourceRange all = {
+            .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+            .levelCount = 1,
+            .layerCount = 1,
+        };
+        vkCmdClearDepthStencilImage(cmd, f->depth_image,
+                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    &far_plane, 1, &all);
+    }
+    input_image_barrier(cmd, s->mv_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        VK_ACCESS_TRANSFER_READ_BIT,
+                        VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    input_image_barrier(cmd, f->mv_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    input_image_barrier(cmd, f->depth_image, za,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    f->jitter_x = s->mv_jitter[0];
+    f->jitter_y = s->mv_jitter[1];
+    f->inputs = r->motion_reset ? 2 : 1;
+    r->motion_reset = false;
+}
+
 static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
 {
     NV2AState *d = container_of(pg, NV2AState, pgraph);
@@ -1548,9 +1770,23 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
         layers_pending |= s->draw_time >= r->command_buffer_start_time ||
                           pgraph_vk_surface_borrow_pending(r, s);
     }
+    /* the frame's motion vectors go to the frontend's upscaler where the
+     * frame is one surface as it was drawn, with the depth drawn with it */
+    disp->motion_inputs = r->motion && !direct && surface->mv_image &&
+        surface->image_ci.extent.width == disp->width &&
+        surface->image_ci.extent.height == disp->height;
+    disp->motion_depth = disp->motion_inputs ?
+        motion_depth_surface(d, surface) : NULL;
+    /* (a slot whose depth image is of another format is retired whole,
+     * frame_image_for_slot) */
+    disp->motion_depth_format = !disp->motion_inputs ? VK_FORMAT_UNDEFINED :
+        disp->motion_depth ? disp->motion_depth->host_fmt.vk_format :
+                             MOTION_FLAT_DEPTH_FORMAT;
     if (r->in_command_buffer &&
         (surface->draw_time >= r->command_buffer_start_time ||
-         pgraph_vk_surface_borrow_pending(r, surface) || layers_pending)) {
+         pgraph_vk_surface_borrow_pending(r, surface) || layers_pending ||
+         (disp->motion_depth &&
+          disp->motion_depth->draw_time >= r->command_buffer_start_time))) {
         pgraph_vk_finish(pg, VK_FINISH_REASON_PRESENTING);
     }
 
@@ -1582,6 +1818,14 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
         if (surface->vram_addr != disp->last_surface_addr ||
             surface->draw_time != disp->draw_time) {
             disp->guest_frame_count++;
+            if (r->motion) {
+                /* a frame of a game that does not flip (renderer.c
+                 * pgraph_vk_flip_stall): its draws become the ones before */
+                if (!r->motion_flipped) {
+                    pgraph_motion_frame(r->mo);
+                }
+                r->motion_flipped = false;
+            }
         }
         disp->last_surface_addr = surface->vram_addr;
         disp->next_slot = (slot + 1) % XEMU_LIBRETRO_VK_FRAMES;
@@ -1617,6 +1861,14 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
             pgraph_vk_transition_image_layout(pg, cmd, s->image,
                 s->host_fmt.vk_format, pgraph_vk_surface_base_layout(s),
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+    }
+    if (f) {
+        f->inputs = 0;
+        if (disp->motion_inputs) {
+            motion_frame_inputs(pg, cmd, f, surface, disp->motion_depth);
+        } else if (r->motion) {
+            r->motion_reset = true;
         }
     }
     if (f) {
@@ -1906,6 +2158,37 @@ void pgraph_vk_present_scanout(NV2AState *d)
      * frame before the display was drawn here. */
     surface->frame_time = pg->frame_time;
 
+    if (r->motion && !surface->native_resolution) {
+        /* The picture at the scale nearest the height the frontend's
+         * upscaler asks for, whatever the Internal Resolution option says:
+         * every surface over again at that scale, when it changes
+         * (surface.c pgraph_vk_reload_surface_scale_factor) */
+        unsigned lines = (unsigned)retro_atomic_load_relaxed_int(
+                             &xemu_libretro_vk_render_dims) & 0xffff;
+        unsigned want = r->motion_scale;
+
+        if (lines) {
+            unsigned most = (unsigned)retro_atomic_load_relaxed_int(
+                                &xemu_libretro_vk_render_max);
+
+            want = (lines + surface->height / 2) / surface->height;
+            want = MIN(MAX(want, 1), r->reserved_surface_scale);
+            /* a frame larger than the upscaler takes is shown as it is */
+            while (want > 1 && most &&
+                   (surface->width * want > most >> 16 ||
+                    surface->height * want > (most & 0xffff))) {
+                want--;
+            }
+        }
+        if (want != r->motion_scale) {
+            r->motion_scale = want;
+            r->motion_reset = true;
+            if (want != pg->surface_scale_factor) {
+                retro_atomic_store_relaxed_int(&pg->flush_pending, 1);
+            }
+        }
+    }
+
     /* The same picture as the last one drawn: the same surface, nothing
      * drawn to it nor written by the CPU since, the same display mode, no
      * video overlay (read from guest RAM at each draw) in it or in the
@@ -1971,6 +2254,12 @@ void pgraph_vk_render_display(PGRAPHState *pg, SurfaceBinding *surface)
     if (height > surface->height) height = surface->height;
 
     pgraph_apply_scaling_factor(pg, &width, &height);
+    if (r->motion && surface->mv_image) {
+        /* the frame as large as it was drawn, as its motion vectors and
+         * depth are: the frontend's upscaler takes the three together */
+        width = surface->image_ci.extent.width;
+        height = surface->image_ci.extent.height;
+    }
 
     PGRAPHVkDisplayState *disp = &r->display;
     if (on_frontend_device()) {

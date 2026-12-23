@@ -214,7 +214,7 @@ typedef struct PGRAPHD3D11State {
      * upscaler asks for (up_scale8, 0 without one) */
     unsigned scale8, up_scale8;
     int lod_bias8; /* the upscaler's texture LOD bias, in 256ths */
-    struct D3D11Motion *mo;
+    struct PgraphMotion *mo;
 
     Lru blend_cache, depth_cache, raster_cache;
     D3D11StateObject *blend_entries, *depth_entries, *raster_entries;

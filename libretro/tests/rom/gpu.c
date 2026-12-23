@@ -90,6 +90,8 @@
  *   frame 4900: one 32-pixel point on blue.
  *   frame 5000: the point as a sprite of the palettized texture.
  *   frames 5100..5199: a triangle moved two pixels a frame by a constant.
+ *   frames 5210..5279: the same over a cleared depth buffer, depth tested
+ *              and written.
  *   frames 5300/5310: a 32 x 32 overlay, white in its top left quarter,
  *              shown twice its size at (68, 300), keyed over a red square
  *              and then unkeyed; off at 5320.
@@ -231,6 +233,7 @@ typedef unsigned int u32;
 #define NV097_SET_ALPHA_TEST_ENABLE 0x0300
 #define NV097_SET_CULL_FACE_ENABLE 0x0308
 #define NV097_SET_DEPTH_TEST_ENABLE 0x030c
+#define NV097_SET_DEPTH_FUNC        0x0354
 #define NV097_SET_STENCIL_TEST_ENABLE 0x032c
 #define NV097_SET_WINDOW_CLIP_TYPE 0x02b4
 #define NV097_SET_WINDOW_CLIP_HORIZONTAL 0x02c0
@@ -1867,6 +1870,33 @@ void gpu_main(void)
             triangle();
         }
         if (frame == 5200) {
+            method(NV097_SET_VIEWPORT_OFFSET, 0);
+            disable_texture();
+        }
+        if (frame >= 5210 && frame < 5280) {
+            /* The triangle moved as before, now with the depth test on over
+             * a depth buffer cleared to the far plane: a renderer drawing
+             * for a temporal upscaler hands that depth over with the
+             * motion, nearer in the triangle than around it. */
+            float off = (float)(frame - 5210) * 2.0f;
+            u32 bits;
+
+            __builtin_memcpy(&bits, &off, 4);
+            if (frame == 5210) {
+                texture_alias_at(0xc000000bu, 32, 0x3f000000u, 0, TEX_P8);
+            }
+            method(NV097_SET_VIEWPORT_OFFSET, bits);
+            clear(SURF_D, 0xff0000ffu);
+            method(NV097_SET_ZSTENCIL_CLEAR_VALUE, 0xffffff00u);
+            method(NV097_SET_DEPTH_MASK, 1);
+            method(NV097_CLEAR_SURFACE, 0x03); /* Z, stencil */
+            method(NV097_SET_DEPTH_FUNC, 0x207); /* always */
+            method(NV097_SET_DEPTH_TEST_ENABLE, 1);
+            triangle();
+            method(NV097_SET_DEPTH_TEST_ENABLE, 0);
+            method(NV097_SET_DEPTH_MASK, 0);
+        }
+        if (frame == 5280) {
             method(NV097_SET_VIEWPORT_OFFSET, 0);
             disable_texture();
         }

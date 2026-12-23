@@ -31,6 +31,7 @@ static size_t cleared;
 static void *count_clear(void *dst,int v,size_t n){cleared+=n;return memset(dst,v,n);}
 #define memset count_clear
 #endif
+static bool vk_motion; /* no upscaler takes the frames */
 /* FUNCTIONS */
 #ifdef CHECKED
 #undef memset

@@ -78,6 +78,14 @@ static bool init_allocator(PGRAPHState *pg, Error **errp)
     }
 
     r->reserved_surface_scale = MAX(g_config.display.quality.surface_scale, 1);
+    if (r->motion) {
+        /* room for the scale that brings the Xbox's 480 lines nearest the
+         * render size the frontend's upscaler asks for (display.c) */
+        unsigned lines = (unsigned)retro_atomic_load_relaxed_int(
+                             &xemu_libretro_vk_render_dims) & 0xffff;
+        r->reserved_surface_scale = MAX(r->reserved_surface_scale,
+                                        MIN((lines + 240) / 480, 8));
+    }
     xemu_vk_allocator_set_reclaim(r->allocator, reclaim_retired_images, r);
     return true;
 }

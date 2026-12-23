@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Vulkan: support RetroArch's temporal upscaler (DLSS Super Resolution on the `vulkan` driver), as Direct3D 12 does. While it is on, each frame comes with motion vectors, depth and sub-pixel jitter, and is rendered at the whole multiple of the Xbox's resolution nearest the size the upscaler asks for, whatever Internal Resolution says. It needs a GPU with independent blending; nothing changes while it is off. Turning it on or off while a game runs restarts the renderer, a short pause. See `docs/vulkan-upscaler.md`.
 - Direct3D 11 and 12: quads were not drawn at all. Their geometry stage calls a function with `out` parameters, which the shader translators refused, so every quad draw was dropped. They take such parameters now.
 - Direct3D 9: a flat shaded quad has its last vertex's colour in both its triangles, and a flat shaded triangle list the last vertex's where the NV2A is set so.
 - Direct3D 9, 11 and 12: the shader states a game draws with are kept in its seed file (`shader_seeds/<game>.seed`, with Smooth First Play on) and built on a worker thread when the game is played again, instead of at the draw that first needs them. In Dead or Alive 3's first minutes on Direct3D 9 that is 59 shader builds at draws on the first play and none on the second.

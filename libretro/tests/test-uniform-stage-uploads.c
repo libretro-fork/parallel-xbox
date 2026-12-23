@@ -16,7 +16,7 @@ typedef struct {size_t total_size;void *allocation;} ShaderUniformLayout;
 typedef struct ShaderModuleInfo {unsigned ready_vertex_index,ready_fragment_index;ShaderUniformLayout uniforms;VkDeviceSize uniform_staged_offset;uint64_t uniform_staged_epoch;bool uniform_staged_valid;} ShaderModuleInfo;
 typedef struct {struct{ShaderModuleInfo *module_info;int uniform_locs[1];}vsh,psh;struct{int vsh;}state;} ShaderBinding;
 typedef struct {size_t buffer_offset,buffer_size;uint64_t buffer;} StorageBuffer;
-typedef struct {StorageBuffer storage_buffers[1];uint64_t uniform_upload_epoch;unsigned uniforms_changed;bool shader_bindings_changed,texture_bindings_changed,has_gs_ubo_binding;int descriptor_sets[32],descriptor_set_index,descriptor_set_base;ShaderBinding *shader_binding;struct{struct{size_t minUniformBufferOffsetAlignment;}limits;}device_props;size_t uniform_buffer_offsets[3];uint64_t descriptor_uniform_buffer;VkDeviceSize descriptor_uniform_sizes[3];const ShaderModuleInfo *uni_last_pushed[3];struct{int values;}vsh_uni_src;uint8_t gpu[512];unsigned copies[2],finishes;} PGRAPHVkState;
+typedef struct {bool motion;StorageBuffer storage_buffers[1];uint64_t uniform_upload_epoch;unsigned uniforms_changed;bool shader_bindings_changed,texture_bindings_changed,has_gs_ubo_binding;int descriptor_sets[32],descriptor_set_index,descriptor_set_base;ShaderBinding *shader_binding;struct{struct{size_t minUniformBufferOffsetAlignment;}limits;}device_props;size_t uniform_buffer_offsets[3];uint64_t descriptor_uniform_buffer;VkDeviceSize descriptor_uniform_sizes[3];const ShaderModuleInfo *uni_last_pushed[3];struct{int values;}vsh_uni_src;uint8_t gpu[512];unsigned copies[2],finishes;} PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
 typedef int PshUniformValues;
 static const int VshUniformInfo[1]={0},PshUniformInfo[1]={0};
@@ -43,6 +43,7 @@ static inline VkDeviceSize pgraph_vk_reserve_buffer(PGRAPHState*p,int i,VkDevice
 {assert(false);return 0;}
 static inline void pgraph_vk_ready_vertex_upload(PGRAPHState*p,ShaderModuleInfo*m,void*destination)
 {assert(false);}
+static inline bool vk_motion_uniforms(PGRAPHState*p,ShaderBinding*b){(void)p;(void)b;return false;} /* no upscaler */
 static inline bool vk_ready_vertex_parameters(PGRAPHState*p,ShaderBinding*b)
 {assert(!b->vsh.module_info->ready_vertex_index);return false;}
 /* This ordinary-stage corpus must not enter the separately tested prepared

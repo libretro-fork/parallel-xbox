@@ -525,6 +525,10 @@ static void draw_gl_crosshairs(unsigned width, unsigned height, uintptr_t fbo)
 
 XemuLibretroVk xemu_libretro_vk;
 retro_atomic_int_t xemu_libretro_vk_context_ready;
+retro_atomic_int_t xemu_libretro_vk_upscale;
+retro_atomic_int_t xemu_libretro_vk_render_dims;
+retro_atomic_int_t xemu_libretro_vk_render_max;
+retro_atomic_int_t xemu_libretro_vk_lod_bias8;
 
 /* the instance's Vulkan version: the application info's, or what
  * create_instance (v2) made it */
@@ -714,6 +718,9 @@ static bool xemu_vk_make_device(struct retro_vulkan_context *context,
     XEMU_VK_FEATURE(shaderClipDistance, true);
     XEMU_VK_FEATURE(shaderTessellationAndGeometryPointSize, true);
     XEMU_VK_FEATURE(wideLines, false);
+    /* motion vectors beside the colour, written and blended apart from
+     * it, for the frontend's temporal upscaler (pgraph/vk/draw.c) */
+    XEMU_VK_FEATURE(independentBlend, false);
     /* S3TC textures uploaded as they are (pgraph/vk/texture.c) */
     XEMU_VK_FEATURE(textureCompressionBC, false);
 #undef XEMU_VK_FEATURE
@@ -1415,6 +1422,53 @@ static void d3d9_present_video(void)
 }
 #endif
 
+/* the frontend's temporal upscaler on Vulkan, NULL without one: the
+ * renderer then draws as it always has (pgraph/vk/libretro_shared.h) */
+static const struct retro_hw_render_upscaler_interface *vk_upscaler;
+static int vk_upscale_room; /* the surface scale the renderer started for */
+
+/* What the frontend's upscaler asks of the next frame, for the renderer.
+ * True when the renderer has to start over for it: the upscaler came or
+ * went (every stage and pipeline is another), it asks another texture LOD
+ * bias (every sampler is), or a render size past what the renderer set
+ * its buffers up for. */
+static bool vk_upscaler_poll(void)
+{
+    struct retro_hw_upscaler_request request;
+    /* (not on a GPU without independent blending, which the motion
+     * vectors' target needs: the renderer draws as it always has) */
+    bool on = vk_upscaler && xemu_libretro_vk.features.independentBlend &&
+              vk_upscaler->get_request(vk_upscaler->handle, &request);
+    int bias = 0, room = 0;
+    bool changed;
+
+    if (on) {
+        /* in quarters: a window being resized does not start it over */
+        bias = (int)(request.mip_bias * 4.0f +
+                     (request.mip_bias < 0.0f ? -0.5f : 0.5f)) * 64;
+        room = MIN(((int)request.render_height + 240) / 480, 8);
+        retro_atomic_store_relaxed_int(
+            &xemu_libretro_vk_render_dims,
+            (int)(((request.render_width & 0xffff) << 16) |
+                  (request.render_height & 0xffff)));
+        retro_atomic_store_relaxed_int(
+            &xemu_libretro_vk_render_max,
+            (int)(((request.max_render_width & 0xffff) << 16) |
+                  (request.max_render_height & 0xffff)));
+    }
+    changed = on != (retro_atomic_load_relaxed_int(
+                         &xemu_libretro_vk_upscale) != 0) ||
+              bias != retro_atomic_load_relaxed_int(
+                          &xemu_libretro_vk_lod_bias8) ||
+              room > vk_upscale_room;
+    if (changed) {
+        retro_atomic_store_relaxed_int(&xemu_libretro_vk_upscale, on);
+        retro_atomic_store_relaxed_int(&xemu_libretro_vk_lod_bias8, bias);
+        vk_upscale_room = room;
+    }
+    return changed;
+}
+
 static void context_reset(void)
 {
 #ifdef _WIN32
@@ -1486,6 +1540,17 @@ static void context_reset(void)
             nv2a_context_init();
             renderer_contexts_made = true;
         }
+        /* the frontend's upscaler, and whether it takes the frames: the
+         * renderer starts for it or without */
+        vk_upscaler = NULL;
+        if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE,
+                        &vk_upscaler) ||
+            (vk_upscaler && vk_upscaler->interface_version !=
+                                RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION)) {
+            vk_upscaler = NULL;
+        }
+        vk_upscale_room = 0;
+        vk_upscaler_poll();
         /* the renderer may start now (pgraph_vk_init checks it) */
         retro_atomic_store_relaxed_int(&xemu_libretro_vk_context_ready, 1);
 
@@ -1552,6 +1617,7 @@ static void context_destroy(void)
 #endif
     if (use_vulkan) {
         vk_park_renderer();
+        vk_upscaler = NULL;
         xemu_libretro_vk.active = false;
         retro_atomic_store_relaxed_int(&xemu_libretro_vk_context_ready, 0);
     }
@@ -3902,6 +3968,11 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 
         use_vulkan = want_vulkan;
         if (use_vulkan) {
+            /* asked here so that the frontend makes the context for its
+             * upscaler; answered in context_reset */
+            const struct retro_hw_render_upscaler_interface *u = NULL;
+
+            environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE, &u);
             latch_vk_prepared_vertex_option();
             /* The negotiation interface's version the frontend knows: one that
              * cannot say (older than the query) knows v1 alone, and some of
@@ -4100,7 +4171,21 @@ static void lr_present_video(void)
         VkFormat format;
         int frame_w, frame_h;
         uint64_t count = last_count;
+        static struct retro_hw_upscaler_inputs inputs;
+        XemuLibretroVkInputs in;
 
+        if (!vk_renderer_parked && vk_upscaler_poll() && emu_initialized) {
+            /* the renderer over again, for the upscaler or without: off
+             * the device and back onto it, as around a context change */
+            vk_park_renderer();
+            if (vk_renderer_parked) {
+                lr_cmd_arg = CONFIG_DISPLAY_RENDERER_VULKAN;
+                if (!lr_command(LR_CMD_RENDERER)) {
+                    LRLOG_ERROR("[xemu] Vulkan: the renderer did not start over for the upscaler\n");
+                }
+                vk_renderer_parked = false;
+            }
+        }
         if (!vk_renderer_parked &&
             nv2a_vk_libretro_get_frame(&image, &view, &format, &frame_w,
                                        &frame_h, &count) &&
@@ -4121,6 +4206,27 @@ static void lr_present_video(void)
                 .subresourceRange.levelCount = 1,
                 .subresourceRange.layerCount = 1,
             };
+            if (vk_upscaler && nv2a_vk_libretro_frame_inputs(&in)) {
+                memset(&inputs, 0, sizeof(inputs));
+                inputs.flags = in.reset ? RETRO_HW_UPSCALER_RESET : 0;
+                inputs.motion_vectors.image = (uint64_t)in.motion;
+                inputs.motion_vectors.view = (uint64_t)in.motion_view;
+                inputs.motion_vectors.format = VK_FORMAT_R16G16_SFLOAT;
+                inputs.motion_vectors.state =
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                inputs.motion_vectors.width = (unsigned)in.width;
+                inputs.motion_vectors.height = (unsigned)in.height;
+                inputs.depth.image = (uint64_t)in.depth;
+                inputs.depth.view = (uint64_t)in.depth_view;
+                inputs.depth.format = in.depth_format;
+                inputs.depth.state = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                inputs.depth.width = (unsigned)in.width;
+                inputs.depth.height = (unsigned)in.height;
+                inputs.jitter_x = in.jitter_x;
+                inputs.jitter_y = in.jitter_y;
+                inputs.mv_scale_x = inputs.mv_scale_y = 1.0f;
+                vk_upscaler->set_inputs(vk_upscaler->handle, &inputs);
+            }
             vulkan_if->set_image(vulkan_if->handle, &retro_vk_image, 0,
                                  NULL, VK_QUEUE_FAMILY_IGNORED);
             video_cb(RETRO_HW_FRAME_BUFFER_VALID, last_w, last_h, 0);

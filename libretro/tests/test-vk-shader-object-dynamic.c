@@ -9,7 +9,7 @@
 #include "hw/xbox/nv2a/pgraph/blend.h"
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof((x)[0]))
 #define ctz32(v) __builtin_ctz(v)
-typedef struct PGRAPHVkState {VkCommandBuffer command_buffer;void*shader_binding;bool dyn_cull_front,dyn_blend;struct{bool draw;VkPhysicalDeviceFeatures features;}shader_objects;struct{bool valid;uint32_t blend,blendcolor,control_0,control_1,control_2,topology,setupraster;}dyn_last;}PGRAPHVkState;
+typedef struct PGRAPHVkState {bool motion;VkCommandBuffer command_buffer;void*shader_binding;bool dyn_cull_front,dyn_blend;struct{bool draw;VkPhysicalDeviceFeatures features;}shader_objects;struct{bool valid;uint32_t blend,blendcolor,control_0,control_1,control_2,topology,setupraster;}dyn_last;}PGRAPHVkState;
 typedef struct PGRAPHState{PGRAPHVkState*vk_renderer_state;bool clearing;struct{unsigned color_format;}surface_shape;uint32_t regs[0x2000];}PGRAPHState;
 static uint32_t pgraph_reg_r(PGRAPHState*p,unsigned n){assert(n<ARRAY_SIZE(p->regs));return p->regs[n];}
 static VkPrimitiveTopology get_primitive_topology(PGRAPHState*p){(void)p;return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;}

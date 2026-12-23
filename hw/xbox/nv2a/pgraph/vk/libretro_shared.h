@@ -69,6 +69,17 @@ extern retro_atomic_int_t xemu_libretro_vk_context_ready;
 
 extern XemuLibretroVk xemu_libretro_vk;
 
+/* The frontend's temporal upscaler takes the frames: the renderer starts
+ * with motion vectors drawn beside the colour (PGRAPHVkState.motion), and
+ * the glue starts it over when this changes. With it the render size asked
+ * for and the largest taken, each (width << 16) | height, read by the
+ * renderer as it presents, and the texture LOD bias in 1/256. Outside the
+ * struct, as above. */
+extern retro_atomic_int_t xemu_libretro_vk_upscale;
+extern retro_atomic_int_t xemu_libretro_vk_render_dims;
+extern retro_atomic_int_t xemu_libretro_vk_render_max;
+extern retro_atomic_int_t xemu_libretro_vk_lod_bias8;
+
 /* The frontend's queue lock, around every use of a shared queue; no-ops
  * while the renderer has a queue of its own */
 void xemu_libretro_vk_lock_queue(void);
@@ -90,6 +101,15 @@ uint64_t nv2a_vk_libretro_guest_frames(void);
 bool nv2a_vk_libretro_get_frame(VkImage *image, VkImageView *view,
                                 VkFormat *format, int *width, int *height,
                                 uint64_t *count);
+typedef struct XemuLibretroVkInputs {
+    VkImage motion, depth;
+    VkImageView motion_view, depth_view;
+    VkFormat depth_format;
+    int width, height;
+    bool reset;
+    float jitter_x, jitter_y;
+} XemuLibretroVkInputs;
+bool nv2a_vk_libretro_frame_inputs(XemuLibretroVkInputs *in);
 void nv2a_vk_libretro_frame_presented(void);
 
 

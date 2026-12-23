@@ -20,7 +20,8 @@ static void controlled_fence(void){actual_fence();if(concurrent)return;void(*f)(
 typedef uint64_t VkImage,VkImageView;
 typedef unsigned VkFormat;
 typedef struct PGRAPHVkDisplayState {
- struct PGRAPHVkFrameImage {VkImage image;VkImageView view;int width,height;bool ready;uint64_t retire_at;}frames[8],retired[16];
+ struct PGRAPHVkFrameImage {VkImage image;VkImageView view;int width,height;bool ready;uint64_t retire_at;VkFormat depth_format;}frames[8],retired[16];
+ VkFormat motion_depth_format; /* 0: no upscaler takes the frames */
  PGRAPHVkFrameHandoff handoff;
  retro_atomic_64_t published;
  retro_atomic_int_t check_pending;

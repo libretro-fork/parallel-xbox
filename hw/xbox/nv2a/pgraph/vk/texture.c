@@ -2481,6 +2481,9 @@ static VkSampler create_sampler_for_state(PGRAPHState *pg,
 
     float lod_bias = pgraph_convert_lod_bias_to_float(
         GET_MASK(filter, NV_PGRAPH_TEXFILTER0_MIPMAP_LOD_BIAS));
+    /* and what the frontend's upscaler asks for, for textures to keep
+     * their detail at its output size */
+    lod_bias += (float)r->motion_lod_bias8 / 256.0f;
     if (lod_bias > r->device_props.limits.maxSamplerLodBias) {
         lod_bias = r->device_props.limits.maxSamplerLodBias;
     } else if (lod_bias < -r->device_props.limits.maxSamplerLodBias) {

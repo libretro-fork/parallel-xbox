@@ -9,7 +9,11 @@
  *
  *   vertex    the block's members again behind them with prev_ before
  *             their names, then vec4 mvJitter (xy: the frame's sub-pixel
- *             offset in clip space); outputs at locations 13 and 14
+ *             offset in clip space); outputs at locations 13 (the
+ *             position's xy in pixels and its w, and the w of the frame
+ *             before) and 14 (the xy of the frame before): six components
+ *             in the seven a geometry stage's inputs have left where a
+ *             GPU takes 64, as Vulkan lets it
  *   geometry  the two passed through
  *   fragment  location 1: xy the motion in pixels
  *
@@ -141,7 +145,7 @@ static MString *motion_vertex(MString *src)
     mstring_append(
         out,
         "layout(location = 13) out vec4 mvCurOut;\n"
-        "layout(location = 14) out vec4 mvPrevOut;\n"
+        "layout(location = 14) out vec2 mvPrevOut;\n"
         "vec4 mvOut;\n"
         "vec2 mvScale() { return 0.5 * surfaceSize * pointScale; }\n"
         "void mvReset() {\n");
@@ -162,8 +166,8 @@ static MString *motion_vertex(MString *src)
         "  mvReset();\n"
         "  mvRunCur();\n"
         "  vec2 mvS = mvScale();\n"
-        "  mvPrevOut = vec4(mvWas.xy * mvS, mvWas.zw);\n"
-        "  mvCurOut = vec4(mvOut.xy * mvS, mvOut.zw);\n"
+        "  mvPrevOut = mvWas.xy * mvS;\n"
+        "  mvCurOut = vec4(mvOut.xy * mvS, mvOut.w, mvWas.w);\n"
         "  gl_Position = vec4(mvOut.xy + mvJitter.xy * mvOut.w, mvOut.zw);\n"
         "}\n");
     mstring_unref(defs);
@@ -203,9 +207,9 @@ MString *pgraph_glsl_motion_source(MString *src, int stage)
     if (stage == PGRAPH_MOTION_GEOMETRY) {
         src = insert_before(src, "void emit_vertex(",
                             "layout(location = 13) in vec4 v_mvCur[];\n"
-                            "layout(location = 14) in vec4 v_mvPrev[];\n"
+                            "layout(location = 14) in vec2 v_mvPrev[];\n"
                             "layout(location = 13) out vec4 mvCur;\n"
-                            "layout(location = 14) out vec4 mvPrev;\n",
+                            "layout(location = 14) out vec2 mvPrev;\n",
                             false);
         return insert_before(src, "  EmitVertex();\n",
                              "  mvCur = v_mvCur[index];\n"
@@ -214,7 +218,7 @@ MString *pgraph_glsl_motion_source(MString *src, int stage)
     }
     src = insert_before(src, "void main() {\n",
                         "layout(location = 13) in vec4 mvCur;\n"
-                        "layout(location = 14) in vec4 mvPrev;\n"
+                        "layout(location = 14) in vec2 mvPrev;\n"
                         "layout(location = 1) out vec4 fragMotion;\n",
                         false);
     /* insert_before puts text before the marker: the statement goes after */
@@ -230,10 +234,152 @@ MString *pgraph_glsl_motion_source(MString *src, int stage)
         out = mstring_new();
         append_range(out, s, p);
         mstring_append(out,
-                       "  fragMotion = vec4(mvCur.xy / mvCur.w - "
-                       "mvPrev.xy / mvPrev.w, 0.0, 0.0);\n");
+                       "  fragMotion = vec4(mvCur.xy / mvCur.z - "
+                       "mvPrev / mvCur.w, 0.0, 0.0);\n");
         mstring_append(out, p);
         mstring_unref(src);
         return out;
     }
+}
+
+/* The constants of the frame before, for a renderer: a draw is matched by
+ * its shader binding and how many draws with that binding came before it
+ * in the frame. Vertices the game moved on the CPU stand still to this, as
+ * does a draw without a match. */
+#define MOTION_DRAWS 16384            /* a frame's, a power of two */
+#define MOTION_ARENA (24u << 20)
+
+typedef struct MotionDraw {
+    const void *binding; /* NULL: free */
+    unsigned nth;
+    uint32_t offset, size;
+} MotionDraw;
+
+typedef struct MotionFrame {
+    MotionDraw draws[MOTION_DRAWS];
+    uint8_t *arena;
+    size_t used;
+} MotionFrame;
+
+struct PgraphMotion {
+    MotionFrame frames[2];
+    unsigned cur;
+    /* how many draws each binding made this frame */
+    struct {
+        const void *binding;
+        unsigned n;
+    } counts[1024];
+    unsigned frame;
+};
+
+static unsigned slot_of(const void *binding, unsigned nth)
+{
+    uint64_t h = (uint64_t)(uintptr_t)binding * 0x9E3779B97F4A7C15ull;
+
+    return (unsigned)((h >> 40) + nth * 2654435761u);
+}
+
+static MotionDraw *frame_find(MotionFrame *f, const void *binding,
+                              unsigned nth, bool add)
+{
+    unsigned at = slot_of(binding, nth), tries;
+
+    for (tries = 0; tries < 64; tries++) {
+        MotionDraw *m = &f->draws[(at + tries) & (MOTION_DRAWS - 1)];
+
+        if (!m->binding) {
+            return add ? m : NULL;
+        }
+        if (m->binding == binding && m->nth == nth) {
+            return m;
+        }
+    }
+    return NULL;
+}
+
+PgraphMotion *pgraph_motion_new(void)
+{
+    PgraphMotion *mo = g_malloc0(sizeof(*mo));
+
+    mo->frames[0].arena = g_malloc(MOTION_ARENA);
+    mo->frames[1].arena = g_malloc(MOTION_ARENA);
+    return mo;
+}
+
+void pgraph_motion_free(PgraphMotion *mo)
+{
+    if (mo) {
+        g_free(mo->frames[0].arena);
+        g_free(mo->frames[1].arena);
+        g_free(mo);
+    }
+}
+
+/* The draw about to go, its vertex constants in ubo: kept for the next
+ * frame. Returns what the same draw of the frame before had, or ubo. */
+const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
+                                  const uint8_t *ubo, size_t size)
+{
+    MotionFrame *cur = &mo->frames[mo->cur], *prev = &mo->frames[!mo->cur];
+    unsigned c = (unsigned)(((uintptr_t)binding >> 4) * 2654435761u) & 1023;
+    unsigned tries, nth = 0;
+    MotionDraw *m;
+
+    for (tries = 0; tries < 16; tries++, c = (c + 1) & 1023) {
+        if (!mo->counts[c].binding) {
+            mo->counts[c].binding = binding;
+        }
+        if (mo->counts[c].binding == binding) {
+            nth = mo->counts[c].n++;
+            break;
+        }
+    }
+    if (tries == 16) {
+        return ubo;
+    }
+    if (cur->used + size <= MOTION_ARENA &&
+        (m = frame_find(cur, binding, nth, true)) && !m->binding) {
+        m->binding = binding;
+        m->nth = nth;
+        m->offset = (uint32_t)cur->used;
+        m->size = (uint32_t)size;
+        memcpy(cur->arena + cur->used, ubo, size);
+        cur->used += size;
+    }
+    m = frame_find(prev, binding, nth, false);
+    return m && m->size == size ? prev->arena + m->offset : ubo;
+}
+
+/* A frame was shown: its draws become the ones before */
+void pgraph_motion_frame(PgraphMotion *mo)
+{
+    MotionFrame *f;
+
+    mo->cur = !mo->cur;
+    f = &mo->frames[mo->cur];
+    memset(f->draws, 0, sizeof(f->draws));
+    f->used = 0;
+    memset(mo->counts, 0, sizeof(mo->counts));
+    mo->frame++;
+}
+
+static float halton(unsigned i, unsigned base)
+{
+    float f = 1.0f, v = 0.0f;
+
+    while (i) {
+        f /= (float)base;
+        v += f * (float)(i % base);
+        i /= base;
+    }
+    return v;
+}
+
+/* this frame's sub-pixel offset, in pixels, each in [-0.5, 0.5] */
+void pgraph_motion_jitter(const PgraphMotion *mo, float *x, float *y)
+{
+    unsigned i = mo->frame % 16 + 1;
+
+    *x = halton(i, 2) - 0.5f;
+    *y = halton(i, 3) - 0.5f;
 }
