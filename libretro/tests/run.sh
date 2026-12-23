@@ -1842,6 +1842,25 @@ d3d_run() {
      grep -Eq "shader seed: .* [1-9][0-9]* built ahead, 0 built at a draw" \
        "$work/gpu_d${dn}_seed_second.txt" || {
        echo "FAIL: Direct3D $dn: seeded states were built at a draw: $(grep 'shader seed' "$work/gpu_d${dn}_seed_second.txt")"; exit 1; }
+     # The dictionary the core carries has the states of the arcade games,
+     # as the generators have them whichever renderer met them: the test
+     # ROM played for the first time under one of their names has them
+     # built ahead, and none is refused.
+     echo "== shader states built ahead from the dictionary, Direct3D $dn"
+     cp "$work/seedtest.iso" "$work/gundamos"
+     rm -f "$work/sysg/xemu/shader_seeds/gundamos.seed"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" \
+       "$(path "$work/gundamos")" $gpu $d11 --frames 485 --strict \
+       --pixel 460:320:120 >"$work/gpu_d${dn}_dict.txt" 2>&1
+     d11_want "$work/gpu_d${dn}_dict.txt" "dictionary" \
+       "pixel_460_320_120=0xff0000"
+     grep -Eq "shader seed: .* [1-9][0-9]* built ahead" \
+       "$work/gpu_d${dn}_dict.txt" || {
+       echo "FAIL: Direct3D $dn: nothing was built ahead from the dictionary: $(grep 'shader seed' "$work/gpu_d${dn}_dict.txt")"; exit 1; }
+     if grep -Eq "shader not translated|shader source refused" \
+          "$work/gpu_d${dn}_dict.txt"; then
+       echo "FAIL: Direct3D $dn: a dictionary state was refused: $(grep -Em1 'shader not translated|shader source refused' "$work/gpu_d${dn}_dict.txt")"; exit 1
+     fi
      echo "== a state saved and loaded, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \

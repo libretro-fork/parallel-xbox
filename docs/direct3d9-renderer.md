@@ -51,8 +51,11 @@ shared by the three Direct3D renderers, which key a state alike), and
 built on the worker from the first frames of its next play: Direct3D 11
 and 12 build the dynamic siblings first, Direct3D 9 the states alone. The
 log says at shutdown how many states were built ahead and how many at a
-draw. The embedded dictionary has no Direct3D states: a game's first play
-on a machine still builds at its draws.
+draw. The states the embedded dictionary has for a game, kept by the Vulkan
+renderer, are the generators' and so the same here: they are queued behind
+the game's own (Direct3D 9 leaves out the dynamic combiner covers among
+them, which shader model 3 cannot hold). The dictionary covers the arcade
+games; any other game's first play on a machine still builds at its draws.
 
 ## Depth
 

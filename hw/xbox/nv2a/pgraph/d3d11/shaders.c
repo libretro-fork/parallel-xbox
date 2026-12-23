@@ -899,41 +899,73 @@ static ShaderState *seed_states;
 static unsigned seed_count, seed_next;
 static bool seed_read;
 
+/* a seed's states into the queue, newest first; with covers, what covers
+ * them instead: one dynamic sibling draws for many states */
+static unsigned seed_take(GHashTable *seen, const ShaderState *from,
+                          unsigned n, bool covers, unsigned out,
+                          unsigned limit)
+{
+    unsigned i;
+
+    for (i = n; i-- > 0 && out < limit;) {
+        ShaderState st = from[i];
+
+        if (covers && !pgraph_glsl_psh_canonicalize_dynamic(&st.psh)) {
+            continue;
+        }
+#ifdef PGRAPH_D3D9
+        /* a cover another renderer kept: shader model 3 has no stage that
+         * works a combiner out as it runs, and no draw here asks for one */
+        if (st.psh.combiner_dynamic || st.psh.alpha_dynamic) {
+            continue;
+        }
+#endif
+        if (pgraph_seed_hash_set_add(
+                seen, xxh3_64((const uint8_t *)&st, sizeof(st), 0))) {
+            seed_states[out++] = st;
+        }
+    }
+    return out;
+}
+
+/* What the game was seen drawing with here (its seed file), then what the
+ * dictionary the core carries has for it: the states are the generators',
+ * the same whichever renderer met them, so a game is built ahead from its
+ * first play on. */
 static void seed_load(void)
 {
-    unsigned n = 0, i, out = 0;
+    unsigned n = 0, nd = 0, i, out = 0;
     ShaderState *local = pgraph_seed_read(PGRAPH_SEED_D3D_STATES,
                                           sizeof(ShaderState), &n);
+    ShaderState *dict = pgraph_seed_dict_read(PGRAPH_SEED_VK_STATES,
+                                              sizeof(ShaderState), &nd);
     GHashTable *seen;
 
-    if (!local || !n) {
+    if (!local) {
+        n = 0;
+    }
+    if (!dict) {
+        nd = 0;
+    }
+    if (!n && !nd) {
         g_free(local);
+        g_free(dict);
         return;
     }
+    for (i = 0; i < nd; i++) {
+        pgraph_glsl_psh_migrate_seed(&dict[i].psh);
+    }
     seen = pgraph_seed_hash_set_new();
-    seed_states = g_malloc_n((size_t)n * 2, sizeof(ShaderState));
+    seed_states = g_malloc_n(SEED_QUEUE_MAX, sizeof(ShaderState));
 #ifndef PGRAPH_D3D9
-    /* the covers first: one dynamic sibling draws for many states */
-    for (i = 0; i < n && out < SEED_QUEUE_MAX / 4; i++) {
-        ShaderState sib = local[i];
-
-        if (pgraph_glsl_psh_canonicalize_dynamic(&sib.psh) &&
-            pgraph_seed_hash_set_add(
-                seen, xxh3_64((const uint8_t *)&sib, sizeof(sib), 0))) {
-            seed_states[out++] = sib;
-        }
-    }
+    out = seed_take(seen, local, n, true, out, SEED_QUEUE_MAX / 4);
+    out = seed_take(seen, dict, nd, true, out, SEED_QUEUE_MAX / 2);
 #endif
-    /* the newest of the file last met: from its end */
-    for (i = n; i-- > 0 && out < SEED_QUEUE_MAX;) {
-        if (pgraph_seed_hash_set_add(
-                seen, xxh3_64((const uint8_t *)&local[i], sizeof(local[i]),
-                              0))) {
-            seed_states[out++] = local[i];
-        }
-    }
+    out = seed_take(seen, local, n, false, out, SEED_QUEUE_MAX);
+    out = seed_take(seen, dict, nd, false, out, SEED_QUEUE_MAX);
     g_hash_table_destroy(seen);
     g_free(local);
+    g_free(dict);
     seed_count = out;
     seed_next = 0;
 }
