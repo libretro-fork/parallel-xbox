@@ -32,11 +32,23 @@ no vertex shader 3.0 the vertex stage runs in the runtime.
   corner's number comes from a stream of the back's own, shader model 3
   having no vertex number.
 - Packed normals (11:11:10) are unpacked on the CPU.
-- A state is built where it is first met: the dynamic sibling the other
-  two draw with meanwhile needs more registers than shader model 3 has.
-  The worker thread is not used.
+- A state the game's seed does not name is built where it is first met:
+  the dynamic sibling the other two draw with meanwhile needs more
+  registers than shader model 3 has. The seed (below) is what keeps
+  building off the draw path from the second play on.
 - No temporal upscaler: there is no second colour target for motion
   vectors here.
+
+## Seeds
+
+As on the other renderers (`pgraph/seed.h`), the shader states a game
+drew with are added to its seed file when the renderer goes (section 5,
+shared by the three Direct3D renderers, which key a state alike), and
+built on the worker from the first frames of its next play: Direct3D 11
+and 12 build the dynamic siblings first, Direct3D 9 the states alone. The
+log says at shutdown how many states were built ahead and how many at a
+draw. The embedded dictionary has no Direct3D states: a game's first play
+on a machine still builds at its draws.
 
 ## Depth
 

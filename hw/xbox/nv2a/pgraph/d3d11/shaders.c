@@ -14,6 +14,8 @@
 #include <retro_atomic.h>
 #include <rthreads/rthreads.h>
 #include <rthreads/retro_eventcount.h>
+#include "hw/xbox/nv2a/pgraph/seed.h"
+#include "ui/xemu-settings.h"
 
 #define SHADER_CACHE_ENTRIES 1024
 
@@ -506,6 +508,7 @@ static void shader_entry_init(Lru *lru, LruNode *node, const void *state)
     memcpy(&b->state, state, sizeof(ShaderState));
     b->initialized = false;
     b->failed = false;
+    b->drawn = false;
 }
 
 static void shader_entry_post_evict(Lru *lru, LruNode *node)
@@ -678,6 +681,9 @@ static bool spec_queue(PGRAPHD3D11State *r, uint64_t hash,
     return true;
 }
 
+/* states built at the draw that first met them, for the log at shutdown */
+static unsigned built_at_draw;
+
 /* The binding to draw an unbuilt state with. */
 static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
                                                  D3D11ShaderBinding *b,
@@ -690,6 +696,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
      * a state is built where it is first met */
     (void)sib;
     (void)hash;
+    built_at_draw++;
     binding_build(r->device, b);
     return b;
 #endif
@@ -708,6 +715,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
             spec_queue(r, sh, &sib);
         }
     }
+    built_at_draw++;
     binding_build(r->device, b);
     return b;
 }
@@ -818,6 +826,7 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
                 b = binding_first_meeting(r, b, hash);
             }
         }
+        b->drawn = true;
         if (b != r->shader_binding) {
             r->shader_binding = b;
             if (!b->failed) {
@@ -876,6 +885,120 @@ bool pgraph_d3d11_bind_sibling(PGRAPHState *pg)
 }
 #endif
 
+/* --- Seeds ------------------------------------------------------------------
+ * The states a game was seen drawing with are kept in its seed file
+ * (pgraph/seed.h) and built on the worker when it is next played, from its
+ * first frames on: a draw then finds its state built instead of building
+ * it. What a session drew is added to the file when the renderer goes. */
+
+#define SEED_CAP 4096
+/* fewer than the cache holds: a seed never pushes out what is drawn with */
+#define SEED_QUEUE_MAX (SHADER_CACHE_ENTRIES * 3 / 4)
+
+static ShaderState *seed_states;
+static unsigned seed_count, seed_next;
+static bool seed_read;
+
+static void seed_load(void)
+{
+    unsigned n = 0, i, out = 0;
+    ShaderState *local = pgraph_seed_read(PGRAPH_SEED_D3D_STATES,
+                                          sizeof(ShaderState), &n);
+    GHashTable *seen;
+
+    if (!local || !n) {
+        g_free(local);
+        return;
+    }
+    seen = pgraph_seed_hash_set_new();
+    seed_states = g_malloc_n((size_t)n * 2, sizeof(ShaderState));
+#ifndef PGRAPH_D3D9
+    /* the covers first: one dynamic sibling draws for many states */
+    for (i = 0; i < n && out < SEED_QUEUE_MAX / 4; i++) {
+        ShaderState sib = local[i];
+
+        if (pgraph_glsl_psh_canonicalize_dynamic(&sib.psh) &&
+            pgraph_seed_hash_set_add(
+                seen, xxh3_64((const uint8_t *)&sib, sizeof(sib), 0))) {
+            seed_states[out++] = sib;
+        }
+    }
+#endif
+    /* the newest of the file last met: from its end */
+    for (i = n; i-- > 0 && out < SEED_QUEUE_MAX;) {
+        if (pgraph_seed_hash_set_add(
+                seen, xxh3_64((const uint8_t *)&local[i], sizeof(local[i]),
+                              0))) {
+            seed_states[out++] = local[i];
+        }
+    }
+    g_hash_table_destroy(seen);
+    g_free(local);
+    seed_count = out;
+    seed_next = 0;
+}
+
+void pgraph_d3d11_seed_service(PGRAPHState *pg)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+
+    if (!g_config.perf.shader_seeding) {
+        return;
+    }
+    if (!seed_read && pgraph_seed_game_tag()) {
+        seed_read = true;
+        seed_load();
+    }
+    if (!seed_states || !spec_start()) {
+        return;
+    }
+    spec_land(r);
+    while (seed_next < seed_count) {
+        const ShaderState *st = &seed_states[seed_next];
+
+        if (!spec_queue(r, xxh3_64((const uint8_t *)st, sizeof(*st), 0),
+                        st)) {
+            return; /* the worker is busy: the rest next frame */
+        }
+        seed_next++;
+    }
+    g_free(seed_states);
+    seed_states = NULL;
+}
+
+static void seed_collect(Lru *lru, LruNode *node, void *opaque)
+{
+    D3D11ShaderBinding *b = container_of(node, D3D11ShaderBinding, node);
+    GArray *states = opaque;
+
+    if (b->initialized && !b->failed && b->drawn) {
+        g_array_append_val(states, b->state);
+    }
+}
+
+void pgraph_d3d11_seed_write(PGRAPHState *pg)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    GArray *states;
+    unsigned total = 0;
+
+    if (!g_config.perf.shader_seeding) {
+        return;
+    }
+    states = g_array_new(FALSE, FALSE, sizeof(ShaderState));
+    lru_visit_active(&r->shader_cache, seed_collect, states);
+    if (states->len) {
+        unsigned added = pgraph_seed_merge(PGRAPH_SEED_D3D_STATES,
+                                           sizeof(ShaderState), states->data,
+                                           states->len, SEED_CAP, &total);
+
+        info_report("nv2a: " D3D_NAME ": shader seed: %u states (%u new), "
+                    "%u built ahead, %u built at a draw",
+                    total, added, seed_count, built_at_draw);
+    }
+    g_array_free(states, TRUE);
+}
+
 void pgraph_d3d11_init_shaders(PGRAPHState *pg)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
@@ -892,6 +1015,8 @@ void pgraph_d3d11_init_shaders(PGRAPHState *pg)
     r->shader_cache.post_node_evict = shader_entry_post_evict;
     r->shader_binding = NULL;
     r->sibling_retry = false;
+    retro_eventcount_init(&r->seed_writeback_complete);
+    retro_atomic_store_relaxed_int(&r->seed_writeback_pending, 0);
     spec_gen++;
     retro_atomic_store_release_int(&spec_gen_live, (int)spec_gen);
     spec_land(NULL);
@@ -901,6 +1026,12 @@ void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
 
+    pgraph_d3d11_seed_write(pg);
+    retro_eventcount_free(&r->seed_writeback_complete);
+    g_free(seed_states);
+    seed_states = NULL;
+    seed_read = false;
+    seed_count = built_at_draw = 0;
     /* what is queued is skipped, what is being built lands later */
     spec_gen++;
     retro_atomic_store_release_int(&spec_gen_live, (int)spec_gen);

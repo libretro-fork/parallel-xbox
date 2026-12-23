@@ -1732,6 +1732,27 @@ d3d_run() {
          "peek_0x300014=0xff0000ff" "peek_0x300018=0xffff0000" \
          "peek_0x300044=0xff0000ff" "peek_0x3000a0=0xff0000ff"
      fi
+     # The states a game drew with are kept in its seed file and built
+     # on the worker when it is played again: a disc gives the test ROM a
+     # name, and its second run builds nothing at a draw.
+     echo "== shader states built ahead from the game's seed, Direct3D $dn"
+     { head -c 65536 /dev/zero; printf 'MICROSOFT*XBOX*MEDIA'
+       head -c 2008 /dev/zero; printf 'MICROSOFT*XBOX*MEDIA'
+       head -c 2048 /dev/zero; } >"$work/seedtest.iso"
+     rm -f "$work/sysg/xemu/shader_seeds/seedtest_iso.seed"
+     for pass in first second; do
+       timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" \
+         "$(path "$work/seedtest.iso")" $gpu $d11 --frames 485 --strict \
+         --pixel 460:320:120 >"$work/gpu_d${dn}_seed_$pass.txt" 2>&1
+       d11_want "$work/gpu_d${dn}_seed_$pass.txt" "seed, $pass run" \
+         "pixel_460_320_120=0xff0000"
+     done
+     grep -Eq "shader seed: [1-9][0-9]* states \([1-9][0-9]* new\), 0 built ahead, [1-9][0-9]* built at a draw" \
+       "$work/gpu_d${dn}_seed_first.txt" || {
+       echo "FAIL: Direct3D $dn: the first run wrote no shader seed"; exit 1; }
+     grep -Eq "shader seed: .* [1-9][0-9]* built ahead, 0 built at a draw" \
+       "$work/gpu_d${dn}_seed_second.txt" || {
+       echo "FAIL: Direct3D $dn: seeded states were built at a draw: $(grep 'shader seed' "$work/gpu_d${dn}_seed_second.txt")"; exit 1; }
      echo "== a state saved and loaded, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \

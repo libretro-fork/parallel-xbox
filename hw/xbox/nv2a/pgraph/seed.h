@@ -50,6 +50,7 @@ enum {
     PGRAPH_SEED_GL_STATES = 2,  /* ShaderState as the OpenGL backend keys it */
     PGRAPH_SEED_VK_STATES = 3,  /* ShaderState as the Vulkan backend keys it */
     PGRAPH_SEED_VK_NATIVE_FRAGMENT_DRAW = 4, /* explicit actual native draw provenance */
+    PGRAPH_SEED_D3D_STATES = 5, /* ShaderState as the Direct3D renderers key it */
 };
 
 /* Renames the seed file `from`, a name the game's seeds had before, to `to`,

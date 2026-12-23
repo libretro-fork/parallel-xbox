@@ -134,12 +134,18 @@ static void pgraph_d3d11_process_pending(NV2AState *d)
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
 
     if (!retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending) &&
+        !retro_atomic_load_relaxed_int(&r->seed_writeback_pending) &&
         !retro_atomic_load_relaxed_int(&pg->sync_pending) &&
         !retro_atomic_load_relaxed_int(&pg->scanout_changed) &&
         !retro_atomic_load_relaxed_int(&pg->flush_pending)) {
         return;
     }
     pfifo_renderer_work_unlock(d);
+    if (retro_atomic_load_relaxed_int(&r->seed_writeback_pending)) {
+        pgraph_d3d11_seed_write(pg);
+        pgraph_clear_and_notify(&r->seed_writeback_complete,
+                                &r->seed_writeback_pending);
+    }
     if (retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending)) {
         pgraph_d3d11_download_dirty_surfaces(d);
         pgraph_clear_and_notify(&r->dirty_surfaces_download_complete,
@@ -177,8 +183,21 @@ static void pgraph_d3d11_pre_savevm_wait(NV2AState *d)
                             &r->download_dirty_surfaces_pending);
 }
 
-static void pgraph_d3d11_nop(NV2AState *d)
+/* Shutdown: the GPU thread writes the seed, the caller waits for it, as
+ * on the other renderers. */
+static void pgraph_d3d11_pre_shutdown_trigger(NV2AState *d)
 {
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+
+    retro_atomic_store_relaxed_int(&r->seed_writeback_pending, 1);
+}
+
+static void pgraph_d3d11_pre_shutdown_wait(NV2AState *d)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+
+    pgraph_wait_until_clear(&r->seed_writeback_complete,
+                            &r->seed_writeback_pending);
 }
 
 static PGRAPHRenderer pgraph_d3d11_renderer = {
@@ -205,8 +224,8 @@ static PGRAPHRenderer pgraph_d3d11_renderer = {
         .image_blit = pgraph_d3d11_image_blit,
         .pre_savevm_trigger = pgraph_d3d11_pre_savevm_trigger,
         .pre_savevm_wait = pgraph_d3d11_pre_savevm_wait,
-        .pre_shutdown_trigger = pgraph_d3d11_nop,
-        .pre_shutdown_wait = pgraph_d3d11_nop,
+        .pre_shutdown_trigger = pgraph_d3d11_pre_shutdown_trigger,
+        .pre_shutdown_wait = pgraph_d3d11_pre_shutdown_wait,
         .process_pending = pgraph_d3d11_process_pending,
         .process_pending_reports = pgraph_d3d11_process_pending_reports,
         .poll_pending_report = pgraph_d3d11_poll_pending_report,

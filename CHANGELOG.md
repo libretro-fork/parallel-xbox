@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Direct3D 9, 11 and 12: the shader states a game draws with are kept in its seed file (`shader_seeds/<game>.seed`, with Smooth First Play on) and built on a worker thread when the game is played again, instead of at the draw that first needs them. In Dead or Alive 3's first minutes on Direct3D 9 that is 59 shader builds at draws on the first play and none on the second.
 - Add a Direct3D 9 renderer for Windows, for hardware with no Direct3D 11 (it needs shader model 3): Core Options > Video > Graphics API > Direct3D 9, with RetroArch's `d3d9_hlsl` video driver, and what Auto picks with that driver. It is the Direct3D 11 renderer's front over a Direct3D 9 device of its own, with shaders written as shader model 3 bytecode in the core. No geometry stage (lines one pixel wide, flat shading from the first vertex), no temporal upscaler, the stencil is not read back by the CPU, and a shader state is built where it is first met. See `docs/direct3d9-renderer.md`.
 - Direct3D 11 and 12: a 24-bit depth texture (a shadow map) was sampled through an integer sampler from a texture of floats, and its texels above half the range were decoded as negative: comparisons against it came out wrong. It is sampled as the floats it is. The shader translators now refuse an integer image instead of reading one as floats.
 - For the Direct3D 9 renderer: the core writes shader model 3 bytecode from the shader generators' SPIR-V, with no HLSL and no compiler DLL, and the generators have a mode for what shader model 3 lacks. See `docs/direct3d9-shaders.md`.

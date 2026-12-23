@@ -114,6 +114,12 @@ typedef struct D3D11Module {
     uint32_t input_mask, input_int_mask, tex_mask;
 } D3D11Module;
 
+/* Per frame: the states the game's seed names are built on the worker, a
+ * few at a time, so that a draw finds them built (shaders.c) */
+void pgraph_d3d11_seed_service(PGRAPHState *pg);
+/* The states this session drew with, added to the game's seed file */
+void pgraph_d3d11_seed_write(PGRAPHState *pg);
+
 #define D3D11_LAYOUT_SLOTS 8
 #define D3D11_PREV_MEMBERS 64
 
@@ -126,6 +132,7 @@ typedef struct D3D11ShaderBinding {
      * jitter, and each constant's place among those of the frame before
      * (the compiler lays out only what a stage reads) */
     int prev_loc, jitter_loc;
+    bool drawn; /* a draw asked for it: it goes into the game's seed */
 #ifdef PGRAPH_D3D9
     int tex_size_loc; /* sm3TexSize */
 #endif
@@ -175,6 +182,9 @@ typedef struct PGRAPHD3D11State {
     retro_eventcount_t downloads_complete;
     retro_atomic_int_t download_dirty_surfaces_pending;
     retro_eventcount_t dirty_surfaces_download_complete;
+    /* at shutdown: the session's shader states into the game's seed */
+    retro_atomic_int_t seed_writeback_pending;
+    retro_eventcount_t seed_writeback_complete;
     uint8_t *scratch;
     size_t scratch_size;
 

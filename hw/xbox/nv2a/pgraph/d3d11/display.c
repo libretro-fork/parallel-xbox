@@ -377,6 +377,7 @@ void pgraph_d3d11_present(NV2AState *d)
     int cpu;
     bool inputs, overlay = overlay_on(d);
 
+    pgraph_d3d11_seed_service(pg);
     /* not over the frame the frontend is showing */
     if ((unsigned)retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.held) ==
         slot + 1) {
