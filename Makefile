@@ -245,6 +245,7 @@ $(OBJS_GLSLC):    GROUP_CFLAGS := $(CFLAGS_GLSLC)
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/vsh.o $(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/psh.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
+$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-sm3.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(OBJS_VSH):      GROUP_CFLAGS := $(CFLAGS_VSH)
 # MinGW's __try1/__except1 (util/oslib-win32.c) put the exception handler's
 # directives in .text, which the assembler rejects in a function's own
@@ -521,7 +522,8 @@ dspprogram: $(DSPNATIVE) $(DSPDIFF)
 SEEDSHADERS := $(CORE_DIR)/libretro/tests/seedshaders$(if $(filter win,$(platform)),.exe,)
 SEEDSHADERS_OBJS := $(call obj,$(addprefix $(CORE_DIR)/hw/xbox/nv2a/pgraph/, \
 		glsl/common.c glsl/geom.c glsl/motion.c glsl/psh.c glsl/shaders.c glsl/vsh.c \
-		glsl/vsh-ff.c glsl/vsh-prog.c glsl/uniform-cache.c texture.c swizzle.c)) \
+		glsl/vsh-ff.c glsl/vsh-prog.c glsl/uniform-cache.c texture.c swizzle.c \
+		d3d/spv-sm3.c)) \
 	$(OBJS_GLSLC) $(OBJS_VSH) $(OBJS_GLIB) $(OBJS_LRCOMMON)
 $(SEEDSHADERS): $(CORE_DIR)/libretro/tests/seedshaders.c $(SEEDSHADERS_OBJS) \
 		$(LIBQEMUUTIL) $(filter %.a,$(DEPS_LIBS))
@@ -565,6 +567,24 @@ $(SPVDXILTEST): $(CORE_DIR)/libretro/tests/test-spv-dxil.c \
 spvdxiltest: $(SPVDXILTEST)
 	$(SPVDXILTEST) $(CORE_DIR)/libretro/tests/data/spv-dxbc
 
+# SPIR-V to Direct3D 9 shader model 3 on shaders with known answers
+# (libretro/tests/test-spv-sm3.c): the core's compiler, the translator and
+# a run of the device's instructions on the CPU
+SPVSM3TEST := $(CORE_DIR)/libretro/tests/spvsm3test$(if $(filter win,$(platform)),.exe,)
+$(SPVSM3TEST): $(CORE_DIR)/libretro/tests/test-spv-sm3.c \
+		$(CORE_DIR)/libretro/tests/sm3-run.h \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-sm3.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-sm3.h \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/glslc.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/glslc_lex.c
+	$(CC) -O2 $(ARCH_CFLAGS) -I$(CORE_DIR) -I$(CORE_DIR)/libretro/tests \
+		-isystem $(CORE_DIR)/deps/spirv-headers/include -o $@ \
+		$(CORE_DIR)/libretro/tests/test-spv-sm3.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-sm3.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/glslc.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/glslc_lex.c -lm
+spvsm3test: $(SPVSM3TEST)
+
 FILEIOTEST := $(CORE_DIR)/libretro/tests/fileiotest$(if $(filter win,$(platform)),.exe,)
 FILEIOTEST_GC := -Wl,--gc-sections
 ifeq ($(platform),osx)
@@ -591,7 +611,7 @@ $(QCOWINPUTTEST): $(CORE_DIR)/libretro/tests/test-qcow2-input-view.c \
 qcowinputtest: $(QCOWINPUTTEST)
 .PHONY: qcowinputtest
 
-.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest fileiotest FORCE spvdxbctest spvdxiltest
+.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest spvsm3test fileiotest FORCE spvdxbctest spvdxiltest
 
 -include $(ALL_OBJECTS:.o=.d)
 

@@ -42,6 +42,8 @@ build.log
 /libretro/tests/seedshaders
 /libretro/tests/s3tctest
 /libretro/tests/s3tctest.exe
+/libretro/tests/spvsm3test
+/libretro/tests/spvsm3test.exe
 libretro/tests/fileiotest
 libretro/tests/spvdxbctest
 libretro/tests/spvdxbctest.exe

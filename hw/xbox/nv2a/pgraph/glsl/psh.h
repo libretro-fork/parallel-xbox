@@ -187,6 +187,13 @@ typedef struct GenPshGlslOptions {
 
 MString *pgraph_glsl_gen_psh(const PshState *state, GenPshGlslOptions opts);
 
+/* The same for Direct3D 9's shader model 3 (d3d/spv-sm3.h), with the
+ * Vulkan options. The device does what its shaders cannot: the depth with
+ * its bias and range, window clipping and the alpha test. Texture sizes
+ * come from the renderer in sm3TexSize[4], after the block's own members.
+ * Colour keys are not compared. */
+MString *pgraph_glsl_gen_psh_sm3(const PshState *state, GenPshGlslOptions opts);
+
 /* Experimental native GL 4.1 source coverage (locations=true, vulkan=false).
  * No native owner is selected until
  * both variants and twelve typed sampler bindings have been made ready. */

@@ -319,7 +319,7 @@ void pgraph_glsl_vsh_dynamic_ready(const VshState *state)
 
 static MString *pgraph_glsl_gen_vsh_impl(const VshState *state,
                                       GenVshGlslOptions opts, bool interpreter,
-                                      bool dynamic_controls)
+                                      bool dynamic_controls, bool sm3)
 {
     assert(!dynamic_controls || interpreter);
     assert(!interpreter || !state->is_fixed_function);
@@ -403,10 +403,15 @@ static MString *pgraph_glsl_gen_vsh_impl(const VshState *state,
         "vec2 roundScreenCoords(vec2 pos) {\n"
         "  return trunc(pos * 16.0f) / 16.0f;\n"
         "}\n");
-
-    pgraph_glsl_get_vtx_header(header, opts.vulkan || opts.locations,
-                               state->smooth_shading, false,
-                               opts.prefix_outputs, false);
+    if (sm3) {
+        pgraph_glsl_get_vtx_header_sm3(header, opts.vulkan || opts.locations,
+                                       state->smooth_shading, false,
+                                       opts.prefix_outputs, false);
+    } else {
+        pgraph_glsl_get_vtx_header(header, opts.vulkan || opts.locations,
+                                   state->smooth_shading, false,
+                                   opts.prefix_outputs, false);
+    }
 
     if (opts.prefix_outputs) {
         mstring_append(header,
@@ -442,7 +447,7 @@ static MString *pgraph_glsl_gen_vsh_impl(const VshState *state,
                                num_uniform_attrs);
             num_uniform_attrs += 1;
         } else {
-            if (state->compressed_attrs & (1 << i)) {
+            if (!sm3 && (state->compressed_attrs & (1 << i))) {
                 mstring_append_fmt(header,
                                    "layout(location = %d) in int v%d_cmp;\n", i, i);
             } else if (state->swizzle_attrs & (1 << i)) {
@@ -460,7 +465,8 @@ static MString *pgraph_glsl_gen_vsh_impl(const VshState *state,
     MString *body = mstring_from_str("void main() {\n");
 
     for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
-        if (state->compressed_attrs & (1 << i)) {
+        /* (shader model 3 has no integer inputs: its renderer unpacks) */
+        if (!sm3 && (state->compressed_attrs & (1 << i))) {
             mstring_append_fmt(
                 body, "vec4 v%d = decompress_11_11_10(v%d_cmp);\n", i, i);
         }
@@ -633,11 +639,15 @@ static MString *pgraph_glsl_gen_vsh_impl(const VshState *state,
                    "  vtxT0 = oT0;\n"
                    "  vtxT1 = oT1;\n"
                    "  vtxT2 = oT2;\n"
-                   "  vtxT3 = oT3;\n"
+                   "  vtxT3 = oT3;\n");
+    if (!sm3) {
+        mstring_append(body,
                    "  vtxPos0 = vtxPos;\n"
                    "  vtxPos1 = vtxPos;\n"
                    "  vtxPos2 = vtxPos;\n"
-                   "  triMZ = 0.0;\n"
+                   "  triMZ = 0.0;\n");
+    }
+    mstring_append(body,
                    "  gl_PointSize = oPts.x;\n"
     );
 
@@ -719,6 +729,32 @@ static MString *pgraph_glsl_gen_vsh_impl(const VshState *state,
     }
     mstring_unref(uniforms);
 
+    if (sm3) {
+        /* no bits of a float there: the same bounds as numbers */
+        /* (here, once the program's own functions are in the header) */
+        static const char *const bits[][2] = {
+            { "uintBitsToFloat(0x7F7FFFFFu)", "3.4028235e38" },
+            { "floatBitsToUint(t) == 0", "t == 0.0" },
+            { "uintBitsToFloat(0x1F800000)", "5.421010862e-20" },
+            { "uintBitsToFloat(0x5F800000)", "1.844674407e19" },
+            { "uintBitsToFloat(0xDF800000)", "-1.844674407e19" },
+            { "uintBitsToFloat(0x9F800000)", "-5.421010862e-20" },
+            /* nor an infinity a product with zero must be kept from: the
+             * guard is most of a program's length */
+            { "  vec4 zero_components = sign(NaNToOne(src0)) * sign(NaNToOne(src1));\n"
+              "  vec4 ret = src0 * src1;\n"
+              "  if (zero_components.x == 0.0) { ret.x = 0.0; }\n"
+              "  if (zero_components.y == 0.0) { ret.y = 0.0; }\n"
+              "  if (zero_components.z == 0.0) { ret.z = 0.0; }\n"
+              "  if (zero_components.w == 0.0) { ret.w = 0.0; }\n"
+              "  return ret;\n",
+              "  return src0 * src1;\n" },
+        };
+        for (int i = 0; i < ARRAY_SIZE(bits); i++) {
+            header = pgraph_glsl_replace_all(header, bits[i][0], bits[i][1]);
+        }
+    }
+
     mstring_append(output, mstring_get_str(header));
     mstring_unref(header);
 
@@ -730,19 +766,24 @@ static MString *pgraph_glsl_gen_vsh_impl(const VshState *state,
 
 MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
 {
-    return pgraph_glsl_gen_vsh_impl(state, opts, false, false);
+    return pgraph_glsl_gen_vsh_impl(state, opts, false, false, false);
+}
+
+MString *pgraph_glsl_gen_vsh_sm3(const VshState *state, GenVshGlslOptions opts)
+{
+    return pgraph_glsl_gen_vsh_impl(state, opts, false, false, true);
 }
 
 MString *pgraph_glsl_gen_vsh_interpreter(const VshState *state,
                                       GenVshGlslOptions opts)
 {
-    return pgraph_glsl_gen_vsh_impl(state, opts, true, false);
+    return pgraph_glsl_gen_vsh_impl(state, opts, true, false, false);
 }
 
 MString *pgraph_glsl_gen_vsh_interpreter_dynamic(const VshState *state,
                                               GenVshGlslOptions opts)
 {
-    return pgraph_glsl_gen_vsh_impl(state, opts, true, true);
+    return pgraph_glsl_gen_vsh_impl(state, opts, true, true, false);
 }
 
 void pgraph_glsl_set_vsh_uniform_values(PGRAPHState *pg, const VshState *state,

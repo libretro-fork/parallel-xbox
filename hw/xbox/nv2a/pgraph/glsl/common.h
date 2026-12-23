@@ -100,6 +100,50 @@ typedef struct UniformInfo {
 MString *pgraph_glsl_get_vtx_header(MString *out, bool location, bool smooth,
                                     bool in, bool prefix, bool array);
 
+/* text with every from in it replaced; takes over the text given */
+static inline MString *pgraph_glsl_replace_all(MString *text, const char *from,
+                                               const char *to)
+{
+    const char *src = mstring_get_str(text), *at;
+    MString *out = mstring_new();
+
+    while ((at = strstr(src, from))) {
+        mstring_append_fmt(out, "%.*s", (int)(at - src), src);
+        mstring_append(out, to);
+        src = at + strlen(from);
+    }
+    mstring_append(out, src);
+    mstring_unref(text);
+    return out;
+}
+
+/* The same without what only a geometry stage fills, the triangle's corners
+ * and slope: 9 varyings, for shader model 3. */
+#define PGRAPH_SM3_VARYINGS 9
+static inline MString *pgraph_glsl_get_vtx_header_sm3(MString *out,
+                                                      bool location,
+                                                      bool smooth, bool in,
+                                                      bool prefix, bool array)
+{
+    MString *all = pgraph_glsl_get_vtx_header(mstring_new(), location, smooth,
+                                              in, prefix, array);
+    const char *line = mstring_get_str(all);
+
+    while (*line) {
+        const char *end = strchr(line, '\n');
+        int len = end ? (int)(end - line) + 1 : (int)strlen(line);
+        const char *pos = strstr(line, "vtxPos");
+        const char *mz = strstr(line, "triMZ");
+
+        if (!(pos && pos < line + len) && !(mz && mz < line + len)) {
+            mstring_append_fmt(out, "%.*s", len, line);
+        }
+        line += len;
+    }
+    mstring_unref(all);
+    return out;
+}
+
 typedef struct PGRAPHState PGRAPHState;
 
 void pgraph_glsl_set_clip_range_uniform_value(PGRAPHState *pg,

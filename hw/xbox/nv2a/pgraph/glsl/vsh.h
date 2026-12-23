@@ -134,6 +134,12 @@ typedef struct GenVshGlslOptions {
 MString *pgraph_glsl_gen_vsh(const VshState *state,
                              GenVshGlslOptions glsl_opts);
 
+/* The same for Direct3D 9's shader model 3 (d3d/spv-sm3.h), with the
+ * Vulkan options: no outputs for a geometry stage, no bits of a float,
+ * and packed normals as the floats the renderer unpacks them to. */
+MString *pgraph_glsl_gen_vsh_sm3(const VshState *state,
+                                 GenVshGlslOptions glsl_opts);
+
 /* Programmable-only source builder, independent of the microcode bytes.
  * GL exposes a separate std140 XvsCode block (136 ivec4s); the native owner
  * must bind and retain its final storage. Vulkan appends the same array to

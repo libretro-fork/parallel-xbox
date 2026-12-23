@@ -81,6 +81,13 @@ jobs:
           cc -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long -fsyntax-only -I. -isystem deps/spirv-headers/include hw/xbox/nv2a/pgraph/d3d/spv-dxil.c
           cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I. -isystem deps/spirv-headers/include libretro/tests/test-spv-dxil.c hw/xbox/nv2a/pgraph/d3d/spv-dxil.c hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c -o /tmp/test-spv-dxil
           /tmp/test-spv-dxil libretro/tests/data/spv-dxbc
+      - name: SPIR-V to Direct3D 9 shader model 3 translation, C89 and sanitizers
+        run: |
+          cc -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long -fsyntax-only -I. -isystem deps/spirv-headers/include hw/xbox/nv2a/pgraph/d3d/spv-sm3.c
+          cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I. -isystem deps/spirv-headers/include -c hw/xbox/nv2a/pgraph/spv/glslc.c -o /tmp/glslc.o
+          cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I. -isystem deps/spirv-headers/include -c hw/xbox/nv2a/pgraph/spv/glslc_lex.c -o /tmp/glslc_lex.o
+          cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I. -Ilibretro/tests -isystem deps/spirv-headers/include libretro/tests/test-spv-sm3.c hw/xbox/nv2a/pgraph/d3d/spv-sm3.c /tmp/glslc.o /tmp/glslc_lex.o -lm -o /tmp/test-spv-sm3
+          /tmp/test-spv-sm3
       - name: Install assembler for NGB movie helper verification
         run: sudo apt-get update && sudo apt-get install -y nasm
       - name: NGB Fast I/O mapping, media bounds and disabled dispatch

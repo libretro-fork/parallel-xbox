@@ -2585,6 +2585,35 @@ if [ -f "$here/../../hw/xbox/nv2a/pgraph/spv/glslc.o" ]; then
     }
     seedshaders_run >"$work/seedshaders.txt"
     tail -1 "$work/seedshaders.txt"
+    case $core in
+    *.dll)
+        # The Direct3D 9 shaders of the same states to a device: created,
+        # and drawn with once so the driver compiles them
+        # (test-sm3-device.c). Wine's takes any length; Windows' counts
+        # those longer than the card's limit.
+        echo "== seed dictionary shaders on a Direct3D 9 device"
+        case $(uname -s) in
+        MINGW*|MSYS*) sm3cc=${CC:-gcc}; sm3run= ;;
+        *) sm3cc=${HARNESS_CC:-x86_64-w64-mingw32-gcc}; sm3run=wine ;;
+        esac
+        rm -rf "$work/sm3"
+        mkdir -p "$work/sm3"
+        $sm3run "$here/seedshaders.exe" "$(path "$here/../../data/shader_seeds.bin")" \
+            "$(path "$work/sm3")" sm3 >/dev/null
+        $sm3cc -O1 -Wall -Werror -o "$work/bin/sm3device.exe" \
+            "$here/test-sm3-device.c" -ld3d9 -static
+        set +e
+        $sm3run "$work/bin/sm3device.exe" "$(path "$work/sm3")" >"$work/sm3device.txt" 2>&1
+        r=$?
+        set -e
+        case $r in
+        0) grep -E "^the device|^sm3 on" "$work/sm3device.txt" ;;
+        3) echo "no Direct3D 9 device with shader model 3: skipped" ;;
+        *) grep -E "REFUSED|NOT DRAWN|^sm3 on|^no " "$work/sm3device.txt" | head -20
+           echo "FAIL: Direct3D 9 refuses shaders"; exit 1 ;;
+        esac
+        ;;
+    esac
 fi
 
 # The DSP JIT against the interpreter on the test ROM's GP program

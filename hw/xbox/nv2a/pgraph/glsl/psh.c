@@ -625,6 +625,7 @@ struct PixelShader {
     GenPshGlslOptions opts;
     const PshState *state;
     bool ready; /* Experimental generator mode, never a persistent key field. */
+    bool sm3;   /* For Direct3D 9's shader model 3 (pgraph_glsl_gen_psh_sm3). */
     bool ready_vk2d; /* Bounded Vulkan mode, not a persistent key field. */
 
     int num_stages, flags;
@@ -1200,6 +1201,9 @@ static const char *psh_kill_statement(const struct PixelShader *ps)
 static void psh_append_depth_range_test(const struct PixelShader *ps,
                                         MString *out)
 {
+    if (ps->sm3) {
+        return; /* the device clips */
+    }
     if (ps->ready) {
         mstring_append(out,
             "if((fsControl[0].x&4u)!=0u){\n"
@@ -1876,6 +1880,53 @@ static void psh_append_dotmap(MString *preflight, unsigned mapping,
 
 #include "hw/xbox/nv2a/pgraph/glsl/psh-ready.inc"
 
+/* textureSize(texSampN, level) as the size the renderer gives in
+ * sm3TexSize[N], halved a level */
+static MString *psh_sm3_texture_sizes(MString *code)
+{
+    static const char call[] = "textureSize(texSamp";
+    const char *src = mstring_get_str(code), *at;
+    MString *out = mstring_new();
+
+    while ((at = strstr(src, call))) {
+        const char *arg = at + sizeof(call) - 1, *end;
+        int stage = *arg - '0', depth = 1;
+
+        if (stage < 0 || stage > 3 || arg[1] != ',') {
+            break;
+        }
+        for (end = arg + 2; *end && depth; end++) {
+            depth += *end == '(';
+            depth -= *end == ')';
+        }
+        if (depth) {
+            break;
+        }
+        const char *level = arg + 2;
+        int len = (int)(end - 1 - level);
+
+        while (len && *level == ' ') {
+            level++;
+            len--;
+        }
+        while (len && level[len - 1] == ' ') {
+            len--;
+        }
+        mstring_append_fmt(out, "%.*s", (int)(at - src), src);
+        if (len == 1 && *level == '0') {
+            mstring_append_fmt(out, "sm3TexSize[%d].xy", stage);
+        } else {
+            mstring_append_fmt(out,
+                               "(sm3TexSize[%d].xy * exp2(-float(%.*s)))",
+                               stage, len, level);
+        }
+        src = end;
+    }
+    mstring_append(out, src);
+    mstring_unref(code);
+    return out;
+}
+
 static MString* psh_convert(struct PixelShader *ps)
 {
     MString *preflight = mstring_new();
@@ -1884,8 +1935,15 @@ static MString* psh_convert(struct PixelShader *ps)
     /* Separable programs match stages by location: by name, an input the
      * vertex stage never writes lets the driver pack the rest differently
      * on each side (seen on AMD Windows GL). */
-    pgraph_glsl_get_vtx_header(preflight, ps->opts.vulkan || ps->opts.locations,
-                             ps->state->smooth_shading, true, false, false);
+    if (ps->sm3) {
+        pgraph_glsl_get_vtx_header_sm3(preflight,
+                                       ps->opts.vulkan || ps->opts.locations,
+                                       ps->state->smooth_shading, true, false,
+                                       false);
+    } else {
+        pgraph_glsl_get_vtx_header(preflight, ps->opts.vulkan || ps->opts.locations,
+                                 ps->state->smooth_shading, true, false, false);
+    }
 
     if (ps->opts.vulkan) {
         mstring_append_fmt(
@@ -1919,6 +1977,8 @@ static MString* psh_convert(struct PixelShader *ps)
 
     if (ps->opts.vulkan) {
         if (ps->ready_vk2d) mstring_append(preflight, "uvec4 fsControl[2];\n");
+        /* shader model 3 cannot ask a texture its size: the renderer says */
+        if (ps->sm3) mstring_append(preflight, "vec4 sm3TexSize[4];\n");
         mstring_append(preflight, "};\n");
     }
 
@@ -1995,7 +2055,7 @@ static MString* psh_convert(struct PixelShader *ps)
     mstring_append(
         clip,
         "vec2 unscaled_xy = gl_FragCoord.xy / surfaceScale;\n");
-    bool ui_clamp = ps->ready || (ps->state->depth_format & DEPTH_FORMAT_UI_CLAMP);
+    bool ui_clamp = !ps->sm3 && (ps->ready || (ps->state->depth_format & DEPTH_FORMAT_UI_CLAMP));
     if (ui_clamp) {
         /* A right-triangle half of an axis-aligned rectangle has its full
          * sampling bounds prepared once by the existing geometry stage.
@@ -2113,6 +2173,9 @@ static MString* psh_convert(struct PixelShader *ps)
     mstring_append(vars, "vec4 pT2 = vtxT2;\n");
     if (ps->ready) {
         mstring_append(vars,"vec4 pT3=(fsControl[0].x&16u)!=0u?vec4(gl_PointCoord,1.0,1.0):vtxT3;\n");
+    } else if (ps->state->point_sprite && ps->sm3) {
+        /* a point there is a quad whose corners the vertex stage gives */
+        mstring_append(vars, "vec4 pT3 = vec4(vtxT3.xy, 1.0, 1.0);\n");
     } else if (ps->state->point_sprite) {
         assert(!ps->state->rect_tex[3]);
         mstring_append(vars, "vec4 pT3 = vec4(gl_PointCoord, 1.0, 1.0);\n");
@@ -2473,7 +2536,7 @@ static MString* psh_convert(struct PixelShader *ps)
             }
 
             enum PS_COLORKEYMODE color_key_mode = ps->state->colorkey_mode[i];
-            if (color_key_mode != COLOR_KEY_NONE) {
+            if (color_key_mode != COLOR_KEY_NONE && !ps->sm3) {
                 if (!color_key_comparator_defined) {
                     define_colorkey_comparator(preflight);
                     color_key_comparator_defined = true;
@@ -2573,7 +2636,8 @@ static MString* psh_convert(struct PixelShader *ps)
         }
     }
 
-    if (ps->state->alpha_dynamic || ps->state->alpha_test) {
+    /* (shader model 3: the device's own alpha test) */
+    if (!ps->sm3 && (ps->state->alpha_dynamic || ps->state->alpha_test)) {
         /* The comparison function is a uniform: baking it in would compile
          * one shader variant per function for identical code. */
         if (ps->state->alpha_dynamic) {
@@ -2619,7 +2683,14 @@ static MString* psh_convert(struct PixelShader *ps)
      * due to rounding.)
      */
 
-    if (ps->ready) {
+    if (ps->sm3) {
+        /* the rasterizer's depth, but for a stage that replaces it */
+        if (ps->tex_modes[2] == PS_TEXTUREMODES_DOT_ZW ||
+            ps->tex_modes[3] == PS_TEXTUREMODES_DOT_ZW) {
+            mstring_append(ps->code,
+                "gl_FragDepth = clamp(zvalue / clipRange.y, 0.0, 1.0);\n");
+        }
+    } else if (ps->ready) {
         mstring_append(ps->code,
             "uint fsDepth=fsControl[0].x&3u;\n"
             "if(fsDepth==1u)gl_FragDepth=floor(zvalue)/65535.0;\n"
@@ -2650,7 +2721,14 @@ static MString* psh_convert(struct PixelShader *ps)
     MString *final = preflight;
     mstring_append(final, "void main() {\n");
     if (psh_preserve_helpers(ps)) mstring_append(final,"fsKill=false;\n");
-    mstring_append(final, mstring_get_str(clip));
+    /* Shader model 3: window clipping, the depth and its range are the
+     * device's: the vertex stage's position has the depth, and no geometry
+     * stage gives the triangle the exact one is worked out from. */
+    if (ps->sm3) {
+        mstring_append(final, "float zvalue = 0.0;\n");
+    } else {
+        mstring_append(final, mstring_get_str(clip));
+    }
     mstring_append(final, mstring_get_str(vars));
     mstring_append(final, mstring_get_str(ps->code));
     if (psh_preserve_helpers(ps)) mstring_append(final,"if(fsKill)discard;\n");
@@ -2659,6 +2737,9 @@ static MString* psh_convert(struct PixelShader *ps)
     mstring_unref(clip);
     mstring_unref(vars);
     mstring_unref(ps->code);
+    if (ps->sm3) {
+        final = psh_sm3_texture_sizes(final);
+    }
 
     return final;
 }
@@ -2695,7 +2776,8 @@ static void parse_combiner_output(uint32_t value, struct OutputInfo *out)
     out->cd_alphablue = flags & 0x40;
 }
 
-MString *pgraph_glsl_gen_psh(const PshState *state, GenPshGlslOptions opts)
+static MString *gen_psh(const PshState *state, GenPshGlslOptions opts,
+                        bool sm3)
 {
     int i;
     struct PixelShader ps;
@@ -2703,6 +2785,7 @@ MString *pgraph_glsl_gen_psh(const PshState *state, GenPshGlslOptions opts)
 
     ps.opts = opts;
     ps.state = state;
+    ps.sm3 = sm3;
 
     ps.num_stages = state->combiner_control & 0xFF;
     ps.flags = state->combiner_control >> 8;
@@ -2747,6 +2830,16 @@ MString *pgraph_glsl_gen_psh(const PshState *state, GenPshGlslOptions opts)
     }
 
     return psh_convert(&ps);
+}
+
+MString *pgraph_glsl_gen_psh(const PshState *state, GenPshGlslOptions opts)
+{
+    return gen_psh(state, opts, false);
+}
+
+MString *pgraph_glsl_gen_psh_sm3(const PshState *state, GenPshGlslOptions opts)
+{
+    return gen_psh(state, opts, true);
 }
 
 MString *pgraph_glsl_gen_psh_ready(const PshState *state, GenPshGlslOptions opts)

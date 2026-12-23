@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Groundwork for a Direct3D 9 renderer (for hardware with no Direct3D 11 or 12; no renderer yet): the core writes shader model 3 bytecode from the shader generators' SPIR-V, with no HLSL and no compiler DLL, and the generators have a mode for what shader model 3 lacks. See `docs/direct3d9-shaders.md`.
 - Direct3D 11 and 12: show the video overlay (PVIDEO), so movies games play through it are seen: placed, scaled and colour keyed as on the other renderers.
 - Vulkan: the video overlay (PVIDEO) was mirrored top to bottom, in its place on screen and in its picture, so a movie played through it came out upside down; it is now where its registers put it, as on OpenGL. On Vulkan and OpenGL a stopped overlay also stayed on a picture nothing drew to afterwards.
 - Direct3D 12: a shader state's pipeline state is made on a worker thread while its draws go out with the canonical sibling's shaders, instead of at the draw that first needs it.
