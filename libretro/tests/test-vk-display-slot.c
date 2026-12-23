@@ -22,6 +22,7 @@ typedef struct PGRAPHVkDisplayState {
  int draw_time;
  unsigned last_line_offset,last_mode_width,last_mode_height,last_scale;
  bool last_interlaced;
+ bool last_pvideo; /* the video overlay was in the picture last drawn */
 }PGRAPHVkDisplayState;
 typedef struct {unsigned device;PGRAPHVkDisplayState display;}PGRAPHVkState;
 static PGRAPHVkState state;
@@ -93,6 +94,9 @@ int main(void)
   .last_mode_width=640,.last_mode_height=480,.last_scale=2};
  assert(cached(&d,false));assert(!cached(&d,true));
  gamma_changed=true;assert(!cached(&d,false));gamma_changed=false;
+ /* the overlay is read from guest RAM at each draw: no picture with it,
+  * or after one with it, is the same as the last */
+ d.last_pvideo=true;assert(!cached(&d,false));d.last_pvideo=false;
  d.last_mode_width=800;assert(!cached(&d,false));
  printf("PASS: %u Vulkan slot schedules, repeated busy probes and mode/gamma-only retry preservation\n",cases+4);
  return 0;
