@@ -1861,6 +1861,21 @@ d3d_run() {
           "$work/gpu_d${dn}_dict.txt"; then
        echo "FAIL: Direct3D $dn: a dictionary state was refused: $(grep -Em1 'shader not translated|shader source refused' "$work/gpu_d${dn}_dict.txt")"; exit 1
      fi
+     if [ "$dn" = 9 ]; then
+       # A lost device: the renderer starts over on a new one, and the
+       # frames drawn after are the frames a run that lost nothing has.
+       echo "== a lost device, Direct3D 9"
+       XEMU_D3D9_LOSE_AT=262 timeout 300 $h "$(path "$core")" \
+         "$(path "$work/sysg")" $gpu $d11 --frames 485 --strict \
+         --pixel 270:320:100 --pixel 345:320:100 --pixel 460:320:120 \
+         >"$work/gpu_d9_lost.txt" 2>&1
+       grep -q "the device was lost, the renderer starts over" \
+         "$work/gpu_d9_lost.txt" || {
+         echo "FAIL: Direct3D 9: the renderer did not start over on a lost device"; exit 1; }
+       d11_want "$work/gpu_d9_lost.txt" "after a lost device" \
+         "pixel_270_320_100=0xff0000" "pixel_345_320_100=0xff0000" \
+         "pixel_460_320_120=0xff0000"
+     fi
      echo "== a state saved and loaded, Direct3D $dn"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \

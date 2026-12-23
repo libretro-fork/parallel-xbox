@@ -76,13 +76,30 @@ RetroArch is given that (`set_texture`); the frontend's device is touched
 only then, on RetroArch's thread, under its `lock_context`. Otherwise
 (Windows XP, Wine) the frame is read back and handed over as memory.
 
+## A lost device
+
+A Direct3D 9 device can be lost, and with it everything on the GPU: the
+older interface loses one to anything that takes the display (a lock
+screen, another application's full screen), Direct3D9Ex only to a hung or
+removed GPU. The renderer asks at each frame (`x9_lost`), draws no frame
+on a lost device, and says so in `xemu_libretro_d3d9.lost`. Once a device
+can be made again the glue starts the renderer over on a new one
+(`d3d9_restart_renderer`, as a change of the Graphics API option does);
+the game draws on from what it has in memory, and the picture is back
+with its next frame. Until then RetroArch shows the last frame.
+
+`XEMU_D3D9_LOSE_AT=N` in the environment makes the Nth frame answer as a
+lost device does, once: the tests' way to this path, as Wine loses no
+windowed device.
+
 ## Not done, or not known
 
 - Nothing here has run on Windows or on real Direct3D 9 hardware: only
   under Wine, whose runtime shares no textures, so the shared-handle path
   has never run at all.
-- A device that is lost (a non-Ex device at a mode switch) is not
-  recovered.
+- The lost-device path has run only through `XEMU_D3D9_LOSE_AT`: no
+  device was really lost under it, so what a lost device answers to the
+  renderer's last calls on it is untested.
 - Vertex shaders of long vertex programs can exceed the 512 instructions a
   device must take; see direct3d9-shaders.md.
 - Colour keys, window clip regions and the NV2A's depth clamp are not

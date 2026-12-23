@@ -377,6 +377,20 @@ void pgraph_d3d11_present(NV2AState *d)
     int cpu;
     bool inputs, overlay = overlay_on(d);
 
+#ifdef PGRAPH_D3D9
+    {
+        /* a lost device draws nothing more: the front has the renderer
+         * started over on a new one (ui/libretro.c) */
+        int lost = x9_lost(r->device);
+
+        if (lost != retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.lost)) {
+            retro_atomic_store_relaxed_int(&xemu_libretro_d3d11.lost, lost);
+        }
+        if (lost) {
+            return;
+        }
+    }
+#endif
     pgraph_d3d11_seed_service(pg);
     /* not over the frame the frontend is showing */
     if ((unsigned)retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.held) ==

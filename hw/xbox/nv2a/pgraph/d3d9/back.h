@@ -75,6 +75,7 @@ void x9_clear_depth(void *x, void *dsv, unsigned flags, float depth,
 void x9_query_begin(void *x, void *q);
 void x9_query_end(void *x, void *q);
 HRESULT x9_query_data(void *x, void *q, void *data);
+int x9_lost(void *x);
 void x9_flush(void *x);
 void x9_clear_state(void *x);
 struct SpvDxbcResult;

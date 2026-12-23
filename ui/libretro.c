@@ -1328,6 +1328,23 @@ static void d3d9_close_frames(void)
     }
 }
 
+/* The Direct3D 9 renderer over again, on a new device of its own: the
+ * old one was lost, and with it every surface, texture and buffer on the
+ * GPU. What the guest has in memory is drawn from again. */
+static void d3d9_restart_renderer(void)
+{
+    LRLOG_INFO("[xemu] Direct3D 9: the device was lost, the renderer starts over\n");
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d9.lost, 0);
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d9.latest, 0);
+    lr_cmd_arg = CONFIG_DISPLAY_RENDERER_NULL;
+    if (lr_command(LR_CMD_RENDERER)) {
+        lr_cmd_arg = CONFIG_DISPLAY_RENDERER_DIRECT3D9;
+        if (!lr_command(LR_CMD_RENDERER)) {
+            LRLOG_ERROR("[xemu] Direct3D 9: the renderer did not start over after its device was lost\n");
+        }
+    }
+}
+
 static void d3d9_context_reset(void)
 {
     static const GUID iid_ex = {
@@ -1370,6 +1387,14 @@ static void d3d9_present_video(void)
     unsigned slot;
     int latest, tries = 0;
 
+    if (emu_initialized && d3d9_if &&
+        retro_atomic_load_relaxed_int(&xemu_libretro_d3d9.lost) == 2) {
+        /* the renderer's own device went, and one can be made again */
+        d3d9_if->lock_context(d3d9_if->handle);
+        d3d9_close_frames();
+        d3d9_if->unlock_context(d3d9_if->handle);
+        d3d9_restart_renderer();
+    }
     nv2a_trigger_display_render();
     do {
         latest = retro_atomic_load_acquire_int(&xemu_libretro_d3d9.latest);

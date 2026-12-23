@@ -61,6 +61,10 @@ typedef struct XemuLibretroD3D11 {
      * and the texture LOD bias for that size, in 256ths */
     retro_atomic_int_t render_dims;
     retro_atomic_int_t lod_bias8;
+    /* Direct3D 9, the renderer's: its device is lost (d3d9/back.c x9_lost:
+     * 1 and none can be made yet, 2 and one can). The front starts the
+     * renderer over on a new one. */
+    retro_atomic_int_t lost;
 } XemuLibretroD3D11;
 
 extern XemuLibretroD3D11 xemu_libretro_d3d11;

@@ -2013,6 +2013,46 @@ void x9_clear_depth(void *xp, void *dsv, unsigned flags, float depth,
     IDirect3DDevice9_Clear(x->dev, 0, NULL, what, 0, depth, stencil);
 }
 
+/* The device, for the renderer's glue to start it over on a new one
+ * (ui/libretro.c): 0 it is there; 1 lost, and none can be made yet; 2 lost,
+ * hung or removed, and one can. Direct3D9Ex loses a device only to a hung
+ * or removed GPU; the older interface to anything that takes the display
+ * (a lock screen, another application's full screen), and with it all that
+ * was on the GPU. */
+int x9_lost(void *xp)
+{
+    /* XEMU_D3D9_LOSE_AT=N, for the tests: the Nth call and the two after
+     * it answer as a lost device does, then as one that can be made again.
+     * Once in a run. */
+    static int lose_at = -1, calls;
+    X9Dev *x = xp;
+    HRESULT hr;
+
+    if (lose_at < 0) {
+        const char *e = getenv("XEMU_D3D9_LOSE_AT");
+
+        lose_at = e ? atoi(e) : 0;
+    }
+    if (lose_at > 0 && ++calls >= lose_at) {
+        if (calls < lose_at + 3) {
+            return 1;
+        }
+        lose_at = 0;
+        return 2;
+    }
+
+    if (x->ex) {
+        hr = IDirect3DDevice9Ex_CheckDeviceState((IDirect3DDevice9Ex *)x->dev,
+                                                 x->window);
+        return hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICEHUNG ||
+               hr == D3DERR_DEVICEREMOVED ? 2 : 0;
+    }
+    hr = IDirect3DDevice9_TestCooperativeLevel(x->dev);
+    return hr == D3DERR_DEVICELOST ? 1 :
+           hr == D3DERR_DEVICENOTRESET ||
+           hr == D3DERR_DRIVERINTERNALERROR ? 2 : 0;
+}
+
 void x9_flush(void *xp)
 {
     X9Dev *x = xp;
