@@ -3668,6 +3668,33 @@ static void load_refused(const char *text)
     LRLOG_ERROR("[xemu] %s\n", text);
 }
 
+/* Asks the frontend for a Direct3D 9, 11 or 12 context. */
+static bool request_d3d(int d3d)
+{
+    LRLOG_INFO("[xemu] Requesting Direct3D %d HW context\n", d3d);
+    hw_render.context_type = d3d == 9 ? RETRO_HW_CONTEXT_D3D9
+                           : d3d == 12 ? RETRO_HW_CONTEXT_D3D12
+                                       : RETRO_HW_CONTEXT_D3D11;
+    hw_render.version_major = d3d;
+    hw_render.version_minor = 0;
+    if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
+        return false;
+    }
+    use_d3d11 = true;
+    use_d3d12 = d3d == 12;
+    use_d3d9 = d3d == 9;
+    if (use_d3d12) {
+        /* asked here so that the frontend makes the context for its
+         * upscaler; answered in context_reset */
+        const struct retro_hw_render_upscaler_interface *u = NULL;
+
+        environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE, &u);
+    }
+    use_vulkan = false;
+    LRLOG_INFO("[xemu] Using Direct3D %d HW rendering\n", d3d);
+    return true;
+}
+
 RETRO_API bool retro_load_game(const struct retro_game_info *game)
 {
     /* The pads' motors (retro_run); without one, no rumble */
@@ -3913,34 +3940,27 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     use_d3d11 = false;
     use_d3d12 = false;
     use_d3d9 = false;
-    if (want_d3d11) {
-        int d3d = want_d3d9 ? 9 : want_d3d12 ? 12 : 11;
-
-        LRLOG_INFO("[xemu] Requesting Direct3D %d HW context\n", d3d);
-        hw_render.context_type = want_d3d9 ? RETRO_HW_CONTEXT_D3D9
-                               : want_d3d12 ? RETRO_HW_CONTEXT_D3D12
-                                            : RETRO_HW_CONTEXT_D3D11;
-        hw_render.version_major = d3d;
-        hw_render.version_minor = 0;
-        if (environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
-            use_d3d11 = true;
-            use_d3d12 = want_d3d12;
-            use_d3d9 = want_d3d9;
-            if (use_d3d12) {
-                /* asked here so that the frontend makes the context for
-                 * its upscaler; answered in context_reset */
-                const struct retro_hw_render_upscaler_interface *u = NULL;
-
-                environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE,
-                           &u);
-            }
-            use_vulkan = false;
-            LRLOG_INFO("[xemu] Using Direct3D %d HW rendering\n", d3d);
-        } else if (emu_started_once) {
+    /* The Direct3D the option names; where the video driver draws with
+     * another and does not switch, that one: content is not refused over
+     * the option. */
+    int d3d_want = want_d3d9 ? 9 : want_d3d12 ? 12 : want_d3d11 ? 11 : 0;
+    int d3d_driver = 0;
+#ifdef _WIN32
+    if (preferred_known && !emu_started_once) {
+        d3d_driver = preferred_hw == RETRO_HW_CONTEXT_D3D9 ? 9
+                   : preferred_hw == RETRO_HW_CONTEXT_D3D12 ? 12
+                   : preferred_hw == RETRO_HW_CONTEXT_D3D11 ? 11 : 0;
+    }
+#endif
+    if (d3d_want && !request_d3d(d3d_want)) {
+        if (emu_started_once) {
             LRLOG_ERROR("[xemu] No Direct3D context for the next content; the machine was started on Direct3D\n");
             return false;
-        } else {
-            LRLOG_INFO("[xemu] No Direct3D context from this video driver\n");
+        }
+        LRLOG_INFO("[xemu] No Direct3D %d context from this video driver\n",
+                   d3d_want);
+        if (d3d_driver && d3d_driver != d3d_want) {
+            request_d3d(d3d_driver);
         }
     }
     if (!use_d3d11) {
@@ -3979,12 +3999,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
                 want_vulkan = true;
             }
 
-            if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render)) {
-                LRLOG_ERROR("[xemu] Failed to set HW render (neither GL nor VK available)\n");
+            if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render) &&
+                !(d3d_driver && d3d_driver != d3d_want &&
+                  request_d3d(d3d_driver))) {
+                LRLOG_ERROR("[xemu] Failed to set HW render (no context of the video driver's is one the core draws with)\n");
                 return false;
             }
         }
-
+    }
+    if (!use_d3d11) {
         if (emu_started_once && !want_vulkan) {
             /* the machine's renderer is Vulkan and cannot be changed under it */
             LRLOG_ERROR("[xemu] No Vulkan context for the next content; the machine was started on Vulkan\n");

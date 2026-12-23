@@ -1786,6 +1786,22 @@ d3d_run() {
        "pixel_4920_328_240=0x00ff00" "pixel_4920_345_240=0x0000ff" \
        "pixel_5020_320_240=0x00ff00" "pixel_5020_328_240=0xff0000" \
        "pixel_5020_345_240=0x0000ff"
+     # The Graphics API option names another API than the video driver
+     # draws with, and the driver does not switch: the content starts on
+     # the driver's own. It was refused ("Failed to load content").
+     echo "== an option for another API than the driver's, Direct3D $dn"
+     for other in d3d9 d3d11 d3d12 vulkan opengl; do
+       [ "$other" = "d3d$dn" ] && continue
+       timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu \
+         --d3d$dn --opt xemu_renderer=$other --frames 140 --strict \
+         --pixel 130:320:100 >"$work/gpu_d${dn}_other.txt" 2>&1 || {
+           tail -5 "$work/gpu_d${dn}_other.txt"
+           echo "FAIL: Direct3D $dn: the content did not start with the option at $other"; exit 1; }
+       grep -q "Using Direct3D $dn HW rendering" "$work/gpu_d${dn}_other.txt" || {
+         echo "FAIL: Direct3D $dn: not the driver's API with the option at $other"; exit 1; }
+       d11_want "$work/gpu_d${dn}_other.txt" "option at $other" \
+         "pixel_130_320_100=0xff0000"
+     done
      noflat=; [ "$dn" = 9 ] && noflat=all
      case "$dn:${HARNESS_D3D12:-}" in 12:*vkd3d*) noflat=quad ;; esac
      overlay_check "Direct3D $dn" $d11
