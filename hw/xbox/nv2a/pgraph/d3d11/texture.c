@@ -266,7 +266,7 @@ static void decode_row(Decode dec, unsigned f, const uint8_t *src,
         for (x = 0; x < n; x++, src += 4, dst += 16) {
             float v[4];
 
-            v[0] = (ldl_le_p(src) >> 8) / 16777215.0f;
+            v[0] = ((uint32_t)ldl_le_p(src) >> 8) / 16777215.0f;
             v[1] = 1.0f;
             v[2] = 0.0f;
             v[3] = 0.0f;

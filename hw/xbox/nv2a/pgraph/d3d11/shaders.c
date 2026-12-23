@@ -338,7 +338,7 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
     }
     {
         GenPshGlslOptions po = { .vulkan = true, .ubo_binding = 0,
-                                 .tex_binding = 0 };
+                                 .tex_binding = 0, .depth24_float = true };
 
         src = pgraph_glsl_gen_psh(&st->psh, po);
         /* host pixels a guest pixel as a fraction (update_uniforms) */

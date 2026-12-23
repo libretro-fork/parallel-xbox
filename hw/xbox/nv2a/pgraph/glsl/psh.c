@@ -1006,7 +1006,8 @@ static const char *get_sampler_type(struct PixelShader *ps, enum PS_TEXTUREMODES
 
     case PS_TEXTUREMODES_PROJECT2D:
         if (dim == 2) {
-            if (state->tex_x8y24[i] && ps->opts.vulkan) {
+            if (state->tex_x8y24[i] && ps->opts.vulkan &&
+                !ps->opts.depth24_float) {
                 return "usampler2D";
             }
             if (state->tex_cubemap[i]) {
@@ -1034,7 +1035,8 @@ static const char *get_sampler_type(struct PixelShader *ps, enum PS_TEXTUREMODES
 
     case PS_TEXTUREMODES_PROJECT3D:
     case PS_TEXTUREMODES_DOT_STR_3D:
-        if (state->tex_x8y24[i] && ps->opts.vulkan) {
+        if (state->tex_x8y24[i] && ps->opts.vulkan &&
+                !ps->opts.depth24_float) {
             return "usampler2D";
         }
         if (state->shadow_map[i]) {
@@ -1137,7 +1139,8 @@ static void psh_append_shadowmap(const struct PixelShader *ps, int i, bool compa
 
     const char *comparison = shadow_comparison_map[ps->state->shadow_depth_func];
 
-    bool extract_msb_24b = ps->state->tex_x8y24[i] && ps->opts.vulkan;
+    bool extract_msb_24b = ps->state->tex_x8y24[i] && ps->opts.vulkan &&
+                           !ps->opts.depth24_float;
 
     if (ps->state->shadow_map[i] & 2) {
         psh_append_f16_shadow(ps, i, tex_remap, vars);
@@ -2839,6 +2842,7 @@ MString *pgraph_glsl_gen_psh(const PshState *state, GenPshGlslOptions opts)
 
 MString *pgraph_glsl_gen_psh_sm3(const PshState *state, GenPshGlslOptions opts)
 {
+    opts.depth24_float = true; /* no integer samplers there */
     return gen_psh(state, opts, true);
 }
 

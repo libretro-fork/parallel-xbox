@@ -3140,6 +3140,10 @@ static void parse_type(Ctx *c, const uint32_t *w, unsigned opc)
         t->tkind = Y_IMAGE;
         t->elem = w[2];
         t->dim = (uint8_t)w[3];
+        if (id(c, w[2])->tkind != Y_FLOAT) {
+            /* every texture is declared and read as floats */
+            fail(c, "an integer image");
+        }
         break;
     case SpvOpTypeSampledImage:
         t->tkind = Y_SAMPLED;

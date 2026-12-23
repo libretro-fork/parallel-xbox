@@ -183,6 +183,9 @@ typedef struct GenPshGlslOptions {
     bool locations;
     int ubo_binding;
     int tex_binding;
+    /* a 24-bit depth texture comes as floats, its depth 0..1 in .r, not
+     * as the integers Vulkan samples (the Direct3D renderers) */
+    bool depth24_float;
 } GenPshGlslOptions;
 
 MString *pgraph_glsl_gen_psh(const PshState *state, GenPshGlslOptions opts);
