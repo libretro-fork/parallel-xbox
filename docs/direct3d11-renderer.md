@@ -30,8 +30,21 @@ canonical dynamic sibling of the state, the same image with combiners and
 alpha test carried in uniforms. Jobs and results cross in two SPSC rings of
 slot numbers; nothing is locked and the draw path waits for nothing. Only a
 state whose sibling is not built yet either is built where it is first met:
-that is the remaining compile on the draw path, and there is no list of
-states kept between runs to build ahead from yet.
+that is the remaining compile on the draw path. The states a game drew
+with are kept in its seed file and built ahead the next time
+(direct3d9-renderer.md, Seeds).
+
+A state is three stages, and a stage is compiled once: every state whose
+generator writes the same source for it has the same shader, with its own
+blocks of values (`stage_get`). A sibling has its state's vertex and
+geometry stages, a new combiner setup the vertex stage it was already
+drawn under, so a state built where it is first met mostly compiles one
+stage, or none: only a draw that compiled something counts as built at a
+draw in the log line at shutdown, which also says how many stages were
+compiled and how many were had from another state. The table of stages is
+written by the draw thread and the worker with no lock (a slot is claimed,
+filled, published, and not touched again); it is emptied on the draw
+thread when the renderer is gone and the worker has nothing in hand.
 
 ## Points
 

@@ -21,11 +21,13 @@
 
 void pgraph_d3d11_module_free(D3D11Module *mod)
 {
-    free(mod->uniforms.members);
-    free(mod->push.members);
+    if (!mod->shared) {
+        free(mod->uniforms.members);
+        free(mod->push.members);
+        free(mod->dxbc);
+    }
     g_free(mod->ubo);
     g_free(mod->push_data);
-    free(mod->dxbc);
     if (mod->cb) {
         ID3D11Buffer_Release(mod->cb);
     }
@@ -48,6 +50,21 @@ static ID3D11Buffer *make_cb(ID3D11Device *device, size_t size)
     pgraph_d3d11_check(ID3D11Device_CreateBuffer(device, &desc, NULL, &b),
                        "constant buffer");
     return b;
+}
+
+/* The module's own copies of its blocks, and the buffers they go to */
+static void module_blocks(ID3D11Device *device, D3D11Module *mod)
+{
+    if (mod->ubo_size) {
+        mod->ubo = g_malloc0(mod->ubo_size + 16);
+        mod->cb = make_cb(device, mod->ubo_size);
+        mod->ubo_dirty = true;
+    }
+    if (mod->push_size) {
+        mod->push_data = g_malloc0(mod->push_size + 16);
+        mod->push_cb = make_cb(device, mod->push_size);
+        mod->push_dirty = true;
+    }
 }
 
 /* On the device alone, never its context: a worker may be the caller. */
@@ -106,16 +123,7 @@ static bool compile_on(ID3D11Device *device, GlslcStage stage,
     if (dx.cb_mask & (1u << SPV_DXBC_PUSH_CB)) {
         mod->push_size = MAX(dx.cb_bytes[SPV_DXBC_PUSH_CB], mod->push.size);
     }
-    if (mod->ubo_size) {
-        mod->ubo = g_malloc0(mod->ubo_size + 16);
-        mod->cb = make_cb(device, mod->ubo_size);
-        mod->ubo_dirty = true;
-    }
-    if (mod->push_size) {
-        mod->push_data = g_malloc0(mod->push_size + 16);
-        mod->push_cb = make_cb(device, mod->push_size);
-        mod->push_dirty = true;
-    }
+    module_blocks(device, mod);
     if (stage == GLSLC_STAGE_VERTEX) {
         mod->dxbc = dx.bytes;
         mod->dxbc_size = dx.size;
@@ -127,6 +135,102 @@ static bool compile_on(ID3D11Device *device, GlslcStage stage,
         return false;
     }
     return true;
+}
+
+/* --- Stages shared between states ------------------------------------------
+ * A state is three stages, and most states a game draws with differ from
+ * one already built in one of them alone: a new combiner setup under the
+ * same vertex program, the same pixels behind another vertex format. A
+ * stage is compiled once and every state whose generator writes the same
+ * source has it; each keeps its own blocks of values.
+ *
+ * The table is written by the draw thread and by the worker, with no lock:
+ * a slot is claimed (0 to 1), filled, and published (2), and stays as it is
+ * from then on. Two threads that miss the same stage at once both compile
+ * it, and the second finds no harm in the first's slot. Slots are emptied
+ * by the draw thread alone, when the renderer they were of is gone and the
+ * worker has nothing in hand (stage_sweep). */
+#define STAGE_SLOTS 2048
+#define STAGE_PROBES 16
+
+typedef struct D3D11Stage {
+    retro_atomic_int_t state;
+    unsigned gen;                 /* the renderer's (spec_gen) */
+    GlslcStage kind;
+    uint64_t hash;
+    D3D11Module mod;              /* layouts, bytecode, sizes: no blocks */
+    IUnknown *shader;
+    ID3D11Device *device;         /* referenced */
+} D3D11Stage;
+
+static D3D11Stage stage_tab[STAGE_SLOTS];
+/* for the log at shutdown: stages compiled, and stages a state was given
+ * that another had compiled */
+static retro_atomic_int_t stage_compiled, stage_shared;
+/* a renderer went: its stages are to be let go of */
+static bool stage_stale;
+
+/* false: nothing built. *compiled: by this call, not found. */
+static bool stage_get(ID3D11Device *device, unsigned gen, GlslcStage stage,
+                      const char *glsl, D3D11Module *mod, IUnknown **shader,
+                      unsigned *compiled)
+{
+    uint64_t hash = xxh3_64((const uint8_t *)glsl, strlen(glsl),
+                            (uint64_t)stage + 1);
+    unsigned i;
+
+    for (i = 0; i < STAGE_PROBES; i++) {
+        D3D11Stage *e = &stage_tab[(hash + i) & (STAGE_SLOTS - 1)];
+
+        if (retro_atomic_load_acquire_int(&e->state) == 2 &&
+            e->hash == hash && e->gen == gen && e->device == device) {
+            *mod = e->mod;
+            *shader = e->shader;
+            module_blocks(device, mod);
+            retro_atomic_inc_int(&stage_shared);
+            return true;
+        }
+    }
+    if (!compile_on(device, stage, glsl, mod, shader)) {
+        return false;
+    }
+    (*compiled)++;
+    retro_atomic_inc_int(&stage_compiled);
+    for (i = 0; i < STAGE_PROBES; i++) {
+        D3D11Stage *e = &stage_tab[(hash + i) & (STAGE_SLOTS - 1)];
+
+        if (retro_atomic_load_acquire_int(&e->state) == 0 &&
+            retro_atomic_cas_int(&e->state, 0, 1)) {
+            mod->shared = true;
+            e->mod = *mod;
+            e->mod.ubo = e->mod.push_data = NULL;
+            e->mod.cb = e->mod.push_cb = NULL;
+            e->shader = *shader;
+            e->hash = hash;
+            e->kind = stage;
+            e->gen = gen;
+            e->device = device;
+            ID3D11Device_AddRef(device);
+            retro_atomic_store_release_int(&e->state, 2);
+            break;
+        }
+    }
+    return true;
+}
+
+static void stage_release(GlslcStage stage, IUnknown *shader)
+{
+    switch (stage) {
+    case GLSLC_STAGE_VERTEX:
+        ID3D11VertexShader_Release((ID3D11VertexShader *)shader);
+        break;
+    case GLSLC_STAGE_GEOMETRY:
+        ID3D11GeometryShader_Release((ID3D11GeometryShader *)shader);
+        break;
+    default:
+        ID3D11PixelShader_Release((ID3D11PixelShader *)shader);
+        break;
+    }
 }
 
 bool pgraph_d3d11_compile(PGRAPHD3D11State *r, GlslcStage stage,
@@ -339,9 +443,12 @@ static D3D11_PRIMITIVE_TOPOLOGY topology_for_state(const ShaderState *st)
     }
 }
 
-/* The state's three stages. On the device alone (see compile_on). */
-static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
+/* The state's three stages. On the device alone (see compile_on).
+ * Returns how many of them had to be compiled. */
+static unsigned binding_build(ID3D11Device *device, unsigned gen,
+                              D3D11ShaderBinding *b)
 {
+    unsigned compiled = 0;
     const ShaderState *st = &b->state;
 #ifdef PGRAPH_D3D9
     bool need_gs = false;
@@ -362,10 +469,11 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
         if (b->motion) {
             src = pgraph_d3d11_motion_source(src, GLSLC_STAGE_GEOMETRY);
         }
-        if (!compile_on(device, GLSLC_STAGE_GEOMETRY, mstring_get_str(src),
-                        &b->gsh, (IUnknown **)&b->gs)) {
+        if (!stage_get(device, gen, GLSLC_STAGE_GEOMETRY,
+                       mstring_get_str(src), &b->gsh, (IUnknown **)&b->gs,
+                       &compiled)) {
             mstring_unref(src);
-            return;
+            return compiled;
         }
         mstring_unref(src);
     }
@@ -387,10 +495,11 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
         if (b->motion) {
             src = pgraph_d3d11_motion_source(src, GLSLC_STAGE_VERTEX);
         }
-        if (!compile_on(device, GLSLC_STAGE_VERTEX, mstring_get_str(src),
-                        &b->vsh, (IUnknown **)&b->vs)) {
+        if (!stage_get(device, gen, GLSLC_STAGE_VERTEX,
+                       mstring_get_str(src), &b->vsh, (IUnknown **)&b->vs,
+                       &compiled)) {
             mstring_unref(src);
-            return;
+            return compiled;
         }
         mstring_unref(src);
     }
@@ -411,10 +520,11 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
         if (b->motion) {
             src = pgraph_d3d11_motion_source(src, GLSLC_STAGE_FRAGMENT);
         }
-        if (!compile_on(device, GLSLC_STAGE_FRAGMENT, mstring_get_str(src),
-                        &b->psh, (IUnknown **)&b->ps)) {
+        if (!stage_get(device, gen, GLSLC_STAGE_FRAGMENT,
+                       mstring_get_str(src), &b->psh, (IUnknown **)&b->ps,
+                       &compiled)) {
             mstring_unref(src);
-            return;
+            return compiled;
         }
         mstring_unref(src);
     }
@@ -469,19 +579,20 @@ static void binding_build(ID3D11Device *device, D3D11ShaderBinding *b)
     b->tex_size_loc = uniform_loc(&b->psh.uniforms, "sm3TexSize");
 #endif
     b->failed = false;
+    return compiled;
 }
 
 static void binding_release(D3D11ShaderBinding *b)
 {
     unsigned i;
 
-    if (b->vs) {
+    if (b->vs && !b->vsh.shared) {
         ID3D11VertexShader_Release(b->vs);
     }
-    if (b->gs) {
+    if (b->gs && !b->gsh.shared) {
         ID3D11GeometryShader_Release(b->gs);
     }
-    if (b->ps) {
+    if (b->ps && !b->psh.shared) {
         ID3D11PixelShader_Release(b->ps);
     }
     b->vs = NULL;
@@ -574,7 +685,7 @@ static void spec_worker_fn(void *opaque)
         job = &spec_jobs[slot % SPEC_SLOTS];
         if ((unsigned)retro_atomic_load_acquire_int(&spec_gen_live) ==
             job->gen) {
-            binding_build(job->device, &job->built);
+            binding_build(job->device, job->gen, &job->built);
         }
         /* as many slots as the ring holds numbers: always room */
         retro_spsc_write(&spec_out, &slot, sizeof(slot));
@@ -649,6 +760,41 @@ static void spec_land(PGRAPHD3D11State *r)
     }
 }
 
+/* The stages of renderers that are gone, let go of: once the worker has
+ * nothing in hand, as a state it is building may have one of them. On the
+ * draw thread, which alone gives the worker work. */
+static void stage_sweep(void)
+{
+    unsigned i;
+
+    if (!stage_stale) {
+        return;
+    }
+    for (i = 0; i < SPEC_SLOTS; i++) {
+        if (spec_jobs[i].busy) {
+            return;
+        }
+    }
+    for (i = 0; i < STAGE_SLOTS; i++) {
+        D3D11Stage *e = &stage_tab[i];
+
+        if (retro_atomic_load_acquire_int(&e->state) != 2 ||
+            e->gen == spec_gen) {
+            continue;
+        }
+        stage_release(e->kind, e->shader);
+        free(e->mod.uniforms.members);
+        free(e->mod.push.members);
+        free(e->mod.dxbc);
+        ID3D11Device_Release(e->device);
+        memset(&e->mod, 0, sizeof(e->mod));
+        e->shader = NULL;
+        e->device = NULL;
+        retro_atomic_store_release_int(&e->state, 0);
+    }
+    stage_stale = false;
+}
+
 /* false: every slot is taken; the state is asked for again at its next
  * draw. */
 static bool spec_queue(PGRAPHD3D11State *r, uint64_t hash,
@@ -696,8 +842,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
      * a state is built where it is first met */
     (void)sib;
     (void)hash;
-    built_at_draw++;
-    binding_build(r->device, b);
+    built_at_draw += !!binding_build(r->device, spec_gen, b);
     return b;
 #endif
     if (spec_start() && pgraph_glsl_psh_canonicalize_dynamic(&sib.psh)) {
@@ -715,8 +860,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
             spec_queue(r, sh, &sib);
         }
     }
-    built_at_draw++;
-    binding_build(r->device, b);
+    built_at_draw += !!binding_build(r->device, spec_gen, b);
     return b;
 }
 
@@ -974,6 +1118,7 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
 
+    stage_sweep();
     if (!g_config.perf.shader_seeding) {
         return;
     }
@@ -1025,8 +1170,11 @@ void pgraph_d3d11_seed_write(PGRAPHState *pg)
                                            states->len, SEED_CAP, &total);
 
         info_report("nv2a: " D3D_NAME ": shader seed: %u states (%u new), "
-                    "%u built ahead, %u built at a draw",
-                    total, added, seed_count, built_at_draw);
+                    "%u built ahead, %u built at a draw; "
+                    "%d stages compiled, %d shared",
+                    total, added, seed_count, built_at_draw,
+                    retro_atomic_load_relaxed_int(&stage_compiled),
+                    retro_atomic_load_relaxed_int(&stage_shared));
     }
     g_array_free(states, TRUE);
 }
@@ -1052,6 +1200,8 @@ void pgraph_d3d11_init_shaders(PGRAPHState *pg)
     spec_gen++;
     retro_atomic_store_release_int(&spec_gen_live, (int)spec_gen);
     spec_land(NULL);
+    stage_stale = true;
+    stage_sweep();
 }
 
 void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
@@ -1064,11 +1214,15 @@ void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
     seed_states = NULL;
     seed_read = false;
     seed_count = built_at_draw = 0;
+    retro_atomic_store_relaxed_int(&stage_compiled, 0);
+    retro_atomic_store_relaxed_int(&stage_shared, 0);
     /* what is queued is skipped, what is being built lands later */
     spec_gen++;
     retro_atomic_store_release_int(&spec_gen_live, (int)spec_gen);
     spec_land(NULL);
     lru_flush(&r->shader_cache);
+    stage_stale = true;
+    stage_sweep();
     g_free(r->shader_entries);
     r->shader_entries = NULL;
     r->shader_binding = NULL;

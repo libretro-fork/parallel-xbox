@@ -111,6 +111,9 @@ typedef struct D3D11Module {
     bool ubo_dirty, push_dirty;
     uint8_t *dxbc;                /* vertex stage: for input layouts */
     size_t dxbc_size;
+    /* the layouts, the bytecode and the shader itself are a shared
+     * stage's (shaders.c), not this module's to free */
+    bool shared;
     uint32_t input_mask, input_int_mask, tex_mask;
 } D3D11Module;
 

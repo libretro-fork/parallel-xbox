@@ -1857,6 +1857,10 @@ d3d_run() {
      grep -Eq "shader seed: .* [1-9][0-9]* built ahead" \
        "$work/gpu_d${dn}_dict.txt" || {
        echo "FAIL: Direct3D $dn: nothing was built ahead from the dictionary: $(grep 'shader seed' "$work/gpu_d${dn}_dict.txt")"; exit 1; }
+     # ...and a stage two of them have in common is compiled once
+     grep -Eq "[1-9][0-9]* stages compiled, [1-9][0-9]* shared" \
+       "$work/gpu_d${dn}_dict.txt" || {
+       echo "FAIL: Direct3D $dn: no stage was shared between states: $(grep 'shader seed' "$work/gpu_d${dn}_dict.txt")"; exit 1; }
      if grep -Eq "shader not translated|shader source refused" \
           "$work/gpu_d${dn}_dict.txt"; then
        echo "FAIL: Direct3D $dn: a dictionary state was refused: $(grep -Em1 'shader not translated|shader source refused' "$work/gpu_d${dn}_dict.txt")"; exit 1
