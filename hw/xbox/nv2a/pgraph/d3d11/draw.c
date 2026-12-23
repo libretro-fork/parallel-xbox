@@ -367,11 +367,15 @@ static void apply_state(NV2AState *d)
         bool filled = prim != PRIM_TYPE_POINTS && prim != PRIM_TYPE_LINES &&
                       prim != PRIM_TYPE_LINE_LOOP &&
                       prim != PRIM_TYPE_LINE_STRIP;
+        uint32_t control_3 = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3);
+        bool flat = GET_MASK(control_3, NV_PGRAPH_CONTROL_3_SHADEMODE) !=
+                    NV_PGRAPH_CONTROL_3_SHADEMODE_SMOOTH;
 
-        x9_fixed(r->ctx,
-                 GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3),
-                          NV_PGRAPH_CONTROL_3_SHADEMODE) !=
-                     NV_PGRAPH_CONTROL_3_SHADEMODE_SMOOTH,
+        r->flat_last =
+            flat && GET_MASK(control_3,
+                             NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX) !=
+                        NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX_FIRST;
+        x9_fixed(r->ctx, flat,
                  !filled ? 0 : mode == POLY_MODE_LINE ? 1
                              : mode == POLY_MODE_POINT ? 2 : 0,
                  !!(control_0 & NV_PGRAPH_CONTROL_0_ALPHATESTENABLE),
@@ -867,18 +871,30 @@ static unsigned convert_primitive(PGRAPHD3D11State *r, unsigned mode,
         o[n++] = IDX(0);
 #ifdef PGRAPH_D3D9
     } else if (mode == PRIM_TYPE_QUADS) {
-        /* two triangles a quad, its last vertex in both */
+        /* two triangles a quad, each from its last vertex: the one a
+         * flat quad has its colour from, and the device takes a
+         * triangle's first */
         if (count < 4) {
             return 0;
         }
         o = index_scratch(r, (size_t)(count / 4) * 6);
         for (i = 0; i + 3 < count; i += 4) {
+            o[n++] = IDX(i + 3);
             o[n++] = IDX(i);
             o[n++] = IDX(i + 1);
             o[n++] = IDX(i + 3);
             o[n++] = IDX(i + 1);
             o[n++] = IDX(i + 2);
-            o[n++] = IDX(i + 3);
+        }
+    } else if (mode == PRIM_TYPE_TRIANGLES && r->flat_last) {
+        if (count < 3) {
+            return 0;
+        }
+        o = index_scratch(r, count);
+        for (i = 0; i + 2 < count; i += 3) {
+            o[n++] = IDX(i + 2);
+            o[n++] = IDX(i);
+            o[n++] = IDX(i + 1);
         }
 #endif
     } else {

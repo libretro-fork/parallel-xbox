@@ -2406,6 +2406,15 @@ static void emit_call(Ctx *c, const uint32_t *w)
             return;
         }
         a = id(c, w[4 + argn]);
+        if (a->kind == K_VAR || a->kind == K_PTR) {
+            /* an out or inout parameter: the function is inlined, so the
+             * parameter is the caller's variable itself */
+            p->kind = K_PTR;
+            p->type = pw[1];
+            p->v = a->v;
+            argn++;
+            continue;
+        }
         if (a->kind != K_VAL && a->kind != K_CONST) {
             fail(c, "pointer function parameter");
             return;

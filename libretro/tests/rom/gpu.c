@@ -1905,6 +1905,46 @@ void gpu_main(void)
         if (frame == 5320) {
             wr(0x8700, 0);
         }
+        if (frame == 5400 || frame == 5420 || frame == 5440) {
+            /* Flat shading: a primitive has one vertex's colour, its
+             * last by default, its first on request, and a quad always
+             * its last. At 5400 a quad of three red vertices and a green
+             * last one is green in both its halves; at 5420 a triangle
+             * with a green last vertex is green; at 5440, with the first
+             * vertex provoking, it is its first's red. */
+            static const u32 quad[20] = {
+                0x43200000u, 0x42C80000u, 0, 0x3F800000u, 0xFFFF0000u,
+                0x43F00000u, 0x42C80000u, 0, 0x3F800000u, 0xFFFF0000u,
+                0x43F00000u, 0x43C80000u, 0, 0x3F800000u, 0xFFFF0000u,
+                0x43200000u, 0x43C80000u, 0, 0x3F800000u, 0xFF00FF00u,
+            };
+            u32 n = frame == 5400 ? 4 : 3;
+
+            wr(0x8700, 0);
+            clear(SURF_D, 0xff0000ffu);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4,
+                   0u | (4u << 4) | (20u << 8));
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (20u << 8));
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 4); /* diffuse */
+            method(0x037Cu, 0x1D00u); /* SET_SHADE_MODE flat */
+            method(0x09FCu, frame == 5440); /* SET_PROVOKING_VERTEX */
+            method(NV097_SET_BEGIN_END, frame == 5400 ? 8 : 5);
+            push(0x40000000u | ((n * 5u) << 18) | NV097_INLINE_ARRAY);
+            for (u32 i = 0; i < n; i++) {
+                /* the triangle's last vertex is the quad's green one */
+                const u32 *v = &quad[(n == 3 && i == 2 ? 3 : i) * 5];
+
+                for (u32 k = 0; k < 5; k++) {
+                    push(v[k]);
+                }
+            }
+            method(NV097_SET_BEGIN_END, 0);
+            method(0x037Cu, 0x1D01u);
+            method(0x09FCu, 0);
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (16u << 8));
+        }
         method(NV097_FLIP_INCREMENT_WRITE, 0);
         kick();
         if (frame >= 100 && frame < 125) {

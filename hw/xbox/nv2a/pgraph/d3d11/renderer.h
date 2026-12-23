@@ -196,6 +196,9 @@ typedef struct PGRAPHD3D11State {
 #ifdef PGRAPH_D3D9
     /* a stage's texture in texels: shader model 3 cannot ask */
     float texture_size[NV2A_MAX_TEXTURES][4];
+    /* flat shading from a triangle's last vertex: the device takes its
+     * first, so the draw's triangles are turned (draw.c) */
+    bool flat_last;
 #endif
     Lru sampler_cache;
     D3D11StateObject *sampler_entries;

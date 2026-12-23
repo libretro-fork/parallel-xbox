@@ -22,6 +22,8 @@ static const struct {
     { "vs-vertexid", 1, "99f856d95312706f8d959cc5f329b876" },
     { "ps-plain", 0, "80216d3ce9d49f9e39579afe6a1b1463" },
     { "gs-triangle", 2, "1b31cd731b5b78a1c60788669ba66414" },
+    /* quads: a function with out parameters */
+    { "gs-quad", 2, "136a73a949f1a7720aee5bab94e55981" },
     { "vs-switch-phi", 1, "e6224afa682717640d8c050476a50784" },
     { "ps-loop-sample", 0, "eeb8f356bfd30443abbc2c557dce069d" },
     { "ps-calls", 0, "7f5e79f65b7b077e388fe96497a7dc52" },

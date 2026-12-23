@@ -25,8 +25,12 @@ no vertex shader 3.0 the vertex stage runs in the runtime.
 - Shaders are shader model 3 tokens, written in the core
   ([direct3d9-shaders.md](direct3d9-shaders.md)). There is no geometry
   stage: quads are drawn as their two triangles, a polygon mode is the
-  device's fill mode, flat shading the device's (its first vertex, not the
-  NV2A's last), and lines are one pixel wide.
+  device's fill mode, and lines are one pixel wide. Flat shading is the
+  device's, which takes a triangle's first vertex: quads and, where the
+  NV2A's last vertex provokes, triangle lists are turned to put theirs
+  first. Strips and fans with the last vertex provoking are not. Wine's
+  Direct3D 9 shades shader model 3 colours smooth whatever the shade
+  mode, so none of this has been seen working.
 - The device does the alpha test, the depth bias and clipping.
 - Points are instances of a four-vertex strip, as on Direct3D 11; the
   corner's number comes from a stream of the back's own, shader model 3

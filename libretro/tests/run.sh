@@ -1459,11 +1459,22 @@ gpu_check() {
 # one white in its top left quarter at twice its size, at (68, 300) from the
 # picture's top left: keyed over a red square, unkeyed, and gone from a
 # picture nothing draws to once stopped.
+# Then flat shading: at 5400 a quad of three red vertices and a green last
+# one, green in both its halves (a quad has its last vertex's colour); at
+# 5420 a triangle with a green last vertex, green; at 5440 the same with
+# the first vertex provoking, its red. The Direct3D 11 and 12 renderers
+# drew no quad at all: their translators refused the geometry stage's out
+# parameters. $noflat: Wine's Direct3D 9 shades shader model 3 colours
+# smooth whatever the shade mode, so the colours are not checked there
+# (all); vkd3d has no primitive with adjacency, which a quad is drawn as
+# on Direct3D 12 (quad).
 overlay_check() {
     ov_what=$1; shift
-    echo "== the video overlay, $ov_what"
+    echo "== the video overlay and flat shading, $ov_what"
     timeout 900 $h "$(path "$core")" "$(path "$work/sysg")" $gpu "$@" \
-      --frames 5330 --strict \
+      --frames 5460 --strict \
+      --pixel 5410:200:150 --pixel 5410:440:350 --pixel 5430:320:200 \
+      --pixel 5450:320:200 \
       --pixel 470:32:120 --pixel 470:10:120 --pixel 480:10:120 \
       --pixel 484:10:120 --pixel 505:10:120 --pixel 5305:90:310 \
       --pixel 5305:120:310 --pixel 5305:72:310 --pixel 5305:90:340 \
@@ -1486,6 +1497,14 @@ overlay_check() {
       "pixel_5325_72_310=0x0000ff" "pixel_5325_90_310=0xff0000"; do
         grep -q "^$want$" "$work/gpu_overlay.txt" || {
             echo "FAIL: $ov_what overlay: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
+    done
+    [ "${noflat:-}" = all ] && return 0
+    for want in \
+      "pixel_5410_200_150=0x00ff00" "pixel_5410_440_350=0x00ff00" \
+      "pixel_5430_320_200=0x00ff00" "pixel_5450_320_200=0xff0000"; do
+        case "${noflat:-}:$want" in quad:pixel_5410_*) continue ;; esac
+        grep -q "^$want$" "$work/gpu_overlay.txt" || {
+            echo "FAIL: $ov_what flat shading: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
     done
 }
 echo "== the display, OpenGL"
@@ -1700,7 +1719,10 @@ d3d_run() {
        "pixel_4920_328_240=0x00ff00" "pixel_4920_345_240=0x0000ff" \
        "pixel_5020_320_240=0x00ff00" "pixel_5020_328_240=0xff0000" \
        "pixel_5020_345_240=0x0000ff"
+     noflat=; [ "$dn" = 9 ] && noflat=all
+     case "$dn:${HARNESS_D3D12:-}" in 12:*vkd3d*) noflat=quad ;; esac
      overlay_check "Direct3D $dn" $d11
+     noflat=
      if [ "$dn" = 12 ]; then
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"

@@ -2407,8 +2407,16 @@ static void emit_insn(Ctx *c, const uint32_t *w)
                 return;
             }
             if (id(c, p[1])->tkind == TY_PTR) {
-                fail(c, "pointer function parameter");
-                return;
+                /* an out or inout parameter: the function is inlined, so
+                 * the parameter is the caller's variable itself */
+                Ref r = *ptr_ref(c, w[i]);
+                Id *param = id(c, p[2]);
+
+                param->kind = K_PTR;
+                param->type = p[1];
+                param->ref = new_ref(c, &r);
+                p += p[0] >> 16;
+                continue;
             }
             copy_regs(c, (unsigned)id(c, p[2])->reg, w[i], p[1]);
             p += p[0] >> 16;
