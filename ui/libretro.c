@@ -1949,6 +1949,7 @@ static void poll_guest_title(void)
     }
     bool supported = title_id == 0x54430001 && xemu_doa3_fps_supported();
     retro_atomic_store_relaxed_int(&guest_title_id, (int)title_id);
+    nv2a_set_title_id(title_id);
     retro_atomic_store_release_int(&doa3_supported, supported);
     retro_atomic_store_release_int(&ngb_supported,
                                    title_id == 0x5443000d && xemu_ngb_fps_supported());
@@ -4259,6 +4260,7 @@ RETRO_API void retro_unload_game(void)
     }
 
     retro_atomic_store_relaxed_int(&guest_title_id, 0);
+    nv2a_set_title_id(0);
     update_doa3_patch_visibility();
     game_loaded = false;
     emu_initialized = false;

@@ -2214,7 +2214,7 @@ static void vk_fragment_service(PGRAPHState *pg)
 }
 
 static GArray *vk_pump_states; /* renderer-lifetime covers then seed states */
-static bool vk_seed_done;
+static bool vk_seed_done, vk_seed_title_done;
 
 static void vk_pump_remember(const ShaderState *st)
 {
@@ -2241,7 +2241,7 @@ const ShaderState *pgraph_vk_seed_pump_states(unsigned *count)
  * time, per flip (vk_seed_step), as the ring frees. */
 static unsigned vk_seed_next;
 
-static void vk_seed_siblings(void)
+static void vk_seed_siblings(bool title)
 {
     if (!g_config.perf.shader_seeding) {
         return;
@@ -2251,15 +2251,19 @@ static void vk_seed_siblings(void)
         return;
     }
     unsigned n = 0;
-    ShaderState *states = pgraph_seed_dict_read(PGRAPH_SEED_VK_STATES,
-                                                sizeof(ShaderState), &n);
+    ShaderState *states = title
+        ? pgraph_seed_title_read(PGRAPH_SEED_VK_STATES, sizeof(ShaderState),
+                                 &n)
+        : pgraph_seed_dict_read(PGRAPH_SEED_VK_STATES, sizeof(ShaderState),
+                                &n);
 
     /* Learn like GL: the game's own seed (Vulkan section) is queued with the
      * embedded dictionary, and what the session drew is written back at
      * shutdown (vk_seed_write). */
     unsigned n_local = 0;
-    ShaderState *local = pgraph_seed_read(PGRAPH_SEED_VK_STATES,
-                                          sizeof(ShaderState), &n_local);
+    ShaderState *local = title
+        ? NULL : pgraph_seed_read(PGRAPH_SEED_VK_STATES, sizeof(ShaderState),
+                                  &n_local);
     if (!states && !local) {
         return;
     }
@@ -3012,8 +3016,13 @@ void pgraph_vk_seed_service(PGRAPHState *pg)
     if (!pg->vk_renderer_state->shader_objects.enabled) vk_pre_service(pg);
     if (!vk_seed_done && g_config.perf.shader_seeding && pgraph_seed_game_tag()) {
         vk_seed_done = true;
-        vk_seed_siblings();
+        vk_seed_siblings(false);
         if (pg->vk_renderer_state->shader_objects.enabled) vk_fragment_seed();
+    } else if (vk_seed_done && !vk_seed_title_done && !vk_seed_pending &&
+               g_config.perf.shader_seeding && pgraph_seed_title_known()) {
+        /* what the dictionary has for the title that runs */
+        vk_seed_title_done = true;
+        vk_seed_siblings(true);
     }
     if (g_config.perf.shader_seeding) {
         vk_fragment_service(pg);
@@ -3047,5 +3056,5 @@ void pgraph_vk_finalize_shaders(PGRAPHState *pg)
         g_array_free(vk_pump_states, TRUE);
         vk_pump_states = NULL;
     }
-    vk_seed_done = false;
+    vk_seed_done = vk_seed_title_done = false;
 }

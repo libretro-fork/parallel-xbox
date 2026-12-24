@@ -23,12 +23,13 @@ typedef struct {unsigned generation;} GArray;
 typedef struct {unsigned seed_writeback_complete;struct {bool enabled;} shader_objects;} PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
 static struct {struct {bool shader_seeding;} perf;} g_config;
-static bool vk_seed_done,tag,quiesced,pipeline_quiesced;
-static GArray *vk_pump_states,bank;
-static unsigned initialized,steps,freed,fragment_seeds,fragment_services;
+static bool vk_seed_done,vk_seed_title_done,tag,title_known,quiesced,pipeline_quiesced;
+static GArray *vk_pump_states,*vk_seed_pending,bank;
+static unsigned titles,initialized,steps,freed,fragment_seeds,fragment_services;
 static bool native_enabled;
 static const char *pgraph_seed_game_tag(void){CHECK(g_config.perf.shader_seeding);return tag?"fixture":NULL;}
-static void vk_seed_siblings(void){CHECK(!vk_pump_states);initialized++;bank.generation=initialized;vk_pump_states=&bank;}
+static bool pgraph_seed_title_known(void){return title_known;}
+static void vk_seed_siblings(bool title){CHECK(!vk_seed_pending);if(title){CHECK(vk_pump_states&&title_known);titles++;return;}CHECK(!vk_pump_states);vk_seed_pending=&bank;initialized++;bank.generation=initialized;vk_pump_states=&bank;}
 static void vk_seed_step(void){CHECK(g_config.perf.shader_seeding);steps++;}
 static void vk_pre_service(PGRAPHState *pg){CHECK(pg&&pg->vk_renderer_state);}
 static void vk_fragment_seed(void){CHECK(native_enabled&&vk_seed_done&&vk_pump_states&&g_config.perf.shader_seeding);fragment_seeds++;}
@@ -47,7 +48,8 @@ int main(void){
  PGRAPHVkState r={0};PGRAPHState pg={&r};
  for(unsigned generation=0;generation<6;generation++){
   native_enabled=generation>=3;r.shader_objects.enabled=native_enabled;
-  CHECK(!vk_pump_states&&!vk_seed_done);
+  CHECK(!vk_pump_states&&!vk_seed_done&&!vk_seed_title_done);
+  title_known=false;vk_seed_pending=NULL;
   quiesced=pipeline_quiesced=false;g_config.perf.shader_seeding=false;tag=true;
   unsigned old_steps=steps,old_fragment_seeds=fragment_seeds,old_fragment_services=fragment_services;
   pgraph_vk_seed_service();CHECK(initialized==generation&&steps==old_steps&&!vk_seed_done&&fragment_services==old_fragment_services);
@@ -56,6 +58,11 @@ int main(void){
   tag=true;pgraph_vk_seed_service();pgraph_vk_seed_service();
   CHECK(initialized==generation+1&&vk_seed_done&&vk_pump_states==&bank);
   CHECK(fragment_seeds==old_fragment_seeds+(unsigned)native_enabled&&fragment_services==old_fragment_services+3);
+  /* the title's states: once it is known, after the first queue, once */
+  title_known=true;pgraph_vk_seed_service();CHECK(titles==generation&&!vk_seed_title_done);
+  title_known=false;vk_seed_pending=NULL;pgraph_vk_seed_service();CHECK(titles==generation);
+  title_known=true;pgraph_vk_seed_service();pgraph_vk_seed_service();CHECK(titles==generation+1&&vk_seed_title_done&&initialized==generation+1);
+  old_fragment_services+=4;
   g_config.perf.shader_seeding=false;old_steps=steps;
   pgraph_vk_seed_service();CHECK(steps==old_steps&&initialized==generation+1&&fragment_services==old_fragment_services+3);
   pipeline_quiesced=true;pgraph_vk_finalize_shaders(&pg);
@@ -69,7 +76,8 @@ with tempfile.TemporaryDirectory(prefix='seed-lifetime-') as folder:
  command=[cc,'-std=gnu11','-O2','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fsanitize-undefined-trap-on-error',str(c),'-o',str(exe)]
  c.write_text(code);subprocess.run(command,check=True);subprocess.run([str(exe)],check=True)
  for label,old,new in [
-  ('stale one-shot flag','vk_seed_done = false;','/* missing flag reset */'),
+  ('stale one-shot flag','vk_seed_done = vk_seed_title_done = false;','/* missing flag reset */'),
+  ('title before the first queue ends',' && !vk_seed_pending &&',' &&'),
   ('native seed omitted','if (pg->vk_renderer_state->shader_objects.enabled) vk_fragment_seed();','/* native seed omitted */'),
   ('native seed on classic renderer','if (pg->vk_renderer_state->shader_objects.enabled) vk_fragment_seed();','vk_fragment_seed();'),
   ('fragment service omitted','        vk_fragment_service(pg);','        /* fragment service omitted */'),

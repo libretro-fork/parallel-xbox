@@ -66,6 +66,13 @@ void *pgraph_seed_read(int section, size_t itemsize, unsigned *count);
 /* Same, from the embedded dictionary. */
 void *pgraph_seed_dict_read(int section, size_t itemsize, unsigned *count);
 
+/* From the dictionary's entry for the running title. A console game's image
+ * can have any name, which is what the entries above go by, so its entry
+ * goes by its title ID, known once the game has started: "title:" and eight
+ * hexadecimal digits. Made by libretro/tests/seed-title.py from seed files. */
+bool pgraph_seed_title_known(void);
+void *pgraph_seed_title_read(int section, size_t itemsize, unsigned *count);
+
 /* Batch local + embedded reads in local-first order. Each returned items
  * array is independently owned by the caller; missing/stale sections are empty.
  * The local mapping and dictionary inflation are shared only within this call. */

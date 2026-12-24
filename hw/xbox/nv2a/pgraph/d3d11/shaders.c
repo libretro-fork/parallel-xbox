@@ -1248,7 +1248,8 @@ bool pgraph_d3d11_bind_sibling(PGRAPHState *pg)
 
 static ShaderState *seed_states;
 static unsigned seed_count, seed_next;
-static bool seed_read;
+static bool seed_read, seed_title_read;
+static unsigned seed_built_ahead;
 
 /* a seed's states into the queue, newest first; with covers, what covers
  * them instead: one dynamic sibling draws for many states */
@@ -1288,17 +1289,22 @@ static unsigned seed_take(GHashTable *seen, const ShaderState *from,
 /* What the game was seen drawing with here (its seed file), then what the
  * dictionary the core carries has for it: the states are the generators',
  * the same whichever renderer met them, so a game is built ahead from its
- * first play on. */
-static void seed_load(void)
+ * first play on. title: what the dictionary has for the title that runs,
+ * asked for once that is known. */
+static void seed_load(bool title)
 {
     unsigned n = 0, nd = 0, i, out = 0;
 #ifndef PGRAPH_D3D9
     unsigned any;
 #endif
-    ShaderState *local = pgraph_seed_read(PGRAPH_SEED_D3D_STATES,
-                                          sizeof(ShaderState), &n);
-    ShaderState *dict = pgraph_seed_dict_read(PGRAPH_SEED_VK_STATES,
-                                              sizeof(ShaderState), &nd);
+    ShaderState *local = title ? NULL
+                               : pgraph_seed_read(PGRAPH_SEED_D3D_STATES,
+                                                  sizeof(ShaderState), &n);
+    ShaderState *dict = title
+        ? pgraph_seed_title_read(PGRAPH_SEED_VK_STATES, sizeof(ShaderState),
+                                 &nd)
+        : pgraph_seed_dict_read(PGRAPH_SEED_VK_STATES, sizeof(ShaderState),
+                                &nd);
     GHashTable *seen;
 
     if (!local) {
@@ -1333,6 +1339,7 @@ static void seed_load(void)
     g_hash_table_destroy(seen);
     g_free(local);
     g_free(dict);
+    seed_built_ahead += out;
     seed_count = out;
     seed_next = 0;
 }
@@ -1354,7 +1361,12 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
         x12_seed_own(r->device, r->blit_vs, r->clear_ps);
         x12_seed_own(r->device, r->blit_vs, r->overlay_ps);
 #endif
-        seed_load();
+        seed_load(false);
+    } else if (seed_read && !seed_states && !seed_title_read &&
+               pgraph_seed_title_known()) {
+        /* a stage the queue before it built is found, not built again */
+        seed_title_read = true;
+        seed_load(true);
     }
     if (!seed_states || !spec_start()) {
         return;
@@ -1378,7 +1390,9 @@ static void seed_collect(Lru *lru, LruNode *node, void *opaque)
     D3D11ShaderBinding *b = container_of(node, D3D11ShaderBinding, node);
     GArray *states = opaque;
 
-    if (b->initialized && !b->failed && b->drawn) {
+    /* not what stood in for a state: made from the state when it is read */
+    if (b->initialized && !b->failed && b->drawn &&
+        !binding_runs_any(&b->state) && !b->state.psh.combiner_dynamic) {
         g_array_append_val(states, b->state);
     }
 }
@@ -1403,7 +1417,7 @@ void pgraph_d3d11_seed_write(PGRAPHState *pg)
                     "%u built ahead, %u built at a draw; "
                     "%d stages compiled, %d shared; "
                     "%u first drawn through the stage for any program",
-                    total, added, seed_count, built_at_draw,
+                    total, added, seed_built_ahead, built_at_draw,
                     retro_atomic_load_relaxed_int(&stage_compiled),
                     retro_atomic_load_relaxed_int(&stage_shared),
                     met_through_any);
@@ -1452,8 +1466,8 @@ void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
     retro_eventcount_free(&r->seed_writeback_complete);
     g_free(seed_states);
     seed_states = NULL;
-    seed_read = false;
-    seed_count = built_at_draw = met_through_any = 0;
+    seed_read = seed_title_read = false;
+    seed_built_ahead = seed_count = built_at_draw = met_through_any = 0;
     retro_atomic_store_relaxed_int(&stage_compiled, 0);
     retro_atomic_store_relaxed_int(&stage_shared, 0);
     /* what is queued is skipped, what is being built lands later */

@@ -25,6 +25,8 @@
 #include "hw/xbox/nv2a/pgraph/pgraph.h"
 #include "hw/xbox/nv2a/pgraph/seed.h"
 #include <encodings/deflate.h>
+#include <retro_atomic.h>
+#include "hw/xbox/nv2a/nv2a.h"
 #include <streams/file_stream.h>
 #include "data/shader_seeds.bin.h"
 
@@ -192,10 +194,9 @@ typedef struct SeedDictEntry {
     uint32_t z_len;
 } SeedDictEntry;
 
-static uint8_t *seed_dict_open(size_t *length)
+static uint8_t *seed_dict_open_entry(const char *tag, size_t *length)
 {
     *length = 0;
-    const char *tag = pgraph_seed_game_tag();
     /* An entry name holds at most 31 characters and its NUL. */
     if (!tag || strlen(tag) >= sizeof_field(SeedDictEntry, game)) {
         return NULL;
@@ -243,6 +244,42 @@ static uint8_t *seed_dict_open(size_t *length)
         return items;
     }
     return NULL;
+}
+
+static uint8_t *seed_dict_open(size_t *length)
+{
+    return seed_dict_open_entry(pgraph_seed_game_tag(), length);
+}
+
+/* of the running title (nv2a_set_title_id), 0: not known */
+static retro_atomic_int_t seed_title;
+
+void nv2a_set_title_id(uint32_t title)
+{
+    if ((uint32_t)retro_atomic_load_relaxed_int(&seed_title) != title) {
+        retro_atomic_store_relaxed_int(&seed_title, (int)title);
+    }
+}
+
+bool pgraph_seed_title_known(void)
+{
+    return retro_atomic_load_relaxed_int(&seed_title) != 0;
+}
+
+void *pgraph_seed_title_read(int section, size_t itemsize, unsigned *count)
+{
+    char name[sizeof_field(SeedDictEntry, game)];
+    size_t length;
+    uint8_t *raw;
+    void *items;
+
+    *count = 0;
+    snprintf(name, sizeof(name), "title:%08x",
+             (unsigned)retro_atomic_load_relaxed_int(&seed_title));
+    raw = seed_dict_open_entry(name, &length);
+    items = raw ? seed_find(raw, length, section, itemsize, count) : NULL;
+    g_free(raw);
+    return items;
 }
 
 void *pgraph_seed_dict_read(int section, size_t itemsize, unsigned *count)

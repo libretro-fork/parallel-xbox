@@ -135,6 +135,16 @@ whose shaders this build no longer writes is never made, and is the first to
 go when the file is full. A first play has no file: there the rules under
 "What is not in it" are all there is.
 
+## Memory for textures
+
+Sampled textures are placed in blocks of 64 MB (`tex_place`), in units of
+64 KB, first fit, and give their units back when the GPU is through with
+them. The worker makes the next block when half of the last is taken. A
+draw that samples a new texture then makes no call to the system for memory,
+where a game that comes to a new place makes hundreds of textures within a
+few frames. Render targets, depth surfaces, frames and textures above 16 MB
+have memory of their own.
+
 ## Textures let go of
 
 A texture released is kept for the next of the same description, up to 512

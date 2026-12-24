@@ -66,6 +66,18 @@ written by the draw thread and the worker with no lock (a slot is claimed,
 filled, published, and not touched again); it is emptied on the draw
 thread when the renderer is gone and the worker has nothing in hand.
 
+The dictionary the core carries goes by the name of a game's image, which
+suits the arcade games. A console game's image can have any name, so its
+entry goes by the title ID (`title:54430001`, Dead or Alive 3) and is read
+when the game has started, on Direct3D and Vulkan. It holds the shader
+states seed files recorded, on either:
+
+    python3 libretro/tests/seed-title.py data/shader_seeds.bin <title ID> <seed files>
+
+A list of the 160 pixel stage families the arcade games draw with was tried
+for games with no entry. With Dead or Alive 3 as one 28 states were still
+compiled at draws, so there is none.
+
 ## Points
 
 Direct3D draws a point one pixel wide and has no point coordinates. A point

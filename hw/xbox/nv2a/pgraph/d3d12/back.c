@@ -61,6 +61,10 @@ static const GUID x12_IID_PipelineState = {
     0x765a30f3, 0xf624, 0x4c6f,
     { 0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45 }
 };
+static const GUID x12_IID_Heap = {
+    0x6b3b2502, 0x6e51, 0x45b3,
+    { 0x90, 0xee, 0x98, 0x84, 0x26, 0x5e, 0x8d, 0xf3 }
+};
 static const GUID x12_IID_QueryHeap = {
     0x0d9658ae, 0xed45, 0x469e,
     { 0xa6, 0x1d, 0x97, 0x0e, 0xc5, 0x83, 0xca, 0xb4 }
@@ -84,6 +88,10 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 #define X12_SPARES 64
 #define X12_SPARE_BYTES ((UINT64)512 << 20)
 #define X12_RECIPES 4096
+/* sampled textures lie in blocks of this many 64 KB units */
+#define X12_BLOCKS 64
+#define X12_BLOCK_UNITS 1024
+#define X12_BLOCK_LARGEST (X12_BLOCK_UNITS / 4)
 #define X12_PARK_SUBMITS 64
 
 typedef struct X12 X12;
@@ -101,6 +109,7 @@ typedef struct X12Tex {
     unsigned depth;       /* a volume's slices, else 0 */
     ID3D12Resource *res;  /* NULL: staging */
     D3D12_RESOURCE_STATES state;
+    uint32_t range;       /* where it lies in a block (block_take), or 0 */
     unsigned planes;
     bool frame;           /* handed to the frontend: left in rest */
     D3D12_RESOURCE_STATES rest;
@@ -248,6 +257,7 @@ struct X12 {
     struct {
         IUnknown *p;
         unsigned fence;
+        uint32_t range;
     } retire[X12_RETIRE];
     unsigned retire_r, retire_w;
     struct {
@@ -261,10 +271,20 @@ struct X12 {
         ID3D12Resource *res;
         D3D12_RESOURCE_DESC desc;
         D3D12_RESOURCE_STATES state;
+        uint32_t range;
         UINT64 bytes;
     } spare[X12_SPARES]; /* oldest first */
     unsigned n_spare;
     UINT64 spare_bytes;
+    struct {
+        ID3D12Heap *heap;
+        uint32_t used[X12_BLOCK_UNITS / 32];
+        unsigned units;
+    } block[X12_BLOCKS];
+    unsigned n_block;
+    /* the next block, made by the worker while there is room in the last */
+    retro_atomic_int_t block_state; /* BLOCK_* */
+    ID3D12Heap *block_next;         /* the worker's until BLOCK_MADE */
 
     X12Heap rtv, dsv, srv, sampler;
     ID3D12DescriptorHeap *vis_srv, *vis_sampler;
@@ -348,14 +368,18 @@ static unsigned pending(X12 *x)
     return x->submitted + 1;
 }
 
+static void block_give(X12 *x, uint32_t range);
+
 static void retire_drain(X12 *x)
 {
     while (x->retire_r != x->retire_w &&
            (int)(x->completed - x->retire[x->retire_r % X12_RETIRE].fence) >=
                0) {
-        IUnknown *p = x->retire[x->retire_r++ % X12_RETIRE].p;
+        unsigned i = x->retire_r++ % X12_RETIRE;
+        IUnknown *p = x->retire[i].p;
 
         p->lpVtbl->Release(p);
+        block_give(x, x->retire[i].range);
     }
 }
 
@@ -370,7 +394,8 @@ enum {
     W_SAMPLER_TABLES, W_END, W_SITES
 };
 static unsigned st_waits[W_SITES], st_submits, st_pso_cold, st_pso_warm,
-                st_pso_ahead, st_pso_seeded, st_tex, st_tex_spare;
+                st_pso_ahead, st_pso_seeded, st_tex, st_tex_spare,
+                st_tex_placed, st_blocks;
 
 static void wait_for(X12 *x, unsigned value, int site)
 {
@@ -388,7 +413,7 @@ static void wait_for(X12 *x, unsigned value, int site)
     completed(x);
 }
 
-static void retire(X12 *x, void *p)
+static void retire_range(X12 *x, void *p, uint32_t range)
 {
     if (!p) {
         return;
@@ -398,7 +423,13 @@ static void retire(X12 *x, void *p)
         retire_drain(x);
     }
     x->retire[x->retire_w % X12_RETIRE].p = p;
+    x->retire[x->retire_w % X12_RETIRE].range = range;
     x->retire[x->retire_w++ % X12_RETIRE].fence = pending(x);
+}
+
+static void retire(X12 *x, void *p)
+{
+    retire_range(x, p, 0);
 }
 
 static void transition(X12 *x, X12Tex *t, D3D12_RESOURCE_STATES state)
@@ -906,6 +937,153 @@ static void upload(X12 *x, X12Tex *t, unsigned sub, const uint8_t *src,
 
 static unsigned texel_bytes(DXGI_FORMAT f);
 
+/* --- Memory for sampled textures ---------------------------------------------
+ *
+ * A texture with memory of its own is a call to the system for it, at the
+ * draw that first samples the texture, and a game that comes to a new place
+ * makes hundreds within a few frames. They are placed in blocks instead,
+ * which the worker makes ahead: 64 MB, in units of 64 KB, taken first fit
+ * and given back once the GPU is through with the texture. */
+enum { BLOCK_NONE, BLOCK_ASKED, BLOCK_MADE };
+
+static ID3D12Heap *block_make(X12 *x)
+{
+    D3D12_HEAP_DESC hd;
+    ID3D12Heap *heap = NULL;
+
+    memset(&hd, 0, sizeof(hd));
+    hd.SizeInBytes = (UINT64)X12_BLOCK_UNITS << 16;
+    hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    hd.Alignment = 65536;
+    hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+    if (FAILED(ID3D12Device_CreateHeap(x->dev, &hd, &x12_IID_Heap,
+                                       (void **)&heap))) {
+        heap = NULL;
+    }
+    return heap;
+}
+
+static void block_ask(X12 *x);
+
+/* the block the worker made, if it has */
+static bool block_land(X12 *x)
+{
+    ID3D12Heap *heap;
+
+    if (retro_atomic_load_acquire_int(&x->block_state) != BLOCK_MADE) {
+        return false;
+    }
+    heap = x->block_next;
+    x->block_next = NULL;
+    retro_atomic_store_relaxed_int(&x->block_state, BLOCK_NONE);
+    if (!heap) {
+        return false;
+    }
+    x->block[x->n_block].heap = heap;
+    x->block[x->n_block].units = 0;
+    memset(x->block[x->n_block++].used, 0, sizeof(x->block[0].used));
+    st_blocks++;
+    return true;
+}
+
+/* so many units in a row; (block << 24 | first << 12 | units) + 1, or 0 */
+static uint32_t block_take(X12 *x, unsigned units)
+{
+    unsigned b, i, run;
+
+    if (!units || units > X12_BLOCK_LARGEST) {
+        return 0;
+    }
+    do {
+        for (b = 0; b < x->n_block; b++) {
+            uint32_t *used = x->block[b].used;
+
+            if (X12_BLOCK_UNITS - x->block[b].units < units) {
+                continue;
+            }
+            for (i = run = 0; i < X12_BLOCK_UNITS; i++) {
+                if (!(i & 31) && used[i / 32] == 0xffffffffu) {
+                    run = 0;
+                    i += 31;
+                    continue;
+                }
+                run = (used[i / 32] >> (i & 31) & 1) ? 0 : run + 1;
+                if (run == units) {
+                    unsigned first = i + 1 - units, k;
+
+                    for (k = first; k <= i; k++) {
+                        used[k / 32] |= 1u << (k & 31);
+                    }
+                    x->block[b].units += units;
+                    if (b + 1 == x->n_block &&
+                        x->block[b].units > X12_BLOCK_UNITS / 2) {
+                        block_ask(x);
+                    }
+                    return ((uint32_t)b << 24 | first << 12 | units) + 1;
+                }
+            }
+        }
+    } while (block_land(x));
+    block_ask(x);
+    return 0;
+}
+
+static void block_give(X12 *x, uint32_t range)
+{
+    unsigned b, first, units, k;
+
+    if (!range--) {
+        return;
+    }
+    b = range >> 24;
+    first = range >> 12 & 0xfff;
+    units = range & 0xfff;
+    for (k = first; k < first + units; k++) {
+        x->block[b].used[k / 32] &= ~(1u << (k & 31));
+    }
+    x->block[b].units -= units;
+}
+
+/* the texture in a block: false when there is no room, or it is no kind of
+ * texture that goes there, and it gets memory of its own */
+static bool tex_place(X12 *x, X12Tex *t, const D3D12_RESOURCE_DESC *rd)
+{
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    D3D12_RESOURCE_BARRIER b;
+
+    if (rd->Flags) {
+        return false;
+    }
+    /* the method returns its structure through a pointer (heap_cpu_start) */
+    ((void (STDMETHODCALLTYPE *)(ID3D12Device *,
+                                 D3D12_RESOURCE_ALLOCATION_INFO *, UINT, UINT,
+                                 const D3D12_RESOURCE_DESC *))(void *)
+         x->dev->lpVtbl->GetResourceAllocationInfo)(x->dev, &info, 0, 1, rd);
+    if (info.Alignment > 65536 ||
+        info.SizeInBytes > (UINT64)X12_BLOCK_LARGEST << 16) {
+        return false;
+    }
+    t->range = block_take(x, (unsigned)((info.SizeInBytes + 65535) >> 16));
+    if (!t->range) {
+        return false;
+    }
+    if (FAILED(ID3D12Device_CreatePlacedResource(
+            x->dev, x->block[(t->range - 1) >> 24].heap,
+            (UINT64)((t->range - 1) >> 12 & 0xfff) << 16, rd, t->state, NULL,
+            &x12_IID_Resource, (void **)&t->res))) {
+        block_give(x, t->range);
+        t->range = 0;
+        t->res = NULL;
+        return false;
+    }
+    /* another texture may have been there */
+    memset(&b, 0, sizeof(b));
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+    b.Aliasing.pResourceAfter = t->res;
+    ID3D12GraphicsCommandList_ResourceBarrier(x->list, 1, &b);
+    return true;
+}
+
 /* Making a texture takes the driver memory from the system, which it hands
  * over cleared: milliseconds for a target at a high internal resolution,
  * at the draw that needs it. One let go of is kept for the next of the same
@@ -913,7 +1091,8 @@ static unsigned texel_bytes(DXGI_FORMAT f);
  * along, so it can be written at once, whatever the GPU still has to read
  * of what it held. */
 static ID3D12Resource *spare_take(X12 *x, const D3D12_RESOURCE_DESC *rd,
-                                  D3D12_RESOURCE_STATES *state)
+                                  D3D12_RESOURCE_STATES *state,
+                                  uint32_t *range)
 {
     unsigned i;
 
@@ -922,6 +1101,7 @@ static ID3D12Resource *spare_take(X12 *x, const D3D12_RESOURCE_DESC *rd,
             ID3D12Resource *res = x->spare[i].res;
 
             *state = x->spare[i].state;
+            *range = x->spare[i].range;
             x->spare_bytes -= x->spare[i].bytes;
             x->n_spare--;
             memmove(&x->spare[i], &x->spare[i + 1],
@@ -934,7 +1114,7 @@ static ID3D12Resource *spare_take(X12 *x, const D3D12_RESOURCE_DESC *rd,
 
 static void spare_drop(X12 *x)
 {
-    retire(x, x->spare[0].res);
+    retire_range(x, x->spare[0].res, x->spare[0].range);
     x->spare_bytes -= x->spare[0].bytes;
     x->n_spare--;
     memmove(&x->spare[0], &x->spare[1], x->n_spare * sizeof(x->spare[0]));
@@ -958,12 +1138,13 @@ static void spare_keep(X12 *x, X12Tex *t)
         spare_drop(x);
     }
     if (bytes > X12_SPARE_BYTES) {
-        retire(x, t->res);
+        retire_range(x, t->res, t->range);
         return;
     }
     x->spare[x->n_spare].res = t->res;
     x->spare[x->n_spare].desc = rd;
     x->spare[x->n_spare].state = t->state;
+    x->spare[x->n_spare].range = t->range;
     x->spare[x->n_spare++].bytes = bytes;
     x->spare_bytes += bytes;
 }
@@ -1031,7 +1212,7 @@ HRESULT x12_tex(void *xv, const D3D11_TEXTURE2D_DESC *desc, unsigned depth,
                    ? D3D12_RESOURCE_STATE_DEPTH_WRITE
                    : D3D12_RESOURCE_STATE_COPY_DEST;
     if (!(desc->MiscFlags & D3D11_RESOURCE_MISC_SHARED)) {
-        t->res = spare_take(x, &rd, &t->state);
+        t->res = spare_take(x, &rd, &t->state, &t->range);
     }
     if (t->res) {
         st_tex_spare++;
@@ -1039,6 +1220,9 @@ HRESULT x12_tex(void *xv, const D3D11_TEXTURE2D_DESC *desc, unsigned depth,
             /* a barrier between the copy it had and the one it gets */
             transition(x, t, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         }
+    } else if (!(desc->MiscFlags & D3D11_RESOURCE_MISC_SHARED) &&
+               tex_place(x, t, &rd)) {
+        st_tex_placed++;
     } else {
         st_tex++;
         if (FAILED(ID3D12Device_CreateCommittedResource(
@@ -1805,6 +1989,7 @@ typedef struct X12PsoJob {
     X12Recipe r;
     X12Shader *vs, *gs, *ps; /* held */
     bool seeded;             /* not one: the seeded ones of these shaders */
+    bool block;              /* nor those: a block for textures */
     ID3D12PipelineState *pso;
     bool busy;               /* the render thread's */
 } X12PsoJob;
@@ -1830,7 +2015,10 @@ static void pso_worker_fn(void *opaque)
         retro_spsc_read(&pso_in, &slot, sizeof(slot));
         job = &pso_jobs[slot % X12_PSO_JOBS];
         job->pso = NULL;
-        if (job->seeded) {
+        if (job->block) {
+            job->x->block_next = block_make(job->x);
+            retro_atomic_store_release_int(&job->x->block_state, BLOCK_MADE);
+        } else if (job->seeded) {
             seeded_make(job->x, job->vs, job->gs, job->ps);
         } else {
             job->pso = recipe_make(job->x, &job->r, job->vs, job->gs,
@@ -1941,6 +2129,10 @@ static unsigned pso_land(X12 *x)
 
         retro_spsc_read(&pso_out, &slot, sizeof(slot));
         job = &pso_jobs[slot % X12_PSO_JOBS];
+        if (job->block) {
+            job->busy = false;
+            continue;
+        }
         if (job->pso) {
             shaders_compiled(job->vs, job->gs, job->ps);
         }
@@ -2007,12 +2199,17 @@ static X12PsoJob *pso_job(X12 *x, X12Shader *vs, X12Shader *gs,
             job->vs = vs;
             job->gs = gs;
             job->ps = ps;
+            job->seeded = false;
+            job->block = !vs;
+            job->busy = true;
+            if (!vs) {
+                return job;
+            }
             x12_addref(vs);
             if (gs) {
                 x12_addref(gs);
             }
             x12_addref(ps);
-            job->busy = true;
             return job;
         }
     }
@@ -2025,6 +2222,22 @@ static void pso_send(X12PsoJob *job)
 
     retro_spsc_write(&pso_in, &i, sizeof(i));
     retro_eventcount_notify(&pso_ec);
+}
+
+/* one block at a time from the worker */
+static void block_ask(X12 *x)
+{
+    X12PsoJob *job;
+
+    if (!pso_started || x->n_block == X12_BLOCKS ||
+        retro_atomic_load_relaxed_int(&x->block_state) != BLOCK_NONE) {
+        return;
+    }
+    job = pso_job(x, NULL, NULL, NULL);
+    if (job) {
+        retro_atomic_store_relaxed_int(&x->block_state, BLOCK_ASKED);
+        pso_send(job);
+    }
 }
 
 int x12_pso_ready(void *xv)
@@ -2050,7 +2263,7 @@ int x12_pso_ready(void *xv)
         return 1; /* made at the draw */
     }
     for (i = 0; i < X12_PSO_JOBS; i++) {
-        if (pso_jobs[i].busy && !pso_jobs[i].seeded &&
+        if (pso_jobs[i].busy && !pso_jobs[i].seeded && !pso_jobs[i].block &&
             !memcmp(&pso_jobs[i].key, &k, sizeof(k))) {
             return 0; /* on its way */
         }
@@ -2743,11 +2956,12 @@ void x12_report(void)
                 "more from the game's seed",
                 st_pso_cold + st_pso_warm, st_pso_cold, st_pso_ahead,
                 st_pso_seeded);
-    info_report("nv2a: d3d12: textures: %u made, %u taken from those let "
-                "go of", st_tex, st_tex_spare);
+    info_report("nv2a: d3d12: textures: %u with memory of their own, %u "
+                "placed in %u blocks, %u taken from those let go of",
+                st_tex, st_tex_placed, st_blocks, st_tex_spare);
     memset(st_waits, 0, sizeof(st_waits));
     st_submits = st_pso_cold = st_pso_warm = st_pso_ahead = 0;
-    st_pso_seeded = st_tex = st_tex_spare = 0;
+    st_pso_seeded = st_tex = st_tex_spare = st_tex_placed = 0;
 }
 
 static void device_free(X12 *x)
@@ -2791,6 +3005,10 @@ static void device_free(X12 *x)
             ((IUnknown *)(p))->lpVtbl->Release((IUnknown *)(p)); \
         } \
     } while (0)
+    block_land(x);
+    for (i = 0; i < x->n_block; i++) {
+        X12_DROP(x->block[i].heap);
+    }
     X12_DROP(x->zero);
     X12_DROP(x->qread);
     X12_DROP(x->qheap);
@@ -3008,6 +3226,10 @@ void *x12_create(void *device, void *shared)
     }
     x->recipes = g_malloc_n(X12_RECIPES, sizeof(X12Recipe));
     pso_start();
+    /* the first block now, the second on the worker once half is taken */
+    x->block_next = block_make(x);
+    retro_atomic_store_relaxed_int(&x->block_state, BLOCK_MADE);
+    block_land(x);
     x->topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
     x->factor[0] = x->factor[1] = x->factor[2] = x->factor[3] = 1.0f;
     {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Direct3D 11 and 12, Vulkan: Dead or Alive 3 has an entry in the shader dictionary, so its first play builds its shaders ahead. On Direct3D 12 8 states are compiled at a draw in its first 5000 frames, from 18 to 22 in its first 4000. Entries for console games go by title ID, since their images can have any name; `libretro/tests/seed-title.py` makes one from the seed files a game's play has left.
+- Direct3D 12: textures are placed in blocks of memory a worker makes ahead, instead of each asking the system for memory at the draw that first samples it. Of 979 textures in Dead or Alive 3's first 5000 frames 30 still do.
+- Direct3D 9, 11 and 12: a game's seed file has the states it drew with and no longer also the stand-ins some were first drawn through.
 - Direct3D 12: frames are handed to RetroArch without a copy. The core asks for version 2 of its Direct3D 12 interface, which reads the renderer's texture where it is; version 1 copied the whole frame on the core's thread, 5760x3840 pixels at 8x Internal Resolution. A frame the frontend still reads is never drawn into, with either version, and a frame is waited for at its own fence value instead of at whatever the renderer had submitted since.
 - Direct3D 12: the pipeline states a game was drawn with are kept in its seed file (`shader_seeds/<game>.seed`, with Smooth First Play on) and made on the workers when it is played again. They were made again at the draws that first needed them in every session, which stutters. From Dead or Alive 3's start to frame 4000: 48 made at a draw in the first play, 9 in the second and 2 in the third.
 - Direct3D 12: a surface without alpha that is sampled as a texture is read as it is, with an alpha of one, instead of being drawn into a copy first.

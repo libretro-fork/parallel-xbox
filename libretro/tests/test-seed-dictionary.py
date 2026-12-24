@@ -19,6 +19,19 @@ with tempfile.TemporaryDirectory(prefix='seed-dictionary-') as tmp:
  (d/'test.c').write_text(code);exe=d/'test'
  subprocess.run([cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-ffunction-sections','-fdata-sections','-fsanitize=address,undefined','-I'+str(d),'-I'+str(r),'-I'+str(r/'deps/spirv-headers/include'),str(d/'test.c'),str(r/'hw/xbox/nv2a/pgraph/spv/vsh.c'),str(r/'hw/xbox/nv2a/pgraph/spv/psh.c'),'-Wl,--gc-sections','-lz','-o',str(exe)],check=True)
  source=r/'data/shader_seeds.bin'
+ # seed-title.py: an entry by title ID, replaced when made again, with the
+ # states of a seed file as Direct3D writes them and every other entry kept
+ # byte for byte; and the dictionary has the console title it ships with.
+ names=lambda b:[b[12+i*40:44+i*40].rstrip(b'\0') for i in range(struct.unpack_from('<I',b,8)[0])]
+ shipped=source.read_bytes();assert b'title:54430001' in names(shipped)
+ copy=d/'dictionary.bin';copy.write_bytes(shipped);seed=d/'a.seed'
+ for fill in (1,2):
+  seed.write_bytes(struct.pack('<8I',0x44455358,1,1,0,5,8,3,0)+bytes([fill])*16+b'\3'*8)
+  subprocess.run([sys.executable,str(r/'libretro/tests/seed-title.py'),str(copy),'0000abcd',str(seed)],check=True,stdout=subprocess.DEVNULL)
+ made=copy.read_bytes();n=len(names(shipped));assert names(made)==names(shipped)+[b'title:0000abcd']
+ assert made[12:12+n*40]==shipped[12:12+n*40]
+ body=shipped[12+n*40:];assert made[12+(n+1)*40:][:len(body)]==body
+ assert zlib.decompress(made[12+(n+1)*40+len(body):])==struct.pack('<8I',0x44455358,1,1,0,3,8,2,0)+b'\2'*8+b'\3'*8
  subprocess.run([str(exe),str(source)],check=True,timeout=60)
  bad=subprocess.run([str(exe),str(source),'--omit-migration'],capture_output=True,timeout=60)
  assert bad.returncode and b'fragment eligibility' in bad.stderr

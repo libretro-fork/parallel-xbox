@@ -1959,6 +1959,10 @@ d3d_run() {
        grep -Eq "pipeline states: .* [1-9][0-9]* more from the game's seed" \
          "$work/gpu_d12_seed_second.txt" && [ "${p2:-99}" -lt "${p1:-0}" ] || {
          echo "FAIL: Direct3D 12: the seed's pipeline states were made at a draw: ${p1:-?} the first time, ${p2:-?} the second"; exit 1; }
+       # ...and the textures it samples lie in blocks
+       grep -Eq "textures: .* [1-9][0-9]* placed in [1-9]" \
+         "$work/gpu_d12_seed_second.txt" || {
+         echo "FAIL: Direct3D 12: no texture was placed in a block: $(grep 'textures:' "$work/gpu_d12_seed_second.txt")"; exit 1; }
      fi
      # The dictionary the core carries has the states of the arcade games,
      # as the generators have them whichever renderer met them: the test
