@@ -1491,10 +1491,10 @@ overlay_check() {
     ov_what=$1; shift
     echo "== the video overlay and flat shading, $ov_what"
     timeout 900 $h "$(path "$core")" "$(path "$work/sysg")" $gpu "$@" \
-      --guest-frames 0x30000c --frames 5630 --strict \
+      --guest-frames 0x30000c --frames 5770 --strict \
       --pixel 5410:200:150 --pixel 5410:440:350 --pixel 5430:320:200 \
       --pixel 5450:320:200 --pixel 5505:320:250 --pixel 5525:320:250 \
-      --pixel 5525:20:20 --pixel 5615:320:250 \
+      --pixel 5525:20:20 --pixel 5615:320:250 --pixel 5700:320:250 \
       --pixel 470:32:120 --pixel 470:10:120 --pixel 480:10:120 \
       --pixel 484:10:120 --pixel 505:10:120 --pixel 5305:90:310 \
       --pixel 5305:120:310 --pixel 5305:72:310 --pixel 5305:90:340 \
@@ -1532,6 +1532,10 @@ overlay_check() {
     # frames, where the depth buffer of a cube map's faces is bound so.
     grep -q "^pixel_5615_320_250=0x00ff00$" "$work/gpu_overlay.txt" || {
         echo "FAIL: $ov_what: a surface bound swizzled and not by turns lost its picture: $(grep "^pixel_5615_320_250=" "$work/gpu_overlay.txt")"; exit 1; }
+    # The red triangle every frame over 24 others whose constants change
+    # (frames 5640 to 5759).
+    grep -q "^pixel_5700_320_250=0xff0000$" "$work/gpu_overlay.txt" || {
+        echo "FAIL: $ov_what: the triangle drawn every frame: $(grep "^pixel_5700_320_250=" "$work/gpu_overlay.txt")"; exit 1; }
     case "$ov_what" in
     Direct3D*)
         n=$(sed -n 's/.*: \([0-9]*\) surfaces read back to RAM as another took their place.*/\1/p' "$work/gpu_overlay.txt" | tail -1)
@@ -1863,6 +1867,21 @@ d3d_run() {
          echo "FAIL: Direct3D $dn: no draw went through the stage that runs any program: $(grep 'shader seed' "$work/gpu_d${dn}_any.txt")"; exit 1; }
      fi
      if [ "$dn" = 12 ]; then
+     # Constants live in pages the renderer starts over once the GPU has
+     # read them. A draw whose constants are not written again (a menu's,
+     # the same every frame) read whatever the page held by then: Dead or
+     # Alive 3's character select was drawn at another size and place.
+     # XEMU_D3D12_CB_PAGE makes the pages small enough to come round within
+     # the ROM's frames 5640 to 5759.
+     echo "== constants kept across the pages they are put in, Direct3D $dn"
+     XEMU_D3D12_CB_PAGE=65536 timeout 900 $h "$(path "$core")" \
+       "$(path "$work/sysg")" $gpu $d11 \
+       --guest-frames 0x30000c --frames 5770 --strict \
+       --pixel 5660:320:250 --pixel 5700:320:250 --pixel 5750:320:250 \
+       --pixel 5750:20:20 >"$work/gpu_d${dn}_cb.txt" 2>&1
+     d11_want "$work/gpu_d${dn}_cb.txt" "constants" \
+       "pixel_5660_320_250=0xff0000" "pixel_5700_320_250=0xff0000" \
+       "pixel_5750_320_250=0xff0000" "pixel_5750_20_20=0x0000ff"
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
@@ -1940,8 +1959,11 @@ d3d_run() {
      if [ "$dn" = 9 ]; then
        # A lost device: the renderer starts over on a new one, and the
        # frames drawn after are the frames a run that lost nothing has.
+       # The loss is counted in frames the renderer hands over, which are
+       # fewer than the frontend's on a slow host: early enough to come
+       # in every run (at 262 it once did not come at all).
        echo "== a lost device, Direct3D 9"
-       XEMU_D3D9_LOSE_AT=262 timeout 300 $h "$(path "$core")" \
+       XEMU_D3D9_LOSE_AT=200 timeout 300 $h "$(path "$core")" \
          "$(path "$work/sysg")" $gpu $d11 --frames 485 --strict \
          --pixel 270:320:100 --pixel 345:320:100 --pixel 460:320:120 \
          >"$work/gpu_d9_lost.txt" 2>&1

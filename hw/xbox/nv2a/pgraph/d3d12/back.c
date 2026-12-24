@@ -111,6 +111,7 @@ typedef struct X12Page {
     uint8_t *ptr;
     UINT64 va;
     unsigned fence;
+    unsigned gen; /* times it was started over */
 } X12Page;
 
 typedef struct X12Pages {
@@ -124,7 +125,14 @@ typedef struct X12Buffer {
     unsigned bind;
     size_t size;
     X12Pages pages; /* vertices and indices: the buffer, a page at a time */
-    UINT64 va;      /* constants: where the last map put them */
+    /* constants: what the buffer holds, and where a draw last put it. The
+     * pages constants go to are started over once the GPU has read them,
+     * so a buffer that is not written again is put in a page again when
+     * a draw finds its page started over */
+    uint8_t *shadow;
+    UINT64 va;
+    unsigned cb_page, cb_gen;
+    bool cb_dirty;
 } X12Buffer;
 
 typedef struct X12View {
@@ -525,6 +533,7 @@ static void pages_next(X12 *x, X12Pages *pg)
         for (i = 0; i < pg->n; i++) {
             if (i != pg->cur && (int)(x->completed - pg->p[i].fence) >= 0) {
                 pg->cur = i;
+                pg->p[i].gen++;
                 return;
             }
         }
@@ -537,6 +546,7 @@ static void pages_next(X12 *x, X12Pages *pg)
         i = (pg->cur + 1) % pg->n;
         wait_for(x, pg->p[i].fence, W_PAGE);
         pg->cur = i;
+        pg->p[i].gen++;
     }
 }
 
@@ -567,6 +577,37 @@ static void pages_free(X12 *x, X12Pages *pg)
         retire(x, pg->p[i].res);
     }
     pg->n = 0;
+}
+
+/* Where the GPU reads a constant buffer for the draw being made: in the
+ * page it was last put in while that page still holds it, else in the
+ * current one, from what the buffer holds. The page is the GPU's until
+ * the commands of this draw are through. */
+static UINT64 cb_place(X12 *x, X12Buffer *b)
+{
+    X12Pages *pg = &x->cb_pages;
+
+    if (!b || !b->shadow) {
+        return x->zero_va;
+    }
+    if (b->cb_dirty || !b->va || b->cb_page >= pg->n ||
+        pg->p[b->cb_page].gen != b->cb_gen) {
+        ID3D12Resource *r;
+        UINT64 offset;
+        size_t size = (b->size + 255) & ~(size_t)255;
+        uint8_t *to = pages_alloc(x, pg, size, 256, &r, &offset);
+
+        if (!to) {
+            return x->zero_va;
+        }
+        memcpy(to, b->shadow, size);
+        b->cb_page = pg->cur;
+        b->cb_gen = pg->p[pg->cur].gen;
+        b->va = pg->p[pg->cur].va + offset;
+        b->cb_dirty = false;
+    }
+    pg->p[b->cb_page].fence = pending(x);
+    return b->va;
 }
 
 /* --- Descriptors ----------------------------------------------------------- */
@@ -998,6 +1039,9 @@ HRESULT x12_buffer(void *xv, const D3D11_BUFFER_DESC *desc, void **out)
     b->bind = desc->BindFlags;
     b->size = desc->ByteWidth;
     b->pages.size = desc->ByteWidth;
+    if (b->bind & D3D11_BIND_CONSTANT_BUFFER) {
+        b->shadow = g_malloc0((b->size + 255) & ~(size_t)255);
+    }
     *out = b;
     return S_OK;
 }
@@ -1013,15 +1057,9 @@ HRESULT x12_map(void *xv, void *res, D3D11_MAP how,
         X12Buffer *b = res;
 
         if (b->bind & D3D11_BIND_CONSTANT_BUFFER) {
-            ID3D12Resource *r;
-            UINT64 offset;
-            size_t size = (b->size + 255) & ~(size_t)255;
-
-            m->pData = pages_alloc(x, &x->cb_pages, size, 256, &r, &offset);
-            if (!m->pData) {
-                return E_OUTOFMEMORY;
-            }
-            b->va = x->cb_pages.p[x->cb_pages.cur].va + offset;
+            /* into a page at the draw that reads them (cb_place) */
+            m->pData = b->shadow;
+            b->cb_dirty = true;
             x->dirty |= D_CB;
             return S_OK;
         }
@@ -2074,15 +2112,15 @@ static bool apply(X12 *x, bool indexed)
         ID3D12GraphicsCommandList_SetPipelineState(l, x->cur_pso);
         x->list_pso = x->cur_pso;
     }
-    if (x->dirty & D_CB) {
-        for (i = 0; i < 2; i++) {
-            UINT64 va = x->cb[i] && x->cb[i]->va ? x->cb[i]->va : x->zero_va;
+    /* at every draw: a buffer's page may have been started over since
+     * the draw before, with nothing bound or written in between */
+    for (i = 0; i < 2; i++) {
+        UINT64 va = cb_place(x, x->cb[i]);
 
-            if (x->cb_set[i] != va) {
-                ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
-                    l, i, va);
-                x->cb_set[i] = va;
-            }
+        if (x->cb_set[i] != va) {
+            ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
+                l, i, va);
+            x->cb_set[i] = va;
         }
     }
     if (x->dirty & D_SRV) {
@@ -2388,6 +2426,7 @@ void x12_release(void *ov)
     }
     case X12_BUFFER:
         pages_free(x, &((X12Buffer *)ov)->pages);
+        g_free(((X12Buffer *)ov)->shadow);
         break;
     case X12_RTV:
     case X12_DSV:
@@ -2504,6 +2543,14 @@ void *x12_create(void *device, void *shared)
                                heap_at(&x->sampler, x->null_sampler));
 
     x->cb_pages.size = X12_CB_PAGE;
+    {
+        /* a test's: small pages, started over within a few draws */
+        const char *small = getenv("XEMU_D3D12_CB_PAGE");
+
+        if (small && atoi(small) >= 65536) {
+            x->cb_pages.size = (size_t)atoi(small);
+        }
+    }
     x->up_pages.size = X12_UPLOAD_PAGE;
     x->zero = make_buffer(x, 65536, D3D12_HEAP_TYPE_UPLOAD,
                           D3D12_RESOURCE_STATE_GENERIC_READ);

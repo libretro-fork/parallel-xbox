@@ -111,6 +111,18 @@ again while the frontend reads.
   and where a ring of allocators, upload pages or descriptor tables has
   come round to an entry the GPU still uses.
 
+## Constants
+
+A constant buffer of the front is memory of its own (`X12Buffer.shadow`),
+which a map hands out. At each draw the two bound ones are placed
+(`cb_place`): copied into the current page of constants when they were
+written since, or when the page they were last put in has been started
+over, and left where they are otherwise. A page is started over once the
+GPU has run the last command list with a draw that read from it. The front
+writes a buffer only when a value in it changes, so a menu's draws go many
+frames, and many pages, without a write. `XEMU_D3D12_CB_PAGE` (a test's)
+makes the pages small.
+
 ## What a session cost
 
 When the content is closed the log has, beside the shader seed's line, how

@@ -104,6 +104,8 @@
  *              while bound swizzled, each frame; at 5600 the CPU reads
  *              the last clear's colour beside the triangle and the screen
  *              goes green (red when it is another).
+ *   frames 5640-5759: the red triangle of 5500 every frame, over 24
+ *              fixed function triangles whose constants change.
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -1985,7 +1987,8 @@ void gpu_main(void)
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (16u << 8));
         }
-        if (frame == 5500 || frame == 5520) {
+        if (frame == 5500 || frame == 5520 ||
+            (frame >= 5640 && frame < 5760)) {
             /* Vertex programs: mov oPos, v0 and mov oD0, v3, the colour
              * as it is at 5500 and as .yxzw at 5520, a program the
              * renderer has not met before that draw. Red vertices: red,
@@ -1997,6 +2000,22 @@ void gpu_main(void)
             };
 
             clear(SURF_D, 0xff0000ffu);
+            if (frame >= 5640) {
+                /* The same triangle every frame, its constants never
+                 * written again, over 24 fixed function triangles that
+                 * each have other constants (a viewport offset): a
+                 * renderer that keeps constants in memory it hands out
+                 * again must not hand out this triangle's. */
+                for (u32 i = 0; i < 24; i++) {
+                    float off = (float)((frame + i) & 15) * 0.0625f;
+                    u32 bits;
+
+                    __builtin_memcpy(&bits, &off, 4);
+                    method(NV097_SET_VIEWPORT_OFFSET, bits);
+                    triangle();
+                }
+                method(NV097_SET_VIEWPORT_OFFSET, 0);
+            }
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4,
                    0u | (4u << 4) | (20u << 8));
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (20u << 8));
@@ -2010,7 +2029,7 @@ void gpu_main(void)
             push(0x0836106Cu);
             push(0x2070F800u); /* mov oPos, v0 */
             push(0x00000000u);
-            push(frame == 5500 ? 0x0020061Bu : 0x0020064Bu);
+            push(frame != 5520 ? 0x0020061Bu : 0x0020064Bu);
             push(0x0836106Cu);
             push(0x2070F819u); /* mov oD0, v3[.yxzw], the last */
             method(0x1EA0u, 0); /* ..._PROGRAM_START */
