@@ -36,6 +36,7 @@
 #else
 #define D3D_NAME "d3d11"
 #endif
+#include "cost.h"
 
 /* n guest pixels in host pixels: a coordinate, and a size */
 static inline unsigned d3d_scale(unsigned scale8, unsigned n)
@@ -68,6 +69,10 @@ typedef struct D3D11Surface {
     DXGI_FORMAT format;
     ID3D11Texture2D *tex;
     ID3D11Texture2D *readback; /* staging, made at the first download */
+    /* above 1x: the surface at the guest's size, for a download */
+    ID3D11Texture2D *small_tex;
+    ID3D11RenderTargetView *small_rtv;
+    ID3D11ShaderResourceView *z_srv, *stencil_srv;
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
     ID3D11ShaderResourceView *srv;
@@ -224,6 +229,8 @@ typedef struct PGRAPHD3D11State {
      * option's whole multiple, or what brings the picture to the size the
      * upscaler asks for (up_scale8, 0 without one) */
     unsigned scale8, up_scale8;
+    bool zeta_words;               /* zeta_ps gives the guest's words */
+    uint32_t clear_parameter;      /* of the clear being done */
     unsigned replaced_readbacks;   /* surfaces sent to RAM at a new one */
     int lod_bias8; /* the upscaler's texture LOD bias, in 256ths */
     struct PgraphMotion *mo;
@@ -245,13 +252,14 @@ typedef struct PGRAPHD3D11State {
 
     /* own passes: a triangle over the target, sampling one texture */
     ID3D11VertexShader *blit_vs;
-    ID3D11PixelShader *blit_ps, *blit_opaque_ps, *clear_ps, *overlay_ps;
+    ID3D11PixelShader *blit_ps, *blit_opaque_ps, *clear_ps, *overlay_ps,
+        *depth_ps, *zeta_ps;
     D3D11Module clear_mod, overlay_mod;
     ID3D11SamplerState *overlay_sampler;
     ID3D11DepthStencilState *clear_depth[4];
     ID3D11SamplerState *blit_sampler;
     ID3D11RasterizerState *blit_raster;
-    ID3D11DepthStencilState *blit_depth;
+    ID3D11DepthStencilState *blit_depth, *depth_write;
     ID3D11BlendState *blit_blend;
 
     /* zpass pixel counts (draw.c) */
@@ -348,6 +356,15 @@ void pgraph_d3d11_flush_draw(NV2AState *d);
 void pgraph_d3d11_blit(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
                        ID3D11RenderTargetView *dst, unsigned width,
                        unsigned height, bool opaque);
+void pgraph_d3d11_blit_to_depth(PGRAPHD3D11State *r,
+                                ID3D11ShaderResourceView *src,
+                                ID3D11DepthStencilView *dst, unsigned width,
+                                unsigned height);
+void pgraph_d3d11_blit_zeta_words(PGRAPHD3D11State *r,
+                                  ID3D11ShaderResourceView *depth,
+                                  ID3D11ShaderResourceView *stencil,
+                                  ID3D11RenderTargetView *dst, unsigned width,
+                                  unsigned height);
 void pgraph_d3d11_overlay(PGRAPHD3D11State *r, ID3D11ShaderResourceView *base,
                           ID3D11ShaderResourceView *video,
                           ID3D11RenderTargetView *dst, unsigned width,

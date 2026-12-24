@@ -46,7 +46,9 @@ build.log
 /libretro/tests/spvsm3test.exe
 libretro/tests/fileiotest
 libretro/tests/spvdxbctest
+libretro/tests/spvdxiltest
 libretro/tests/spvdxbctest.exe
+libretro/tests/spvdxiltest.exe
 libretro/tests/fileiotest.exe
 
 /libretro/tests/qcowinputtest

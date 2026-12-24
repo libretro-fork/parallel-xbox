@@ -200,17 +200,19 @@ static unsigned host_bpp(const D3D11Surface *s)
 }
 
 static ID3D11Texture2D *make_staging(PGRAPHD3D11State *r,
-                                     const D3D11Surface *s, bool write)
+                                     const D3D11Surface *s, bool write,
+                                     unsigned width, unsigned height,
+                                     DXGI_FORMAT format)
 {
     D3D11_TEXTURE2D_DESC desc;
     ID3D11Texture2D *t = NULL;
 
     memset(&desc, 0, sizeof(desc));
-    desc.Width = SURF_W(s);
-    desc.Height = SURF_H(s);
+    desc.Width = width;
+    desc.Height = height;
     desc.MipLevels = 1;
     desc.ArraySize = 1;
-    desc.Format = s->format;
+    desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_STAGING;
     desc.CPUAccessFlags = write ? D3D11_CPU_ACCESS_WRITE
@@ -394,6 +396,18 @@ static void surface_destroy(NV2AState *d, D3D11Surface *s)
     if (s->readback) {
         ID3D11Texture2D_Release(s->readback);
     }
+    if (s->z_srv) {
+        ID3D11ShaderResourceView_Release(s->z_srv);
+    }
+    if (s->stencil_srv) {
+        ID3D11ShaderResourceView_Release(s->stencil_srv);
+    }
+    if (s->small_rtv) {
+        ID3D11RenderTargetView_Release(s->small_rtv);
+    }
+    if (s->small_tex) {
+        ID3D11Texture2D_Release(s->small_tex);
+    }
     if (s->copy_rtv) {
         ID3D11RenderTargetView_Release(s->copy_rtv);
     }
@@ -454,7 +468,9 @@ static D3D11Surface *surface_create(NV2AState *d, const D3D11Surface *target)
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = s->color ? D3D11_BIND_RENDER_TARGET |
                                 D3D11_BIND_SHADER_RESOURCE
-                              : D3D11_BIND_DEPTH_STENCIL;
+                              : D3D11_BIND_DEPTH_STENCIL |
+                                (r->zeta_words && s->bpp == 4
+                                     ? D3D11_BIND_SHADER_RESOURCE : 0);
     hr = ID3D11Device_CreateTexture2D(r->device, &desc, NULL, &s->tex);
     if (!pgraph_d3d11_check(hr, "surface texture")) {
         g_free(s);
@@ -499,6 +515,110 @@ void *pgraph_d3d11_scratch(PGRAPHD3D11State *r, size_t size)
     return r->scratch;
 }
 
+#ifndef PGRAPH_D3D9
+/* The guest's picture at its own size, stretched by the GPU: at 8x the
+ * surface has 64 times the pixels. False: the way below, which is also
+ * that of a surface with more than one stencil value, for no pixel stage
+ * writes one. */
+static bool surface_upload_scaled(NV2AState *d, D3D11Surface *s,
+                                  const uint8_t *src, unsigned src_pitch,
+                                  uint8_t *host)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+    unsigned hb = s->color ? host_bpp(s) : 4, x, y;
+    D3D11_TEXTURE2D_DESC desc;
+    D3D11_SUBRESOURCE_DATA init;
+    ID3D11Texture2D *tex = NULL;
+    ID3D11ShaderResourceView *srv = NULL;
+    uint8_t stencil = s->bpp == 4 ? src[0] : 0;
+    bool done = false;
+
+    if (s->scale8 == 256 || !r->depth_ps || !r->blit_ps) {
+        return false;
+    }
+    for (y = 0; y < s->height; y++) {
+        const uint8_t *in = src + (size_t)y * src_pitch;
+        uint8_t *out = host + (size_t)y * s->width * hb;
+
+        if (s->color) {
+            row_to_host(s, in, out, s->width);
+            continue;
+        }
+        for (x = 0; x < s->width; x++) {
+            float z;
+
+            if (s->bpp == 2) {
+                z = (float)(lduw_le_p(in + x * 2) / 65535.0);
+            } else {
+                uint32_t p = ldl_le_p(in + x * 4);
+
+                if ((uint8_t)p != stencil) {
+                    return false;
+                }
+                z = (float)((p >> 8) / 16777215.0);
+            }
+            memcpy(out + x * 4, &z, 4);
+        }
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = s->width;
+    desc.Height = s->height;
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = s->color ? s->format : DXGI_FORMAT_R32_FLOAT;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    memset(&init, 0, sizeof(init));
+    init.pSysMem = host;
+    init.SysMemPitch = s->width * hb;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(r->device, &desc, &init,
+                                               &tex)) &&
+        SUCCEEDED(ID3D11Device_CreateShaderResourceView(
+            r->device, (ID3D11Resource *)tex, NULL, &srv))) {
+        if (s->color) {
+            pgraph_d3d11_blit(r, srv, s->rtv, SURF_W(s), SURF_H(s), false);
+        } else {
+            if (s->bpp == 4) {
+                ID3D11DeviceContext_ClearDepthStencilView(
+                    r->ctx, s->dsv, D3D11_CLEAR_STENCIL, 0.0f, stencil);
+            }
+            pgraph_d3d11_blit_to_depth(r, srv, s->dsv, SURF_W(s), SURF_H(s));
+        }
+        done = true;
+    }
+    if (srv) {
+        ID3D11ShaderResourceView_Release(srv);
+    }
+    if (tex) {
+        ID3D11Texture2D_Release(tex);
+    }
+    return done;
+}
+
+/* Whether the clear being done writes all of the surface: what is in RAM
+ * need not go to the GPU first */
+static bool surface_cleared_whole(NV2AState *d, const D3D11Surface *s)
+{
+    PGRAPHState *pg = &d->pgraph;
+    uint32_t p = pg->d3d11_renderer_state->clear_parameter;
+    uint32_t rx = pgraph_reg_r(pg, NV_PGRAPH_CLEARRECTX);
+    uint32_t ry = pgraph_reg_r(pg, NV_PGRAPH_CLEARRECTY);
+    uint32_t all = s->color ? NV097_CLEAR_SURFACE_COLOR
+                            : NV097_CLEAR_SURFACE_Z |
+                              (s->bpp == 4 ? NV097_CLEAR_SURFACE_STENCIL : 0);
+    unsigned w = GET_MASK(rx, NV_PGRAPH_CLEARRECTX_XMAX) + 1;
+    unsigned h = GET_MASK(ry, NV_PGRAPH_CLEARRECTY_YMAX) + 1;
+
+    if (!pg->clearing || (p & all) != all ||
+        GET_MASK(rx, NV_PGRAPH_CLEARRECTX_XMIN) ||
+        GET_MASK(ry, NV_PGRAPH_CLEARRECTY_YMIN)) {
+        return false;
+    }
+    pgraph_apply_anti_aliasing_factor(pg, &w, &h);
+    return w >= s->width && h >= s->height;
+}
+#endif
+
 static void surface_upload(NV2AState *d, D3D11Surface *s)
 {
     PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
@@ -506,10 +626,7 @@ static void surface_upload(NV2AState *d, D3D11Surface *s)
     unsigned hh = SURF_H(s), y, x, last = ~0u;
     size_t host_pitch = (size_t)hw * hb;
     size_t guest_size = (size_t)s->height * s->width * s->bpp;
-    uint8_t *buf = pgraph_d3d11_scratch(
-        r, host_pitch * hh + guest_size + (size_t)s->width * 4);
-    uint8_t *host = buf + guest_size;
-    uint8_t *one = host + host_pitch * hh; /* a guest row, a pixel each */
+    uint8_t *buf, *host, *one;
     const uint8_t *src = d->vram_ptr + s->vram_addr;
     unsigned src_pitch = s->pitch;
 
@@ -517,12 +634,34 @@ static void surface_upload(NV2AState *d, D3D11Surface *s)
     if (!s->tex || !s->width || !s->height) {
         return;
     }
+#ifndef PGRAPH_D3D9
+    if (surface_cleared_whole(d, s)) {
+        s->draw_dirty = false;
+        return;
+    }
+#endif
+    buf = pgraph_d3d11_scratch(r, guest_size +
+                                      (size_t)s->width * s->height * 4);
     if (s->swizzle) {
         unswizzle_rect(src, s->width, s->height, buf, s->width * s->bpp,
                        s->bpp);
         src = buf;
         src_pitch = s->width * s->bpp;
     }
+#ifndef PGRAPH_D3D9
+    if (surface_upload_scaled(d, s, src, src_pitch, buf + guest_size)) {
+        s->draw_dirty = false;
+        return;
+    }
+#endif
+    /* the rows of the swizzled picture stay where they are */
+    buf = pgraph_d3d11_scratch(
+        r, guest_size + host_pitch * hh + (size_t)s->width * 4);
+    if (s->swizzle) {
+        src = buf;
+    }
+    host = buf + guest_size;
+    one = host + host_pitch * hh; /* a guest row, a pixel each */
     /* each host pixel from the guest pixel it lies in */
     for (y = 0; y < hh; y++) {
         unsigned gy = MIN(s->height - 1, (y << 8) / s->scale8);
@@ -550,7 +689,8 @@ static void surface_upload(NV2AState *d, D3D11Surface *s)
             (UINT)host_pitch, 0);
     } else {
         /* a depth texture takes its contents from a copy alone */
-        ID3D11Texture2D *st = make_staging(r, s, true);
+        ID3D11Texture2D *st = make_staging(r, s, true, SURF_W(s), SURF_H(s),
+                                           s->format);
         D3D11_MAPPED_SUBRESOURCE m;
 
         if (st && SUCCEEDED(ID3D11DeviceContext_Map(
@@ -570,9 +710,153 @@ static void surface_upload(NV2AState *d, D3D11Surface *s)
     s->draw_dirty = false;
 }
 
+#ifndef PGRAPH_D3D9
+static bool zeta_view(PGRAPHD3D11State *r, ID3D11Texture2D *tex,
+                      DXGI_FORMAT format, ID3D11ShaderResourceView **srv)
+{
+#ifdef PGRAPH_D3D12
+    return SUCCEEDED(x12_view(r->device, X12_SRV, tex, format,
+                              (void **)srv));
+#else
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd;
+
+    memset(&vd, 0, sizeof(vd));
+    vd.Format = format;
+    vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    vd.Texture2D.MipLevels = 1;
+    return SUCCEEDED(ID3D11Device_CreateShaderResourceView(
+        r->device, (ID3D11Resource *)tex, &vd, srv));
+#endif
+}
+
+/* Whether the device gives both planes of a depth surface to a pixel stage
+ * as zeta_ps needs them: found out once, for not every layer does */
+static void zeta_words_probe(PGRAPHD3D11State *r)
+{
+    static const float depth = 0.7109375f; /* 0xb60000 of 0xffffff, nearly */
+    D3D11_TEXTURE2D_DESC desc;
+    D3D11_DEPTH_STENCIL_VIEW_DESC vd;
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11Texture2D *z = NULL, *words = NULL, *staging = NULL;
+    ID3D11DepthStencilView *dsv = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11ShaderResourceView *zv = NULL, *sv = NULL;
+
+    r->zeta_words = false;
+    if (!r->zeta_ps) {
+        return;
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = desc.Height = 4;
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R24G8_TYPELESS;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    memset(&vd, 0, sizeof(vd));
+    vd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    vd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(r->device, &desc, NULL, &z)) &&
+        SUCCEEDED(ID3D11Device_CreateDepthStencilView(
+            r->device, (ID3D11Resource *)z, &vd, &dsv)) &&
+        zeta_view(r, z, DXGI_FORMAT_R24_UNORM_X8_TYPELESS, &zv) &&
+        zeta_view(r, z, DXGI_FORMAT_X24_TYPELESS_G8_UINT, &sv)) {
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                                   &words)) &&
+            SUCCEEDED(ID3D11Device_CreateRenderTargetView(
+                r->device, (ID3D11Resource *)words, NULL, &rtv))) {
+            desc.BindFlags = 0;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (SUCCEEDED(ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                                       &staging))) {
+                ID3D11DeviceContext_ClearDepthStencilView(
+                    r->ctx, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,
+                    depth, 0xA5);
+                pgraph_d3d11_blit_zeta_words(r, zv, sv, rtv, 4, 4);
+                ID3D11DeviceContext_CopyResource(r->ctx,
+                                                 (ID3D11Resource *)staging,
+                                                 (ID3D11Resource *)words);
+                if (SUCCEEDED(ID3D11DeviceContext_Map(
+                        r->ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ,
+                        0, &m))) {
+                    uint32_t v = ldl_le_p(m.pData);
+                    int off = (int)(v >> 8) - (int)(depth * 16777215.0 + 0.5);
+
+                    r->zeta_words = (v & 0xff) == 0xA5 && off >= -1 &&
+                                    off <= 1;
+                    ID3D11DeviceContext_Unmap(r->ctx,
+                                              (ID3D11Resource *)staging, 0);
+                }
+            }
+        }
+    }
+    if (staging) {
+        ID3D11Texture2D_Release(staging);
+    }
+    if (rtv) {
+        ID3D11RenderTargetView_Release(rtv);
+    }
+    if (words) {
+        ID3D11Texture2D_Release(words);
+    }
+    if (sv) {
+        ID3D11ShaderResourceView_Release(sv);
+    }
+    if (zv) {
+        ID3D11ShaderResourceView_Release(zv);
+    }
+    if (dsv) {
+        ID3D11DepthStencilView_Release(dsv);
+    }
+    if (z) {
+        ID3D11Texture2D_Release(z);
+    }
+}
+
+/* the surface at the guest's size, to be drawn into for a download */
+static bool small_make(PGRAPHD3D11State *r, D3D11Surface *s)
+{
+    D3D11_TEXTURE2D_DESC desc;
+
+    if (!s->color &&
+        (!r->zeta_words || s->bpp != 4 ||
+         (!s->z_srv && !zeta_view(r, s->tex,
+                                  DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+                                  &s->z_srv)) ||
+         (!s->stencil_srv && !zeta_view(r, s->tex,
+                                        DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+                                        &s->stencil_srv)))) {
+        return false;
+    }
+
+    if (s->small_rtv) {
+        return true;
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = s->width;
+    desc.Height = s->height;
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = s->color ? s->format : DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (!s->small_tex &&
+        FAILED(ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                            &s->small_tex))) {
+        return false;
+    }
+    return SUCCEEDED(ID3D11Device_CreateRenderTargetView(
+        r->device, (ID3D11Resource *)s->small_tex, NULL, &s->small_rtv));
+}
+#endif
+
 static void surface_download(NV2AState *d, D3D11Surface *s)
 {
     PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+    int64_t from = cost_now();
+    bool small = false;
+    unsigned hw, hh;
     ID3D11Texture2D *st;
     D3D11_MAPPED_SUBRESOURCE m;
     uint8_t *dst = d->vram_ptr + s->vram_addr;
@@ -583,20 +867,41 @@ static void surface_download(NV2AState *d, D3D11Surface *s)
     if (!s->tex || !s->width || !s->height) {
         return;
     }
+    /* shrunk by the GPU first: only the guest's pixels cross; and depth and
+     * stencil as one word at 1x too, which spares a copy of two planes */
+#ifndef PGRAPH_D3D9
+    small = (s->scale8 != 256 || !s->color) && r->blit_ps &&
+            small_make(r, s);
+#endif
+    hw = small ? s->width : SURF_W(s);
+    hh = small ? s->height : SURF_H(s);
     if (!s->readback) {
         /* kept: a surface read once is read again */
-        s->readback = make_staging(r, s, false);
+        s->readback = make_staging(r, s, false, hw, hh,
+                                   small && !s->color
+                                       ? DXGI_FORMAT_B8G8R8A8_UNORM
+                                       : s->format);
     }
     st = s->readback;
     if (!st) {
         return;
     }
-    ID3D11DeviceContext_CopyResource(r->ctx, (ID3D11Resource *)st,
-                                     (ID3D11Resource *)s->tex);
+    if (small) {
+        if (s->color) {
+            pgraph_d3d11_blit(r, s->srv, s->small_rtv, hw, hh, false);
+        } else {
+            pgraph_d3d11_blit_zeta_words(r, s->z_srv, s->stencil_srv,
+                                         s->small_rtv, hw, hh);
+        }
+    }
+    ID3D11DeviceContext_CopyResource(
+        r->ctx, (ID3D11Resource *)st,
+        (ID3D11Resource *)(small ? s->small_tex : s->tex));
     if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)st, 0,
                                           D3D11_MAP_READ, 0, &m))) {
         /* each guest pixel from the first host pixel of it */
-        unsigned hb = host_bpp(s), hw = SURF_W(s), hh = SURF_H(s), x;
+        unsigned hb = host_bpp(s), x;
+        unsigned scale8 = small ? 256 : s->scale8;
         size_t rows = s->swizzle ? (size_t)s->width * s->height * s->bpp : 0;
         uint8_t *buf = pgraph_d3d11_scratch(r, rows + (size_t)s->width * 4);
         uint8_t *one = buf + rows;
@@ -604,22 +909,28 @@ static void surface_download(NV2AState *d, D3D11Surface *s)
         for (y = 0; y < s->height; y++) {
             const uint8_t *row = (const uint8_t *)m.pData +
                                  (size_t)MIN(hh - 1,
-                                             d3d_scale(s->scale8, y)) *
+                                             d3d_scale(scale8, y)) *
                                      m.RowPitch;
 
-            if (s->scale8 != 256) {
+            if (scale8 != 256) {
                 for (x = 0; x < s->width; x++) {
                     memcpy(one + (size_t)x * hb,
                            row + (size_t)MIN(hw - 1,
-                                             d3d_scale(s->scale8, x)) * hb,
+                                             d3d_scale(scale8, x)) * hb,
                            hb);
                 }
                 row = one;
             }
-            row_to_guest(s, row,
-                         s->swizzle ? buf + (size_t)y * s->width * s->bpp
-                                    : dst + (size_t)y * s->pitch,
-                         s->width);
+            {
+                uint8_t *to = s->swizzle ? buf + (size_t)y * s->width * s->bpp
+                                         : dst + (size_t)y * s->pitch;
+
+                if (small && !s->color) {
+                    memcpy(to, row, (size_t)s->width * 4); /* the words */
+                } else {
+                    row_to_guest(s, row, to, s->width);
+                }
+            }
         }
         if (s->swizzle) {
             swizzle_rect(buf, s->width, s->height, dst, s->width * s->bpp,
@@ -631,6 +942,7 @@ static void surface_download(NV2AState *d, D3D11Surface *s)
                                    DIRTY_MEMORY_VGA);
     memory_region_set_client_dirty(d->vram, s->vram_addr, s->size,
                                    DIRTY_MEMORY_NV2A_TEX);
+    pgraph_d3d11_cost(COST_SURFACE_DOWN, from);
 }
 
 void pgraph_d3d11_surface_download_if_dirty(NV2AState *d, D3D11Surface *s)
@@ -841,7 +1153,10 @@ static void update_surface_part(NV2AState *d, bool upload, bool color)
             found = NULL;
         }
         if (!found) {
+            int64_t from = cost_now();
+
             found = surface_create(d, &target);
+            pgraph_d3d11_cost(COST_SURFACE_NEW, from);
             if (!found) {
                 *binding = NULL;
                 r->targets_dirty = true;
@@ -861,7 +1176,10 @@ static void update_surface_part(NV2AState *d, bool upload, bool color)
         }
     }
     if ((*binding)->upload_pending) {
+        int64_t from = cost_now();
+
         surface_upload(d, *binding);
+        pgraph_d3d11_cost(COST_SURFACE_UP, from);
         refresh_any_dirty(d);
     }
     (*binding)->frame_time = pg->frame_time;
@@ -1040,6 +1358,9 @@ void pgraph_d3d11_init_surfaces(PGRAPHState *pg)
     QTAILQ_INIT(&r->surfaces);
     reload_scale(pg);
     zeta_probe(r);
+#ifndef PGRAPH_D3D9
+    zeta_words_probe(r);
+#endif
     retro_eventcount_init(&r->downloads_complete);
     retro_eventcount_init(&r->dirty_surfaces_download_complete);
     pg->surface_color.buffer_dirty = true;

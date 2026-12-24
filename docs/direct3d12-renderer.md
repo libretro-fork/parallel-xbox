@@ -120,8 +120,19 @@ again while the frontend reads.
   the driver keeps what it compiled; one a draw makes with shaders the
   front compiled at that draw is still compiled there.
 - the renderer waits for the GPU where it reads a surface back for the CPU,
-  and where a ring of allocators, upload pages or descriptor tables has
-  come round to an entry the GPU still uses.
+  and would where a ring of allocators, upload pages or descriptor tables
+  has come round to an entry the GPU still uses; see "Pacing".
+
+## Pacing
+
+At a flip the front notes the submit it ended the frame with (`x12_flip`),
+and the game's next frame starts when the GPU is one flip behind at most
+(`X12_FLIPS_AHEAD`): `host_flip_pending` is set and the PGRAPH thread asks
+`flip_stall_ready`, as with Vulkan and OpenGL. Nothing blocks. Without it a
+game ran ahead of the GPU until a ring was full and then stood still in the
+middle of a frame, for as long as the GPU needed for a page of constants.
+The rings hold more than the frames that can be on their way, and their
+first pages are made when the renderer starts.
 
 ## Pipeline states in the seed file
 
@@ -132,8 +143,16 @@ values. When a worker has built a state's shaders it makes the pipeline
 states the file has for them (`seeded_make`), and a draw finds them by what
 is bound. The renderer's own passes are made at the same time. A record
 whose shaders this build no longer writes is never made, and is the first to
-go when the file is full. A first play has no file: there the rules under
-"What is not in it" are all there is.
+go when the file is full. A field that has no effect (the factors of a
+blend that is off, the functions of a stencil test that is off) has one
+value in a record whatever the game set, so that states that draw the same
+are one; a file of an earlier version is read and folded the same way.
+
+A title's entry in the shader dictionary can have the section too, and then
+a first play makes them ahead as well. Such records go by the bytes of the
+shaders: a change to what the generators or `spv-dxil.c` write leaves them
+unused until the entry is made again (`libretro/tests/seed-title.py`). For
+a game with neither, the rules under "What is not in it" are all there is.
 
 ## Memory for textures
 
@@ -171,7 +190,11 @@ many surfaces went to RAM because another took their place, how many
 command lists were submitted, how often the renderer waited for the GPU and
 for which of the reasons above, and how many pipeline states were made at a
 draw (and how many of those with shaders the driver had not compiled yet)
-against how many ahead. A report of stutter is read from those lines.
+against how many ahead. The lines "the draw thread's time" (`cost.h`, on
+Direct3D 9 and 11 too) say for surfaces taken from RAM, brought to RAM and
+made, for textures, shaders and pipeline states at a draw, and for waits:
+how many, how many of 2 ms or more, the longest, and the sum. A report of
+stutter is read from those lines.
 - uploads larger than a page and the first page of a kind allocate
 
 ## Tests
@@ -181,7 +204,7 @@ against how many ahead. A report of stutter is read from those lines.
 Windows, `libvkd3d-utils-1.dll` for vkd3d under Wine; and with them a
 triangle moved by a constant, whose motion vectors the harness reads as the
 upscaler's (`--upscaler`, `--mv`). vkd3d does not copy
-a depth-stencil surface's stencil plane to or from memory, which the
-renderer finds out at start; the tests then expect the stencil bytes of
-the surfaces read back to be zero. Not run in CI, which has no Direct3D
+a depth-stencil surface's stencil plane from memory, which the renderer
+finds out at start; reading one back goes through a shader and works. Not
+run in CI, which has no Direct3D
 12; `make spvdxiltest` checks the translator there.

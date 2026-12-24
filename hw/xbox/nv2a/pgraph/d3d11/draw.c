@@ -48,6 +48,34 @@ static const char blit_opaque_ps_src[] =
     "    color = vec4(texture(tex, uv).rgb, 1.0);\n"
     "}\n";
 
+#ifndef PGRAPH_D3D9
+/* a depth surface from a texture of depths */
+static const char depth_ps_src[] =
+    "#version 450\n"
+    "layout(binding = 0) uniform sampler2D tex;\n"
+    "layout(location = 0) in vec2 uv;\n"
+    "layout(location = 0) out vec4 color;\n"
+    "void main() {\n"
+    "    color = vec4(0.0);\n"
+    "    gl_FragDepth = texture(tex, uv).r;\n"
+    "}\n";
+
+/* a D24S8 surface as the guest's words, Z24 above S8, in a B8G8R8A8 one */
+static const char zeta_ps_src[] =
+    "#version 450\n"
+    "layout(binding = 0) uniform sampler2D tex;\n"
+    "layout(binding = 1) uniform usampler2D st;\n"
+    "layout(location = 0) in vec2 uv;\n"
+    "layout(location = 0) out vec4 color;\n"
+    "void main() {\n"
+    "    uint z = uint(floor(texture(tex, uv).r * 16777215.0 + 0.25));\n"
+    "    ivec2 at = ivec2(uv * vec2(textureSize(st, 0)));\n"
+    "    uint s = texelFetch(st, at, 0).g;\n"
+    "    color = vec4(float((z >> 8) & 255u), float(z & 255u),\n"
+    "                 float(s & 255u), float((z >> 16) & 255u)) / 255.0;\n"
+    "}\n";
+#endif
+
 /* The frame with the video overlay over it: inside rect, where the frame
  * has the key colour (or anywhere, unkeyed), the video's pixel. */
 static const char overlay_ps_src[] =
@@ -87,17 +115,26 @@ static void invalidate_bindings(PGRAPHD3D11State *r)
     memset(r->texture_srvs, 0xff, sizeof(r->texture_srvs));
 }
 
-void pgraph_d3d11_blit(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
-                       ID3D11RenderTargetView *dst, unsigned width,
-                       unsigned height, bool opaque)
+static void blit_pass(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
+                      ID3D11ShaderResourceView *src2,
+                      ID3D11RenderTargetView *dst,
+                      ID3D11DepthStencilView *dsv, unsigned width,
+                      unsigned height, ID3D11PixelShader *ps)
 {
     D3D11_VIEWPORT vp;
     D3D11_RECT rc;
-    ID3D11ShaderResourceView *none = NULL;
+    ID3D11ShaderResourceView *none[2] = { NULL, NULL }, *srvs[2];
+    ID3D11SamplerState *samplers[2];
+    unsigned n = src2 ? 2 : 1;
 
-    if (!r->blit_vs || !src || !dst) {
+    srvs[0] = src;
+    srvs[1] = src2;
+    samplers[0] = samplers[1] = r->blit_sampler;
+    if (!r->blit_vs || !src || !ps || !(dst || dsv)) {
         return;
     }
+    /* not the guest's pixels: none of its counts has them */
+    pgraph_d3d11_query_end(r);
     vp.TopLeftX = 0;
     vp.TopLeftY = 0;
     vp.Width = (float)width;
@@ -108,12 +145,13 @@ void pgraph_d3d11_blit(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
     rc.top = 0;
     rc.right = (LONG)width;
     rc.bottom = (LONG)height;
-    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, &none);
-    ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 1, &dst, NULL);
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, n, none);
+    ID3D11DeviceContext_OMSetRenderTargets(r->ctx, dst ? 1 : 0, &dst, dsv);
     ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vp);
     ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &rc);
     ID3D11DeviceContext_RSSetState(r->ctx, r->blit_raster);
-    ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->blit_depth, 0);
+    ID3D11DeviceContext_OMSetDepthStencilState(
+        r->ctx, dsv ? r->depth_write : r->blit_depth, 0);
     ID3D11DeviceContext_OMSetBlendState(r->ctx, r->blit_blend, NULL,
                                         0xffffffffu);
     ID3D11DeviceContext_IASetInputLayout(r->ctx, NULL);
@@ -121,13 +159,38 @@ void pgraph_d3d11_blit(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
         r->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(r->ctx, r->blit_vs, NULL, 0);
     ID3D11DeviceContext_GSSetShader(r->ctx, NULL, NULL, 0);
-    ID3D11DeviceContext_PSSetShader(
-        r->ctx, opaque ? r->blit_opaque_ps : r->blit_ps, NULL, 0);
-    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, &src);
-    ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, 1, &r->blit_sampler);
+    ID3D11DeviceContext_PSSetShader(r->ctx, ps, NULL, 0);
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, n, srvs);
+    ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, n, samplers);
     ID3D11DeviceContext_Draw(r->ctx, 3, 0);
-    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, &none);
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, n, none);
     invalidate_bindings(r);
+}
+
+/* src over the whole of dst, of any size: each pixel the nearest one */
+void pgraph_d3d11_blit(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,
+                       ID3D11RenderTargetView *dst, unsigned width,
+                       unsigned height, bool opaque)
+{
+    blit_pass(r, src, NULL, dst, NULL, width, height,
+              opaque ? r->blit_opaque_ps : r->blit_ps);
+}
+
+void pgraph_d3d11_blit_to_depth(PGRAPHD3D11State *r,
+                                ID3D11ShaderResourceView *src,
+                                ID3D11DepthStencilView *dst, unsigned width,
+                                unsigned height)
+{
+    blit_pass(r, src, NULL, NULL, dst, width, height, r->depth_ps);
+}
+
+void pgraph_d3d11_blit_zeta_words(PGRAPHD3D11State *r,
+                                  ID3D11ShaderResourceView *depth,
+                                  ID3D11ShaderResourceView *stencil,
+                                  ID3D11RenderTargetView *dst, unsigned width,
+                                  unsigned height)
+{
+    blit_pass(r, depth, stencil, dst, NULL, width, height, r->zeta_ps);
 }
 
 /* --- State objects --------------------------------------------------------- */
@@ -416,6 +479,7 @@ void pgraph_d3d11_clear_surface(NV2AState *d, uint32_t parameter)
     bool full, all_channels;
 
     pg->clearing = true;
+    r->clear_parameter = parameter;
     pgraph_d3d11_surface_update(d, true, write_color, write_zeta);
     xmin = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CLEARRECTX),
                     NV_PGRAPH_CLEARRECTX_XMIN);
@@ -1563,6 +1627,16 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
                              &mod, (IUnknown **)&r->blit_opaque_ps)) {
         pgraph_d3d11_module_free(&mod);
     }
+#ifndef PGRAPH_D3D9 /* there the CPU does what these are for */
+    if (pgraph_d3d11_compile(r, GLSLC_STAGE_FRAGMENT, depth_ps_src, &mod,
+                             (IUnknown **)&r->depth_ps)) {
+        pgraph_d3d11_module_free(&mod);
+    }
+    if (pgraph_d3d11_compile(r, GLSLC_STAGE_FRAGMENT, zeta_ps_src, &mod,
+                             (IUnknown **)&r->zeta_ps)) {
+        pgraph_d3d11_module_free(&mod);
+    }
+#endif
     pgraph_d3d11_compile(r, GLSLC_STAGE_FRAGMENT, clear_ps_src,
                          &r->clear_mod, (IUnknown **)&r->clear_ps);
 
@@ -1590,6 +1664,9 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
     dd.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
     dd.BackFace = dd.FrontFace;
     ID3D11Device_CreateDepthStencilState(r->device, &dd, &r->blit_depth);
+    dd.DepthEnable = TRUE;
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    ID3D11Device_CreateDepthStencilState(r->device, &dd, &r->depth_write);
     memset(&bl, 0, sizeof(bl));
     bl.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
     bl.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
@@ -1667,6 +1744,9 @@ void pgraph_d3d11_finalize_draw(PGRAPHState *pg)
     RELEASE(r->blit_vs);
     RELEASE(r->blit_ps);
     RELEASE(r->blit_opaque_ps);
+    RELEASE(r->depth_ps);
+    RELEASE(r->zeta_ps);
+    RELEASE(r->depth_write);
     RELEASE(r->clear_ps);
     pgraph_d3d11_module_free(&r->clear_mod);
     RELEASE(r->overlay_ps);

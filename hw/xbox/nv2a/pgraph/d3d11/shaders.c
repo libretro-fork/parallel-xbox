@@ -956,13 +956,16 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
                                                  uint64_t hash)
 {
     ShaderState sib = b->state;
+    int64_t from;
 
 #ifdef PGRAPH_D3D9
     /* The dynamic siblings need more registers than shader model 3 has:
      * a state is built where it is first met */
     (void)sib;
     (void)hash;
+    from = cost_now();
     built_at_draw += !!binding_build(r->device, spec_gen, b, false);
+    pgraph_d3d11_cost(COST_SHADERS, from);
     return b;
 #endif
     if (spec_start()) {
@@ -1027,7 +1030,9 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
             spec_queue(r, sh, &sib);
         }
     }
+    from = cost_now();
     built_at_draw += !!binding_build(r->device, spec_gen, b, false);
+    pgraph_d3d11_cost(COST_SHADERS, from);
     return b;
 }
 
@@ -1355,7 +1360,7 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
     if (!seed_read && pgraph_seed_game_tag()) {
         seed_read = true;
 #ifdef PGRAPH_D3D12
-        x12_seed_load(r->device);
+        x12_seed_load(r->device, 0);
         x12_seed_own(r->device, r->blit_vs, r->blit_ps);
         x12_seed_own(r->device, r->blit_vs, r->blit_opaque_ps);
         x12_seed_own(r->device, r->blit_vs, r->clear_ps);
@@ -1366,6 +1371,9 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
                pgraph_seed_title_known()) {
         /* a stage the queue before it built is found, not built again */
         seed_title_read = true;
+#ifdef PGRAPH_D3D12
+        x12_seed_load(r->device, 1);
+#endif
         seed_load(true);
     }
     if (!seed_states || !spec_start()) {

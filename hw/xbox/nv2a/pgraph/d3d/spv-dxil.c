@@ -2256,8 +2256,14 @@ static void image_op(Ctx *c, const uint32_t *w, unsigned opc)
         uint32_t mask = wc > 5 ? w[5] : 0, cn = nslots(c, w[4]);
         int proj = opc == SpvOpImageSampleProjImplicitLod ||
                    opc == SpvOpImageSampleProjExplicitLod;
-        const char *name = is_int ? "dx.op.sample.i32" : "dx.op.sample.f32";
+        const char *name = "dx.op.sample.f32";
         unsigned op = DX_SAMPLE, na = 9;
+
+        if (is_int) {
+            /* fetched only: Direct3D has no sampler for one */
+            fail(c, "an integer image sampled");
+            return;
+        }
 
         t[1] = c->m.t_handle;
         v[1] = c->smp_handle[bind];
@@ -2275,7 +2281,7 @@ static void image_op(Ctx *c, const uint32_t *w, unsigned opc)
                                                : c_undef(&c->m, c->m.t_i32);
         }
         if (mask & SpvImageOperandsBiasMask) {
-            name = is_int ? "dx.op.sampleBias.i32" : "dx.op.sampleBias.f32";
+            name = "dx.op.sampleBias.f32";
             op = DX_SAMPLE_BIAS;
             t[9] = c->m.t_float;
             v[9] = val(c, w[6], 0);
@@ -2283,8 +2289,7 @@ static void image_op(Ctx *c, const uint32_t *w, unsigned opc)
             v[10] = c_undef(&c->m, c->m.t_float);
             na = 11;
         } else if (mask & SpvImageOperandsLodMask) {
-            name = is_int ? "dx.op.sampleLevel.i32"
-                          : "dx.op.sampleLevel.f32";
+            name = "dx.op.sampleLevel.f32";
             op = DX_SAMPLE_LEVEL;
             t[9] = c->m.t_float;
             v[9] = val(c, w[6], 0);
@@ -3149,10 +3154,6 @@ static void parse_type(Ctx *c, const uint32_t *w, unsigned opc)
         t->tkind = Y_IMAGE;
         t->elem = w[2];
         t->dim = (uint8_t)w[3];
-        if (id(c, w[2])->tkind != Y_FLOAT) {
-            /* every texture is declared and read as floats */
-            fail(c, "an integer image");
-        }
         break;
     case SpvOpTypeSampledImage:
         t->tkind = Y_SAMPLED;

@@ -92,10 +92,11 @@ static void pgraph_d3d11_init(NV2AState *d, Error **errp)
     }
 #endif
     pg->d3d11_renderer_state = r;
-    pgraph_d3d11_init_surfaces(pg);
     pgraph_d3d11_init_textures(d);
     pgraph_d3d11_init_shaders(pg);
     pgraph_d3d11_init_draw(pg);
+    /* with the passes its transfers are drawn with */
+    pgraph_d3d11_init_surfaces(pg);
     pgraph_d3d11_motion_init(r);
     pgraph_d3d11_init_display(d);
     pg->uniform_attrs = 0;
@@ -110,6 +111,9 @@ static void pgraph_d3d11_finalize(NV2AState *d)
     if (!r) {
         return;
     }
+#ifdef PGRAPH_D3D12
+    pg->host_flip_pending = false;
+#endif
     ID3D11DeviceContext_ClearState(r->ctx);
     pgraph_d3d11_finalize_display(pg);
     pgraph_d3d11_finalize_surfaces(d);
@@ -123,10 +127,59 @@ static void pgraph_d3d11_finalize(NV2AState *d)
     pg->d3d11_renderer_state = NULL;
 }
 
+static struct {
+    unsigned n, long_ones;
+    int64_t sum, worst;
+} cost[COST_KINDS];
+
+void pgraph_d3d11_cost(int kind, int64_t from)
+{
+    int64_t us = cost_now() - from;
+
+    cost[kind].n++;
+    cost[kind].sum += us;
+    cost[kind].worst = MAX(cost[kind].worst, us);
+    cost[kind].long_ones += us >= 2000;
+}
+
+void pgraph_d3d11_cost_report(void)
+{
+    static const char *const what[COST_KINDS] = {
+        "surfaces from RAM", "surfaces to RAM", "surfaces made",
+        "textures", "shaders at a draw", "pipeline states at a draw",
+        "waits for the GPU"
+    };
+    int i;
+
+    for (i = 0; i < COST_KINDS; i++) {
+        if (cost[i].n) {
+            info_report("nv2a: " D3D_NAME ": the draw thread's time: %s: "
+                        "%u, %u of 2 ms or more, the longest %u.%u ms, "
+                        "%u ms in all", what[i], cost[i].n,
+                        cost[i].long_ones, (unsigned)(cost[i].worst / 1000),
+                        (unsigned)(cost[i].worst / 100 % 10),
+                        (unsigned)(cost[i].sum / 1000));
+        }
+    }
+    memset(cost, 0, sizeof(cost));
+}
+
 static void pgraph_d3d11_flip_stall(NV2AState *d)
 {
     pgraph_d3d11_present(d);
+#ifdef PGRAPH_D3D12
+    x12_flip(d->pgraph.d3d11_renderer_state->ctx);
+    d->pgraph.host_flip_pending =
+        !x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx);
+#endif
 }
+
+#ifdef PGRAPH_D3D12
+static bool pgraph_d3d11_flip_stall_ready(NV2AState *d)
+{
+    return x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx);
+}
+#endif
 
 static void pgraph_d3d11_process_pending(NV2AState *d)
 {
@@ -147,6 +200,7 @@ static void pgraph_d3d11_process_pending(NV2AState *d)
         info_report("nv2a: " D3D_NAME ": %u surfaces read back to RAM as "
                     "another took their place", r->replaced_readbacks);
         r->replaced_readbacks = 0;
+        pgraph_d3d11_cost_report();
 #ifdef PGRAPH_D3D12
         x12_report();
 #endif
@@ -226,6 +280,9 @@ static PGRAPHRenderer pgraph_d3d11_renderer = {
         .draw_begin = pgraph_d3d11_draw_begin,
         .draw_end = pgraph_d3d11_draw_end,
         .flip_stall = pgraph_d3d11_flip_stall,
+#ifdef PGRAPH_D3D12
+        .flip_stall_ready = pgraph_d3d11_flip_stall_ready,
+#endif
         .flush_draw = pgraph_d3d11_flush_draw,
         .get_report = pgraph_d3d11_get_report,
         .image_blit = pgraph_d3d11_image_blit,

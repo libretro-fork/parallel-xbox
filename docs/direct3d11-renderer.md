@@ -106,6 +106,19 @@ the overlay where its registers put it, scaled as they say, and only over
 the key colour when it is keyed. While an overlay is on, every frame is
 composed again, since its picture changes with no draw.
 
+## Surfaces to and from RAM
+
+Above 1x Internal Resolution a surface the game wrote in RAM is sent up at
+the Xbox's size and stretched by the GPU (`surface_upload_scaled`), and one
+the CPU reads is shrunk by the GPU before it is copied out. Each trip then
+costs what it does at 1x, where it grew with the square of the scale: Dead
+or Alive 3's anti-aliased target is 354 MB at 8x. A clear that covers a
+surface drops the trip up before it. Depth is stretched by a pass that
+writes depth, and depth and stencil come back as the Xbox's words, put
+together by a shader that reads the stencil plane as integers. A surface
+whose RAM has more than one stencil value is still filled by the CPU. The
+Direct3D 9 renderer does all of this on the CPU.
+
 ## What is not in it
 
 - Force Texture LOD0, High Resolution Depth Textures, quality filtering and

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Direct3D 12: a game no longer runs ahead of the GPU until the renderer's memory for constants is full and then stands still in the middle of a frame. It is held at its flips, as on Vulkan and OpenGL, and without blocking. A Dead or Alive 3 fight of 1500 frames at 2x Internal Resolution on a software GPU had 159 such waits; now none.
+- Direct3D 11 and 12: surfaces cross between RAM and the GPU at the Xbox's size and are stretched or shrunk by the GPU; the cost grew with the square of the internal resolution. In the same fight the ones from RAM took 253 ms, the longest 47; now 8 in all. One that a clear is about to cover is not sent at all.
+- Direct3D 12: the stencil of a surface the CPU reads comes back also where the system cannot copy the stencil plane.
+- Direct3D 12: Dead or Alive 3's entry in the shader dictionary has pipeline states too, so a first play makes them ahead: 21 instead of 46 are made at a draw in the first 2200 frames from its character select. States that differ only in what has no effect are one.
+- Direct3D 9, 11 and 12: decoding a texture allocates no memory of its own at the draw.
+- Direct3D 9, 11 and 12: the log says when the content is closed what the draw thread spent on surfaces, textures, shaders, pipeline states and waits for the GPU, with the longest of each.
 - Direct3D 11 and 12, Vulkan: Dead or Alive 3 has an entry in the shader dictionary, so its first play builds its shaders ahead. On Direct3D 12 8 states are compiled at a draw in its first 5000 frames, from 18 to 22 in its first 4000. Entries for console games go by title ID, since their images can have any name; `libretro/tests/seed-title.py` makes one from the seed files a game's play has left.
 - Direct3D 12: textures are placed in blocks of memory a worker makes ahead, instead of each asking the system for memory at the draw that first samples it. Of 979 textures in Dead or Alive 3's first 5000 frames 30 still do.
 - Direct3D 9, 11 and 12: a game's seed file has the states it drew with and no longer also the stand-ins some were first drawn through.

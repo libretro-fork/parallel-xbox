@@ -41,6 +41,8 @@ static const struct {
     /* a state's pixel stage drawing for an upscaler: the front face, a
      * constant buffer, samplers and textures, two targets and the depth */
     { "ps-face-targets-depth", 0, "31a1526a25f21580a322cc7da5f14414" },
+    /* a depth buffer's words: its stencil plane is an integer texture */
+    { "ps-stencil-fetch", 0, "aafe48a5c75593862f95bb7a4e9c98c3" },
 };
 
 static unsigned rd32(const unsigned char *p)

@@ -431,7 +431,7 @@ static void texture_upload(NV2AState *d, D3D11Texture *t,
     /* decoded texels, plus the unswizzled or converted copy of the top */
     u.pool_size = (texels * host_texel_bytes(u.dec) +
                    texels * 8 + 96 * levels) * faces + 4096;
-    u.pool = g_malloc(u.pool_size);
+    u.pool = pgraph_d3d11_scratch(r, u.pool_size);
     for (face = 0; face < faces; face++) {
         const uint8_t *p = data;
 
@@ -476,7 +476,6 @@ static void texture_upload(NV2AState *d, D3D11Texture *t,
         hr = ID3D11Device_CreateTexture2D(r->device, &desc, sub,
                                           (ID3D11Texture2D **)&t->tex);
     }
-    g_free(u.pool);
     if (!pgraph_d3d11_check(hr, "texture")) {
         t->tex = NULL;
         return;
@@ -862,8 +861,11 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
                        xxh3_64((const uint8_t *)&key, sizeof(key), 0), &key),
             D3D11Texture, node);
         if (!t->tex) {
+            int64_t from = cost_now();
+
             texture_upload(d, t, d->vram_ptr + addr,
                            indexed ? d->vram_ptr + palette_addr : NULL);
+            pgraph_d3d11_cost(COST_TEXTURE, from);
         }
         t->possibly_dirty = false;
         t->draw_time = pg->draw_time;

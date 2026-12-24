@@ -1455,7 +1455,7 @@ gpu_check() {
                 "pixel_130_320_350=0x00ff00" "pixel_130_4_100=0x0000ff" \
                 "pixel_145_4_20=0xffff00" "pixel_165_320_120=0x00ffff" \
                 "pixel_180=0x00ff00" "pixel_240_320_120=0x00ffff" "pixel_270_320_100=0xff0000" "pixel_270_4_20=0x0000ff" "pixel_300_320_100=0xff0000" "pixel_300_4_20=0x0000ff" "pixel_325_320_100=0xff0000" "pixel_345_320_100=0xff0000" "pixel_375_320_120=0x00ffff" "pixel_390_320_316=0x00ff00" "pixel_420_320_324=0xff0000" "pixel_436_320_120=0x800080" "pixel_460_320_120=0xff0000" "pixel_460_4_20=0x800080" "pixel_150_4_20=0xffffff" "pixel_150_639_479=0x00ffff"; do
-        # $3 nostencil: a device whose stencil stays on the GPU (vkd3d)
+        # $3 nostencil: a renderer whose stencil stays on the GPU
         case "${3:-}:$want" in
         nostencil:peek_0x30002c=*|nostencil:peek_0x300030=*|nostencil:peek_0x300034=*|nostencil:peek_0x30003c=*)
             want="${want%??}00" ;;
@@ -1701,7 +1701,6 @@ d3d_run() {
   set -e
   case $r in
   0) grep -E "pixel_|peek_" "$work/gpu_d${dn}.txt"; nost=
-     grep -q "does not copy the stencil plane" "$work/gpu_d${dn}.txt" && nost=nostencil
      # Direct3D 9 reads a depth buffer's depth back, never its stencil
      [ "$dn" = 9 ] && nost=nostencil
      gpu_check "$work/gpu_d${dn}.txt" "Direct3D $dn" $nost
@@ -1882,6 +1881,12 @@ d3d_run() {
      d11_want "$work/gpu_d${dn}_cb.txt" "constants" \
        "pixel_5660_320_250=0xff0000" "pixel_5700_320_250=0xff0000" \
        "pixel_5750_320_250=0xff0000" "pixel_5750_20_20=0x0000ff"
+     # No draw waits for a ring to come round. The ROM is too light to
+     # fill one; that a game is held at its flips before it does is
+     # test-d3d12-draw-thread.py's.
+     grep -q "waits for the GPU (retired 0, allocators 0, upload pages 0, " \
+       "$work/gpu_d${dn}_cb.txt" || {
+       echo "FAIL: Direct3D $dn: a draw waited for a ring: $(grep 'waits for the GPU (' "$work/gpu_d${dn}_cb.txt")"; exit 1; }
      # A frame is handed over as the renderer's own texture: one the
      # frontend still has must not be drawn into. The harness reads each
      # again when it is done with it, and fails the run when it changed.

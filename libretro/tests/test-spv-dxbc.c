@@ -27,6 +27,8 @@ static const struct {
     { "vs-switch-phi", 1, "e6224afa682717640d8c050476a50784" },
     { "ps-loop-sample", 0, "eeb8f356bfd30443abbc2c557dce069d" },
     { "ps-calls", 0, "7f5e79f65b7b077e388fe96497a7dc52" },
+    /* a depth buffer's words: its stencil plane is an integer texture */
+    { "ps-stencil-fetch", 0, "7b9d340ae7e61ef4d4cb36769a3d1595" },
 };
 
 static unsigned rd32(const unsigned char *p)

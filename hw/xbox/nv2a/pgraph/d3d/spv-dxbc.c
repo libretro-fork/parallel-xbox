@@ -1557,10 +1557,6 @@ static void parse_type(Ctx *c, const uint32_t *w, unsigned opc)
         t->tkind = TY_IMAGE;
         t->elem = w[2];
         t->dim = (uint8_t)w[3];
-        if (id(c, w[2])->tkind != TY_FLOAT) {
-            /* every texture is declared and read as floats */
-            fail(c, "an integer image");
-        }
         break;
     case SpvOpTypeSampledImage:
         t->tkind = TY_SAMPLED;
@@ -2077,6 +2073,19 @@ static void image_op(Ctx *c, const uint32_t *w, unsigned opc)
     uint32_t mask;
 
     smp.nocomp = 1;
+    if (opc != SpvOpImageFetch && opc != SpvOpImageQuerySizeLod &&
+        opc != SpvOpImageQuerySize) {
+        Id *t = type_of(c, w[3]);
+
+        if (t->tkind == TY_SAMPLED) {
+            t = id(c, t->elem);
+        }
+        if (id(c, t->elem)->tkind != TY_FLOAT) {
+            /* fetched only: Direct3D has no sampler for one */
+            fail(c, "an integer image sampled");
+            return;
+        }
+    }
     switch (opc) {
     case SpvOpImageSampleImplicitLod:
     case SpvOpImageSampleExplicitLod:

@@ -23,6 +23,8 @@
 #include <rthreads/rthreads.h>
 #include <rthreads/retro_eventcount.h>
 #include "back.h"
+#include "names.h"
+#include "../d3d11/cost.h"
 #include "../d3d/spv-dxbc.h"
 #include "../d3d/spv-dxil.h"
 #include "../d3d11/libretro_shared.h"
@@ -73,7 +75,10 @@ static const GUID x12_IID_QueryHeap = {
 enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 
 #define X12_MAX_PAGES 16
-#define X12_CB_PAGE (1u << 20)
+/* a fight in Dead or Alive 3 goes through some 5 MB of constants a frame */
+#define X12_CB_PAGE (4u << 20)
+/* flips the draw thread may be ahead of the GPU by, as on the others */
+#define X12_FLIPS_AHEAD 1
 #define X12_UPLOAD_PAGE (8u << 20)
 #define X12_RETIRE 8192
 #define X12_ALLOCATORS 16
@@ -217,7 +222,7 @@ typedef struct X12Recipe {
     uint32_t el[16][6];
     uint32_t zero;
 } X12Recipe;
-#define X12_RECIPE_VERSION 1
+#define X12_RECIPE_VERSION 2
 
 enum { SEEDED_IDLE, SEEDED_CLAIMED, SEEDED_MADE, SEEDED_REFUSED };
 typedef struct X12Seeded {
@@ -314,7 +319,9 @@ struct X12 {
     X12Seeded *seeded;
     retro_atomic_int_t n_seeded;
     X12Recipe *recipes;
+    ID3D12PipelineState **recipe_pso; /* held */
     unsigned n_recipes;
+    unsigned flip_fence[X12_FLIPS_AHEAD + 1], flips;
 
     ID3D12QueryHeap *qheap;
     ID3D12Resource *qread;
@@ -399,6 +406,8 @@ static unsigned st_waits[W_SITES], st_submits, st_pso_cold, st_pso_warm,
 
 static void wait_for(X12 *x, unsigned value, int site)
 {
+    int64_t from;
+
     if ((int)(value - x->submitted) > 0) {
         submit(x);
     }
@@ -406,11 +415,13 @@ static void wait_for(X12 *x, unsigned value, int site)
         return;
     }
     st_waits[site]++;
+    from = cost_now();
     if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(x->fence, value,
                                                    x->event))) {
         WaitForSingleObject(x->event, 2000);
     }
     completed(x);
+    pgraph_d3d11_cost(COST_GPU, from);
 }
 
 static void retire_range(X12 *x, void *p, uint32_t range)
@@ -554,6 +565,26 @@ void x12_flush(void *xv)
     submit(xv);
 }
 
+/* The draw thread keeps to the GPU at the flip, where the guest waits
+ * anyway: x12_flip() after a flip's frame is submitted, and no more is drawn
+ * until x12_flip_ready(). Without it the thread runs ahead until a ring is
+ * full, and stands still in the middle of a frame. */
+void x12_flip(void *xv)
+{
+    X12 *x = xv;
+
+    x->flip_fence[x->flips++ % ARRAY_SIZE(x->flip_fence)] = x->submitted;
+}
+
+int x12_flip_ready(void *xv)
+{
+    X12 *x = xv;
+
+    return x->flips <= X12_FLIPS_AHEAD ||
+           (int)(completed(x) -
+                 x->flip_fence[x->flips % ARRAY_SIZE(x->flip_fence)]) >= 0;
+}
+
 /* --- Memory the GPU reads -------------------------------------------------- */
 
 static ID3D12Resource *make_buffer(X12 *x, UINT64 size, D3D12_HEAP_TYPE heap,
@@ -624,6 +655,16 @@ static void pages_next(X12 *x, X12Pages *pg)
         pg->cur = i;
         pg->p[i].gen++;
     }
+}
+
+/* the first pages now, not at the draws that fill the ones before */
+static void pages_ahead(X12 *x, X12Pages *pg, unsigned n)
+{
+    while (pg->n < n && page_make(x, pg, pg->n)) {
+        pg->n++;
+    }
+    pg->cur = 0;
+    pg->at = 0;
 }
 
 static uint8_t *pages_alloc(X12 *x, X12Pages *pg, size_t size, size_t align,
@@ -1346,6 +1387,8 @@ HRESULT x12_buffer(void *xv, const D3D11_BUFFER_DESC *desc, void **out)
     b->pages.size = desc->ByteWidth;
     if (b->bind & D3D11_BIND_CONSTANT_BUFFER) {
         b->shadow = g_malloc0((b->size + 255) & ~(size_t)255);
+    } else if (b->size >= 1u << 20) {
+        pages_ahead(xv, &b->pages, 3);
     }
     *out = b;
     return S_OK;
@@ -1445,7 +1488,8 @@ HRESULT x12_view(void *xv, int kind, void *texv, DXGI_FORMAT format,
         D3D12_SHADER_RESOURCE_VIEW_DESC d;
 
         memset(&d, 0, sizeof(d));
-        d.Format = t->desc.Format;
+        d.Format = format && format != X12_SRV_OPAQUE ? format
+                                                      : t->desc.Format;
         d.Shader4ComponentMapping =
             format == X12_SRV_OPAQUE
                 ? D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
@@ -1461,6 +1505,8 @@ HRESULT x12_view(void *xv, int kind, void *texv, DXGI_FORMAT format,
         } else {
             d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             d.Texture2D.MipLevels = (UINT)-1;
+            d.Texture2D.PlaneSlice = d.Format ==
+                                     DXGI_FORMAT_X24_TYPELESS_G8_UINT;
         }
         v->index = heap_take(&x->srv);
         ID3D12Device_CreateShaderResourceView(x->dev, t->res, &d,
@@ -1588,6 +1634,8 @@ static void pso_purge(X12 *x, unsigned member, unsigned id)
 }
 
 /* the bound state as a recipe */
+static void recipe_plain(X12Recipe *r);
+
 static void recipe_of(X12 *x, const X12PsoKey *k, X12Recipe *r)
 {
     unsigned i;
@@ -1616,7 +1664,6 @@ static void recipe_of(X12 *x, const X12PsoKey *k, X12Recipe *r)
             r->blend[i][4] = t->SrcBlendAlpha;
             r->blend[i][5] = t->DestBlendAlpha;
             r->blend[i][6] = t->BlendOpAlpha;
-            r->blend[i][7] = D3D12_LOGIC_OP_NOOP;
             r->blend[i][8] = t->RenderTargetWriteMask;
         }
     } else {
@@ -1657,15 +1704,8 @@ static void recipe_of(X12 *x, const X12PsoKey *k, X12Recipe *r)
             r->depth[8 + i * 4] = f->StencilPassOp;
             r->depth[9 + i * 4] = f->StencilFunc;
         }
-    } else {
-        r->depth[2] = D3D12_COMPARISON_FUNC_ALWAYS;
-        for (i = 0; i < 2; i++) {
-            r->depth[6 + i * 4] = D3D12_STENCIL_OP_KEEP;
-            r->depth[7 + i * 4] = D3D12_STENCIL_OP_KEEP;
-            r->depth[8 + i * 4] = D3D12_STENCIL_OP_KEEP;
-            r->depth[9 + i * 4] = D3D12_COMPARISON_FUNC_ALWAYS;
-        }
     }
+    recipe_plain(r);
     if (x->layout) {
         r->n = x->layout->n;
         for (i = 0; i < r->n; i++) {
@@ -2080,9 +2120,11 @@ static X12Pso *pso_find(X12 *x, const X12PsoKey *k)
 }
 
 /* one drawn with, for the game's seed file */
-static void recipe_note(X12 *x, const X12Recipe *r)
+static void recipe_note(X12 *x, const X12Recipe *r, ID3D12PipelineState *pso)
 {
-    if (x->n_recipes < X12_RECIPES) {
+    if (pso && x->n_recipes < X12_RECIPES) {
+        ID3D12PipelineState_AddRef(pso);
+        x->recipe_pso[x->n_recipes] = pso;
         x->recipes[x->n_recipes++] = *r;
     }
 }
@@ -2142,7 +2184,7 @@ static unsigned pso_land(X12 *x)
             st_pso_ahead++;
             pso_insert(x, &job->key, job->pso);
             if (job->pso) {
-                recipe_note(x, &job->r);
+                recipe_note(x, &job->r, job->pso);
             }
         } else if (job->pso) {
             ID3D12PipelineState_Release(job->pso);
@@ -2168,6 +2210,15 @@ static int pso_seeded(X12 *x, const X12PsoKey *k, const X12Recipe *r)
 {
     unsigned n = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded), i;
 
+    /* one this session has already, under objects that say the same */
+    for (i = 0; i < x->n_recipes; i++) {
+        if (x->recipes[i].ps == r->ps &&
+            !memcmp(&x->recipes[i], r, sizeof(*r))) {
+            ID3D12PipelineState_AddRef(x->recipe_pso[i]);
+            pso_insert(x, k, x->recipe_pso[i]);
+            return SEEDED_MADE;
+        }
+    }
     for (i = 0; i < n; i++) {
         X12Seeded *q = &x->seeded[i];
 
@@ -2178,7 +2229,7 @@ static int pso_seeded(X12 *x, const X12PsoKey *k, const X12Recipe *r)
                 st_pso_seeded++;
                 ID3D12PipelineState_AddRef(q->pso);
                 pso_insert(x, k, q->pso);
-                recipe_note(x, r);
+                recipe_note(x, r, q->pso);
             }
             return state;
         }
@@ -2297,6 +2348,7 @@ static ID3D12PipelineState *pso_get(X12 *x)
     X12Pso *p;
     X12Recipe r;
     ID3D12PipelineState *pso;
+    int64_t from;
 
     if (!x->vs || !x->ps) {
         return NULL;
@@ -2322,34 +2374,84 @@ static ID3D12PipelineState *pso_get(X12 *x)
     } else {
         st_pso_cold++;
     }
+    from = cost_now();
     pso = recipe_make(x, &r, x->vs, x->gs, x->ps);
+    pgraph_d3d11_cost(COST_PIPELINE, from);
     if (pso) {
         shaders_compiled(x->vs, x->gs, x->ps);
-        recipe_note(x, &r);
+        recipe_note(x, &r, pso);
     }
     pso_insert(x, &k, pso);
     return pso;
 }
 
-/* The game's pipeline states, from its seed file: each is made when a
- * worker has built its shaders (x12_warm). Before the first of those is
- * asked for. */
-void x12_seed_load(void *xv)
+/* What does nothing is one thing, whatever was set: fewer pipeline states */
+static void recipe_plain(X12Recipe *r)
+{
+    unsigned i;
+
+    for (i = 0; i < 2; i++) {
+        uint32_t *b = r->blend[i];
+
+        b[7] = D3D12_LOGIC_OP_NOOP;
+        if (!b[0]) {
+            b[1] = b[4] = D3D12_BLEND_ONE;
+            b[2] = b[5] = D3D12_BLEND_ZERO;
+            b[3] = b[6] = D3D12_BLEND_OP_ADD;
+        }
+    }
+    if (!r->depth[0]) {
+        r->depth[1] = 0;
+        r->depth[2] = D3D12_COMPARISON_FUNC_ALWAYS;
+    }
+    if (!r->depth[3]) {
+        r->depth[4] = r->depth[5] = 0;
+        for (i = 6; i < 14; i += 4) {
+            r->depth[i] = r->depth[i + 1] = r->depth[i + 2] =
+                D3D12_STENCIL_OP_KEEP;
+            r->depth[i + 3] = D3D12_COMPARISON_FUNC_ALWAYS;
+        }
+    }
+}
+
+/* The game's pipeline states, from its seed file and, for title, from the
+ * dictionary's entry for the title that runs: each is made when a worker has
+ * built its shaders (x12_warm). Before the first of those is asked for. */
+void x12_seed_load(void *xv, int title)
 {
     X12 *x = xv;
-    unsigned n = 0, i, m = 0;
-    X12Recipe *file = pgraph_seed_read(PGRAPH_SEED_D3D12_PIPELINES,
-                                       sizeof(X12Recipe), &n);
+    unsigned n = 0, i, k;
+    unsigned m = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded);
+    X12Recipe *file = title
+        ? pgraph_seed_title_read(PGRAPH_SEED_D3D12_PIPELINES,
+                                 sizeof(X12Recipe), &n)
+        : pgraph_seed_read(PGRAPH_SEED_D3D12_PIPELINES, sizeof(X12Recipe),
+                           &n);
 
-    if (!file || x->seeded) {
-        g_free(file);
+    if (!file) {
         return;
     }
-    n = MIN(n, X12_RECIPES);
-    x->seeded = g_malloc0_n(n ? n : 1, sizeof(X12Seeded));
-    for (i = 0; i < n; i++) {
-        if (file[i].version == X12_RECIPE_VERSION && file[i].n <= 16) {
-            x->seeded[m++].r = file[i];
+    if (!x->seeded) {
+        x->seeded = g_malloc0_n(X12_RECIPES, sizeof(X12Seeded));
+    }
+    for (i = 0; i < n && m < X12_RECIPES; i++) {
+        X12Recipe *r = &file[i];
+
+        /* version 1 had also what does nothing as it was set */
+        if ((r->version != 1 && r->version != X12_RECIPE_VERSION) ||
+            r->n > 16) {
+            continue;
+        }
+        r->version = X12_RECIPE_VERSION;
+        recipe_plain(r);
+        for (k = 0; k < m; k++) {
+            if (x->seeded[k].r.ps == r->ps &&
+                !memcmp(&x->seeded[k].r, r, sizeof(*r))) {
+                break;
+            }
+        }
+        if (k == m) {
+            x->seeded[m++].r = *r;
         }
     }
     g_free(file);
@@ -2994,6 +3096,10 @@ static void device_free(X12 *x)
         }
     }
     g_free(x->seeded);
+    for (i = 0; i < x->n_recipes; i++) {
+        ID3D12PipelineState_Release(x->recipe_pso[i]);
+    }
+    g_free(x->recipe_pso);
     g_free(x->recipes);
     pages_free(x, &x->cb_pages);
     pages_free(x, &x->up_pages);
@@ -3125,8 +3231,6 @@ void *x12_create(void *device, void *shared)
     D3D12_QUERY_HEAP_DESC qh;
     D3D12_SHADER_RESOURCE_VIEW_DESC sv;
     D3D12_SAMPLER_DESC sd;
-    ID3D12Resource *r;
-    UINT64 offset;
     unsigned i;
     bool ok;
 
@@ -3207,8 +3311,8 @@ void *x12_create(void *device, void *shared)
                           D3D12_RESOURCE_STATE_GENERIC_READ);
     x->zero_va = x->zero ? ID3D12Resource_GetGPUVirtualAddress(x->zero) : 0;
     /* the first pages now, not at a draw */
-    pages_alloc(x, &x->cb_pages, 256, 256, &r, &offset);
-    pages_alloc(x, &x->up_pages, 512, 512, &r, &offset);
+    pages_ahead(x, &x->cb_pages, 4);
+    pages_ahead(x, &x->up_pages, 3);
 
     memset(&qh, 0, sizeof(qh));
     qh.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
@@ -3225,6 +3329,7 @@ void *x12_create(void *device, void *shared)
         x->pso_bucket[i] = -1;
     }
     x->recipes = g_malloc_n(X12_RECIPES, sizeof(X12Recipe));
+    x->recipe_pso = g_malloc_n(X12_RECIPES, sizeof(x->recipe_pso[0]));
     pso_start();
     /* the first block now, the second on the worker once half is taken */
     x->block_next = block_make(x);
@@ -3271,7 +3376,8 @@ void *x12_create(void *device, void *shared)
         x->probing = false;
         if (!x->stencil_copies) {
             error_report("nv2a: d3d12: this device does not copy the "
-                         "stencil plane; it stays on the GPU");
+                         "stencil plane: a surface with more than one "
+                         "stencil value in RAM is loaded without it");
         }
     }
     if (x->shared) {
