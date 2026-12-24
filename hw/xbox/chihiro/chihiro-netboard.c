@@ -1343,9 +1343,10 @@ void chihiro_netboard_exit(void)
     nb.exiting = true;
     qemu_cond_signal(&nb.kick);
     qemu_mutex_unlock(&nb.lock);
-    if (was_running)
+    if (was_running) {
         sthread_join(nb.thread);
-        nb.thread = NULL;
+    }
+    nb.thread = NULL;
     if (nb.nic) { qemu_del_nic(nb.nic); nb.nic = NULL; }
     if (nb.tx_bh) { qemu_bh_delete(nb.tx_bh); nb.tx_bh = NULL; }
     if (nb.rx_bh) { qemu_bh_delete(nb.rx_bh); nb.rx_bh = NULL; }

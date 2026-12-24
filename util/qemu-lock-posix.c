@@ -16,8 +16,6 @@
 #include "qemu/tsan.h"
 
 
-static bool name_threads;
-
 static void error_exit(int err, const char *msg)
 {
     fprintf(stderr, "qemu: %s: %s\n", msg, strerror(err));

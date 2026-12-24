@@ -1720,11 +1720,9 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
     bl.RenderTarget[0].RenderTargetWriteMask = 0xf;
     ID3D11Device_CreateBlendState(r->device, &bl, &r->blit_blend);
     {
-        D3D11_QUERY_DESC qd;
+        const D3D11_QUERY_DESC qd = { D3D11_QUERY_OCCLUSION, 0 };
         unsigned i;
 
-        qd.Query = D3D11_QUERY_OCCLUSION;
-        qd.MiscFlags = 0;
         for (i = 0; i < D3D11_MAX_QUERIES; i++) {
             ID3D11Device_CreateQuery(r->device, &qd, &r->queries[i]);
         }

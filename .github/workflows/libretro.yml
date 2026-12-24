@@ -687,7 +687,13 @@ jobs:
           sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
 
       - name: Build
-        run: make -j$(nproc) platform=win CROSS_PREFIX=x86_64-w64-mingw32-
+        run: |
+          set -o pipefail
+          make -j$(nproc) platform=win CROSS_PREFIX=x86_64-w64-mingw32- 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: No compiler warnings
+        run: |
+          if grep "warning:" "$RUNNER_TEMP/build.log"; then exit 1; fi
 
       # The core's run loop against the test ROMs, in a Windows build of the
       # harness under Wine, on Mesa's software OpenGL
@@ -760,7 +766,14 @@ jobs:
 
       # The static Makefile; -g for the symbols artifact (dist/ is stripped)
       - name: Build
-        run: make -j$(nproc) CFLAGS=-g CXXFLAGS=-g
+        run: |
+          set -o pipefail
+          make -j$(nproc) CFLAGS=-g CXXFLAGS=-g 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: No compiler warnings
+        if: matrix.arch == 'x86_64'
+        run: |
+          if grep "warning:" "$RUNNER_TEMP/build.log"; then exit 1; fi
 
       # The core's run loop against the test ROMs, on Mesa's software
       # OpenGL and Vulkan: a frame's worth of audio and a frame each

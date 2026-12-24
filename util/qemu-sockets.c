@@ -120,35 +120,12 @@ static QemuOptsList inet_opts = {
 };
 
 
-#ifdef CONFIG_AF_VSOCK
-
-#else
-static void vsock_unsupported(Error **errp)
-{
-    error_setg(errp, "socket family AF_VSOCK unsupported");
-}
-
 bool fd_is_socket(int fd)
 {
     int optval;
     socklen_t optlen = sizeof(optval);
     return !getsockopt(fd, SOL_SOCKET, SO_TYPE, &optval, &optlen);
 }
-
-static int vsock_connect_saddr(VsockSocketAddress *vaddr, Error **errp)
-{
-    vsock_unsupported(errp);
-    return -1;
-}
-
-static int vsock_listen_saddr(VsockSocketAddress *vaddr,
-                              int num,
-                              Error **errp)
-{
-    vsock_unsupported(errp);
-    return -1;
-}
-#endif /* CONFIG_AF_VSOCK */
 
 void socket_listen_cleanup(int fd, Error **errp)
 {

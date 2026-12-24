@@ -11,7 +11,3 @@ int monitor_fdset_dup_fd_add(int64_t fdset_id, int flags, Error **errp)
 void monitor_fdset_dup_fd_remove(int dupfd)
 {
 }
-
-void monitor_fdsets_cleanup(void)
-{
-}

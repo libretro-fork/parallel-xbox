@@ -150,7 +150,8 @@ static inline void x9_set1(void *x, int what, void *o)
 #define ID3D11Device_CreatePixelShader(x, b, s, l, o) \
     x9_shader(x, 2, b, s, (void **)(o))
 #undef ID3D11Device_CreateQuery
-#define ID3D11Device_CreateQuery(x, d, o) x9_query(x, (void **)(o))
+#define ID3D11Device_CreateQuery(x, d, o) \
+    ((void)(d), x9_query(x, (void **)(o)))
 #undef ID3D11Device_AddRef
 #define ID3D11Device_AddRef(x) x9_addref(x)
 

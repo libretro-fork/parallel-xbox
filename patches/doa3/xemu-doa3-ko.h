@@ -53,7 +53,7 @@ static inline bool doa3_ko_word(Doa3KoPlan*p,uint32_t a,uint32_t v)
 {uint8_t b[4];for(unsigned i=0;i<4;i++)b[i]=v>>(8*i);return doa3_ko_add(p,a,b,4,false);}
 static inline bool doa3_ko_plan(Doa3Read read,void*o,unsigned fps,Doa3KoPlan*p)
 {
- p->count=0;bool old,helpers;uint8_t state,pending;uint32_t phase,kind,remaining,elapsed;
+ p->count=0;bool old=false,helpers=false;uint8_t state,pending;uint32_t phase,kind,remaining,elapsed;
  if(!doa3_ko_profile(read,o,&old,&helpers)||!read(o,0x480b70,&state,1)||state>4||
     !doa3_ko_u32(read,o,0x4a0474,&phase)||phase>6||
     !read(o,0x4705c2,&pending,1)||!doa3_ko_u32(read,o,0x4917c8,&kind)||

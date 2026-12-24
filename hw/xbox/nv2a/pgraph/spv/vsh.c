@@ -1120,8 +1120,7 @@ static void fixed_function(Context *c)
             distance = extract(c, input(c, 5), 0);
         } else {
             if (!eye_position) { eye_position = transform(c, input(c, 0), NV_IGRAPH_XF_XFCTX_MMAT0); }
-            uint32_t position = eye_position;
-            uint32_t xyz = value(c->w, SpvOpVectorShuffle, c->v3, 5, position, position, 0u, 1u, 2u);
+            uint32_t xyz = value(c->w, SpvOpVectorShuffle, c->v3, 5, eye_position, eye_position, 0u, 1u, 2u);
             if (gen == FOGGEN_RADIAL) {
                 distance = ext1(c, GLSLstd450Length, c->f, xyz);
             } else {
@@ -1173,15 +1172,15 @@ static void fixed_function(Context *c)
                             component[a] = add(c, mul(c, component[a], sphere_scale), divf(c, c->cf[F_ONE], c->cf[F_TWO]));
                         }
                     } else {
-                        uint32_t position = input(c, 0);
+                        uint32_t linear = input(c, 0);
                         if (mode == TEXGEN_EYE_LINEAR) {
                             if (!eye_position) {
-                                eye_position = transform(c, position, NV_IGRAPH_XF_XFCTX_MMAT0);
+                                eye_position = transform(c, linear, NV_IGRAPH_XF_XFCTX_MMAT0);
                             }
-                            position = eye_position;
+                            linear = eye_position;
                         }
                         component[a] = binary(c, SpvOpDot, c->f,
-                                              constant(c, tex_plane[t] + a), position);
+                                              constant(c, tex_plane[t] + a), linear);
                     }
                 }
                 v = make_v4(c, component[0], component[1], component[2], component[3]);
@@ -1635,12 +1634,12 @@ static void emit(Writer *w, const VshState *state, SpvVshOptions opts)
            (uint32_t)SpvDecorationOffset, 3120u + inline_ubo * 256u + viewer * 64u + points * 128u);
     }
     if (c.lighting_mask) {
-        size_t offsets[L_COUNT]={0};
-        lighting_offsets(c.lighting_mask,3120u+inline_ubo*256u+viewer*64u+points*128u+dynamic*16u,offsets);
+        size_t lit_offsets[L_COUNT]={0};
+        lighting_offsets(c.lighting_mask,3120u+inline_ubo*256u+viewer*64u+points*128u+dynamic*16u,lit_offsets);
         unsigned member=7u+inline_ubo+viewer+points+dynamic;
         for(unsigned i=0;i<L_COUNT;i++)if(c.lighting_mask&(1u<<i)){
             c.lighting_members[i]=member;
-            op(w,SpvOpMemberDecorate,4,c.ubo_t,member++,(uint32_t)SpvDecorationOffset,(uint32_t)offsets[i]);
+            op(w,SpvOpMemberDecorate,4,c.ubo_t,member++,(uint32_t)SpvDecorationOffset,(uint32_t)lit_offsets[i]);
         }
         for(unsigned i=0;i<4;i++)if(c.lighting_arrays[i])op(w,SpvOpDecorate,3,c.lighting_arrays[i],(uint32_t)SpvDecorationArrayStride,16u);
     }

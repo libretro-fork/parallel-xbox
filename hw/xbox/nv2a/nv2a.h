@@ -21,6 +21,8 @@
 #ifndef HW_NV2A_H
 #define HW_NV2A_H
 
+#include <retro_atomic.h>
+
 void nv2a_init(PCIBus *bus, int devfn, MemoryRegion *ram);
 void nv2a_context_init(void);
 /* Acquire the display image and its resolved dimensions. Either output may
@@ -37,6 +39,13 @@ int nv2a_take_vk_display_fd(void);
  * The display image will be updated asynchronously by the PFIFO thread. */
 void nv2a_trigger_display_render(void);
 bool nv2a_libretro_switch_renderer(int type);
+/* 1 while the emulator thread waits: the GPU's thread wakes it when it
+ * parks (pfifo.c) */
+extern retro_atomic_int_t nv2a_libretro_waiter;
+/* Whether the GPU has work of the guest's, and how much it has finished */
+bool nv2a_libretro_guest_busy(void);
+unsigned nv2a_libretro_guest_completed(void);
+int nv2a_libretro_frame_end(void);
 void nv2a_set_surface_scale_factor(unsigned int scale);
 /* Set before starting the emulation/render threads. */
 void nv2a_set_force_texture_lod0(bool enabled);

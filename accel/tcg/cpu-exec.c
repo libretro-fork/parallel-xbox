@@ -51,6 +51,7 @@
 #include "qemu/processor.h"
 #include "exec/tb-flush.h"
 #include "system/cpus.h"
+#include "ui/libretro-core.h"
 
 struct tb_desc {
     TCGTBCPUState s;
@@ -835,7 +836,6 @@ static inline void cpu_loop_exec_tb(CPUState *cpu, TranslationBlock *tb,
         /* A store-free stretch is only a candidate: register-only work
          * and read-only scans still make progress. Skip time only for a
          * verified kernel idle loop or an explicit device/RAM-poll wait. */
-        extern void lr_quiet_exit(CPUState *cpu);
         cpu->neg.lr_quiet = LR_QUIET_INSNS;
         cpu->lr_quiet_at_exit = LR_QUIET_INSNS;
         if (poll_wait || cpu_kernel_idle_wait(cpu, last_tb)) {

@@ -29,7 +29,7 @@ static bool doa3_wave_supported(Doa3Read read, void *opaque)
     bytes[16] = bytes[17] = bytes[18] = 0;
     return doa3_fps_fingerprint(bytes, sizeof(bytes)) == UINT64_C(0xa58740be05c139e6);
 }
-static bool doa3_wave_values(Doa3Read read, void *opaque, Doa3WaveClock *clock)
+static inline bool doa3_wave_values(Doa3Read read, void *opaque, Doa3WaveClock *clock)
 {
     uint8_t bytes[32], area, stage, flag;
     memset(clock, 0, sizeof(*clock));
@@ -63,13 +63,13 @@ static bool doa3_wave_values(Doa3Read read, void *opaque, Doa3WaveClock *clock)
     clock->active = true;
     return true;
 }
-static float doa3_wave_velocity(float value, unsigned from, unsigned to)
+static inline float doa3_wave_velocity(float value, unsigned from, unsigned to)
 {
     /* Stored v is displacement per solver turn. Preserve velocity in guest
      * seconds while leaving the current contour h completely untouched. */
     return (float)((double)value * from / to);
 }
-static void doa3_wave_apply_controls(Doa3Write write, void *opaque, unsigned fps,
+static inline void doa3_wave_apply_controls(Doa3Write write, void *opaque, unsigned fps,
                                        const Doa3WaveClock *clock)
 {
     unsigned rate = fps == 90 || fps == 120 ? fps : 60;

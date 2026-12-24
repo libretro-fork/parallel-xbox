@@ -787,8 +787,6 @@ static bool spec_start(void)
     return true;
 }
 
-static void binding_release(D3D11ShaderBinding *b);
-
 /* a state just built: its pipeline states are made ahead */
 static void binding_ahead(PGRAPHD3D11State *r, const D3D11ShaderBinding *b)
 {

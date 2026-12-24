@@ -430,21 +430,6 @@ enum {
     float_cmask_anynorm = float_cmask_normal | float_cmask_denormal,
 };
 
-/* Flags for parts_minmax. */
-enum {
-    /* Set for minimum; clear for maximum. */
-    minmax_ismin = 1,
-    /* Set for the IEEE 754-2008 minNum() and maxNum() operations. */
-    minmax_isnum = 2,
-    /* Set for the IEEE 754-2008 minNumMag() and minNumMag() operations. */
-    minmax_ismag = 4,
-    /*
-     * Set for the IEEE 754-2019 minimumNumber() and maximumNumber()
-     * operations.
-     */
-    minmax_isnumber = 8,
-};
-
 /* Simple helpers for checking if, or what kind of, NaN we have */
 static inline __attribute__((unused)) bool is_nan(FloatClass c)
 {
@@ -570,20 +555,12 @@ static const FloatFmt float16_params_ahp = {
     .arm_althp = true
 };
 
-static const FloatFmt bfloat16_params = {
-    FLOAT_PARAMS(8, 7)
-};
-
 static const FloatFmt float32_params = {
     FLOAT_PARAMS(8, 23)
 };
 
 static const FloatFmt float64_params = {
     FLOAT_PARAMS(11, 52)
-};
-
-static const FloatFmt float128_params = {
-    FLOAT_PARAMS(15, 112)
 };
 
 #define FLOATX80_PARAMS(R)              \
@@ -620,11 +597,6 @@ static void QEMU_FLATTEN float16_unpack_raw(FloatParts64 *p, float16 f)
     unpack_raw64(p, &float16_params, f);
 }
 
-static void QEMU_FLATTEN bfloat16_unpack_raw(FloatParts64 *p, bfloat16 f)
-{
-    unpack_raw64(p, &bfloat16_params, f);
-}
-
 static void QEMU_FLATTEN float32_unpack_raw(FloatParts64 *p, float32 f)
 {
     unpack_raw64(p, &float32_params, f);
@@ -642,20 +614,6 @@ static void QEMU_FLATTEN floatx80_unpack_raw(FloatParts128 *p, floatx80 f)
         .sign = extract32(f.high, 15, 1),
         .exp = extract32(f.high, 0, 15),
         .frac_hi = f.low
-    };
-}
-
-static void QEMU_FLATTEN float128_unpack_raw(FloatParts128 *p, float128 f)
-{
-    const int f_size = float128_params.frac_size - 64;
-    const int e_size = float128_params.exp_size;
-
-    *p = (FloatParts128) {
-        .cls = float_class_unclassified,
-        .sign = extract64(f.high, f_size + e_size, 1),
-        .exp = extract64(f.high, f_size, e_size),
-        .frac_hi = extract64(f.high, 0, f_size),
-        .frac_lo = f.low,
     };
 }
 
@@ -677,11 +635,6 @@ static float16 QEMU_FLATTEN float16_pack_raw(const FloatParts64 *p)
     return make_float16(pack_raw64(p, &float16_params));
 }
 
-static bfloat16 QEMU_FLATTEN bfloat16_pack_raw(const FloatParts64 *p)
-{
-    return pack_raw64(p, &bfloat16_params);
-}
-
 static float32 QEMU_FLATTEN float32_pack_raw(const FloatParts64 *p)
 {
     return make_float32(pack_raw64(p, &float32_params));
@@ -690,18 +643,6 @@ static float32 QEMU_FLATTEN float32_pack_raw(const FloatParts64 *p)
 static float64 QEMU_FLATTEN float64_pack_raw(const FloatParts64 *p)
 {
     return make_float64(pack_raw64(p, &float64_params));
-}
-
-static float128 QEMU_FLATTEN float128_pack_raw(const FloatParts128 *p)
-{
-    const int f_size = float128_params.frac_size - 64;
-    const int e_size = float128_params.exp_size;
-    uint64_t hi;
-
-    hi = (uint64_t)p->sign << (f_size + e_size);
-    hi = deposit64(hi, f_size, e_size, p->exp);
-    hi = deposit64(hi, 0, f_size, p->frac_hi);
-    return make_float128(hi, p->frac_lo);
 }
 
 /*----------------------------------------------------------------------------
@@ -874,14 +815,6 @@ static void parts128_sint_to_float(FloatParts128 *p, int64_t a,
 
 #define parts_sint_to_float(P, I, Z, S) \
     PARTS_GENERIC_64_128(sint_to_float, P)(P, I, Z, S)
-
-static FloatParts64 *parts64_minmax(FloatParts64 *a, FloatParts64 *b,
-                                    float_status *s, int flags);
-static FloatParts128 *parts128_minmax(FloatParts128 *a, FloatParts128 *b,
-                                      float_status *s, int flags);
-
-#define parts_minmax(A, B, S, F) \
-    PARTS_GENERIC_64_128(minmax, A)(A, B, S, F)
 
 static FloatRelation parts64_compare(FloatParts64 *a, FloatParts64 *b,
                                      float_status *s, bool q);
@@ -1636,38 +1569,12 @@ static void float16a_unpack_canonical(FloatParts64 *p, float16 f,
     parts_canonicalize(p, s, params);
 }
 
-static void float16_unpack_canonical(FloatParts64 *p, float16 f,
-                                     float_status *s)
-{
-    float16a_unpack_canonical(p, f, s, &float16_params);
-}
-
-static void bfloat16_unpack_canonical(FloatParts64 *p, bfloat16 f,
-                                      float_status *s)
-{
-    bfloat16_unpack_raw(p, f);
-    parts_canonicalize(p, s, &bfloat16_params);
-}
-
 static float16 float16a_round_pack_canonical(FloatParts64 *p,
                                              float_status *s,
                                              const FloatFmt *params)
 {
     parts_uncanon(p, s, params);
     return float16_pack_raw(p);
-}
-
-static float16 float16_round_pack_canonical(FloatParts64 *p,
-                                            float_status *s)
-{
-    return float16a_round_pack_canonical(p, s, &float16_params);
-}
-
-static bfloat16 bfloat16_round_pack_canonical(FloatParts64 *p,
-                                              float_status *s)
-{
-    parts_uncanon(p, s, &bfloat16_params);
-    return bfloat16_pack_raw(p);
 }
 
 static void float32_unpack_canonical(FloatParts64 *p, float32 f,
@@ -1696,20 +1603,6 @@ static float64 float64_round_pack_canonical(FloatParts64 *p,
 {
     parts_uncanon(p, s, &float64_params);
     return float64_pack_raw(p);
-}
-
-static void float128_unpack_canonical(FloatParts128 *p, float128 f,
-                                      float_status *s)
-{
-    float128_unpack_raw(p, f);
-    parts_canonicalize(p, s, &float128_params);
-}
-
-static float128 float128_round_pack_canonical(FloatParts128 *p,
-                                              float_status *s)
-{
-    parts_uncanon(p, s, &float128_params);
-    return float128_pack_raw(p);
 }
 
 /* Returns false if the encoding is invalid. */
@@ -2761,86 +2654,6 @@ floatx80 int32_to_floatx80(int32_t a, float_status *status)
 /*
  * Minimum and maximum
  */
-
-static float16 float16_minmax(float16 a, float16 b, float_status *s, int flags)
-{
-    FloatParts64 pa, pb, *pr;
-
-    float16_unpack_canonical(&pa, a, s);
-    float16_unpack_canonical(&pb, b, s);
-    pr = parts_minmax(&pa, &pb, s, flags);
-
-    return float16_round_pack_canonical(pr, s);
-}
-
-static bfloat16 bfloat16_minmax(bfloat16 a, bfloat16 b,
-                                float_status *s, int flags)
-{
-    FloatParts64 pa, pb, *pr;
-
-    bfloat16_unpack_canonical(&pa, a, s);
-    bfloat16_unpack_canonical(&pb, b, s);
-    pr = parts_minmax(&pa, &pb, s, flags);
-
-    return bfloat16_round_pack_canonical(pr, s);
-}
-
-static float32 float32_minmax(float32 a, float32 b, float_status *s, int flags)
-{
-    FloatParts64 pa, pb, *pr;
-
-    float32_unpack_canonical(&pa, a, s);
-    float32_unpack_canonical(&pb, b, s);
-    pr = parts_minmax(&pa, &pb, s, flags);
-
-    return float32_round_pack_canonical(pr, s);
-}
-
-static float64 float64_minmax(float64 a, float64 b, float_status *s, int flags)
-{
-    FloatParts64 pa, pb, *pr;
-
-    float64_unpack_canonical(&pa, a, s);
-    float64_unpack_canonical(&pb, b, s);
-    pr = parts_minmax(&pa, &pb, s, flags);
-
-    return float64_round_pack_canonical(pr, s);
-}
-
-static float128 float128_minmax(float128 a, float128 b,
-                                float_status *s, int flags)
-{
-    FloatParts128 pa, pb, *pr;
-
-    float128_unpack_canonical(&pa, a, s);
-    float128_unpack_canonical(&pb, b, s);
-    pr = parts_minmax(&pa, &pb, s, flags);
-
-    return float128_round_pack_canonical(pr, s);
-}
-
-#define MINMAX_1(type, name, flags) \
-    type type##_##name(type a, type b, float_status *s) \
-    { return type##_minmax(a, b, s, flags); }
-
-#define MINMAX_2(type) \
-    MINMAX_1(type, max, 0)                                                \
-    MINMAX_1(type, maxnum, minmax_isnum)                                  \
-    MINMAX_1(type, maxnummag, minmax_isnum | minmax_ismag)                \
-    MINMAX_1(type, maximum_number, minmax_isnumber)                       \
-    MINMAX_1(type, min, minmax_ismin)                                     \
-    MINMAX_1(type, minnum, minmax_ismin | minmax_isnum)                   \
-    MINMAX_1(type, minnummag, minmax_ismin | minmax_isnum | minmax_ismag) \
-    MINMAX_1(type, minimum_number, minmax_ismin | minmax_isnumber)        \
-
-MINMAX_2(float16)
-MINMAX_2(bfloat16)
-MINMAX_2(float32)
-MINMAX_2(float64)
-MINMAX_2(float128)
-
-#undef MINMAX_1
-#undef MINMAX_2
 
 static FloatRelation QEMU_SOFTFLOAT_ATTR
 float32_do_compare(float32 a, float32 b, float_status *s, bool is_quiet)

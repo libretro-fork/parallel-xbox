@@ -3853,7 +3853,7 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
     int b = decode->b + 0x100;
     int modrm = s->modrm;
     MemOp ot;
-    int reg, rm, mod, op;
+    int reg, mod, op;
 
     /* now check op code */
     switch (b) {

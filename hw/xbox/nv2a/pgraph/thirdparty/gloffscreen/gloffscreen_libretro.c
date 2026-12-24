@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "gloffscreen.h"
+#include "ui/libretro-core.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -98,11 +99,6 @@ void libretro_gl_set_standalone_mode(void)
 {
     g_standalone_gl_mode = true;
     g_libretro_gl_ready = true;
-}
-
-bool libretro_gl_is_ready(void)
-{
-    return g_libretro_gl_ready;
 }
 
 /* Create an OpenGL core profile context, shared with RetroArch or standalone */
@@ -335,11 +331,6 @@ void libretro_gl_set_standalone_mode(void)
     g_libretro_gl_ready = true;
 }
 
-bool libretro_gl_is_ready(void)
-{
-    return g_libretro_gl_ready;
-}
-
 GloContext *glo_context_create(void)
 {
     GloContext *context = (GloContext *)calloc(1, sizeof(GloContext));
@@ -541,11 +532,6 @@ void libretro_gl_set_standalone_mode(void)
     g_standalone_gl_mode = true;
     egl_prepare_standalone();
     g_libretro_gl_ready = true;
-}
-
-bool libretro_gl_is_ready(void)
-{
-    return g_libretro_gl_ready;
 }
 
 static bool egl_create(GloContext *context, EGLContext share)

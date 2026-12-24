@@ -135,7 +135,6 @@ typedef void (*qemu_plugin_vcpu_simple_cb_t)(qemu_plugin_id_t id,
 typedef void (*qemu_plugin_vcpu_udata_cb_t)(unsigned int vcpu_index,
                                             void *userdata);
 
-
 /**
  * enum qemu_plugin_discon_type - type of a (potential) PC discontinuity
  *
@@ -190,7 +189,6 @@ typedef void (*qemu_plugin_vcpu_discon_cb_t)(qemu_plugin_id_t id,
  *
  * Note: Calling this function from qemu_plugin_install() is a bug.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_reset() - Reset a plugin
@@ -203,7 +201,6 @@ QEMU_PLUGIN_API
  * Plugins are reset asynchronously, and therefore the given plugin receives
  * callbacks until @cb is called.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_init_cb() - register a vCPU initialization callback
@@ -214,7 +211,6 @@ QEMU_PLUGIN_API
  *
  * See also: qemu_plugin_register_vcpu_exit_cb()
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_exit_cb() - register a vCPU exit callback
@@ -225,7 +221,6 @@ QEMU_PLUGIN_API
  *
  * See also: qemu_plugin_register_vcpu_init_cb()
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_idle_cb() - register a vCPU idle callback
@@ -234,7 +229,6 @@ QEMU_PLUGIN_API
  *
  * The @cb function is called every time a vCPU idles.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_resume_cb() - register a vCPU resume callback
@@ -243,7 +237,6 @@ QEMU_PLUGIN_API
  *
  * The @cb function is called every time a vCPU resumes execution.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_discon_cb() - register a discontinuity callback
@@ -256,7 +249,6 @@ QEMU_PLUGIN_API
  * Preparation entails updating the PC, usually to some interrupt handler or
  * trap vector entry.
  */
-QEMU_PLUGIN_API
 
 /** struct qemu_plugin_tb - Opaque handle for a translation block */
 struct qemu_plugin_tb;
@@ -361,7 +353,6 @@ typedef void (*qemu_plugin_vcpu_tb_trans_cb_t)(qemu_plugin_id_t id,
  * callbacks to be triggered when the block or individual instruction
  * executes.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_tb_exec_cb() - register execution callback
@@ -372,7 +363,6 @@ QEMU_PLUGIN_API
  *
  * The @cb function is called every time a translated unit executes.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_tb_exec_cond_cb() - register conditional callback
@@ -391,8 +381,6 @@ QEMU_PLUGIN_API
  * If condition QEMU_PLUGIN_COND_NEVER, condition is never interpreted and
  * callback is never installed.
  */
-QEMU_PLUGIN_API
-
 /**
  * enum qemu_plugin_op - describes an inline op
  *
@@ -414,7 +402,6 @@ enum qemu_plugin_op {
  *
  * Insert an inline op on a given scoreboard entry.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_insn_exec_cb() - register insn execution cb
@@ -425,7 +412,6 @@ QEMU_PLUGIN_API
  *
  * The @cb function is called every time an instruction is executed
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_insn_exec_cond_cb() - conditional insn execution cb
@@ -444,7 +430,6 @@ QEMU_PLUGIN_API
  * If condition QEMU_PLUGIN_COND_NEVER, condition is never interpreted and
  * callback is never installed.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_insn_exec_inline_per_vcpu() - insn exec inline op
@@ -455,7 +440,6 @@ QEMU_PLUGIN_API
  *
  * Insert an inline op to every time an instruction executes.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_tb_n_insns() - query helper for number of insns in TB
@@ -463,7 +447,6 @@ QEMU_PLUGIN_API
  *
  * Returns: number of instructions in this block
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_tb_vaddr() - query helper for vaddr of TB start
@@ -471,7 +454,6 @@ QEMU_PLUGIN_API
  *
  * Returns: virtual address of block start
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_tb_get_insn() - retrieve handle for instruction
@@ -496,7 +478,6 @@ qemu_plugin_tb_get_insn(const struct qemu_plugin_tb *tb, size_t idx);
  *
  * Returns the number of bytes copied, minimum of @len and insn size.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_insn_size() - return size of instruction
@@ -504,7 +485,6 @@ QEMU_PLUGIN_API
  *
  * Returns: size of instruction in bytes
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_insn_vaddr() - return vaddr of instruction
@@ -512,7 +492,6 @@ QEMU_PLUGIN_API
  *
  * Returns: virtual address of instruction
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_insn_haddr() - return hardware addr of instruction
@@ -520,7 +499,6 @@ QEMU_PLUGIN_API
  *
  * Returns: hardware (physical) target address of instruction
  */
-QEMU_PLUGIN_API
 
 /**
  * typedef qemu_plugin_meminfo_t - opaque memory transaction handle
@@ -538,28 +516,24 @@ struct qemu_plugin_hwaddr;
  *
  * Returns: size of access in ^2 (0=byte, 1=16bit, 2=32bit etc...)
  */
-QEMU_PLUGIN_API
 /**
  * qemu_plugin_mem_is_sign_extended() - was the access sign extended
  * @info: opaque memory transaction handle
  *
  * Returns: true if it was, otherwise false
  */
-QEMU_PLUGIN_API
 /**
  * qemu_plugin_mem_is_big_endian() - was the access big endian
  * @info: opaque memory transaction handle
  *
  * Returns: true if it was, otherwise false
  */
-QEMU_PLUGIN_API
 /**
  * qemu_plugin_mem_is_store() - was the access a store
  * @info: opaque memory transaction handle
  *
  * Returns: true if it was, otherwise false
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_mem_get_value() - return last value loaded/stored
@@ -567,7 +541,6 @@ QEMU_PLUGIN_API
  *
  * Returns: memory value
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_get_hwaddr() - return handle for memory operation
@@ -582,7 +555,6 @@ QEMU_PLUGIN_API
  * information about the handle should be recovered before the
  * callback returns.
  */
-QEMU_PLUGIN_API
 
 /*
  * The following additional queries can be run on the hwaddr structure to
@@ -597,7 +569,6 @@ QEMU_PLUGIN_API
  * Returns true if the handle's memory operation is to memory-mapped IO, or
  * false if it is to RAM
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_hwaddr_phys_addr() - query physical address for memory operation
@@ -608,14 +579,11 @@ QEMU_PLUGIN_API
  * Note that the returned physical address may not be unique if you are dealing
  * with multiple address spaces.
  */
-QEMU_PLUGIN_API
 
 /*
  * Returns a string representing the device. The string is valid for
  * the lifetime of the plugin.
  */
-QEMU_PLUGIN_API
-
 /**
  * typedef qemu_plugin_vcpu_mem_cb_t - memory callback function type
  * @vcpu_index: the executing vCPU
@@ -648,7 +616,6 @@ typedef void (*qemu_plugin_vcpu_mem_cb_t) (unsigned int vcpu_index,
  * callback so the plugin is responsible for ensuring it doesn't get
  * confused by making appropriate use of locking if required.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_vcpu_mem_inline_per_vcpu() - inline op for mem access
@@ -661,7 +628,6 @@ QEMU_PLUGIN_API
  * This registers a inline op every memory access generated by the
  * instruction.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_request_time_control() - request the ability to control time
@@ -672,7 +638,6 @@ QEMU_PLUGIN_API
  *
  * Returns an opaque handle or NULL if fails
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_update_ns() - update system emulation time
@@ -686,15 +651,11 @@ QEMU_PLUGIN_API
  *
  * Start time is 0.
  */
-QEMU_PLUGIN_API
-
 typedef void
 (*qemu_plugin_vcpu_syscall_cb_t)(qemu_plugin_id_t id, unsigned int vcpu_index,
                                  int64_t num, uint64_t a1, uint64_t a2,
                                  uint64_t a3, uint64_t a4, uint64_t a5,
                                  uint64_t a6, uint64_t a7, uint64_t a8);
-
-QEMU_PLUGIN_API
 
 typedef void
 (*qemu_plugin_vcpu_syscall_ret_cb_t)(qemu_plugin_id_t id, unsigned int vcpu_idx,
@@ -705,15 +666,12 @@ void
 qemu_plugin_register_vcpu_syscall_ret_cb(qemu_plugin_id_t id,
                                          qemu_plugin_vcpu_syscall_ret_cb_t cb);
 
-
 /**
  * qemu_plugin_insn_disas() - return disassembly string for instruction
  * @insn: instruction reference
  *
  * Returns an allocated string containing the disassembly
  */
-
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_insn_symbol() - best effort symbol lookup
@@ -722,7 +680,6 @@ QEMU_PLUGIN_API
  * Return a static string referring to the symbol. This is dependent
  * on the binary QEMU is running having provided a symbol table.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_vcpu_for_each() - iterate over the existing vCPU
@@ -733,9 +690,6 @@ QEMU_PLUGIN_API
  *
  * See also: qemu_plugin_register_vcpu_init_cb()
  */
-QEMU_PLUGIN_API
-
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_register_atexit_cb() - register exit callback
@@ -750,16 +704,13 @@ QEMU_PLUGIN_API
  * In user-mode it is possible a few un-instrumented instructions from
  * child threads may run before the host kernel reaps the threads.
  */
-QEMU_PLUGIN_API
 
 /* returns how many vcpus were started at this point */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_outs() - output string via QEMU's logging system
  * @string: a string
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_bool_parse() - parses a boolean argument in the form of
@@ -772,7 +723,6 @@ QEMU_PLUGIN_API
  * returns true if the combination @name=@val parses correctly to a boolean
  * argument, and false otherwise
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_path_to_binary() - path to binary file being executed
@@ -782,7 +732,6 @@ QEMU_PLUGIN_API
  * return NULL. The user should g_free() the string once no longer
  * needed.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_start_code() - returns start of text segment
@@ -790,7 +739,6 @@ QEMU_PLUGIN_API
  * Returns the nominal start address of the main text segment in
  * user-mode. Currently returns 0 for system emulation.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_end_code() - returns end of text segment
@@ -798,7 +746,6 @@ QEMU_PLUGIN_API
  * Returns the nominal end address of the main text segment in
  * user-mode. Currently returns 0 for system emulation.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_entry_code() - returns start address for module
@@ -806,7 +753,6 @@ QEMU_PLUGIN_API
  * Returns the nominal entry address of the main text segment in
  * user-mode. Currently returns 0 for system emulation.
  */
-QEMU_PLUGIN_API
 
 /** struct qemu_plugin_register - Opaque handle for register access */
 struct qemu_plugin_register;
@@ -834,7 +780,6 @@ typedef struct {
  * Should be used from a qemu_plugin_register_vcpu_init_cb() callback
  * after the vCPU is initialised, i.e. in the vCPU context.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_read_register() - read register for current vCPU
@@ -853,7 +798,6 @@ QEMU_PLUGIN_API
  * Returns the size of the read register. The content of @buf is in target byte
  * order. On failure returns -1.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_write_register() - write register for current vCPU
@@ -875,7 +819,6 @@ QEMU_PLUGIN_API
  *
  * Returns the number of bytes written. On failure returns 0.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_read_memory_vaddr() - read from memory using a virtual address
@@ -895,7 +838,6 @@ QEMU_PLUGIN_API
  *
  * Returns true on success and false on failure.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_write_memory_vaddr() - write to memory using a virtual address
@@ -914,8 +856,6 @@ QEMU_PLUGIN_API
  *
  * Returns true on success and false on failure.
  */
-QEMU_PLUGIN_API
-
 /**
  * enum qemu_plugin_hwaddr_operation_result - result of a memory operation
  *
@@ -957,7 +897,6 @@ enum qemu_plugin_hwaddr_operation_result {
  * Returns a qemu_plugin_hwaddr_operation_result indicating the result of the
  * operation.
  */
-QEMU_PLUGIN_API
 enum qemu_plugin_hwaddr_operation_result
 qemu_plugin_read_memory_hwaddr(uint64_t addr, GByteArray *data, size_t len);
 
@@ -991,7 +930,6 @@ qemu_plugin_read_memory_hwaddr(uint64_t addr, GByteArray *data, size_t len);
  * Returns a qemu_plugin_hwaddr_operation_result indicating the result of the
  * operation.
  */
-QEMU_PLUGIN_API
 enum qemu_plugin_hwaddr_operation_result
 qemu_plugin_write_memory_hwaddr(uint64_t addr, GByteArray *data);
 
@@ -1006,7 +944,6 @@ qemu_plugin_write_memory_hwaddr(uint64_t addr, GByteArray *data);
  *
  * Returns true on success and false on failure.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_scoreboard_new() - alloc a new scoreboard
@@ -1016,13 +953,11 @@ QEMU_PLUGIN_API
  * Returns a pointer to a new scoreboard. It must be freed using
  * qemu_plugin_scoreboard_free.
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_scoreboard_free() - free a scoreboard
  * @score: scoreboard to free
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_scoreboard_find() - get pointer to an entry of a scoreboard
@@ -1032,7 +967,6 @@ QEMU_PLUGIN_API
  * Returns address of entry of a scoreboard matching a given vcpu_index. This
  * address can be modified later if scoreboard is resized.
  */
-QEMU_PLUGIN_API
 
 /* Macros to define a qemu_plugin_u64 */
 #define qemu_plugin_scoreboard_u64(score) \
@@ -1046,14 +980,12 @@ QEMU_PLUGIN_API
  * @vcpu_index: entry index
  * @added: value to add
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_u64_get() - get value of a qemu_plugin_u64 for a given vcpu
  * @entry: entry to query
  * @vcpu_index: entry index
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_u64_set() - set value of a qemu_plugin_u64 for a given vcpu
@@ -1061,12 +993,10 @@ QEMU_PLUGIN_API
  * @vcpu_index: entry index
  * @val: new value
  */
-QEMU_PLUGIN_API
 
 /**
  * qemu_plugin_u64_sum() - return sum of all vcpu entries in a scoreboard
  * @entry: entry to sum
  */
-QEMU_PLUGIN_API
 
 #endif /* QEMU_QEMU_PLUGIN_H */

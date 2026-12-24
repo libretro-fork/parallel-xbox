@@ -55,6 +55,7 @@
 #include "system/system.h"
 #include "system/tpm.h"
 #include "trace.h"
+#include "ui/libretro-core.h"
 
 #ifndef RETRO_ATOMIC_LOCK_FREE
 #error "VM-stop publication requires a lock-free retro_atomic backend"

@@ -1606,7 +1606,7 @@ static void psh_append_signed_g8b8_mips(const struct PixelShader *ps, MString *v
                     bool mirror = axis ? mirror_v : mirror_u;
                     bool edge = axis ? clamp_v : clamp_u;
                     char component = axis ? 'y' : 'x';
-                    int offset = axis ? tap >> 1 : tap & 1;
+                    int texel = axis ? tap >> 1 : tap & 1;
                     if (axis) {
                         mstring_append(vars, ", ");
                     }
@@ -1616,12 +1616,12 @@ static void psh_append_signed_g8b8_mips(const struct PixelShader *ps, MString *v
                         mstring_append_fmt(vars,
                             "gbSize%d_%d.%c - 0.5 - abs(mod(gbBase%d_%d.%c + %d.0, "
                             "2.0 * gbSize%d_%d.%c) - (gbSize%d_%d.%c - 0.5))",
-                            source, mip, component, source, mip, component, offset,
+                            source, mip, component, source, mip, component, texel,
                             source, mip, component, source, mip, component);
                     } else {
                         mstring_append_fmt(vars,
                             "%s(gbBase%d_%d.%c + %d.0, %sgbSize%d_%d.%c%s)",
-                            edge ? "clamp" : "mod", source, mip, component, offset,
+                            edge ? "clamp" : "mod", source, mip, component, texel,
                             edge ? "0.0, " : "", source, mip, component,
                             edge ? " - 1.0" : "");
                     }

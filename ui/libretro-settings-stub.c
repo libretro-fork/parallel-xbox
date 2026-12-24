@@ -12,6 +12,7 @@
 #include <string.h>
 #include <assert.h>
 
+#include "libretro-core.h"
 #include "xemu-config.h"
 #include "xemu-settings.h"
 #include "block/libretro-vfs-read.h"

@@ -59,5 +59,5 @@ static void ready_memory_close(Doa3ReadyMemory *m)
  * Saturation refuses; no read bypasses its PT/source/kernel/PFN tracking. */
 static bool ready_memory_read(void *opaque,uint32_t va,void *out,unsigned n)
 {Doa3ReadyMemory*m=opaque;return doa3_ready_map_virtual(&m->tracker,va,out,n);}
-static bool ready_memory_physical(void *opaque,uint32_t pa,void *out,unsigned n)
+static inline bool ready_memory_physical(void *opaque,uint32_t pa,void *out,unsigned n)
 {Doa3ReadyMemory*m=opaque;return doa3_ready_map_physical(&m->tracker,pa,out,n);}

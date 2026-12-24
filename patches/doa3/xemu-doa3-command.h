@@ -875,8 +875,8 @@ static void doa3_command_apply_mode(Doa3Read read, Doa3Write write, void *opaque
         uint32_t value = to != 60 || doa3_command_words[i].retained ?
                          doa3_command_word_epoch_value(i, to == 60 ? from : to, true, dispatch) :
                          doa3_command_words[i].native;
-        uint8_t bytes[4] = {value, value >> 8, value >> 16, value >> 24};
-        write(opaque, doa3_command_words[i].address, bytes, doa3_command_words[i].size);
+        uint8_t word[4] = {value, value >> 8, value >> 16, value >> 24};
+        write(opaque, doa3_command_words[i].address, word, doa3_command_words[i].size);
     }
     for (unsigned i = 0; i < DOA3_COMMAND_GATES; i++) {
         uint8_t value = doa3_command_gate_value(i, to);

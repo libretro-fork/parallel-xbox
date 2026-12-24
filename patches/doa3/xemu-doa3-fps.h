@@ -116,7 +116,7 @@ static bool doa3_fish_values(Doa3Read read, void *opaque, Doa3FishClock *clock)
     }
     return true;
 }
-static void doa3_fish_apply(Doa3Write write, void *opaque, unsigned fps,
+static inline void doa3_fish_apply(Doa3Write write, void *opaque, unsigned fps,
                              const Doa3FishClock *clock)
 {
     unsigned rate = fps == 90 || fps == 120 ? fps : 60;
@@ -238,7 +238,7 @@ static bool doa3_fmv_active_verified(Doa3Read read, void *opaque, bool *active)
  * Those waits require native guest cadence, independent of frontend output.
  * Ignore stale phase storage outside battle state1; never infer a battle
  * from a character, timer, scene number or a nonzero phase byte alone. */
-static bool doa3_round_transition_verified(Doa3Read read, void *opaque, bool *active)
+static inline bool doa3_round_transition_verified(Doa3Read read, void *opaque, bool *active)
 {
     uint8_t bytes[4];
     *active = false;
@@ -295,7 +295,7 @@ static inline bool doa3_native_scene_verified(Doa3Read read, void *opaque,
 /* Task 1 is the battle script. SwitchToFiber saves ESP at fiber+12.
  * Exactly these three callers suspend in yield(1), with the script's native
  * countdown in ESI (intro), game data (KO), or saved EBP (winner). */
-static bool doa3_round_wait(Doa3Read read, void *opaque, unsigned fps, unsigned *delay)
+static inline bool doa3_round_wait(Doa3Read read, void *opaque, unsigned fps, unsigned *delay)
 {
     bool active;uint32_t ticks=0,argument=0,remaining=0;
     *delay=0; /* Compatibility output: host sleep mutation was removed. */

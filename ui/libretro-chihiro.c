@@ -21,12 +21,10 @@
 #include "hw/xbox/chihiro/chihiro-cardreader-hw210.h"
 #include "xemu-settings.h"
 #include "libretro.h"
+#include "libretro-core.h"
 #include "libretro-crosshair.h"
 
 extern retro_input_state_t input_state_cb;
-
-void libretro_chihiro_update_input(void);
-void libretro_chihiro_apply_pending(void);
 
 /* Queued for the emulation thread: coins per player, Card In presses
  * (bit 0/1: HW210 slot of player 1/2, bit 2: the CRP-1231 reader) */
@@ -42,7 +40,6 @@ static bool pad(unsigned port, unsigned id)
  * (libretro-stubs.c) */
 static int16_t stick(unsigned port, unsigned index, unsigned id)
 {
-    extern void libretro_input_stick(unsigned port, unsigned index, int16_t *x, int16_t *y);
     int16_t x, y;
     libretro_input_stick(port, index, &x, &y);
     return id == RETRO_DEVICE_ID_ANALOG_X ? x : y;
@@ -288,7 +285,6 @@ static uint8_t wmmt_lever(void)
  * damping. Off unless Sega Chihiro > Force Feedback Rumble is on (NNshi). */
 static void ffb_rumble(void)
 {
-    extern void libretro_input_set_rumble(unsigned port, uint16_t strong, uint16_t weak);
     int str = g_config.chihiro.settings.ffb_strength;
     uint32_t raw = 0;
 

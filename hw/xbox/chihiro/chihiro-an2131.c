@@ -37,6 +37,7 @@
 #include "chihiro-cardreader-hw210.h"
 #include "chihiro-cabinet.h"
 #include "chihiro-log.h"
+#include "ui/libretro-core.h"
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
@@ -590,7 +591,6 @@ static void an2131_sfr_write(Cpu8051State *cpu, uint8_t addr, uint8_t val)
                 uint8_t raw_resp[256];
                 /* The coins and cards RetroArch's pads put in since the
                  * last frame (ui/libretro-chihiro.c) */
-                extern void libretro_chihiro_apply_pending(void);
                 libretro_chihiro_apply_pending();
                 int rlen = chihiro_jvs_process(chihiro_jvs_global,
                                                s->jvs_tx_buf, s->jvs_tx_expected,

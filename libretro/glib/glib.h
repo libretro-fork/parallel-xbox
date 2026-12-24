@@ -176,8 +176,8 @@ typedef int GPid;
 
 #define GPOINTER_TO_INT(p) ((gint)(glong)(p))
 #define GPOINTER_TO_UINT(p) ((guint)(gulong)(p))
-#define GINT_TO_POINTER(i) ((gpointer)(glong)(i))
-#define GUINT_TO_POINTER(u) ((gpointer)(gulong)(u))
+#define GINT_TO_POINTER(i) ((gpointer)(gintptr)(i))
+#define GUINT_TO_POINTER(u) ((gpointer)(guintptr)(u))
 #define GSIZE_TO_POINTER(s) ((gpointer)(guintptr)(s))
 #define GPOINTER_TO_SIZE(p) ((gsize)(p))
 

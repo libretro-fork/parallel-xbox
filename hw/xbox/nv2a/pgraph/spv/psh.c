@@ -276,7 +276,7 @@ static void barycentric(Context *c)
     uint32_t inverse=divf(c,c->cf[F_ONE],add(c,add(c,bc[0],bc[1]),bc[2]));inverse=choose(c,c->f,unary(c,SpvOpIsInf,c->b,inverse),c->cf[F_ZERO],inverse);
     c->precise=true;bc[1]=mul(c,bc[1],inverse);bc[2]=mul(c,bc[2],inverse);
     if(ui){
-        uint32_t last=c->w->block;
+        last=c->w->block;
         op(c->w,SpvOpBranch,1,ui_merge);op(c->w,SpvOpLabel,1,ui_skip);
         op(c->w,SpvOpBranch,1,ui_merge);op(c->w,SpvOpLabel,1,ui_merge);
         bc[1]=val(c->w,SpvOpPhi,c->f,4,bc[1],last,c->cf[F_ZERO],ui_skip);

@@ -129,6 +129,8 @@
 #include "ui/xemu-settings.h"
 #include "qapi/qapi-commands-block.h"
 #include "hw/xbox/smbus.h"
+#include "hw/xbox/xbe-runtime.h"
+#include "ui/libretro-core.h"
 #include "ui/xemu-notifications.h"
 #include "ui/xemu-net.h"
 #include "ui/xemu-input.h"
@@ -332,7 +334,6 @@ static void configure_blockdev(void)
                 g_free(msg);
             } else {
                 lr_disk_set_xbox_disc(cd, xbox_disc);
-                extern void xemu_xbe_runtime_disc(BlockBackend *blk);
                 xemu_xbe_runtime_disc(cd);
             }
         }
@@ -1343,7 +1344,6 @@ void xemu_libretro_change_disc(const char *path, Error **errp)
     /* a disc that does not open leaves the one in the drive */
     if (lr_disk_change(blk, path, offset, errp)) {
         lr_disk_set_xbox_disc(blk, xbox_disc);
-        extern void xemu_xbe_runtime_disc(BlockBackend *blk);
         xemu_xbe_runtime_disc(path && path[0] ? blk : NULL);
         xemu_settings_set_string(&g_config.sys.files.dvd_path,
                                  path ? path : "");

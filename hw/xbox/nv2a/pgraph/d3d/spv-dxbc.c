@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "spv-dxbc.h"
+#include "spv-printf.h"
 #include <spirv/unified1/spirv.h>
 
 /* --- DXBC opcodes and operand types --------------------------------- */
@@ -301,7 +302,7 @@ typedef struct Ctx {
     SpvDxbcResult *out;
 } Ctx;
 
-static void fail(Ctx *c, const char *fmt, ...)
+static void SPV_PRINTF(2, 3) fail(Ctx *c, const char *fmt, ...)
 {
     va_list ap;
 

@@ -742,7 +742,6 @@ void nv2a_release_framebuffer_surface(void)
  */
 bool nv2a_libretro_switch_renderer(int type)
 {
-    extern retro_atomic_int_t nv2a_libretro_waiter;
     NV2AState *d = g_nv2a;
     CPUState *cpu = qemu_get_cpu(0);
     bool ok = false;

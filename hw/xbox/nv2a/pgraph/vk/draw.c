@@ -4534,7 +4534,7 @@ static int merge_vertex_sync_ranges(MemorySyncRequirement *ranges, int count)
      * being consumed, so no separate range array is needed. */
     int num_syncs = 1;
 
-    for (int i = 1; i < count; i++) {
+    for (i = 1; i < count; i++) {
         MemorySyncRequirement *p = &ranges[num_syncs - 1];
         MemorySyncRequirement *t = &ranges[i];
 

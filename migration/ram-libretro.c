@@ -33,6 +33,7 @@
 #include "exec/translation-block.h"
 #include "migration/misc.h"
 #include "migration/register.h"
+#include "migration.h"
 #include "migration-stats.h"
 #include "qemu-file.h"
 #include "savevm.h"

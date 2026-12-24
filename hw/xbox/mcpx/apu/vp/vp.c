@@ -1174,7 +1174,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, int32_t samples[][2],
         if (adpcm) {
             unsigned int block_index = cbo / ADPCM_SAMPLES_PER_BLOCK;
             unsigned int block_position = cbo % ADPCM_SAMPLES_PER_BLOCK;
-            unsigned count = MIN((unsigned)(num_samples_requested - sample_count),
+            unsigned run = MIN((unsigned)(num_samples_requested - sample_count),
                                  MIN(64 - block_position, ebo - cbo + 1));
             if (block_size == 36 * channels) {
                 uint32_t linear_addr = block_index * block_size;
@@ -1219,17 +1219,17 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, int32_t samples[][2],
                  * samples. Invalid headers produce only this window's silence. */
                 if (!adpcm_decode_window(&samples[sample_count], encoded,
                                           block_size, channels,
-                                          block_position, count)) {
+                                          block_position, run)) {
                     memset(&samples[sample_count], 0,
-                           count * sizeof(samples[0]));
+                           run * sizeof(samples[0]));
                 }
             } else {
                 /* Unsupported block/channel layouts must not overrun the
                  * fixed gather buffer or synthesize predictor state. */
-                memset(&samples[sample_count], 0, count * sizeof(samples[0]));
+                memset(&samples[sample_count], 0, run * sizeof(samples[0]));
             }
-            sample_count += count - 1;
-            cbo += count - 1;
+            sample_count += run - 1;
+            cbo += run - 1;
         } else {
             hwaddr addr;
             if (stream) {

@@ -459,10 +459,12 @@ void QEMU_ERROR("code path is reachable")
  */
 #define QEMU_IS_ARRAY(x) (!__builtin_types_compatible_p(typeof(x), \
                                                         typeof(&(x)[0])))
-#ifndef ARRAY_SIZE
+/* libretro-common has one without the check: here first, so that no later
+ * include of it takes this one's place */
+#include <retro_miscellaneous.h>
+#undef ARRAY_SIZE
 #define ARRAY_SIZE(x) ((sizeof(x) / sizeof((x)[0])) + \
                        QEMU_BUILD_BUG_ON_ZERO(!QEMU_IS_ARRAY(x)))
-#endif
 
 void *qemu_anon_ram_alloc(size_t size, uint64_t *align, bool shared,
                           bool noreserve);
@@ -789,6 +791,7 @@ xemu_fprintf(FILE *stream, const char *fmt, ...)
     va_end(ap);
     return ret;
 }
+#undef fprintf
 #define fprintf(...) xemu_fprintf(__VA_ARGS__)
 #endif
 #endif

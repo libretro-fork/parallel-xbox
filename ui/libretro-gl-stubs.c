@@ -10,6 +10,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "ui/libretro-core.h"
 typedef struct GloContext GloContext;
 
 /* The fork's GPU boost on OpenGL (gl/shaders.c): never, without one */

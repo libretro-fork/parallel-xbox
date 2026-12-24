@@ -25,36 +25,30 @@ typedef struct QEMUFile QEMUFile;
 #include "xemu-input.h"
 #include "xemu-settings.h"
 #include "libretro.h"
+#include "libretro-core.h"
+#include "libretro-rumble.h"
+#include "xemu-notifications.h"
+#include "xemu-snapshots.h"
 #include <math.h>
 
 /* ========================================================================= */
 /* xemu error/notification stubs                                             */
 /* ========================================================================= */
 
-void xemu_queue_error_message(const char *fmt, ...)
+void xemu_queue_error_message(const char *msg)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    fprintf(stderr, "[xemu-libretro] ERROR: ");
-    vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
-    va_end(ap);
+    fprintf(stderr, "[xemu-libretro] ERROR: %s\n", msg);
 }
 
-void xemu_queue_notification(const char *fmt, ...)
+void xemu_queue_notification(const char *msg)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    fprintf(stderr, "[xemu-libretro] NOTIFY: ");
-    vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
-    va_end(ap);
+    fprintf(stderr, "[xemu-libretro] NOTIFY: %s\n", msg);
 }
 
 /* The Tovarichtch fork's warning: in the core, a notification like any */
 void xemu_queue_notification_warning(const char *msg)
 {
-    xemu_queue_notification("%s", msg);
+    xemu_queue_notification(msg);
 }
 
 /* ========================================================================= */
@@ -63,7 +57,6 @@ void xemu_queue_notification_warning(const char *msg)
 
 /* Libretro callbacks — set by libretro.c */
 extern retro_input_state_t input_state_cb;
-void libretro_input_stick(unsigned port, unsigned index, int16_t *x, int16_t *y);
 
 /* Static controller states for 4 Xbox ports */
 static ControllerState libretro_controllers[4];
@@ -339,7 +332,6 @@ void libretro_input_create_xid_devices(void)
 void xemu_input_init(void) {}
 void xemu_input_update_controllers(void) {}
 void xemu_input_update_sdl_kbd_controller_state(ControllerState *state) { (void)state; }
-void xemu_input_update_sdl_controller_state(ControllerState *state) { (void)state; }
 void xemu_input_bind(int index, ControllerState *state, int save)
 {
     (void)index; (void)state; (void)save;

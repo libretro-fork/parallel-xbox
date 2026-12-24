@@ -26,6 +26,7 @@
 #include "system/cpus.h"
 #include "ui/console.h"
 #include "hw/xbox/nv2a/nv2a.h"
+#include "hw/xbox/smbus.h"
 #include "hw/xbox/chihiro/chihiro.h"
 #include "hw/xbox/mcpx/apu/monitor.h"
 #include "migration/vmstate.h"
@@ -76,6 +77,9 @@
 #include "libretro/vk-shader-object.h"
 #include "libretro_core_options.h"
 #include "libretro-state.h"
+#include "libretro-core.h"
+#include "tcg/tcg.h" /* tls_key_tcg_ctx */
+#include "libretro-rumble.h"
 #include "xemu-settings.h"
 #include "xemu-version.h"
 #include "system/cpu-timers.h"
@@ -86,8 +90,6 @@
 #include "qemu/timer.h"
 #include "block/aio.h"
 #include <retro_atomic.h>
-
-extern bool qemu_libretro_handle_requests(void);
 
 /* ========================================================================= */
 /* Libretro callback storage                                                 */
@@ -1640,8 +1642,6 @@ static void context_reset(void)
         LRLOG_INFO("[xemu] OpenGL context ready, creating blit resources\n");
         create_blit_resources();
 
-        extern void libretro_gl_prepare(void);
-
         libretro_gl_prepare();
         /* Early renderer context setup changes the current context. Restore
          * the frontend's context, whose VAO and FBO names are not shared. */
@@ -1674,8 +1674,6 @@ static void context_reset(void)
             context_ready = false;
             return;
         }
-
-        extern void libretro_gl_set_standalone_mode(void);
 
         /* The renderers' contexts are made once: they are the machine's,
          * and it outlives the content and RetroArch's context */
@@ -1900,9 +1898,6 @@ static retro_atomic_int_t guest_video_flags;
  * (NNshi). In memory only: the EEPROM file keeps the dashboard's. */
 static int opt_video_aspect = 2;
 
-extern bool smbus_storage_peek(uint32_t offset, void *buf, uint32_t len);
-extern bool smbus_storage_poke(uint32_t offset, const void *buf, uint32_t len);
-
 /* The EEPROM's checksum over a section (eeprom_generation.c) */
 static uint32_t eeprom_checksum(const uint8_t *data, size_t len)
 {
@@ -1941,7 +1936,6 @@ static void apply_video_aspect(void)
 
 static void poll_guest_title(void)
 {
-    extern bool smbus_storage_peek(uint32_t offset, void *buf, uint32_t len);
     uint32_t flags = 0, title_id = 0;
 
     if (!xemu_get_xbe_title_id(&title_id)) {
@@ -2285,8 +2279,6 @@ static void update_variables(void)
     /* Controls: per player, read by the input and rumble code
      * (libretro-stubs.c) as they run */
     {
-        extern int libretro_deadzone_percent[4];
-        extern bool libretro_rumble_enabled[4];
         for (unsigned p = 0; p < 2; p++) {
             char key[32];
             snprintf(key, sizeof(key), "xemu_rumble_p%u", p + 1);
@@ -2370,7 +2362,7 @@ static void populate_config(const char *dvd_path)
      * the EEPROMs are found next to the BIOS by their MAME names; only the
      * optional network firmware needs its own path. */
     if (system_dir[0]) {
-        char path[4096];
+        char path[sizeof(system_dir) + 64];
         snprintf(path, sizeof(path), "%s/parallel-xbox/Chihiro/chihiro_xbox_bios.bin",
                  system_dir);
         xemu_settings_set_string(&g_config.chihiro.roms.bios_path, path);
@@ -2423,7 +2415,6 @@ static void populate_config(const char *dvd_path)
     /* Xbox or Chihiro and the image, decided for this content (an Xbox disc
      * image boots an Xbox, any other image - a .bin netboot image - a
      * Chihiro; retro_load_game has refused the other machine's content) */
-    extern void libretro_chihiro_mode_reset(void);
     libretro_chihiro_mode_reset();
 
     /* Set renderer */
@@ -2495,8 +2486,8 @@ static void populate_config(const char *dvd_path)
  * from the one thread. Between commands the thread does not hold the BQL.
  */
 
-/* The option/patch owner supplies these in this translation unit. */
-static unsigned libretro_doa3_requested_fps(void);
+/* The option/patch owner supplies the requested rate: these are what the
+ * frontend took and what the machine runs at. */
 static retro_atomic_int_t lr_accepted_fps, lr_effective_fps, lr_guest_candidate_fps;
 static retro_atomic_int_t lr_cadence_epoch;
 static unsigned lr_frame_grid_fps, lr_guest_grid_fps;
@@ -2688,15 +2679,11 @@ static void lr_main_notify(void)
  * taking 1 ms (all its time skipped). */
 static bool lr_devices_busy(void)
 {
-    extern bool nv2a_libretro_guest_busy(void);
     /* a disk request's completion due (block/libretro-disk.c): it runs at
      * the frame loop's next pass, before the guest's time moves on; the
      * GPU with work the guest gave it */
     return lr_disk_pending > 0 || nv2a_libretro_guest_busy();
 }
-/* set while the emulator thread looks and waits: the GPU's thread wakes it
- * when it parks (hw/xbox/nv2a/pfifo.c) */
-extern retro_atomic_int_t nv2a_libretro_waiter;
 
 /* cpu-exec.c has verified a kernel idle loop or repeated device poll.
  * A store-free instruction run alone is not proof of waiting: it may be
@@ -2710,7 +2697,6 @@ extern retro_atomic_int_t nv2a_libretro_waiter;
  * parked, as a halted guest is, until the frame loop is woken */
 static bool lr_quiet;
 static unsigned lr_gpu_completed_at_slice;
-extern unsigned nv2a_libretro_guest_completed(void);
 
 void lr_quiet_exit(CPUState *cpu)
 {
@@ -2786,8 +2772,6 @@ static void lr_finish_frame(void)
     /* The FIFO owner composes scanout after pending work. Both renderers
      * publish owned images with GPU ordering; present the latest available
      * image without waiting for this request to be acknowledged. */
-    extern int nv2a_libretro_frame_end(void);
-
     if (runstate_is_running()) {
         nv2a_libretro_frame_end();
     }
@@ -3097,7 +3081,6 @@ static bool lr_start_machine(void)
         vmstate_register(NULL, 0, &vmstate_lr_frame, &lr_frame_state);
 
         /* Create XID USB gamepad devices for all 4 ports (BQL is held) */
-        extern void libretro_input_create_xid_devices(void);
         libretro_input_create_xid_devices();
         apply_video_aspect();
         lr_frame_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, lr_frame_timer_cb,
@@ -3113,8 +3096,6 @@ static bool lr_start_machine(void)
         /* before the guest's first instruction (lr_run_frame runs it) */
         hdd_session_begin();
     } else {
-        extern void xemu_libretro_change_disc(const char *path, Error **errp);
-        extern void qemu_libretro_clear_shutdown_request(void);
         Error *err = NULL;
 
         bql_lock();
@@ -3735,9 +3716,6 @@ RETRO_API void retro_init(void)
     /* Initialize Windows TLS keys for __thread replacements */
 #if defined(_WIN32)
     {
-        extern unsigned long tls_key_tcg_ctx;
-        extern unsigned long tls_key_current_cpu;
-        unsigned long __stdcall TlsAlloc(void);
         if (tls_key_tcg_ctx == 0xFFFFFFFF)
             tls_key_tcg_ctx = TlsAlloc();
         if (tls_key_current_cpu == 0xFFFFFFFF)
@@ -3922,9 +3900,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 
     /* Set shader cache base path */
     if (system_dir[0]) {
-        char base_path[4096];
+        char base_path[sizeof(system_dir) + 32];
         snprintf(base_path, sizeof(base_path), "%s/parallel-xbox/", system_dir);
-        extern void libretro_settings_set_base_path(const char *path);
         libretro_settings_set_base_path(base_path);
         /* made here, before anything is looked for in it: where the BIOS
          * is missing the load ends below, and the folder to put it in is
@@ -3936,7 +3913,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
         LRLOG_INFO("[xemu] Shader cache base path: %s\n", base_path);
         {
             /* the folder's name before: nothing is read from it any more */
-            char old_path[4096];
+            char old_path[sizeof(system_dir) + 32];
             FILE *probe;
 
             snprintf(old_path, sizeof(old_path), "%s/xemu/xbox_hdd.qcow2",
@@ -4503,16 +4480,10 @@ RETRO_API void retro_run(void)
     }
 
     /* A Chihiro's cabinet controls (libretro-chihiro.c) */
-    {
-        extern void libretro_chihiro_update_input(void);
-        libretro_chihiro_update_input();
-    }
+    libretro_chihiro_update_input();
 
     /* The motors the guest set since the last run (libretro-stubs.c) */
-    {
-        extern void libretro_input_apply_rumble(retro_set_rumble_state_t);
-        libretro_input_apply_rumble(rumble.set_rumble_state);
-    }
+    libretro_input_apply_rumble(rumble.set_rumble_state);
 
     if (!context_ready || !game_loaded) {
         lr_update_cadence();
@@ -4534,11 +4505,8 @@ RETRO_API void retro_run(void)
     update_aspect();
     update_doa3_patch_visibility();
 
-    {
-        extern void libretro_input_latch(bool use_bitmask);
-        libretro_input_latch(input_bitmasks);
-        lr_command(LR_CMD_FRAME);
-    }
+    libretro_input_latch(input_bitmasks);
+    lr_command(LR_CMD_FRAME);
 
     lr_present_video();
     lr_present_audio(true);

@@ -7,7 +7,6 @@
 #include "xemu-doa3-retain-meta.h"
 #include "xemu-doa3-retain-payload.h"
 
-static void doa3_retain_set_hooks(bool enabled);
 enum { RETAIN_BANKS_BYTES = 0x800000, RETAIN_META_OFFSET = 0x9b2000 };
 typedef struct {
     bool pending, hit, retry;
