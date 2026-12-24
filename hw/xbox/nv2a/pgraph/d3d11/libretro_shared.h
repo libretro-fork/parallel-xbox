@@ -14,7 +14,14 @@
 #include <stdint.h>
 #include <retro_atomic.h>
 
+#ifdef PGRAPH_D3D12
+/* three the frontend may have (one a sync index), one published, one being
+ * taken and one being drawn */
+#define XEMU_D3D11_FRAME_SLOTS 6
+#else
 #define XEMU_D3D11_FRAME_SLOTS 4
+#endif
+#define XEMU_FRAME_SLOTS_MAX 6
 
 /* Direct3D 12: the D3D12_RESOURCE_STATES an upscaler's inputs are left
  * in, readable by any stage (and, the depth, as depth) */
@@ -33,6 +40,7 @@ typedef struct XemuD3D11Frame {
     unsigned depth_format; /* DXGI_FORMAT to read the depth as */
     unsigned inputs;       /* 1: there are; 2: nothing before applies */
     float jitter_x, jitter_y;
+    unsigned complete;     /* Direct3D 12: the fence's value when it is */
 } XemuD3D11Frame;
 
 typedef struct XemuLibretroD3D11 {
@@ -46,14 +54,21 @@ typedef struct XemuLibretroD3D11 {
      * A slot is rewritten four publications later; a reader that sees
      * latest unchanged after reading the slot has it whole. */
     retro_atomic_int_t latest;
-    XemuD3D11Frame frames[XEMU_D3D11_FRAME_SLOTS];
+    XemuD3D11Frame frames[XEMU_FRAME_SLOTS_MAX];
     /* the front's: slot + 1 of the frame the frontend has, which the
      * renderer leaves alone; 0: none */
     retro_atomic_int_t held;
     /* Direct3D 12: adapter is the frontend's ID3D12Device, a frame's
      * shared handle its ID3D12Resource, complete once fence has reached
-     * the value submitted had when the frame was published or after */
+     * the frame's value. A slot has one owner: whoever exchanged latest,
+     * (count << 3) | slot there, for another value has the slot it named.
+     * The renderer publishes with an exchange and has the frame nobody
+     * took back; the front takes one with 0, and returns it by setting its
+     * bit in returned once the frontend is done with it. epoch counts the
+     * renderer's starts: what the front has of another is not returned. */
     void *fence;
+    retro_atomic_int_t returned;
+    retro_atomic_int_t epoch;
     retro_atomic_int_t submitted;
     /* the front's: 1 while the frontend's upscaler takes the frames */
     retro_atomic_int_t upscale;

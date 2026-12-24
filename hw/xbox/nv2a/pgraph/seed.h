@@ -51,6 +51,7 @@ enum {
     PGRAPH_SEED_VK_STATES = 3,  /* ShaderState as the Vulkan backend keys it */
     PGRAPH_SEED_VK_NATIVE_FRAGMENT_DRAW = 4, /* explicit actual native draw provenance */
     PGRAPH_SEED_D3D_STATES = 5, /* ShaderState as the Direct3D renderers key it */
+    PGRAPH_SEED_D3D12_PIPELINES = 6, /* X12Recipe (d3d12/back.c) */
 };
 
 /* Renames the seed file `from`, a name the game's seeds had before, to `to`,

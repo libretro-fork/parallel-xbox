@@ -1347,6 +1347,13 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
     }
     if (!seed_read && pgraph_seed_game_tag()) {
         seed_read = true;
+#ifdef PGRAPH_D3D12
+        x12_seed_load(r->device);
+        x12_seed_own(r->device, r->blit_vs, r->blit_ps);
+        x12_seed_own(r->device, r->blit_vs, r->blit_opaque_ps);
+        x12_seed_own(r->device, r->blit_vs, r->clear_ps);
+        x12_seed_own(r->device, r->blit_vs, r->overlay_ps);
+#endif
         seed_load();
     }
     if (!seed_states || !spec_start()) {
@@ -1402,6 +1409,9 @@ void pgraph_d3d11_seed_write(PGRAPHState *pg)
                     met_through_any);
     }
     g_array_free(states, TRUE);
+#ifdef PGRAPH_D3D12
+    x12_seed_write(r->device);
+#endif
 }
 
 void pgraph_d3d11_init_shaders(PGRAPHState *pg)

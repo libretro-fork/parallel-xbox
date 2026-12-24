@@ -67,7 +67,14 @@ void x12_flush(void *x);
 int x12_pso_ready(void *x);
 void x12_report(void);
 void x12_warm(void *x, void *vs, void *gs, void *ps, unsigned topology);
+/* the game's pipeline states: read when its shader seed is, written when
+ * the content goes */
+void x12_seed_load(void *x);
+void x12_seed_own(void *x, void *vs, void *ps);
+void x12_seed_write(void *x);
 void x12_clear_state(void *x);
+/* a view's format: the texture's, sampled with an alpha of one */
+#define X12_SRV_OPAQUE ((DXGI_FORMAT)0x7ffffff1)
 struct SpvDxbcResult;
 int x12_spv_to_dxil(const uint32_t *words, size_t num_words,
                     struct SpvDxbcResult *out);

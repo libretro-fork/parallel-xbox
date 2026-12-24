@@ -45,9 +45,13 @@ static bool slot_prepare(PGRAPHD3D11State *r, unsigned i, unsigned width,
     D3D11_TEXTURE2D_DESC desc;
     IDXGIResource *res = NULL;
     HANDLE shared = NULL;
+    /* the frame in memory, for a front that hands it over so */
+    bool cpu = retro_atomic_load_relaxed_int(
+                   &xemu_libretro_d3d11.cpu_frames) != 0;
 
     if (r->present[i].tex && r->present[i].width == width &&
-        r->present[i].height == height) {
+        r->present[i].height == height &&
+        (!cpu || r->present[i].staging)) {
         return true;
     }
     slot_release(r, i);
@@ -81,19 +85,21 @@ static bool slot_prepare(PGRAPHD3D11State *r, unsigned i, unsigned width,
         IDXGIResource_GetSharedHandle(res, &shared);
         IDXGIResource_Release(res);
     }
-    desc.BindFlags = 0;
-    desc.MiscFlags = 0;
-    desc.Usage = D3D11_USAGE_STAGING;
-    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
-                                 &r->present[i].staging);
+    if (cpu) {
+        desc.BindFlags = 0;
+        desc.MiscFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ID3D11Device_CreateTexture2D(r->device, &desc, NULL,
+                                     &r->present[i].staging);
+        f->pixels = g_realloc(f->pixels, (size_t)width * height * 4);
+    }
     r->present[i].width = width;
     r->present[i].height = height;
     f->shared = shared;
     f->width = width;
     f->height = height;
     f->serial++;
-    f->pixels = g_realloc(f->pixels, (size_t)width * height * 4);
     return true;
 }
 
@@ -366,6 +372,35 @@ static bool slot_inputs(PGRAPHD3D11State *r, unsigned i, D3D11Surface *s)
     return true;
 }
 
+#ifdef PGRAPH_D3D12
+/* A slot of the renderer's to draw the next frame into: one that is of the
+ * size already if there is, for there are more than are in use. With none,
+ * the published frame, if the front has not taken it meanwhile; -1 when it
+ * has, and the frame is drawn at the next asking. */
+static int slot_pick(PGRAPHD3D11State *r)
+{
+    int best = -1, i, back;
+
+    r->present_free |= (unsigned)retro_atomic_exchange_int(
+        &xemu_libretro_d3d11.returned, 0);
+    for (i = 0; i < XEMU_D3D11_FRAME_SLOTS; i++) {
+        if ((r->present_free >> i & 1) &&
+            (best < 0 || (r->present[i].tex && !r->present[best].tex))) {
+            best = i;
+        }
+    }
+    if (best < 0) {
+        back = retro_atomic_exchange_int(&xemu_libretro_d3d11.latest, 0);
+        if (back) {
+            best = back & 7;
+            r->present_free |= 1u << best;
+            r->disp_last_surface = NULL;
+        }
+    }
+    return best;
+}
+#endif
+
 void pgraph_d3d11_present(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -392,11 +427,22 @@ void pgraph_d3d11_present(NV2AState *d)
     }
 #endif
     pgraph_d3d11_seed_service(pg);
+#ifdef PGRAPH_D3D12
+    {
+        int pick = slot_pick(r);
+
+        if (pick < 0) {
+            return;
+        }
+        slot = (unsigned)pick;
+    }
+#else
     /* not over the frame the frontend is showing */
     if ((unsigned)retro_atomic_load_relaxed_int(&xemu_libretro_d3d11.held) ==
         slot + 1) {
         slot = (slot + 1) % XEMU_D3D11_FRAME_SLOTS;
     }
+#endif
     f = &xemu_libretro_d3d11.frames[slot];
 
     d->vga.get_params(&d->vga, &params);
@@ -543,9 +589,29 @@ void pgraph_d3d11_present(NV2AState *d)
     /* submitted before the other device is told of it */
     ID3D11DeviceContext_Flush(r->ctx);
     r->present_count++;
+#ifdef PGRAPH_D3D12
+    {
+        int back;
+
+        if (!(r->present_count & 0xfffffff)) {
+            r->present_count++; /* 0 is no frame */
+        }
+        f->complete = (unsigned)retro_atomic_load_relaxed_int(
+            &xemu_libretro_d3d11.submitted);
+        r->present_free &= ~(1u << slot);
+        back = retro_atomic_exchange_int(
+            &xemu_libretro_d3d11.latest,
+            (int)(((r->present_count & 0xfffffff) << 3) | slot));
+        if (back) {
+            /* a frame nobody took */
+            r->present_free |= 1u << (back & 7);
+        }
+    }
+#else
     retro_atomic_store_release_int(&xemu_libretro_d3d11.latest,
                                    (int)((r->present_count << 2) | slot));
     r->present_next = (slot + 1) % XEMU_D3D11_FRAME_SLOTS;
+#endif
 }
 
 void pgraph_d3d11_init_display(NV2AState *d)
@@ -556,7 +622,10 @@ void pgraph_d3d11_init_display(NV2AState *d)
     r->present_count = 0;
     r->disp_last_surface = NULL;
     r->disp_cpu_frames = 0;
+    r->present_free = (1u << XEMU_D3D11_FRAME_SLOTS) - 1;
+    retro_atomic_store_relaxed_int(&xemu_libretro_d3d11.returned, 0);
     retro_atomic_store_release_int(&xemu_libretro_d3d11.latest, 0);
+    retro_atomic_inc_int(&xemu_libretro_d3d11.epoch);
 }
 
 void pgraph_d3d11_finalize_display(PGRAPHState *pg)

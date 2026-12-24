@@ -380,6 +380,17 @@ static void surface_destroy(NV2AState *d, D3D11Surface *s)
         }
         ID3D11ShaderResourceView_Release(s->copy_srv);
     }
+#ifdef PGRAPH_D3D12
+    if (s->opaque_srv) {
+        for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
+            if (r->texture_srvs[i] == s->opaque_srv) {
+                r->texture_srvs[i] = NULL;
+                d->pgraph.texture_dirty[i] = true;
+            }
+        }
+        ID3D11ShaderResourceView_Release(s->opaque_srv);
+    }
+#endif
     if (s->readback) {
         ID3D11Texture2D_Release(s->readback);
     }
@@ -928,7 +939,12 @@ void pgraph_d3d11_bind_targets(PGRAPHD3D11State *r)
         /* a target leaves the texture slots it was bound to: bound anew
          * at the next draw that samples it */
         for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
-            if (r->texture_srvs[i] == r->color_binding->srv) {
+            if (r->texture_srvs[i] == r->color_binding->srv
+#ifdef PGRAPH_D3D12
+                || (r->color_binding->opaque_srv &&
+                    r->texture_srvs[i] == r->color_binding->opaque_srv)
+#endif
+            ) {
                 memset(&r->texture_srvs[i], 0xff,
                        sizeof(r->texture_srvs[i]));
             }

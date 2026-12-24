@@ -1193,6 +1193,70 @@ static struct retro_hw_render_interface_d3d12 *d3d12_if;
  * draws as it always has (pgraph/d3d11/motion.c) */
 static const struct retro_hw_render_upscaler_interface *d3d12_upscaler;
 
+/* The version 2 interface where the frontend has it: it reads the
+ * renderer's texture itself, at a fence value, and says when it is done.
+ * Version 1's copies every frame. */
+static const struct retro_hw_render_context_negotiation_interface_d3d12
+    d3d12_negotiation = {
+    .interface_type = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12,
+    .interface_version =
+        RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12_VERSION,
+    .max_render_interface_version = RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2,
+};
+
+/* The renderer's slots the frontend may be reading (libretro_shared.h):
+ * one a sync index, where it has several and says itself when it is done
+ * with an index; else the last one handed over, and those before it until
+ * a signal put on the frontend's queue behind the frame that followed. */
+static struct {
+    int epoch;                 /* of the renderer's start they are of */
+    int by_index[32];          /* slot + 1 */
+    int current;               /* slot + 1 */
+    struct {
+        int slot;              /* slot + 1 */
+        UINT64 value;
+    } leaving[XEMU_FRAME_SLOTS_MAX];
+    ID3D12Fence *done;
+    UINT64 value;
+} d3d12_held;
+
+static void d3d12_give_back(int *slot)
+{
+    if (*slot) {
+        retro_atomic_fetch_or_int(&xemu_libretro_d3d12.returned,
+                                  1 << (*slot - 1));
+        *slot = 0;
+    }
+}
+
+/* all: the frontend has let go of everything */
+static void d3d12_collect(bool all)
+{
+    int epoch = retro_atomic_load_acquire_int(&xemu_libretro_d3d12.epoch);
+    UINT64 done = d3d12_held.done
+                      ? ID3D12Fence_GetCompletedValue(d3d12_held.done) : 0;
+    unsigned i;
+
+    if (epoch != d3d12_held.epoch) {
+        /* another start's: its slots are the renderer's already */
+        memset(d3d12_held.by_index, 0, sizeof(d3d12_held.by_index));
+        memset(d3d12_held.leaving, 0, sizeof(d3d12_held.leaving));
+        d3d12_held.current = 0;
+        d3d12_held.epoch = epoch;
+    }
+    for (i = 0; i < XEMU_FRAME_SLOTS_MAX; i++) {
+        if (all || done >= d3d12_held.leaving[i].value) {
+            d3d12_give_back(&d3d12_held.leaving[i].slot);
+        }
+    }
+    if (all) {
+        d3d12_give_back(&d3d12_held.current);
+        for (i = 0; i < G_N_ELEMENTS(d3d12_held.by_index); i++) {
+            d3d12_give_back(&d3d12_held.by_index[i]);
+        }
+    }
+}
+
 static void d3d12_context_reset(void)
 {
     struct retro_hw_render_interface *iface = NULL;
@@ -1217,6 +1281,18 @@ static void d3d12_context_reset(void)
         ID3D12Device_AddRef(d3d12_if->device);
         xemu_libretro_d3d12.adapter = d3d12_if->device;
     }
+    if (!d3d12_held.done && d3d12_if->device) {
+        static const GUID iid_fence = {
+            0x0a753dcf, 0xc4d8, 0x4b91,
+            { 0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76 }
+        };
+
+        if (FAILED(ID3D12Device_CreateFence(d3d12_if->device, 0,
+                                            D3D12_FENCE_FLAG_NONE, &iid_fence,
+                                            (void **)&d3d12_held.done))) {
+            d3d12_held.done = NULL;
+        }
+    }
     static bool renderer_contexts_made = false;
     if (!renderer_contexts_made) {
         nv2a_context_init();
@@ -1227,16 +1303,17 @@ static void d3d12_context_reset(void)
 }
 
 /* The renderer's newest frame, handed over as the texture it is, on the
- * frontend's own device. The frontend's queue is told to wait for the
- * renderer's fence, which holds back its reading of the texture on the
- * GPU's timeline; no thread waits. */
+ * frontend's own device. The frontend's queue waits for the renderer's
+ * fence, on the GPU's timeline; nothing is copied and no thread waits,
+ * but where the frontend has not come round to a frame of three back
+ * (wait_sync_index). */
 static void d3d12_present_video(void)
 {
-    static int shown;
+    static bool shown;
     static unsigned width = 640, height = 480;
     ID3D12Fence *fence = (ID3D12Fence *)xemu_libretro_d3d12.fence;
-    XemuD3D11Frame f;
-    int latest = 0, tries;
+    const XemuD3D11Frame *f;
+    int latest = 0, *index_slot = NULL;
     struct retro_hw_upscaler_request request;
     static struct retro_hw_upscaler_inputs inputs;
     bool upscale = d3d12_upscaler && d3d12_upscaler->get_request(
@@ -1253,20 +1330,24 @@ static void d3d12_present_video(void)
     }
     retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.upscale, upscale);
     nv2a_trigger_display_render();
-    memset(&f, 0, sizeof(f));
-    for (tries = 0; tries < 4; tries++) {
-        latest = retro_atomic_load_acquire_int(&xemu_libretro_d3d12.latest);
-        if (!latest) {
-            break;
+    d3d12_collect(false);
+    if (d3d12_if && fence && d3d12_held.done &&
+        retro_atomic_load_relaxed_int(&xemu_libretro_d3d12.latest)) {
+        if (d3d12_if->interface_version >=
+            RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2) {
+            unsigned mask = d3d12_if->get_sync_index_mask(d3d12_if->handle);
+
+            if (mask & (mask - 1)) {
+                index_slot = &d3d12_held.by_index[
+                    d3d12_if->get_sync_index(d3d12_if->handle) & 31];
+                d3d12_if->wait_sync_index(d3d12_if->handle);
+                d3d12_give_back(index_slot);
+            }
         }
-        f = xemu_libretro_d3d12.frames[latest & 3];
-        if (retro_atomic_load_acquire_int(&xemu_libretro_d3d12.latest) ==
-            latest) {
-            break;
-        }
-        latest = 0;
+        /* the front's own from here on */
+        latest = retro_atomic_exchange_int(&xemu_libretro_d3d12.latest, 0);
     }
-    if (!d3d12_if || !latest || !fence || !f.shared || latest == shown) {
+    if (!latest) {
         static unsigned waited;
 
         /* once, where a black picture has no other word in the log: the
@@ -1274,53 +1355,73 @@ static void d3d12_present_video(void)
         if (!shown && d3d12_if && ++waited == 600) {
             HRESULT gone = ID3D12Device_GetDeviceRemovedReason(d3d12_if->device);
 
-            LRLOG_ERROR("[xemu] Direct3D 12: no frame from the renderer in 600 presents (frames published %d, fence %s, device removed reason 0x%08lx)\n",
-                        latest >> 2, fence ? "there" : "none",
+            LRLOG_ERROR("[xemu] Direct3D 12: no frame from the renderer in 600 presents (fence %s, device removed reason 0x%08lx)\n",
+                        fence ? "there" : "none",
                         (unsigned long)gone);
         }
         video_cb(NULL, width, height, 0);
         return;
     }
+    f = &xemu_libretro_d3d12.frames[latest & 7];
     if (!shown) {
         LRLOG_INFO("[xemu] Direct3D 12: first frame handed over, %ux%u, interface version %u, required state 0x%x, upscaler %s, device removed reason 0x%08lx\n",
-                   f.width, f.height, d3d12_if->interface_version,
+                   f->width, f->height, d3d12_if->interface_version,
                    (unsigned)d3d12_if->required_state,
                    upscale ? "on" : "off",
                    (unsigned long)ID3D12Device_GetDeviceRemovedReason(
                        d3d12_if->device));
     }
-    shown = latest;
-    width = f.width;
-    height = f.height;
-    retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.held,
-                                   (latest & 3) + 1);
-    /* published after its commands were submitted: complete at the value
-     * submitted has now */
-    ID3D12CommandQueue_Wait(
-        d3d12_if->queue, fence,
-        (UINT64)(unsigned)retro_atomic_load_acquire_int(
-            &xemu_libretro_d3d12.submitted));
-    if (upscale && f.inputs) {
+    shown = true;
+    width = f->width;
+    height = f->height;
+    if (upscale && f->inputs) {
         memset(&inputs, 0, sizeof(inputs));
-        inputs.flags = f.inputs == 2 ? RETRO_HW_UPSCALER_RESET : 0;
-        inputs.motion_vectors.image = (uint64_t)(uintptr_t)f.motion;
+        inputs.flags = f->inputs == 2 ? RETRO_HW_UPSCALER_RESET : 0;
+        inputs.motion_vectors.image = (uint64_t)(uintptr_t)f->motion;
         inputs.motion_vectors.format = DXGI_FORMAT_R16G16_FLOAT;
         inputs.motion_vectors.state = X12_REST_READ;
-        inputs.motion_vectors.width = f.width;
-        inputs.motion_vectors.height = f.height;
-        inputs.depth.image = (uint64_t)(uintptr_t)f.depth;
-        inputs.depth.format = f.depth_format;
+        inputs.motion_vectors.width = f->width;
+        inputs.motion_vectors.height = f->height;
+        inputs.depth.image = (uint64_t)(uintptr_t)f->depth;
+        inputs.depth.format = f->depth_format;
         inputs.depth.state = X12_REST_DEPTH;
-        inputs.depth.width = f.width;
-        inputs.depth.height = f.height;
-        inputs.jitter_x = f.jitter_x;
-        inputs.jitter_y = f.jitter_y;
+        inputs.depth.width = f->width;
+        inputs.depth.height = f->height;
+        inputs.jitter_x = f->jitter_x;
+        inputs.jitter_y = f->jitter_y;
         inputs.mv_scale_x = inputs.mv_scale_y = 1.0f;
         d3d12_upscaler->set_inputs(d3d12_upscaler->handle, &inputs);
     }
-    d3d12_if->set_texture(d3d12_if->handle, (ID3D12Resource *)f.shared,
-                          DXGI_FORMAT_B8G8R8A8_UNORM);
+    if (d3d12_if->interface_version >=
+        RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2) {
+        d3d12_if->set_texture_fenced(d3d12_if->handle,
+                                     (ID3D12Resource *)f->shared,
+                                     DXGI_FORMAT_B8G8R8A8_UNORM, fence,
+                                     f->complete);
+    } else {
+        ID3D12CommandQueue_Wait(d3d12_if->queue, fence, f->complete);
+        d3d12_if->set_texture(d3d12_if->handle, (ID3D12Resource *)f->shared,
+                              DXGI_FORMAT_B8G8R8A8_UNORM);
+    }
     video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
+    if (index_slot) {
+        *index_slot = (latest & 7) + 1;
+        return;
+    }
+    if (d3d12_held.current) {
+        /* everything that reads the frame before this one was submitted
+         * by the time video_cb returned, a repeat of it included */
+        unsigned i;
+
+        for (i = 0; i < XEMU_FRAME_SLOTS_MAX - 1 &&
+                    d3d12_held.leaving[i].slot; i++) {
+        }
+        ID3D12CommandQueue_Signal(d3d12_if->queue, d3d12_held.done,
+                                  ++d3d12_held.value);
+        d3d12_held.leaving[i].slot = d3d12_held.current;
+        d3d12_held.leaving[i].value = d3d12_held.value;
+    }
+    d3d12_held.current = (latest & 7) + 1;
 }
 #endif
 
@@ -1646,7 +1747,9 @@ static void context_destroy(void)
         return;
     }
     if (use_d3d12) {
-        /* nothing of the frontend's is kept but the device, which stays */
+        /* nothing of the frontend's is kept but the device, which stays;
+         * it has drawn what it was going to of the renderer's */
+        d3d12_collect(true);
         d3d12_if = NULL;
         d3d12_upscaler = NULL;
         retro_atomic_store_relaxed_int(&xemu_libretro_d3d12.upscale, 0);
@@ -3702,13 +3805,28 @@ static bool request_d3d(int d3d)
     use_d3d11 = true;
     use_d3d12 = d3d == 12;
     use_d3d9 = d3d == 9;
+#ifdef _WIN32
     if (use_d3d12) {
         /* asked here so that the frontend makes the context for its
          * upscaler; answered in context_reset */
         const struct retro_hw_render_upscaler_interface *u = NULL;
+        struct retro_hw_render_context_negotiation_interface probe = {
+            .interface_type =
+                RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12,
+            .interface_version = 0,
+        };
 
         environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE, &u);
+        if (environ_cb(
+                RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT,
+                &probe) &&
+            probe.interface_version >= 1) {
+            environ_cb(
+                RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
+                (void *)&d3d12_negotiation);
+        }
     }
+#endif
     use_vulkan = false;
     LRLOG_INFO("[xemu] Using Direct3D %d HW rendering\n", d3d);
     return true;

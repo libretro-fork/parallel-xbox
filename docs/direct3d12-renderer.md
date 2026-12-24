@@ -55,10 +55,22 @@ attract loop did.
 ## Frames
 
 The frontend's device is used as it is: it is free-threaded and the one
-there is for its adapter. A finished frame is a texture on it; the
-frontend's queue is told to wait for the renderer's fence
-(`ID3D12CommandQueue::Wait`) and the texture is handed over with
-`set_texture`. No thread waits and nothing is copied by the core.
+there is for its adapter. A finished frame is a texture on it, complete at
+a value of the renderer's fence. The core asks for version 2 of the
+interface (`libretro_d3d12.h`): the frontend is given the texture, the fence
+and the value (`set_texture_fenced`) and reads the texture where it is.
+With version 1 it copies the whole frame first, 5760x3840 at 8x.
+
+A texture is one of six slots (`libretro_shared.h`), each with one owner at
+a time: the renderer, the word `latest`, or the front. The renderer
+publishes by exchanging `latest` and gets back a frame nobody took; the
+front takes one by exchanging it for 0, and gives a slot back through
+`returned` when the frontend is done with it. With threaded video there are
+three sync indices and `wait_sync_index` says so of the one about to be
+used; it waits when the frontend is three frames behind. With one index, or
+version 1, the front puts a signal on the frontend's queue behind each frame
+and gives back the one before it once the signal is reached, waiting for
+nothing.
 
 ## Temporal upscaler
 
@@ -110,6 +122,25 @@ again while the frontend reads.
 - the renderer waits for the GPU where it reads a surface back for the CPU,
   and where a ring of allocators, upload pages or descriptor tables has
   come round to an entry the GPU still uses.
+
+## Pipeline states in the seed file
+
+Beside a game's shader states its seed file keeps the pipeline states it was
+drawn with (section 6, `X12Recipe`): the shaders by the hash of their
+bytes, and the blend, depth, rasterizer, input layout and target formats as
+values. When a worker has built a state's shaders it makes the pipeline
+states the file has for them (`seeded_make`), and a draw finds them by what
+is bound. The renderer's own passes are made at the same time. A record
+whose shaders this build no longer writes is never made, and is the first to
+go when the file is full. A first play has no file: there the rules under
+"What is not in it" are all there is.
+
+## Textures let go of
+
+A texture released is kept for the next of the same description, up to 512
+MB and 64 of them, oldest out first: making one is a call to the system for
+cleared memory. The queue runs in order, so one can be written to again at
+once. Frames, which the frontend's queue reads, are not kept.
 
 ## Constants
 

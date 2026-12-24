@@ -444,8 +444,9 @@ static void d9_frame(const void *data, unsigned w, unsigned h, size_t pitch,
    IDirect3DSurface9_Release(rt);
 }
 
-/* --d3d12 (Windows): a Direct3D 12 device and the version 1 render
- * interface. HARNESS_D3D12 names the DLL D3D12CreateDevice comes from
+/* --d3d12 (Windows): a Direct3D 12 device and the render interface as
+ * RetroArch has it with threaded video, version 2 with three sync indices;
+ * --d3d12-one-index: without threaded video; --d3d12-v1: an older one. HARNESS_D3D12 names the DLL D3D12CreateDevice comes from
  * (vkd3d's, where Wine has no Direct3D 12 of its own). */
 #include <d3d12.h>
 #include <libretro_d3d12.h>
@@ -469,12 +470,77 @@ static ID3D12Fence *d12_fence;
 static UINT64 d12_fence_value;
 static ID3D12Resource *d12_texture;
 static struct retro_hw_render_interface_d3d12 d12_iface;
+static int d12_v1, d12_indices = 3, d12_wants_v2;
+static unsigned d12_index;
+/* The frames the frontend still has, by sync index: the core may not draw
+ * into one until it is told the index is done with, or, where there is one
+ * index or none, until the next frame has been taken. Each is read again
+ * then and compared. */
+static struct
+{
+   ID3D12Resource *tex;
+   unsigned w, h;
+   uint64_t hash;
+} d12_kept[3];
+static unsigned d12_kept_checked, d12_kept_changed;
+static uint64_t fnv(uint64_t h, const void *p, size_t n);
+static void d12_read(ID3D12Resource *tex, unsigned w, unsigned h,
+      unsigned bytes, unsigned char *px);
+
+static void d12_kept_check(unsigned i)
+{
+   static unsigned char *px;
+   static size_t cap;
+   size_t need = (size_t)d12_kept[i].w * d12_kept[i].h * 4;
+   if (!d12_kept[i].tex)
+      return;
+   if (need > cap)
+   {
+      px = (unsigned char *)realloc(px, need);
+      cap = need;
+   }
+   d12_read(d12_kept[i].tex, d12_kept[i].w, d12_kept[i].h, 4, px);
+   d12_kept_checked++;
+   if (fnv(0, px, need) != d12_kept[i].hash)
+      d12_kept_changed++;
+   d12_kept[i].tex = NULL;
+}
 
 static void d12_set_texture(void *handle, ID3D12Resource *texture,
       DXGI_FORMAT format)
 {
    (void)handle;
    (void)format;
+   d12_kept_check(0);
+   d12_texture = texture;
+}
+
+static unsigned d12_get_sync_index(void *handle)
+{
+   (void)handle;
+   return d12_index;
+}
+
+static unsigned d12_get_sync_index_mask(void *handle)
+{
+   (void)handle;
+   return (1u << d12_indices) - 1;
+}
+
+static void d12_wait_sync_index(void *handle)
+{
+   (void)handle;
+   d12_kept_check(d12_index);
+}
+
+static void d12_set_texture_fenced(void *handle, ID3D12Resource *texture,
+      DXGI_FORMAT format, ID3D12Fence *fence, UINT64 value)
+{
+   (void)handle;
+   (void)format;
+   d12_kept_check(d12_index);
+   if (texture && fence)
+      ID3D12CommandQueue_Wait(d12_queue, fence, value);
    d12_texture = texture;
 }
 
@@ -512,9 +578,6 @@ static int d12_setup(void)
    return 1;
 }
 
-static void d12_read(ID3D12Resource *tex, unsigned w, unsigned h,
-      unsigned bytes, unsigned char *px);
-
 /* The texture the core handed over, copied out on the harness's queue as
  * a frontend copies it, as RGBA rows */
 static void d12_frame(unsigned w, unsigned h, unsigned char **out)
@@ -532,6 +595,12 @@ static void d12_frame(unsigned w, unsigned h, unsigned char **out)
       cap = need;
    }
    d12_read(d12_texture, w, h, 4, px);
+   d12_kept[d12_index].tex  = d12_texture;
+   d12_kept[d12_index].w    = w;
+   d12_kept[d12_index].h    = h;
+   d12_kept[d12_index].hash = fnv(0, px, need);
+   if (d12_iface.interface_version > 1)
+      d12_index = (d12_index + 1) % d12_indices;
    for (y = 0; y < h; y++)
       for (x = 0; x < w; x++)
       {
@@ -1823,6 +1892,16 @@ static bool env_cb(unsigned cmd, void *data)
            ~RETRO_ENVIRONMENT_EXPERIMENTAL:
       {
          const struct retro_hw_render_context_negotiation_interface *n = data;
+#ifdef _WIN32
+         if (use_d3d12 && !d12_v1 && n->interface_type ==
+               RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12)
+         {
+            d12_wants_v2 = ((const struct
+                     retro_hw_render_context_negotiation_interface_d3d12 *)n)
+               ->max_render_interface_version >= 2;
+            return true;
+         }
+#endif
          if (!use_vulkan || vulkan_refuse_negotiation || n->interface_type !=
                RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN)
             return false;
@@ -1835,6 +1914,15 @@ static bool env_cb(unsigned cmd, void *data)
          /* as RetroArch: the version it knows; a v1 frontend did not have
           * this call at all */
          struct retro_hw_render_context_negotiation_interface *n = data;
+#ifdef _WIN32
+         if (use_d3d12 && !d12_v1 && n->interface_type ==
+               RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12)
+         {
+            n->interface_version =
+               RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12_VERSION;
+            return true;
+         }
+#endif
          if (!use_vulkan || vulkan_v1 || n->interface_type !=
                RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN)
             return false;
@@ -1862,6 +1950,15 @@ static bool env_cb(unsigned cmd, void *data)
             return false;
          if (use_d3d12 && d12_dev)
          {
+            if (d12_wants_v2)
+            {
+               d12_iface.interface_version =
+                  RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2;
+               d12_iface.get_sync_index = d12_get_sync_index;
+               d12_iface.get_sync_index_mask = d12_get_sync_index_mask;
+               d12_iface.wait_sync_index = d12_wait_sync_index;
+               d12_iface.set_texture_fenced = d12_set_texture_fenced;
+            }
             *(const struct retro_hw_render_interface **)data =
                (const struct retro_hw_render_interface *)&d12_iface;
             return true;
@@ -2458,6 +2555,12 @@ int main(int argc, char **argv)
          use_d3d11 = 1;
       else if (!strcmp(argv[i], "--d3d12"))
          use_d3d11 = use_d3d12 = 1;
+#ifdef _WIN32
+      else if (!strcmp(argv[i], "--d3d12-v1"))
+         use_d3d11 = use_d3d12 = d12_v1 = 1;
+      else if (!strcmp(argv[i], "--d3d12-one-index"))
+         use_d3d11 = use_d3d12 = d12_indices = 1;
+#endif
       else if (!strcmp(argv[i], "--d3d9"))
          use_d3d11 = use_d3d9 = 1;
       else if (!strcmp(argv[i], "--upscaler"))
@@ -3051,6 +3154,15 @@ int main(int argc, char **argv)
             printf("pixel_%d=0x%06lx\n", pixel_at[k], pixel_val[k]);
       }
    }
+#ifdef _WIN32
+   if (use_d3d12)
+   {
+      printf("d3d12_interface=%u frames_kept=%u changed=%u\n",
+            d12_iface.interface_version, d12_kept_checked, d12_kept_changed);
+      if (d12_kept_changed)
+         fail = 1;
+   }
+#endif
 #ifndef _WIN32
    if (getenv("HARNESS_THREADS"))
    {

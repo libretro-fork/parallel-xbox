@@ -1882,6 +1882,24 @@ d3d_run() {
      d11_want "$work/gpu_d${dn}_cb.txt" "constants" \
        "pixel_5660_320_250=0xff0000" "pixel_5700_320_250=0xff0000" \
        "pixel_5750_320_250=0xff0000" "pixel_5750_20_20=0x0000ff"
+     # A frame is handed over as the renderer's own texture: one the
+     # frontend still has must not be drawn into. The harness reads each
+     # again when it is done with it, and fails the run when it changed.
+     # Three sync indices (threaded video) is what every other run has.
+     echo "== frames left alone while the frontend has them, Direct3D $dn"
+     for mode in "" -one-index -v1; do
+       timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu \
+         --d3d12$mode --opt xemu_renderer=d3d12 --frames 485 --strict \
+         --pixel 345:320:100 --pixel 460:320:120 \
+         >"$work/gpu_d12_kept$mode.txt" 2>&1 || {
+         echo "FAIL: Direct3D 12$mode: $(grep d3d12_interface "$work/gpu_d12_kept$mode.txt")"; exit 1; }
+       d11_want "$work/gpu_d12_kept$mode.txt" "handover$mode" \
+         "pixel_345_320_100=0xff0000" "pixel_460_320_120=0xff0000"
+       v=2; [ "$mode" = -v1 ] && v=1
+       grep -Eq "^d3d12_interface=$v frames_kept=[1-9][0-9]+ changed=0" \
+         "$work/gpu_d12_kept$mode.txt" || {
+         echo "FAIL: Direct3D 12$mode: $(grep d3d12_interface "$work/gpu_d12_kept$mode.txt")"; exit 1; }
+     done
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
@@ -1933,6 +1951,15 @@ d3d_run() {
      grep -Eq "shader seed: .* [1-9][0-9]* built ahead, 0 built at a draw" \
        "$work/gpu_d${dn}_seed_second.txt" || {
        echo "FAIL: Direct3D $dn: seeded states were built at a draw: $(grep 'shader seed' "$work/gpu_d${dn}_seed_second.txt")"; exit 1; }
+     if [ "$dn" = 12 ]; then
+       # ...and so are its pipeline states: the second run makes fewer at
+       # its draws, those its first frames draw before the game has a name
+       p1=$(sed -n 's/.*pipeline states: \([0-9]*\) made at a draw.*/\1/p' "$work/gpu_d12_seed_first.txt")
+       p2=$(sed -n 's/.*pipeline states: \([0-9]*\) made at a draw.*/\1/p' "$work/gpu_d12_seed_second.txt")
+       grep -Eq "pipeline states: .* [1-9][0-9]* more from the game's seed" \
+         "$work/gpu_d12_seed_second.txt" && [ "${p2:-99}" -lt "${p1:-0}" ] || {
+         echo "FAIL: Direct3D 12: the seed's pipeline states were made at a draw: ${p1:-?} the first time, ${p2:-?} the second"; exit 1; }
+     fi
      # The dictionary the core carries has the states of the arcade games,
      # as the generators have them whichever renderer met them: the test
      # ROM played for the first time under one of their names has them

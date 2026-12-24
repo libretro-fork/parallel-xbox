@@ -79,6 +79,11 @@ typedef struct D3D11Surface {
     ID3D11ShaderResourceView *copy_srv;
     int copy_time;
     bool copy_opaque;
+#ifdef PGRAPH_D3D12
+    /* the surface itself with an alpha of one, for which Direct3D 11 has
+     * no view and draws the copy */
+    ID3D11ShaderResourceView *opaque_srv;
+#endif
     /* colour: the motion vectors drawn beside it, and the zeta surface
      * last drawn with it (motion.c) */
     ID3D11Texture2D *mv_tex;
@@ -267,6 +272,7 @@ typedef struct PGRAPHD3D11State {
         unsigned width, height;
     } present[XEMU_D3D11_FRAME_SLOTS];
     unsigned present_next, present_count;
+    unsigned present_free; /* Direct3D 12: the slots that are the renderer's */
     /* the video overlay (PVIDEO): its picture, and the frame under it
      * where that came from memory */
     ID3D11Texture2D *pv_tex, *pv_base;
