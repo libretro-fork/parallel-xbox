@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct3D 12: characters, stages and effects the shader dictionary and the seed file do not have no longer stall the draw thread the first time they are shown. A draw waiting for its own pipeline state goes with other shaders, and those got theirs on the draw thread; the worker now makes them ahead for the cull modes and stencil tests the game uses. A Dead or Alive 3 fight with a character that is not in the dictionary made 14 at its draws from character select on, 10 of them in one frame; now 3 or 4, one at a time in the fight.
+- Direct3D 12: the pipeline states of the renderer's own passes are made ahead in a first play too, for a game with an entry in the dictionary. From Dead or Alive 3's start to frame 5000, 12 are made at a draw instead of 52, all before the game's title is known.
 - Direct3D 12: a game no longer runs ahead of the GPU until the renderer's memory for constants is full and then stands still in the middle of a frame. It is held at its flips, as on Vulkan and OpenGL, and without blocking. A Dead or Alive 3 fight of 1500 frames at 2x Internal Resolution on a software GPU had 159 such waits; now none.
 - Direct3D 11 and 12: surfaces cross between RAM and the GPU at the Xbox's size and are stretched or shrunk by the GPU; the cost grew with the square of the internal resolution. In the same fight the ones from RAM took 253 ms, the longest 47; now 8 in all. One that a clear is about to cover is not sent at all.
 - Direct3D 12: the stencil of a surface the CPU reads comes back also where the system cannot copy the stencil plane.

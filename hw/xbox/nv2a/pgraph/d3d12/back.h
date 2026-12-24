@@ -67,6 +67,9 @@ int x12_flip_ready(void *x);
 /* Whether the bound state has its pipeline state. If not it is being made
  * on a worker: a draw now would make it itself, and wait for the driver. */
 int x12_pso_ready(void *x);
+/* shaders that nothing stands in for: their pipeline states are made ahead
+ * in the variations the game may come with */
+void x12_alone(void *x, void *vs, void *gs, void *ps);
 void x12_report(void);
 void x12_warm(void *x, void *vs, void *gs, void *ps, unsigned topology);
 /* the game's pipeline states: read when its shader seed is, written when

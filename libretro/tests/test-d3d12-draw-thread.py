@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Direct3D 12: a game on a slow GPU is held at its flips and never gets
-further ahead (a full ring held it in the middle of a frame), and states that
-draw the same are one pipeline state."""
+further ahead (a full ring held it in the middle of a frame), states that draw
+the same are one pipeline state, and shaders nothing stands in for get theirs
+ahead for each cull mode and stencil test the game uses."""
 from pathlib import Path
 import re, subprocess, sys, tempfile
 
@@ -45,6 +46,7 @@ typedef struct { struct { PGRAPHD3D11State *d3d11_renderer_state;
                           bool host_flip_pending; } pgraph; } NV2AState;
 static unsigned gpu;
 static unsigned completed(X12 *x) { (void)x; return gpu; }
+static void case_step(X12 *x) { (void)x; }
 /* a frame is three submits */
 static void pgraph_d3d11_present(NV2AState *d)
 { d->pgraph.d3d11_renderer_state->ctx->submitted += 3; }
@@ -134,10 +136,158 @@ code = code.replace('/* RECIPE */', recipe.group() + '\n' + plain
                     if plain else '')
 code = code.replace('FOLD', fold if plain else
                     'CHECK(0, "states that draw the same are not one");')
-with tempfile.TemporaryDirectory() as work:
+
+case = r'''
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CHECK(x, ...) do { if (!(x)) { printf("FAIL: " __VA_ARGS__); \
+    putchar('\n'); return 1; } } while (0)
+/* DEFINES */
+typedef int retro_atomic_int_t;
+#define retro_atomic_load_relaxed_int(p) (*(p))
+#define retro_atomic_store_relaxed_int(p, v) (*(p) = (v))
+#define retro_atomic_store_release_int(p, v) (*(p) = (v))
+typedef struct ID3D12PipelineState ID3D12PipelineState;
+#define ID3D12PipelineState_AddRef(p) ((void)(p))
+/* any good hash does */
+static uint64_t xxh3_64(const uint8_t *p, size_t n, uint64_t h)
+{
+    for (h = 14695981039346656037ull; n--; p++) {
+        h = (h ^ *p) * 1099511628211ull;
+    }
+    return h ^ h >> 29;
+}
+typedef struct X12Shader { uint64_t hash; } X12Shader;
+/* TYPES */
+typedef struct X12 {
+    X12Seeded *seeded;
+    retro_atomic_int_t n_seeded;
+    X12Alone alone[X12_ALONE];
+    unsigned n_alone, alone_at;
+    uint64_t *known;
+    uint32_t cull[X12_CULLS], stencil[X12_STENCILS][11];
+    unsigned n_cull, n_stencil;
+    X12Recipe *recipes;
+    ID3D12PipelineState **recipe_pso;
+    unsigned n_recipes;
+} X12;
+typedef struct X12PsoJob { X12Seeded *in_case; bool seeded; } X12PsoJob;
+static bool pso_started = true;
+static unsigned st_case, st_alone, busy;
+static X12PsoJob the_job;
+static unsigned pso_land(X12 *x) { (void)x; return busy; }
+static X12PsoJob *pso_job(X12 *x, X12Shader *v, X12Shader *g, X12Shader *p)
+{ (void)x; (void)v; (void)g; (void)p; return busy ? NULL : &the_job; }
+static void pso_send(X12PsoJob *job) { (void)job; busy = 1; }
+static void x12_addref(void *o) { (void)o; }
+/* PRODUCTION */
+static bool has(const X12 *x, uint64_t ps, uint32_t cull, uint32_t stencil)
+{
+    int i;
+
+    for (i = 0; i < x->n_seeded; i++) {
+        const X12Recipe *r = &x->seeded[i].r;
+
+        if (r->vs == 1 && r->ps == ps && r->raster[1] == cull &&
+            r->depth[3] == stencil) {
+            return true;
+        }
+    }
+    return false;
+}
+int main(void)
+{
+    static X12 x;
+    X12Shader vs = { 1 }, sibling = { 100 };
+    X12Recipe r;
+    unsigned flips, made;
+    int i, k;
+
+    x.seeded = calloc(X12_RECIPES, sizeof(*x.seeded));
+    x.recipes = calloc(X12_RECIPES, sizeof(*x.recipes));
+    x.recipe_pso = calloc(X12_RECIPES, sizeof(*x.recipe_pso));
+    x.known = calloc(X12_KNOWN, sizeof(*x.known));
+    /* the vertex stage drawn one way, and what else the game uses drawn
+     * with others */
+    memset(&r, 0, sizeof(r));
+    r.vs = 1; r.ps = 2; r.ds = 45; r.depth[0] = r.depth[1] = 1;
+    r.raster[1] = 3;
+    recipe_note(&x, &r, (void *)&x);
+    r.vs = 9; r.raster[1] = 1; r.depth[3] = 1; r.depth[4] = 255;
+    recipe_note(&x, &r, (void *)&x);
+    x12_alone(&x, &vs, NULL, &sibling);
+    x12_alone(&x, &vs, NULL, &sibling);
+    CHECK(x.n_alone == 1, "a shader set was taken twice");
+    busy = 1; /* a draw waits for the worker */
+    case_step(&x);
+    CHECK(!x.n_seeded, "made in case while the worker had work");
+    busy = 0;
+    for (flips = 0; flips < 2000; flips++) {
+        int had = x.n_seeded;
+
+        case_step(&x);
+        CHECK(x.n_seeded - had <= 1, "more than one at a flip");
+        busy = 0;
+    }
+    for (i = 1; i <= 3; i += 2) {
+        for (k = 0; k < 2; k++) {
+            CHECK(has(&x, 100, i, k), "cull %d stencil %d not made", i, k);
+        }
+    }
+    for (i = 0; i < x.n_seeded; i++) {
+        CHECK(x.seeded[i].in_case && x.seeded[i].r.vs == 1, "of no use");
+        for (k = 0; k < i; k++) {
+            CHECK(memcmp(&x.seeded[i].r, &x.seeded[k].r, sizeof(r)),
+                  "one made twice");
+        }
+    }
+    /* a cull mode first used later is made for what there was */
+    made = (unsigned)x.n_seeded;
+    r.raster[1] = 2;
+    recipe_note(&x, &r, (void *)&x);
+    for (flips = 0; flips < 2000; flips++) {
+        case_step(&x);
+        busy = 0;
+    }
+    CHECK((unsigned)x.n_seeded > made && has(&x, 100, 2, 0) &&
+          has(&x, 100, 2, 1), "a new cull mode was not");
+    printf("PASS: %d made in case, none twice\n", x.n_seeded);
+    return 0;
+}
+'''
+names = ('static void case_again(', 'static bool recipe_known(',
+         'static void case_values(', 'static void recipe_note(',
+         'void x12_alone(', 'static bool case_make(',
+         'static bool case_from(', 'static void case_step(')
+bodies = [function(back, name) for name in names]
+if not all(bodies):
+    print('FAIL: shaders nothing stands in for get no pipeline states ahead')
+    case = None
+else:
+    defines = re.findall(r'^#define X12_(?:RECIPES|ALONE|KNOWN|CULLS|STENCILS)'
+                         r' .*$', back, re.M)
+    types = [recipe.group(),
+             re.search(r'^enum \{ SEEDED_IDLE.*?;', back, re.M).group()]
+    for name in ('X12Seeded', 'X12Alone'):
+        types.append(re.search(r'^typedef struct ' + name + r' \{.*?^\} ' +
+                               name + ';', back, re.M | re.S).group())
+    case = case.replace('/* DEFINES */', '\n'.join(defines))
+    case = case.replace('/* TYPES */', '\n'.join(types))
+    case = case.replace('/* PRODUCTION */', '\n'.join(bodies))
+
+
+def run(source, work):
     c, exe = Path(work) / 't.c', Path(work) / 't'
-    c.write_text(code)
+    c.write_text(source)
     subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror',
                     '-Wno-unused-function', '-fsanitize=undefined',
                     str(c), '-o', str(exe)], check=True)
-    sys.exit(subprocess.run([str(exe)]).returncode)
+    return subprocess.run([str(exe)]).returncode
+
+
+with tempfile.TemporaryDirectory() as work:
+    failed = run(code, work)
+    sys.exit(failed or (run(case, work) if case else 1))

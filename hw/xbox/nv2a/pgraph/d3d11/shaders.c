@@ -796,6 +796,19 @@ static bool spec_start(void)
 
 static void binding_release(D3D11ShaderBinding *b);
 
+/* a state just built: one no sibling stands in for is told of */
+static void binding_alone(PGRAPHD3D11State *r, const D3D11ShaderBinding *b)
+{
+#ifdef PGRAPH_D3D12
+    ShaderState s = b->state;
+
+    if (!b->failed && (!pgraph_glsl_psh_canonicalize_dynamic(&s.psh) ||
+                       !memcmp(&s, &b->state, sizeof(s)))) {
+        x12_alone(r->ctx, b->vs, b->gs, b->ps);
+    }
+#endif
+}
+
 /* What the worker finished, into the cache. r NULL: only released. */
 static void spec_land(PGRAPHD3D11State *r)
 {
@@ -836,6 +849,7 @@ static void spec_land(PGRAPHD3D11State *r)
             memcpy(b->prev_map, job->built.prev_map, sizeof(b->prev_map));
             b->failed = job->built.failed;
             b->initialized = true;
+            binding_alone(r, b);
         } else {
             binding_release(&job->built);
         }
@@ -992,6 +1006,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
             /* every stage of it may be another state's already */
             binding_build(r->device, spec_gen, b, true);
             if (b->initialized) {
+                binding_alone(r, b);
                 return b;
             }
         }
@@ -1011,6 +1026,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
                 binding_build(r->device, spec_gen, ab, true);
             }
             if (ab->initialized && !ab->failed) {
+                binding_alone(r, ab);
                 spec_queue(r, hash, &own);
                 runs_any_program(ab, &own.vsh);
                 met_through_any += !waited_for;
@@ -1033,6 +1049,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
     from = cost_now();
     built_at_draw += !!binding_build(r->device, spec_gen, b, false);
     pgraph_d3d11_cost(COST_SHADERS, from);
+    binding_alone(r, b);
     return b;
 }
 
@@ -1349,6 +1366,20 @@ static void seed_load(bool title)
     seed_next = 0;
 }
 
+#ifdef PGRAPH_D3D12
+static void seed_own_passes(PGRAPHD3D11State *r)
+{
+    ID3D11PixelShader *const ps[] = { r->blit_ps, r->blit_opaque_ps,
+                                      r->clear_ps, r->overlay_ps,
+                                      r->depth_ps, r->zeta_ps };
+    unsigned i;
+
+    for (i = 0; i < ARRAY_SIZE(ps); i++) {
+        x12_seed_own(r->device, r->blit_vs, ps[i]);
+    }
+}
+#endif
+
 void pgraph_d3d11_seed_service(PGRAPHState *pg)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
@@ -1361,10 +1392,7 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
         seed_read = true;
 #ifdef PGRAPH_D3D12
         x12_seed_load(r->device, 0);
-        x12_seed_own(r->device, r->blit_vs, r->blit_ps);
-        x12_seed_own(r->device, r->blit_vs, r->blit_opaque_ps);
-        x12_seed_own(r->device, r->blit_vs, r->clear_ps);
-        x12_seed_own(r->device, r->blit_vs, r->overlay_ps);
+        seed_own_passes(r);
 #endif
         seed_load(false);
     } else if (seed_read && !seed_states && !seed_title_read &&
@@ -1373,6 +1401,7 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
         seed_title_read = true;
 #ifdef PGRAPH_D3D12
         x12_seed_load(r->device, 1);
+        seed_own_passes(r);
 #endif
         seed_load(true);
     }

@@ -103,6 +103,20 @@ again while the frontend reads.
 - anti-aliased surface modes give vectors in the wrong unit
 - the vertex stage costs twice while the upscaler is on
 
+## Pipeline states made in case
+
+A draw whose pipeline state is not there yet goes with other shaders (the
+canonical sibling), but those need one too, for the same blend, depth and
+raster state and layout; a missing one was made on the draw thread. So for
+each set of shaders nothing stands in for (`x12_alone`: a sibling, or a
+state that has none) the worker makes them ahead (`case_step`): from each
+state known for the same vertex stage, from the files or the session, with
+each cull mode and stencil test the game has used and with the other depth
+write. That is where a character or stage the game has not shown yet
+differs from those it has. One is made at a flip at most, and only when the
+worker has nothing else to do. They are not written to the seed file unless
+drawn with. The log says how many there were and how many were of use.
+
 ## What is not in it
 
 - everything the Direct3D 11 renderer lacks
