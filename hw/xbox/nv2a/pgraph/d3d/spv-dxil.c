@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "spv-dxil.h"
+#include "spv-printf.h"
 #include "spv-dxbc.h"
 
 #include <stdarg.h>
@@ -70,6 +71,7 @@ enum {
 typedef struct Ins {
     uint8_t code;
     uint8_t has_val;
+    uint8_t exact;  /* computed as written: see mark_exact */
     uint16_t nops;
     uint32_t type;
     uint32_t ops;   /* into the operand pool */
@@ -107,6 +109,7 @@ typedef struct Mod {
     Fn *fn; size_t nfn, capfn;
     InsList pre, body;
     int to_pre;
+    int fast;       /* arithmetic that is not exact may be rearranged */
     uint32_t *ops; size_t nops, capops;
     uint32_t *bb; size_t nbb, capbb;   /* handle -> order, or V_NONE */
     uint32_t nblocks;
@@ -277,6 +280,7 @@ static V emit(Mod *m, unsigned code, uint32_t type, int has_val,
     i = &l->p[l->n++];
     i->code = (uint8_t)code;
     i->has_val = (uint8_t)has_val;
+    i->exact = 0;
     i->nops = (uint16_t)nops;
     i->type = type;
     i->ops = (uint32_t)m->nops;
@@ -699,6 +703,9 @@ static void write_function(Mod *m)
                 rec_push(m, REL(o[0]));
                 rec_push(m, REL(o[1]));
                 rec_push(m, o[2]);
+                if (m->fast && !i->exact && i->type == m->t_float) {
+                    rec_push(m, 31); /* fast */
+                }
                 rec_emit(m, 2);
                 break;
             case I_CAST:
@@ -970,7 +977,7 @@ typedef struct Ref {
 } Ref;
 
 typedef struct Id {
-    uint8_t kind, tkind, flat, nopersp, dim, sign;
+    uint8_t kind, tkind, flat, nopersp, dim, sign, exact;
     uint32_t type;
     uint32_t elem, count, slots;
     const uint32_t *def;
@@ -1039,7 +1046,7 @@ typedef struct Ctx {
     int failed;
 } Ctx;
 
-static void fail(Ctx *c, const char *fmt, ...)
+static void SPV_PRINTF(2, 3) fail(Ctx *c, const char *fmt, ...)
 {
     va_list ap;
 
@@ -3042,6 +3049,7 @@ static void emit_function(Ctx *c, uint32_t func, int is_main)
          w < c->end && (w[0] & 0xffff) != SpvOpFunctionEnd && !c->failed;
          w += w[0] >> 16) {
         unsigned opc = w[0] & 0xffff;
+        size_t made;
 
         if (opc == SpvOpFunctionParameter) {
             continue;
@@ -3058,7 +3066,14 @@ static void emit_function(Ctx *c, uint32_t func, int is_main)
             fail(c, "instruction after a block's end");
             break;
         }
+        made = c->m.body.n;
         emit_insn(c, w);
+        if ((w[0] >> 16) > 2 && opc != SpvOpFunctionCall && w[2] < c->bound &&
+            c->ids[w[2]].exact) {
+            for (; made < c->m.body.n; made++) {
+                c->m.body.p[made].exact = 1;
+            }
+        }
     }
     for (i = phis0; i < c->n_phis && !c->failed; i++) {
         const uint32_t *pw = c->phis[i].def;
@@ -3285,6 +3300,7 @@ static int setup(Ctx *c)
                 if (wc > 3) t->stride = (int)w[3];
                 break;
             case SpvDecorationFlat: t->flat = 1; break;
+            case SpvDecorationNoContraction: t->exact = 1; break;
             case SpvDecorationNoPerspective: t->nopersp = 1; break;
             default: break;
             }
@@ -3800,6 +3816,122 @@ static void build_container(Ctx *c, Buf *b)
     }
 }
 
+/* The instruction that makes a value */
+static Ins *maker(Mod *m, Ins **pre, Ins **body, V v)
+{
+    uint32_t i = v & V_IDX;
+
+    switch (v & V_TAG) {
+    case V_PRE: return i < m->pre.nvals ? pre[i] : NULL;
+    case 0: return i < m->body.nvals ? body[i] : NULL;
+    default: return NULL;
+    }
+}
+
+/* A driver takes arithmetic without the fast flag for 'precise': it neither
+ * fuses, reorders nor folds it. So a pixel shader's gets the flag, but for
+ * what has to come out the same in every shader that draws a surface again
+ * (the depth), what the source calls precise, and what a test for NaN or
+ * infinity looks at, each with all it is made from. Vertex and geometry
+ * shaders are left as they are: passes have to agree on their positions. */
+static void mark_exact(Ctx *c)
+{
+    Mod *m = &c->m;
+    Ins **pre, **body;
+    uint32_t k;
+    size_t n;
+    int again = 1;
+
+    if (c->stage != 0) {
+        return;
+    }
+    pre = (Ins **)calloc(m->pre.nvals + 1, sizeof(*pre));
+    body = (Ins **)calloc(m->body.nvals + 1, sizeof(*body));
+    if (!pre || !body) {
+        free(pre);
+        free(body);
+        return; /* all of it exact, then */
+    }
+    for (n = 0, k = 0; n < m->pre.n; n++) {
+        if (m->pre.p[n].has_val) {
+            pre[k++] = &m->pre.p[n];
+        }
+    }
+    for (n = 0, k = 0; n < m->body.n; n++) {
+        if (m->body.p[n].has_val) {
+            body[k++] = &m->body.p[n];
+        }
+    }
+    for (n = 0; n < m->body.n; n++) {
+        Ins *i = &m->body.p[n];
+        const uint32_t *o = m->ops + i->ops;
+
+        if (i->code == I_CMP) {
+            for (k = 0; k < 2; k++) {
+                if (o[2] == F_UNO ||
+                    ((o[k] & V_TAG) == V_CONST &&
+                     m->con[o[k] & V_IDX].type == m->t_float &&
+                     (m->con[o[k] & V_IDX].bits & 0x7fffffffu) ==
+                         0x7f800000u)) {
+                    i->exact = 1;
+                }
+            }
+        } else if (i->code == I_CALL && i->nops > 2 &&
+                   !strcmp(m->fn[o[0]].name, "dx.op.storeOutput.f32") &&
+                   !strcmp(c->osig[m->con[o[2] & V_IDX].bits].name,
+                           "SV_Depth")) {
+            i->exact = 1;
+        }
+    }
+    /* backwards until nothing changes: a loop's values and a local's
+     * stores may stand after what reads them */
+    while (again) {
+        again = 0;
+        for (n = m->body.n; n-- > 0; ) {
+            Ins *i = &m->body.p[n];
+            const uint32_t *o = m->ops + i->ops;
+            unsigned from = 0, to = i->nops, step = 1;
+
+            if (i->code == I_STORE) {
+                /* what goes into an exact local is exact */
+                Ins *at = maker(m, pre, body, o[0]);
+
+                if (at && at->code == I_GEP) {
+                    at = maker(m, pre, body, m->ops[at->ops]);
+                }
+                if (at && at->exact) {
+                    i->exact = 1;
+                }
+                from = 1;
+            }
+            if (!i->exact) {
+                continue;
+            }
+            switch (i->code) {
+            case I_BINOP: case I_CMP: to = 2; break;
+            case I_CAST: case I_EXTRACT: case I_LOAD: case I_GEP:
+                to = 1;
+                break;
+            case I_SELECT: case I_STORE: break;
+            case I_CALL: from = 1; break;
+            case I_PHI: step = 2; break;
+            default: continue;
+            }
+            for (k = from; k < to; k += step) {
+                Ins *d = maker(m, pre, body, o[k]);
+
+                if (d && !d->exact) {
+                    d->exact = 1;
+                    again = 1;
+                }
+            }
+        }
+    }
+    free(pre);
+    free(body);
+    m->fast = 1;
+}
+
 int spv_to_dxil(const uint32_t *words, size_t num_words, SpvDxilResult *out)
 {
     Ctx *c;
@@ -3852,6 +3984,7 @@ int spv_to_dxil(const uint32_t *words, size_t num_words, SpvDxilResult *out)
             if (c->pos_in >= 0 && c->stage == 0 && c->pos_read) {
                 c->isig[c->pos_in].rw = 0xf;
             }
+            mark_exact(c);
             build_metadata(c);
             write_module(&c->m);
             if (c->m.oom || c->m.bits.oom) {

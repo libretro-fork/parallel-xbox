@@ -36,13 +36,13 @@ static const struct {
     /* quads: a function with out parameters */
     { "gs-quad", 2, "e5ce04052e5cbfcd45e4583c83e395f6" },
     { "vs-switch-phi", 1, "bef4169abc6722a386ae2db09b39075c" },
-    { "ps-loop-sample", 0, "7ee3621ea21b30a4c7ceb0604016d342" },
-    { "ps-calls", 0, "ed943c9c6469f7369557c2f113603782" },
+    { "ps-loop-sample", 0, "26a7dbdc79dbc7cbc70c7f0c9367333a" },
+    { "ps-calls", 0, "f9ec739e9011a34b136bb38fb4c3737b" },
     /* a state's pixel stage drawing for an upscaler: the front face, a
      * constant buffer, samplers and textures, two targets and the depth */
-    { "ps-face-targets-depth", 0, "31a1526a25f21580a322cc7da5f14414" },
+    { "ps-face-targets-depth", 0, "ae96bf6580889620db02d45c37412713" },
     /* a depth buffer's words: its stencil plane is an integer texture */
-    { "ps-stencil-fetch", 0, "aafe48a5c75593862f95bb7a4e9c98c3" },
+    { "ps-stencil-fetch", 0, "9324008c0b00ddf7a2c2cecbd9212aac" },
 };
 
 static unsigned rd32(const unsigned char *p)

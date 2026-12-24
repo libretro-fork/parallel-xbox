@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Direct3D 12: the driver may optimize the pixel shaders' arithmetic. All of it was marked to be computed exactly as written, which keeps a driver from fusing, reordering or folding any; now only what the depth, or a value the generators call precise, is made from.
+- Direct3D 12: colour and depth surfaces are made with the value games clear them to (black, the far depth). A driver needs it named for its fast clear, which matters most at a high internal resolution.
+- Direct3D 12: pipeline states made in case are made while a game loads, and seldom while it plays. In a Dead or Alive 3 fight some 60 were compiled of which none was drawn with; now 7.
+- Direct3D 12: a game held at a flip goes on as soon as the GPU is through, instead of when something else next wakes the renderer.
 - A disc image whose name has a `%` in it could garble the message that it does not open, or crash.
 - Direct3D 12: no draw of a running game waits for the driver to compile, with Smooth First Play on. A draw whose shaders or pipeline state are not there yet goes with similar ones, or is left out of the picture for the frames until they are; only a picture a game draws once waits for them. Up to 8 threads compile instead of one, first what draws ask for, then what the game's files list. On a driver made to take 100 ms for each, a first Dead or Alive 3 fight stood still for 4.2 seconds in all; now nothing after its first frames.
 - Direct3D 12: characters, stages and effects the shader dictionary and the seed file do not have no longer stall the draw thread the first time they are shown. A draw waiting for its own pipeline state goes with other shaders, and those got theirs on the draw thread; the worker now makes them ahead for the cull modes and stencil tests the game uses. A Dead or Alive 3 fight with a character that is not in the dictionary made 14 at its draws from character select on, 10 of them in one frame; now 3 or 4, one at a time in the fight.

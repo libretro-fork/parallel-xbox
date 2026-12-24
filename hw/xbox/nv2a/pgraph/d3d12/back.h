@@ -64,6 +64,8 @@ HRESULT x12_query_data(void *x, void *q, void *data);
 void x12_flush(void *x);
 void x12_flip(void *x);
 int x12_flip_ready(void *x);
+void x12_flip_hold(void *x);
+void x12_flip_waker(void *x, void (*wake)(void *), void *arg);
 /* Whether the bound state has its pipeline state. If not it is being made
  * on a worker: a draw now would make it itself, and wait for the driver. */
 int x12_pso_ready(void *x);
@@ -153,7 +155,8 @@ static inline void x12_set1(void *x, int what, void *o)
 #define ID3D11Device_CreatePixelShader(x, b, s, l, o) \
     x12_shader(x, 2, b, s, (void **)(o))
 #undef ID3D11Device_CreateQuery
-#define ID3D11Device_CreateQuery(x, d, o) x12_query(x, (void **)(o))
+#define ID3D11Device_CreateQuery(x, d, o) \
+    ((void)(d), x12_query(x, (void **)(o)))
 #undef ID3D11Device_AddRef
 #define ID3D11Device_AddRef(x) x12_addref(x)
 

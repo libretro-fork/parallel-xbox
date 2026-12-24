@@ -24,6 +24,13 @@
  *     --hash-video      read back every frame and hash it
  *     --opt key=value   a core option
  *     --realtime        pace runs at 59.94 Hz instead of running flat out
+ *     --hz <n>          ...at this many instead
+ *     --bench           (Direct3D 12) take the frames and read none back, as
+ *                       --vulkan does without --hash-video or --shot
+ *     --profile <file> <from> <until>
+ *                       (Windows) the stack of every thread, some 1000
+ *                       times a second between these runs: what
+ *                       profile.py makes a table of
  *     --rt-runs N       pace only the first N runs, then flat out
  *     --key F:ID[:LEN]  hold RETROK id for LEN runs from run F
  *     --pad F:ID[:LEN]  hold joypad id on port 0 for LEN runs from run F
@@ -483,6 +490,24 @@ static struct
    uint64_t hash;
 } d12_kept[3];
 static unsigned d12_kept_checked, d12_kept_changed;
+/* --bench: frames are taken as RetroArch takes them and not looked at: the
+ * wait is for what was submitted when the index was last used */
+static int bench;
+static UINT64 d12_index_value[3];
+static HANDLE d12_index_event;
+
+static void d12_index_wait(unsigned i)
+{
+   if (!d12_index_event)
+      d12_index_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+   if (ID3D12Fence_GetCompletedValue(d12_fence) < d12_index_value[i])
+   {
+      ID3D12Fence_SetEventOnCompletion(d12_fence, d12_index_value[i],
+            d12_index_event);
+      WaitForSingleObject(d12_index_event, INFINITE);
+   }
+}
+
 static uint64_t fnv(uint64_t h, const void *p, size_t n);
 static void d12_read(ID3D12Resource *tex, unsigned w, unsigned h,
       unsigned bytes, unsigned char *px);
@@ -492,6 +517,8 @@ static void d12_kept_check(unsigned i)
    static unsigned char *px;
    static size_t cap;
    size_t need = (size_t)d12_kept[i].w * d12_kept[i].h * 4;
+   if (bench)
+      d12_index_wait(i);
    if (!d12_kept[i].tex)
       return;
    if (need > cap)
@@ -589,6 +616,14 @@ static void d12_frame(unsigned w, unsigned h, unsigned char **out)
    *out = NULL;
    if (!d12_texture)
       return;
+   if (bench)
+   {
+      ID3D12CommandQueue_Signal(d12_queue, d12_fence, ++d12_fence_value);
+      d12_index_value[d12_index] = d12_fence_value;
+      if (d12_iface.interface_version > 1)
+         d12_index = (d12_index + 1) % d12_indices;
+      return;
+   }
    if (need > cap)
    {
       px = (unsigned char *)realloc(px, need);
@@ -2473,9 +2508,188 @@ static void *read_file(const char *path, size_t *size)
    return data;
 }
 
+#ifdef _WIN32
+/* --profile: each thread is stopped, its stack walked by the unwind tables
+ * of the modules it is in, and let go. The modules are listed before: a
+ * lookup that takes the loader's lock could wait for the stopped thread. */
+#include <tlhelp32.h>
+#define PROF_MODULES 128
+#define PROF_THREADS 128
+#define PROF_DEPTH 40
+static struct prof_module
+{
+   ULONG64 base, size;
+   RUNTIME_FUNCTION *fn;
+   unsigned n;
+   char name[64];
+} prof_module[PROF_MODULES];
+static unsigned prof_modules;
+static volatile LONG prof_on;
+static HANDLE prof_thread;
+static FILE *prof_file;
+
+static struct prof_module *prof_find(ULONG64 pc)
+{
+   unsigned i;
+   for (i = 0; i < prof_modules; i++)
+      if (pc - prof_module[i].base < prof_module[i].size)
+         return &prof_module[i];
+   return NULL;
+}
+
+static unsigned prof_walk(HANDLE thread, ULONG64 *pcs)
+{
+   CONTEXT c;
+   unsigned n = 0;
+   memset(&c, 0, sizeof(c));
+   c.ContextFlags = CONTEXT_FULL;
+   if (SuspendThread(thread) == (DWORD)-1)
+      return 0;
+   if (GetThreadContext(thread, &c))
+   {
+      while (c.Rip && n < PROF_DEPTH)
+      {
+         struct prof_module *m = prof_find(c.Rip);
+         RUNTIME_FUNCTION *f = NULL;
+         pcs[n++] = c.Rip;
+         if (!m)
+            break;
+         if (m->n)
+         {
+            DWORD rva = (DWORD)(c.Rip - m->base);
+            unsigned lo = 0, hi = m->n;
+            while (lo < hi)
+            {
+               unsigned mid = (lo + hi) / 2;
+               if (rva < m->fn[mid].BeginAddress)
+                  hi = mid;
+               else if (rva >= m->fn[mid].EndAddress)
+                  lo = mid + 1;
+               else
+               {
+                  f = &m->fn[mid];
+                  break;
+               }
+            }
+         }
+         if (f)
+         {
+            void *data = NULL;
+            ULONG64 frame = 0;
+            RtlVirtualUnwind(0, m->base, c.Rip, f, &c, &data, &frame, NULL);
+         }
+         else
+         {
+            c.Rip = *(ULONG64 *)c.Rsp;
+            c.Rsp += 8;
+         }
+      }
+   }
+   ResumeThread(thread);
+   return n;
+}
+
+static DWORD WINAPI prof_main(void *arg)
+{
+   static ULONG64 pcs[PROF_DEPTH];
+   HANDLE thread[PROF_THREADS];
+   DWORD id[PROF_THREADS];
+   unsigned n = 0, i, k;
+   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
+   MODULEENTRY32 me;
+   THREADENTRY32 te;
+   LARGE_INTEGER t;
+   (void)arg;
+   me.dwSize = sizeof(me);
+   if (Module32First(snap, &me))
+      do
+      {
+         struct prof_module *m = &prof_module[prof_modules];
+         IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(me.modBaseAddr
+               + ((IMAGE_DOS_HEADER *)me.modBaseAddr)->e_lfanew);
+         IMAGE_DATA_DIRECTORY *d = &nt->OptionalHeader.DataDirectory[
+               IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+         m->base = (ULONG64)me.modBaseAddr;
+         m->size = me.modBaseSize;
+         m->fn = (RUNTIME_FUNCTION *)(me.modBaseAddr + d->VirtualAddress);
+         m->n = d->Size / sizeof(RUNTIME_FUNCTION);
+         snprintf(m->name, sizeof(m->name), "%s", me.szModule);
+         fprintf(prof_file, "M %llx %llx %s\n", m->base, m->size, m->name);
+      } while (++prof_modules < PROF_MODULES && Module32Next(snap, &me));
+   CloseHandle(snap);
+   snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+   te.dwSize = sizeof(te);
+   if (Thread32First(snap, &te))
+      do
+      {
+         if (te.th32OwnerProcessID == GetCurrentProcessId()
+               && te.th32ThreadID != GetCurrentThreadId()
+               && (thread[n] = OpenThread(THREAD_ALL_ACCESS, FALSE,
+                     te.th32ThreadID)))
+            id[n++] = te.th32ThreadID;
+      } while (n < PROF_THREADS && Thread32Next(snap, &te));
+   CloseHandle(snap);
+   while (prof_on)
+   {
+      FILETIME born, died, k_all, u_all;
+      ULARGE_INTEGER ku, uu;
+      QueryPerformanceCounter(&t);
+      GetProcessTimes(GetCurrentProcess(), &born, &died, &k_all, &u_all);
+      ku.LowPart = k_all.dwLowDateTime;
+      ku.HighPart = k_all.dwHighDateTime;
+      uu.LowPart = u_all.dwLowDateTime;
+      uu.HighPart = u_all.dwHighDateTime;
+      fprintf(prof_file, "T %lld %llu\n", (long long)t.QuadPart,
+            (unsigned long long)(ku.QuadPart + uu.QuadPart));
+      for (i = 0; i < n; i++)
+      {
+         FILETIME made, gone, kernel, user;
+         unsigned depth = prof_walk(thread[i], pcs);
+         if (!depth || !GetThreadTimes(thread[i], &made, &gone, &kernel,
+                  &user))
+            continue;
+         fprintf(prof_file, "S %lx %lu", id[i],
+               kernel.dwLowDateTime + user.dwLowDateTime);
+         for (k = 0; k < depth; k++)
+            fprintf(prof_file, " %llx", pcs[k]);
+         fputc('\n', prof_file);
+      }
+      Sleep(1);
+   }
+   QueryPerformanceFrequency(&t);
+   fprintf(prof_file, "F %lld\n", (long long)t.QuadPart);
+   fclose(prof_file);
+   return 0;
+}
+
+static void prof_start(const char *path)
+{
+   prof_file = fopen(path, "w");
+   if (!prof_file)
+      return;
+   prof_on = 1;
+   prof_thread = CreateThread(NULL, 0, prof_main, NULL, 0, NULL);
+}
+
+static void prof_stop(void)
+{
+   if (!prof_thread)
+      return;
+   prof_on = 0;
+   WaitForSingleObject(prof_thread, INFINITE);
+   CloseHandle(prof_thread);
+   prof_thread = NULL;
+}
+#endif
+
 int main(int argc, char **argv)
 {
    void *core;
+   double hz = 60000.0 / 1001;
+#ifdef _WIN32
+   const char *prof_path = NULL;
+   int prof_from = 0, prof_until = 0;
+#endif
    int frames = 600, realtime = 0, rt_runs = -1, die_after = -1, i;
    int save_at = -1, load_at = -1, load2_at = -1, load_every = 0, reset_at = -1, reload_at = -1;
    int runahead = 0;
@@ -2594,6 +2808,24 @@ int main(int argc, char **argv)
          use_vulkan = vulkan_mismatch_device = 1;
       else if (!strcmp(argv[i], "--realtime"))
          realtime = 1;
+#ifdef _WIN32
+      else if (!strcmp(argv[i], "--bench"))
+         bench = 1;
+#endif
+      else if (!strcmp(argv[i], "--hz") && i + 1 < argc)
+      {
+         realtime = 1;
+         hz = atof(argv[++i]);
+      }
+#ifdef _WIN32
+      else if (!strcmp(argv[i], "--profile") && i + 3 < argc)
+      {
+         prof_path = argv[i + 1];
+         prof_from = atoi(argv[i + 2]);
+         prof_until = atoi(argv[i + 3]);
+         i += 3;
+      }
+#endif
       else if (!strcmp(argv[i], "--die-after") && i + 1 < argc)
          die_after = atoi(argv[++i]);
       else if (!strcmp(argv[i], "--save") && i + 1 < argc)
@@ -2999,6 +3231,12 @@ int main(int argc, char **argv)
             fail = 1;
          }
       }
+#ifdef _WIN32
+      if (prof_path && run_no == prof_from)
+         prof_start(prof_path);
+      if (prof_path && run_no == prof_until)
+         prof_stop();
+#endif
       video_new += run_video;
       video_dupe += run_video_dupe;
       if (!run_video && !run_video_dupe)
@@ -3014,7 +3252,7 @@ int main(int argc, char **argv)
       }
       if (realtime || run_no < rt_runs)
       {
-         int64_t target = t0 + (int64_t)((run_no + 1) * 1001e6 / 60000.0);
+         int64_t target = t0 + (int64_t)((run_no + 1) * 1e6 / hz);
          int64_t left = target - now_us();
          if (left > 0)
          {

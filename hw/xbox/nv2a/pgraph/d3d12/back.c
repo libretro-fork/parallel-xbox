@@ -23,11 +23,11 @@
 #include <rthreads/rthreads.h>
 #include <rthreads/retro_eventcount.h>
 #include "back.h"
+#include "../d3d11/libretro_shared.h"
 #include "names.h"
 #include "../d3d11/cost.h"
 #include "../d3d/spv-dxbc.h"
 #include "../d3d/spv-dxil.h"
-#include "../d3d11/libretro_shared.h"
 #include "hw/xbox/nv2a/pgraph/seed.h"
 #include <encodings/xxh3.h>
 
@@ -93,7 +93,9 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 #define X12_SPARES 64
 #define X12_SPARE_BYTES ((UINT64)512 << 20)
 #define X12_RECIPES 4096
-/* Made in case (case_step): shader sets, and the values of a field */
+/* Made in case (case_step): shader sets, and the values of a field; and the
+ * flips from one to the next while the game plays */
+#define X12_CASE_FLIPS 32
 #define X12_SETS 2048
 #define X12_KNOWN (X12_RECIPES * 4) /* a power of two; half full at most */
 #define X12_CULLS 3
@@ -343,6 +345,8 @@ struct X12 {
     retro_atomic_int_t n_seeded;
     X12Set *set;
     unsigned n_set, set_at, looked;
+    uint64_t flip_at;         /* when the game last flipped */
+    unsigned case_flip;       /* and the flip case_step last went at */
     uint64_t *seeded_id, *recipe_id; /* shaders_id of each */
     uint64_t *known; /* hashes of the recipes there are, open addressing */
     uint32_t cull[X12_CULLS], stencil[X12_STENCILS][11];
@@ -351,6 +355,9 @@ struct X12 {
     ID3D12PipelineState **recipe_pso; /* held */
     unsigned n_recipes;
     unsigned flip_fence[X12_FLIPS_AHEAD + 1], flips;
+    HANDLE flip_event, flip_wait;
+    void (*flip_wake)(void *);
+    void *flip_wake_arg;
 
     ID3D12QueryHeap *qheap;
     ID3D12Resource *qread;
@@ -599,6 +606,43 @@ void x12_flush(void *xv)
  * anyway: x12_flip() after a flip's frame is submitted, and no more is drawn
  * until x12_flip_ready(). Without it the thread runs ahead until a ring is
  * full, and stands still in the middle of a frame. */
+static void CALLBACK flip_done(void *xv, BOOLEAN timed_out)
+{
+    X12 *x = xv;
+
+    (void)timed_out;
+    x->flip_wake(x->flip_wake_arg);
+}
+
+/* wake(arg), from another thread, when a held flip may go on */
+void x12_flip_waker(void *xv, void (*wake)(void *), void *arg)
+{
+    X12 *x = xv;
+
+    x->flip_wake = wake;
+    x->flip_wake_arg = arg;
+    x->flip_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (x->flip_event &&
+        !RegisterWaitForSingleObject(&x->flip_wait, x->flip_event, flip_done,
+                                     x, INFINITE, WT_EXECUTEINWAITTHREAD)) {
+        x->flip_wait = NULL;
+    }
+}
+
+/* The flip is held: the GPU wakes the thread, which sleeps until there is
+ * something to do. Signalled at once if the GPU was there first. */
+void x12_flip_hold(void *xv)
+{
+    X12 *x = xv;
+
+    if (!x->flip_wait ||
+        FAILED(ID3D12Fence_SetEventOnCompletion(
+            x->fence, x->flip_fence[x->flips % ARRAY_SIZE(x->flip_fence)],
+            x->flip_event))) {
+        x->flips = 0; /* not held then */
+    }
+}
+
 static void ahead_step(X12 *x);
 
 void x12_flip(void *xv)
@@ -606,6 +650,7 @@ void x12_flip(void *xv)
     X12 *x = xv;
 
     x->flip_fence[x->flips++ % ARRAY_SIZE(x->flip_fence)] = x->submitted;
+    x->flip_at = GetTickCount64();
     ahead_step(x);
 }
 
@@ -1241,6 +1286,28 @@ static unsigned texel_bytes(DXGI_FORMAT f)
     }
 }
 
+/* What a target is told it will be cleared to. A driver keeps its fast
+ * clear, and the compressed depth that goes with it, for this value; a
+ * target that names none is written pixel by pixel at each clear. Games
+ * clear to the far depth and to black. */
+static const D3D12_CLEAR_VALUE *clear_value(const D3D12_RESOURCE_DESC *rd,
+                                            D3D12_CLEAR_VALUE *cv)
+{
+    memset(cv, 0, sizeof(*cv));
+    if (rd->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) {
+        cv->Format = rd->Format == DXGI_FORMAT_R16_TYPELESS
+                         ? DXGI_FORMAT_D16_UNORM
+                         : DXGI_FORMAT_D24_UNORM_S8_UINT;
+        cv->DepthStencil.Depth = 1.0f;
+        return cv;
+    }
+    if (rd->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) {
+        cv->Format = rd->Format;
+        return cv;
+    }
+    return NULL;
+}
+
 HRESULT x12_tex(void *xv, const D3D11_TEXTURE2D_DESC *desc, unsigned depth,
                 const D3D11_SUBRESOURCE_DATA *init, void **out)
 {
@@ -1298,9 +1365,12 @@ HRESULT x12_tex(void *xv, const D3D11_TEXTURE2D_DESC *desc, unsigned depth,
                tex_place(x, t, &rd)) {
         st_tex_placed++;
     } else {
+        D3D12_CLEAR_VALUE cv;
+
         st_tex++;
         if (FAILED(ID3D12Device_CreateCommittedResource(
-                x->dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, t->state, NULL,
+                x->dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, t->state,
+                clear_value(&rd, &cv),
                 &x12_IID_Resource, (void **)&t->res))) {
             g_free(t);
             return E_FAIL;
@@ -2461,13 +2531,29 @@ static bool case_step(X12 *x)
     return false;
 }
 
+/* Most of what is made in case is never drawn with, and a compiler at work
+ * takes from the game on a CPU with few cores: as it comes while the game
+ * loads, which is while it does not flip, and seldom while it plays. */
+static bool case_due(X12 *x)
+{
+    if (GetTickCount64() - x->flip_at >= 1000) {
+        return true;
+    }
+    if (x->flips - x->case_flip < X12_CASE_FLIPS) {
+        return false;
+    }
+    x->case_flip = x->flips;
+    return true;
+}
+
 /* Work for the workers that have none: at a flip, and while the game does
  * not flip, as when it loads */
 static void ahead_step(X12 *x)
 {
     pso_land(x);
     x->looked = 0;
-    while (pso_idle() && (seeded_step(x) || case_step(x))) {
+    while (pso_idle() &&
+           (seeded_step(x) || (case_due(x) && case_step(x)))) {
     }
 }
 
@@ -3403,6 +3489,13 @@ static void device_free(X12 *x)
     X12_DROP(x->fence);
     X12_DROP(x->queue);
     X12_DROP(x->dev);
+    if (x->flip_wait) {
+        /* and none is running after this */
+        UnregisterWaitEx(x->flip_wait, INVALID_HANDLE_VALUE);
+    }
+    if (x->flip_event) {
+        CloseHandle(x->flip_event);
+    }
     if (x->event) {
         CloseHandle(x->event);
     }

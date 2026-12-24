@@ -28,6 +28,13 @@ bool pgraph_d3d11_check(HRESULT hr, const char *what)
 }
 
 #ifdef PGRAPH_D3D12
+static void flip_wake(void *opaque)
+{
+    pfifo_kick(opaque);
+}
+#endif
+
+#ifdef PGRAPH_D3D12
 static void pgraph_d3d11_init(NV2AState *d, Error **errp)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -99,6 +106,9 @@ static void pgraph_d3d11_init(NV2AState *d, Error **errp)
     pgraph_d3d11_init_surfaces(pg);
     pgraph_d3d11_motion_init(r);
     pgraph_d3d11_init_display(d);
+#ifdef PGRAPH_D3D12
+    x12_flip_waker(r->ctx, flip_wake, d);
+#endif
     pg->uniform_attrs = 0;
     pg->swizzle_attrs = 0;
 }
@@ -169,8 +179,11 @@ static void pgraph_d3d11_flip_stall(NV2AState *d)
     pgraph_d3d11_present(d);
 #ifdef PGRAPH_D3D12
     x12_flip(d->pgraph.d3d11_renderer_state->ctx);
-    d->pgraph.host_flip_pending =
-        !x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx);
+    if (!x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx)) {
+        x12_flip_hold(d->pgraph.d3d11_renderer_state->ctx);
+        d->pgraph.host_flip_pending =
+            !x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx);
+    }
 #endif
 }
 

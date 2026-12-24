@@ -3,7 +3,9 @@
 """Direct3D 12: a game on a slow GPU is held at its flips and never gets
 further ahead (a full ring held it in the middle of a frame), states that draw
 the same are one pipeline state, and shaders nothing stands in for get theirs
-ahead for each cull mode and stencil test the game uses."""
+ahead for each cull mode and stencil test the game uses. A held flip has the
+GPU wake the thread, and targets are made with the value they are cleared to,
+without which a driver has no fast clear."""
 from pathlib import Path
 import re, subprocess, sys, tempfile
 
@@ -40,13 +42,16 @@ enum { D3D12_LOGIC_OP_NOOP = 4, D3D12_BLEND_ZERO = 1, D3D12_BLEND_ONE = 2,
        D3D12_STENCIL_OP_KEEP = 1 };
 /* AHEAD */
 typedef struct X12 { unsigned flip_fence[X12_FLIPS_AHEAD + 1], flips;
-                     unsigned submitted; } X12;
+                     unsigned submitted; uint64_t flip_at; } X12;
 typedef struct { X12 *ctx; } PGRAPHD3D11State;
 typedef struct { struct { PGRAPHD3D11State *d3d11_renderer_state;
                           bool host_flip_pending; } pgraph; } NV2AState;
 static unsigned gpu;
 static unsigned completed(X12 *x) { (void)x; return gpu; }
 static void ahead_step(X12 *x) { (void)x; }
+static uint64_t GetTickCount64(void) { return 0; }
+static unsigned armed;
+static void x12_flip_hold(X12 *x) { (void)x; armed++; }
 /* a frame is three submits */
 static void pgraph_d3d11_present(NV2AState *d)
 { d->pgraph.d3d11_renderer_state->ctx->submitted += 3; }
@@ -62,7 +67,10 @@ int main(void)
 
     gpu = x.submitted;
     for (frame = 0; frame < 1000; frame++) {
+        armed = 0;
         pgraph_d3d11_flip_stall(&d);
+        CHECK(!d.pgraph.host_flip_pending || armed,
+              "nothing wakes the thread when the GPU is done with a flip");
         while (d.pgraph.host_flip_pending) {
             held++;
             CHECK(held < 100000, "a flip is never let go");
@@ -174,7 +182,11 @@ typedef struct X12 {
     X12Recipe *recipes;
     ID3D12PipelineState **recipe_pso;
     unsigned n_recipes;
+    unsigned flips, case_flip;
+    uint64_t flip_at;
 } X12;
+static uint64_t now = 1000; /* the game loads: no flip since 0 */
+static uint64_t GetTickCount64(void) { return now; }
 typedef struct X12PsoJob { X12Seeded *into; } X12PsoJob;
 static unsigned st_case, st_sets, busy, file_first;
 static X12PsoJob the_job;
@@ -262,7 +274,19 @@ int main(void)
     made = (unsigned)x.n_seeded;
     r.raster[1] = 2;
     recipe_note(&x, &r, (void *)&x);
+    /* while the game plays, next to none: each takes a compiler's time and
+     * most are never drawn with */
+    for (flips = 0; flips < 60; flips++) {
+        x.flips++;
+        x.flip_at = now += 16;
+        ahead_step(&x);
+        busy = 0;
+    }
+    CHECK((unsigned)x.n_seeded - made <= 1,
+          "%u made in case at 60 flips of a game that plays",
+          (unsigned)x.n_seeded - made);
     for (flips = 0; flips < 2000; flips++) {
+        now += 1000;
         ahead_step(&x);
         busy = 0;
     }
@@ -278,11 +302,13 @@ names = ('static void case_again(', 'static bool recipe_known(',
          'static bool case_make(', 'static bool case_from(',
          'static bool case_step(', 'static void ahead_step(')
 bodies = [function(back, name) for name in names]
-if not all(bodies):
+# (sources before it was held back while a game plays have none)
+bodies.insert(-1, function(back, 'static bool case_due('))
+if not all(function(back, name) for name in names):
     print('FAIL: shaders nothing stands in for get no pipeline states ahead')
     case = None
 else:
-    defines = re.findall(r'^#define X12_(?:RECIPES|SETS|KNOWN|CULLS|STENCILS)'
+    defines = re.findall(r'^#define X12_(?:RECIPES|SETS|KNOWN|CULLS|STENCILS|CASE_FLIPS)'
                          r' .*$', back, re.M)
     types = [recipe.group(),
              re.search(r'^enum \{ SEEDED_IDLE.*?;', back, re.M).group()]
@@ -293,6 +319,45 @@ else:
     types.append(function(back, 'static uint64_t shaders_id('))
     case = case.replace('/* TYPES */', '\n'.join(types))
     case = case.replace('/* PRODUCTION */', '\n'.join(bodies))
+
+clear = r'''
+#include <stdio.h>
+#include <string.h>
+enum { D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET = 1,
+       D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL = 2,
+       DXGI_FORMAT_R24G8_TYPELESS = 44, DXGI_FORMAT_D24_UNORM_S8_UINT = 45,
+       DXGI_FORMAT_R16_TYPELESS = 53, DXGI_FORMAT_D16_UNORM = 55 };
+typedef struct { int Format, Flags; } D3D12_RESOURCE_DESC;
+typedef struct { int Format; float Color[4];
+                 struct { float Depth; int Stencil; } DepthStencil;
+} D3D12_CLEAR_VALUE;
+PRODUCTION
+int main(void)
+{
+    D3D12_CLEAR_VALUE v;
+    D3D12_RESOURCE_DESC depth = { DXGI_FORMAT_R24G8_TYPELESS, 2 };
+    D3D12_RESOURCE_DESC half = { DXGI_FORMAT_R16_TYPELESS, 2 };
+    D3D12_RESOURCE_DESC color = { 87, 1 }, texture = { 87, 0 };
+
+    if (clear_value(&depth, &v) != &v || v.DepthStencil.Depth != 1 ||
+        v.Format != DXGI_FORMAT_D24_UNORM_S8_UINT ||
+        clear_value(&half, &v) != &v || v.Format != DXGI_FORMAT_D16_UNORM ||
+        clear_value(&color, &v) != &v || v.Format != 87 || v.Color[3] ||
+        /* the device refuses one for what is no target */
+        clear_value(&texture, &v)) {
+        puts("FAIL: a target is made with the wrong clear value");
+        return 1;
+    }
+    puts("PASS: targets are made with the value they are cleared to");
+    return 0;
+}
+'''
+body = function(back, 'static const D3D12_CLEAR_VALUE *clear_value(')
+if not body or 'clear_value(&rd, &' not in back:
+    print('FAIL: targets are made without the value they are cleared to')
+    clear = None
+else:
+    clear = clear.replace('PRODUCTION', body)
 
 
 def run(source, work):
@@ -305,5 +370,6 @@ def run(source, work):
 
 
 with tempfile.TemporaryDirectory() as work:
-    failed = run(code, work)
-    sys.exit(failed or (run(case, work) if case else 1))
+    failed = [run(source, work) if source else 1
+              for source in (code, case, clear)]
+    sys.exit(any(failed))

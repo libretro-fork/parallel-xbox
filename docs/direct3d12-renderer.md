@@ -52,6 +52,12 @@ every state in the seed dictionary, with and without motion vectors, and
 every container the renderer makes over the test ROM and a Dead or Alive 3
 attract loop did.
 
+A driver takes arithmetic without the fast flag for HLSL's `precise`. A
+pixel shader's has the flag (`mark_exact`), but for what the depth, a
+`precise` value or a test for NaN or infinity is made from: a surface drawn
+again with another shader has to come to the same depth. Vertex and geometry
+shaders have it nowhere, for the same reason.
+
 ## Frames
 
 The frontend's device is used as it is: it is free-threaded and the one
@@ -134,7 +140,9 @@ sibling, or a state that has none), from each state known for the same
 vertex stage, from the files or the session, one with each cull mode and
 stencil test the game has used and one with the other depth write
 (`case_step`). That is where a character or stage the game has not shown yet
-differs from those it has. They are not written to the seed file unless
+differs from those it has. They are made as fast as the workers can while
+the game does not flip, which is while it loads, and one in 32 flips while it
+plays (`case_due`): most are never drawn with. They are not written to the seed file unless
 drawn with. The log says how many there were and how many were of use, and
 how many draws went with a pipeline state like theirs or were left out.
 
@@ -156,7 +164,8 @@ how many draws went with a pipeline state like theirs or were left out.
 At a flip the front notes the submit it ended the frame with (`x12_flip`),
 and the game's next frame starts when the GPU is one flip behind at most
 (`X12_FLIPS_AHEAD`): `host_flip_pending` is set and the PGRAPH thread asks
-`flip_stall_ready`, as with Vulkan and OpenGL. Nothing blocks. Without it a
+`flip_stall_ready`, as with Vulkan and OpenGL. Nothing blocks: the thread
+sleeps, and the fence's event wakes it (`x12_flip_hold`). Without the hold a
 game ran ahead of the GPU until a ring was full and then stood still in the
 middle of a frame, for as long as the GPU needed for a page of constants.
 The rings hold more than the frames that can be on their way, and their
@@ -190,7 +199,8 @@ them. The worker makes the next block when half of the last is taken. A
 draw that samples a new texture then makes no call to the system for memory,
 where a game that comes to a new place makes hundreds of textures within a
 few frames. Render targets, depth surfaces, frames and textures above 16 MB
-have memory of their own.
+have memory of their own; targets are made with the value they are cleared
+to (`clear_value`).
 
 ## Textures let go of
 
