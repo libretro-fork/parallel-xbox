@@ -5,6 +5,7 @@
  */
 #include "renderer.h"
 #include <encodings/xxh3.h>
+#include "ui/xemu-settings.h"
 
 #define STATE_CACHE_ENTRIES 256
 #define VERTEX_BUFFER_BYTES (16u << 20)
@@ -1015,6 +1016,19 @@ static void draw_range(NV2AState *d, const uint32_t *indices, unsigned first,
     }
 }
 
+#ifdef PGRAPH_D3D12
+/* Whether a draw may be missing from its target until the driver has
+ * compiled for it: from a picture that has been drawn anew each frame. One
+ * a game draws once, to sample or to show from then on, would stay without. */
+bool pgraph_d3d11_may_leave_out(PGRAPHD3D11State *r)
+{
+    const D3D11Surface *s = r->color_binding ? r->color_binding
+                                             : r->zeta_binding;
+
+    return g_config.perf.shader_seeding && s && s->frames_drawn > 2;
+}
+#endif
+
 static bool prepare_draw(NV2AState *d, const AttrSource *src,
                          unsigned num_elements)
 {
@@ -1024,6 +1038,11 @@ static bool prepare_draw(NV2AState *d, const AttrSource *src,
     pgraph_d3d11_bind_textures(d);
     pgraph_d3d11_bind_shaders(pg);
     if (!r->shader_binding || r->shader_binding->failed) {
+#ifdef PGRAPH_D3D12
+        if (!r->shader_binding) {
+            x12_left_out();
+        }
+#endif
         return false;
     }
     if (r->targets_dirty) {
@@ -1051,8 +1070,20 @@ static bool prepare_draw(NV2AState *d, const AttrSource *src,
     /* everything of the draw is bound: its pipeline state is known. One
      * not made yet is made on a worker, the draw going with the sibling's
      * shaders; the sibling's layout is its own */
-    if (!x12_pso_ready(r->ctx) && pgraph_d3d11_bind_sibling(pg)) {
-        return bind_arrays(d, src, num_elements);
+    if (!x12_pso_ready(r->ctx)) {
+        if (pgraph_d3d11_bind_sibling(pg)) {
+            if (!bind_arrays(d, src, num_elements)) {
+                return false;
+            }
+            if (x12_pso_ready(r->ctx)) {
+                return true;
+            }
+        }
+        /* the driver compiles for longer than a frame lasts: not here */
+        if (pgraph_d3d11_may_leave_out(r) && !x12_pso_near(r->ctx)) {
+            x12_left_out();
+            return false;
+        }
     }
 #endif
     return true;
@@ -1650,6 +1681,18 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
     pgraph_d3d11_compile(r, GLSLC_STAGE_FRAGMENT, overlay_ps_src,
                          &r->overlay_mod, (IUnknown **)&r->overlay_ps);
     sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+#ifdef PGRAPH_D3D12
+    {
+        ID3D11PixelShader *const ps[] = { r->blit_ps, r->blit_opaque_ps,
+                                          r->clear_ps, r->overlay_ps,
+                                          r->depth_ps, r->zeta_ps };
+        unsigned i;
+
+        for (i = 0; i < ARRAY_SIZE(ps); i++) {
+            x12_shaders(r->ctx, r->blit_vs, NULL, ps[i], false);
+        }
+    }
+#endif
     ID3D11Device_CreateSamplerState(r->device, &sd, &r->overlay_sampler);
     memset(&rd, 0, sizeof(rd));
     rd.FillMode = D3D11_FILL_SOLID;

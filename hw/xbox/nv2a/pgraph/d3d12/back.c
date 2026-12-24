@@ -94,7 +94,7 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 #define X12_SPARE_BYTES ((UINT64)512 << 20)
 #define X12_RECIPES 4096
 /* Made in case (case_step): shader sets, and the values of a field */
-#define X12_ALONE 512
+#define X12_SETS 2048
 #define X12_KNOWN (X12_RECIPES * 4) /* a power of two; half full at most */
 #define X12_CULLS 3
 #define X12_STENCILS 3
@@ -237,11 +237,20 @@ typedef struct X12Seeded {
     bool in_case;             /* of no file: made by case_step */
 } X12Seeded;
 
-/* shaders whose draws nothing stands in for */
-typedef struct X12Alone {
+/* shaders there are */
+typedef struct X12Set {
     X12Shader *vs, *gs, *ps; /* held */
-    unsigned seeded, recipe; /* those before were seen to */
-} X12Alone;
+    uint64_t id;             /* shaders_id */
+    bool alone;              /* nothing stands in for them at a draw */
+    unsigned made;           /* the seeded ones before were asked for */
+    unsigned seeded, recipe; /* and these had their variations made */
+} X12Set;
+
+/* what a recipe's shaders go by in a search */
+static uint64_t shaders_id(uint64_t vs, uint64_t gs, uint64_t ps)
+{
+    return (vs * 3 ^ gs * 5 ^ ps * 7) | 1;
+}
 
 typedef struct X12Pso {
     X12PsoKey key;
@@ -326,12 +335,15 @@ struct X12 {
     X12Pso psos[X12_PSOS];
     int pso_bucket[X12_PSO_BUCKETS], pso_free;
     ID3D12PipelineState *cur_pso, *list_pso;
+    bool near_pso;     /* cur_pso is one like it, for one draw */
+    unsigned slow_pso; /* ms, a test's: a driver that compiles that long */
     /* what the game's seed file has, made by the workers; and what this
      * session drew with, for the file */
     X12Seeded *seeded;
     retro_atomic_int_t n_seeded;
-    X12Alone alone[X12_ALONE];
-    unsigned n_alone, alone_at;
+    X12Set *set;
+    unsigned n_set, set_at, looked;
+    uint64_t *seeded_id, *recipe_id; /* shaders_id of each */
     uint64_t *known; /* hashes of the recipes there are, open addressing */
     uint32_t cull[X12_CULLS], stencil[X12_STENCILS][11];
     unsigned n_cull, n_stencil;
@@ -418,8 +430,8 @@ enum {
     W_SAMPLER_TABLES, W_END, W_SITES
 };
 static unsigned st_waits[W_SITES], st_submits, st_pso_cold, st_pso_warm,
-                st_pso_ahead, st_pso_seeded, st_case, st_alone,
-                st_case_drawn, st_tex, st_tex_spare,
+                st_pso_ahead, st_pso_seeded, st_case, st_sets,
+                st_case_drawn, st_near, st_left_out, st_tex, st_tex_spare,
                 st_tex_placed, st_blocks;
 
 static void wait_for(X12 *x, unsigned value, int site)
@@ -587,14 +599,14 @@ void x12_flush(void *xv)
  * anyway: x12_flip() after a flip's frame is submitted, and no more is drawn
  * until x12_flip_ready(). Without it the thread runs ahead until a ring is
  * full, and stands still in the middle of a frame. */
-static void case_step(X12 *x);
+static void ahead_step(X12 *x);
 
 void x12_flip(void *xv)
 {
     X12 *x = xv;
 
     x->flip_fence[x->flips++ % ARRAY_SIZE(x->flip_fence)] = x->submitted;
-    case_step(x);
+    ahead_step(x);
 }
 
 int x12_flip_ready(void *xv)
@@ -1827,6 +1839,9 @@ static ID3D12PipelineState *recipe_make(X12 *x, const X12Recipe *r,
     }
     d.DSVFormat = (DXGI_FORMAT)r->ds;
     d.SampleDesc.Count = 1;
+    if (x->slow_pso) {
+        Sleep(x->slow_pso);
+    }
     hr = ID3D12Device_CreateGraphicsPipelineState(
         x->dev, &d, &x12_IID_PipelineState, (void **)&pso);
     if (FAILED(hr)) {
@@ -1855,14 +1870,7 @@ static unsigned topology_type(unsigned t)
 /* --- Shaders the driver has compiled ----------------------------------------
  *
  * A shader here is bytes until a pipeline state is made with it: that is
- * where the driver compiles it, and what a draw waits for when the pipeline
- * state is made at the draw. So the thread that builds a state's shaders
- * (the front's worker) has the driver compile them too, by making one
- * pipeline state with them that nothing draws with: plain blending, no
- * depth, an input layout read off the vertex stage's own signature. The
- * pipeline states draws do ask for differ from it in fixed state, which a
- * driver that keeps its compiled shaders by their bytes does not compile
- * again for. */
+ * where the driver compiles it. Kept for the log. */
 static bool shader_compiled(X12Shader *s)
 {
     return retro_atomic_load_relaxed_int(&s->compiled) != 0;
@@ -1877,213 +1885,64 @@ static void shaders_compiled(X12Shader *vs, X12Shader *gs, X12Shader *ps)
     retro_atomic_store_relaxed_int(&ps->compiled, 1);
 }
 
-/* A part of a shader's container: its bytes, and how many */
-static const uint8_t *shader_part(const X12Shader *s, const char *tag,
-                                  uint32_t *len)
-{
-    uint32_t n, i, off;
-
-    if (s->size < 32) {
-        return NULL;
-    }
-    memcpy(&n, s->bytes + 28, 4);
-    for (i = 0; i < n && 32 + (size_t)(i + 1) * 4 <= s->size; i++) {
-        memcpy(&off, s->bytes + 32 + i * 4, 4);
-        if ((size_t)off + 8 > s->size) {
-            return NULL;
-        }
-        memcpy(len, s->bytes + off + 4, 4);
-        if (!memcmp(s->bytes + off, tag, 4)) {
-            return (size_t)off + 8 + *len <= s->size ? s->bytes + off + 8
-                                                    : NULL;
-        }
-    }
-    return NULL;
-}
-
-/* The seeded pipeline states with these shaders, made here: on the worker
- * that has just built the shaders. True when there were any. */
-static bool seeded_make(X12 *x, X12Shader *vs, X12Shader *gs, X12Shader *ps)
-{
-    unsigned n = (unsigned)retro_atomic_load_acquire_int(&x->n_seeded), i;
-    bool any = false;
-
-    for (i = 0; i < n; i++) {
-        X12Seeded *q = &x->seeded[i];
-
-        if (q->r.vs != vs->hash || q->r.ps != ps->hash ||
-            q->r.gs != (gs ? gs->hash : 0)) {
-            continue;
-        }
-        /* two workers may come by with the same shaders */
-        if (retro_atomic_load_relaxed_int(&q->state) == SEEDED_IDLE &&
-            retro_atomic_cas_int(&q->state, SEEDED_IDLE, SEEDED_CLAIMED)) {
-            q->pso = recipe_make(x, &q->r, vs, gs, ps);
-            retro_atomic_store_release_int(&q->state, q->pso
-                                                          ? SEEDED_MADE
-                                                          : SEEDED_REFUSED);
-            if (q->pso) {
-                shaders_compiled(vs, gs, ps);
-            }
-        }
-        any = true;
-    }
-    return any;
-}
-
-void x12_warm(void *xv, void *vsv, void *gsv, void *psv, unsigned topology)
-{
-    X12 *x = xv;
-    X12Shader *vs = vsv, *gs = gsv, *ps = psv;
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
-    D3D12_INPUT_ELEMENT_DESC el[16];
-    ID3D12PipelineState *pso = NULL;
-    const uint8_t *sig;
-    uint32_t len = 0, n = 0, i, used = 0;
-
-    if (!vs || !ps) {
-        return;
-    }
-    seeded_make(x, vs, gs, ps);
-    if (shader_compiled(vs) && shader_compiled(ps) &&
-        (!gs || shader_compiled(gs))) {
-        return;
-    }
-    memset(&d, 0, sizeof(d));
-    memset(el, 0, sizeof(el));
-    d.pRootSignature = x->root;
-    d.VS.pShaderBytecode = vs->bytes;
-    d.VS.BytecodeLength = vs->size;
-    if (gs) {
-        d.GS.pShaderBytecode = gs->bytes;
-        d.GS.BytecodeLength = gs->size;
-    }
-    d.PS.pShaderBytecode = ps->bytes;
-    d.PS.BytecodeLength = ps->size;
-    /* every attribute the vertex stage reads, four of its kind each */
-    sig = shader_part(vs, "ISG1", &len);
-    if (sig && len >= 8) {
-        memcpy(&n, sig, 4);
-    }
-    for (i = 0; i < n && used < 16 && 8 + (size_t)(i + 1) * 32 <= len; i++) {
-        const uint8_t *e = sig + 8 + i * 32;
-        uint32_t name, index, sysval, ctype;
-
-        memcpy(&name, e + 4, 4);
-        memcpy(&index, e + 8, 4);
-        memcpy(&sysval, e + 12, 4);
-        memcpy(&ctype, e + 16, 4);
-        if (sysval || name >= len) {
-            continue;
-        }
-        el[used].SemanticName = (const char *)sig + name;
-        el[used].SemanticIndex = index;
-        el[used].Format = ctype == 1 ? DXGI_FORMAT_R32G32B32A32_UINT
-                        : ctype == 2 ? DXGI_FORMAT_R32G32B32A32_SINT
-                                     : DXGI_FORMAT_R32G32B32A32_FLOAT;
-        el[used].AlignedByteOffset = used * 16;
-        used++;
-    }
-    d.InputLayout.pInputElementDescs = el;
-    d.InputLayout.NumElements = used;
-    for (i = 0; i < 8; i++) {
-        d.BlendState.RenderTarget[i].SrcBlend = D3D12_BLEND_ONE;
-        d.BlendState.RenderTarget[i].DestBlend = D3D12_BLEND_ZERO;
-        d.BlendState.RenderTarget[i].BlendOp = D3D12_BLEND_OP_ADD;
-        d.BlendState.RenderTarget[i].SrcBlendAlpha = D3D12_BLEND_ONE;
-        d.BlendState.RenderTarget[i].DestBlendAlpha = D3D12_BLEND_ZERO;
-        d.BlendState.RenderTarget[i].BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        d.BlendState.RenderTarget[i].LogicOp = D3D12_LOGIC_OP_NOOP;
-        d.BlendState.RenderTarget[i].RenderTargetWriteMask = 0xf;
-    }
-    d.SampleMask = 0xffffffffu;
-    d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-    d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-    d.RasterizerState.DepthClipEnable = TRUE;
-    d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-    d.DepthStencilState.FrontFace.StencilFailOp = D3D12_STENCIL_OP_KEEP;
-    d.DepthStencilState.FrontFace.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
-    d.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_KEEP;
-    d.DepthStencilState.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-    d.DepthStencilState.BackFace = d.DepthStencilState.FrontFace;
-    d.PrimitiveTopologyType = topology_type(topology);
-    /* the targets a state draws to: the picture, and the motion vectors
-     * where the pixel stage writes them */
-    d.NumRenderTargets = 1;
-    d.RTVFormats[0] = DXGI_FORMAT_B8G8R8A8_UNORM;
-    sig = shader_part(ps, "OSG1", &len);
-    n = 0;
-    if (sig && len >= 8) {
-        memcpy(&n, sig, 4);
-    }
-    for (i = 0; i < n && 8 + (size_t)(i + 1) * 32 <= len; i++) {
-        uint32_t sysval, index;
-
-        memcpy(&index, sig + 8 + i * 32 + 8, 4);
-        memcpy(&sysval, sig + 8 + i * 32 + 12, 4);
-        if (sysval == 64 && index == 1) {
-            d.NumRenderTargets = 2;
-            d.RTVFormats[1] = DXGI_FORMAT_R16G16_FLOAT;
-        }
-    }
-    d.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    d.SampleDesc.Count = 1;
-    if (SUCCEEDED(ID3D12Device_CreateGraphicsPipelineState(
-            x->dev, &d, &x12_IID_PipelineState, (void **)&pso)) && pso) {
-        ID3D12PipelineState_Release(pso);
-        shaders_compiled(vs, gs, ps);
-    }
-}
-
 /* --- Pipeline states made ahead ---------------------------------------------
  *
- * Making one is where the driver compiles. The front asks, before a draw,
- * whether the bound state has its pipeline state (x12_pso_ready); if not it
- * is made on a worker while the front draws with other shaders, and lands
- * in the cache at a later ask. Jobs and results cross in two rings of slot
- * numbers, as the front's own worker has them. */
-#define X12_PSO_JOBS 32
+ * Making one is where the driver compiles, for tenths of a second at times.
+ * The front asks, before a draw, whether the bound state has its pipeline
+ * state (x12_pso_ready); if not it is made on a worker while the front draws
+ * with other shaders, and lands in the cache at a later ask. Jobs and
+ * results cross in two rings of slot numbers a worker, which the render
+ * thread alone fills and empties. The first worker has only what a draw
+ * asked for, unless there is no other. */
+#define X12_PSO_JOBS 64
+#define X12_PSO_WORKERS 8
 
 typedef struct X12PsoJob {
     X12 *x;
     X12PsoKey key;
     X12Recipe r;
     X12Shader *vs, *gs, *ps; /* held */
-    bool seeded;             /* not one: the seeded ones of these shaders */
-    bool block;              /* nor those: a block for textures */
-    X12Seeded *in_case;      /* or this one, into its place */
+    bool block;              /* not one: a block for textures */
+    X12Seeded *into;         /* one of these, into its place */
     ID3D12PipelineState *pso;
+    unsigned worker;
     bool busy;               /* the render thread's */
 } X12PsoJob;
 
+typedef struct X12PsoWorker {
+    retro_spsc_t in, out;
+    retro_eventcount_t ec;
+    unsigned load;           /* jobs it has; the render thread's */
+} X12PsoWorker;
+
 static X12PsoJob pso_jobs[X12_PSO_JOBS];
-static retro_spsc_t pso_in, pso_out;
-static retro_eventcount_t pso_ec;
-static bool pso_started;
+static X12PsoWorker pso_workers[X12_PSO_WORKERS];
+static unsigned pso_n_workers;
 
 static void pso_worker_fn(void *opaque)
 {
-    (void)opaque;
+    X12PsoWorker *w = opaque;
+
+    /* a game's own threads come first */
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     for (;;) {
         uint32_t slot;
         X12PsoJob *job;
-        int key = retro_eventcount_prepare_wait(&pso_ec);
+        int key = retro_eventcount_prepare_wait(&w->ec);
 
-        if (retro_spsc_read_avail(&pso_in) < sizeof(slot)) {
-            retro_eventcount_commit_wait(&pso_ec, key);
+        if (retro_spsc_read_avail(&w->in) < sizeof(slot)) {
+            retro_eventcount_commit_wait(&w->ec, key);
             continue;
         }
-        retro_eventcount_cancel_wait(&pso_ec);
-        retro_spsc_read(&pso_in, &slot, sizeof(slot));
+        retro_eventcount_cancel_wait(&w->ec);
+        retro_spsc_read(&w->in, &slot, sizeof(slot));
         job = &pso_jobs[slot % X12_PSO_JOBS];
         job->pso = NULL;
         if (job->block) {
             job->x->block_next = block_make(job->x);
             retro_atomic_store_release_int(&job->x->block_state, BLOCK_MADE);
-        } else if (job->seeded) {
-            seeded_make(job->x, job->vs, job->gs, job->ps);
-        } else if (job->in_case) {
-            X12Seeded *q = job->in_case;
+        } else if (job->into) {
+            X12Seeded *q = job->into;
 
             q->pso = recipe_make(job->x, &q->r, job->vs, job->gs, job->ps);
             retro_atomic_store_release_int(&q->state, q->pso
@@ -2093,28 +1952,40 @@ static void pso_worker_fn(void *opaque)
             job->pso = recipe_make(job->x, &job->r, job->vs, job->gs,
                                    job->ps);
         }
-        retro_spsc_write(&pso_out, &slot, sizeof(slot));
+        retro_spsc_write(&w->out, &slot, sizeof(slot));
     }
 }
 
-static bool pso_start(void)
+/* the workers, which stay for the next device */
+static void pso_start(void)
 {
-    if (!pso_started) {
+    const char *set = getenv("XEMU_D3D12_PSO_WORKERS"); /* a test's */
+    SYSTEM_INFO info;
+    unsigned want;
+
+    /* the emulated CPU, its GPU's front and the frontend keep theirs */
+    GetSystemInfo(&info);
+    want = info.dwNumberOfProcessors > 4 ? info.dwNumberOfProcessors - 3 : 1;
+    if (set && atoi(set) > 0) {
+        want = (unsigned)atoi(set);
+    }
+    want = MIN(want, X12_PSO_WORKERS);
+    while (pso_n_workers < want) {
+        X12PsoWorker *w = &pso_workers[pso_n_workers];
         sthread_t *thread;
 
-        if (!retro_spsc_init(&pso_in, X12_PSO_JOBS * sizeof(uint32_t)) ||
-            !retro_spsc_init(&pso_out, X12_PSO_JOBS * sizeof(uint32_t)) ||
-            !retro_eventcount_init(&pso_ec)) {
-            return false;
+        if (!retro_spsc_init(&w->in, X12_PSO_JOBS * sizeof(uint32_t)) ||
+            !retro_spsc_init(&w->out, X12_PSO_JOBS * sizeof(uint32_t)) ||
+            !retro_eventcount_init(&w->ec)) {
+            return;
         }
-        thread = sthread_create(pso_worker_fn, NULL);
+        thread = sthread_create(pso_worker_fn, w);
         if (!thread) {
-            return false;
+            return;
         }
         sthread_detach(thread);
-        pso_started = true;
+        pso_n_workers++;
     }
-    return true;
 }
 
 static void pso_key(X12 *x, X12PsoKey *out)
@@ -2194,6 +2065,7 @@ static void recipe_note(X12 *x, const X12Recipe *r, ID3D12PipelineState *pso)
     if (pso && x->n_recipes < X12_RECIPES) {
         ID3D12PipelineState_AddRef(pso);
         x->recipe_pso[x->n_recipes] = pso;
+        x->recipe_id[x->n_recipes] = shaders_id(r->vs, r->gs, r->ps);
         x->recipes[x->n_recipes++] = *r;
         recipe_known(x, r);
         case_values(x, r);
@@ -2204,8 +2076,8 @@ static void case_again(X12 *x)
 {
     unsigned i;
 
-    for (i = 0; i < x->n_alone; i++) {
-        x->alone[i].seeded = x->alone[i].recipe = 0;
+    for (i = 0; i < x->n_set; i++) {
+        x->set[i].seeded = x->set[i].recipe = 0;
     }
 }
 
@@ -2246,39 +2118,43 @@ static unsigned pso_land(X12 *x)
     uint32_t slot;
     unsigned i, out = 0;
 
-    while (pso_started && retro_spsc_read_avail(&pso_out) >= sizeof(slot)) {
-        X12PsoJob *job;
+    for (i = 0; i < pso_n_workers; i++) {
+        X12PsoWorker *w = &pso_workers[i];
 
-        retro_spsc_read(&pso_out, &slot, sizeof(slot));
-        job = &pso_jobs[slot % X12_PSO_JOBS];
-        if (job->block) {
-            job->busy = false;
-            continue;
-        }
-        if (job->pso) {
-            shaders_compiled(job->vs, job->gs, job->ps);
-        }
-        if (job->seeded || job->in_case) {
-            /* found by their recipes */
-        } else if (job->x == x && !pso_find(x, &job->key)) {
-            st_pso_ahead++;
-            pso_insert(x, &job->key, job->pso);
-            if (job->pso) {
-                recipe_note(x, &job->r, job->pso);
+        while (retro_spsc_read_avail(&w->out) >= sizeof(slot)) {
+            X12PsoJob *job;
+
+            retro_spsc_read(&w->out, &slot, sizeof(slot));
+            w->load--;
+            job = &pso_jobs[slot % X12_PSO_JOBS];
+            if (job->block) {
+                job->busy = false;
+                continue;
             }
-        } else if (job->pso) {
-            ID3D12PipelineState_Release(job->pso);
+            if (job->into) {
+                /* found by its recipe */
+                if (job->into->pso) {
+                    shaders_compiled(job->vs, job->gs, job->ps);
+                }
+            } else if (job->x == x && !pso_find(x, &job->key)) {
+                st_pso_ahead++;
+                pso_insert(x, &job->key, job->pso);
+                if (job->pso) {
+                    shaders_compiled(job->vs, job->gs, job->ps);
+                    recipe_note(x, &job->r, job->pso);
+                }
+            } else if (job->pso) {
+                ID3D12PipelineState_Release(job->pso);
+            }
+            job->busy = false;
+            /* last: a shader going takes its pipeline states with it */
+            x12_release(job->vs);
+            if (job->gs) {
+                x12_release(job->gs);
+            }
+            x12_release(job->ps);
         }
-        job->busy = false;
-        /* last: a shader going takes its pipeline states with it */
-        x12_release(job->vs);
-        if (job->gs) {
-            x12_release(job->gs);
-        }
-        x12_release(job->ps);
-    }
-    for (i = 0; i < X12_PSO_JOBS; i++) {
-        out += pso_jobs[i].busy;
+        out += w->load;
     }
     return out;
 }
@@ -2289,10 +2165,11 @@ static unsigned pso_land(X12 *x)
 static int pso_seeded(X12 *x, const X12PsoKey *k, const X12Recipe *r)
 {
     unsigned n = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded), i;
+    uint64_t id = shaders_id(r->vs, r->gs, r->ps);
 
     /* one this session has already, under objects that say the same */
     for (i = 0; i < x->n_recipes; i++) {
-        if (x->recipes[i].ps == r->ps &&
+        if (x->recipe_id[i] == id &&
             !memcmp(&x->recipes[i], r, sizeof(*r))) {
             ID3D12PipelineState_AddRef(x->recipe_pso[i]);
             pso_insert(x, k, x->recipe_pso[i]);
@@ -2302,7 +2179,7 @@ static int pso_seeded(X12 *x, const X12PsoKey *k, const X12Recipe *r)
     for (i = 0; i < n; i++) {
         X12Seeded *q = &x->seeded[i];
 
-        if (q->r.ps == r->ps && !memcmp(&q->r, r, sizeof(*r))) {
+        if (x->seeded_id[i] == id && !memcmp(&q->r, r, sizeof(*r))) {
             int state = retro_atomic_load_acquire_int(&q->state);
 
             if (state == SEEDED_MADE) {
@@ -2334,7 +2211,7 @@ static X12PsoJob *pso_job(X12 *x, X12Shader *vs, X12Shader *gs,
             job->vs = vs;
             job->gs = gs;
             job->ps = ps;
-            job->seeded = false;
+            job->into = NULL;
             job->block = !vs;
             job->busy = true;
             if (!vs) {
@@ -2351,12 +2228,35 @@ static X12PsoJob *pso_job(X12 *x, X12Shader *vs, X12Shader *gs,
     return NULL;
 }
 
-static void pso_send(X12PsoJob *job)
+/* to the worker with the least to do; ahead: to one with nothing, which
+ * there is (pso_idle) */
+static void pso_send(X12PsoJob *job, bool ahead)
 {
-    uint32_t i = (uint32_t)(job - pso_jobs);
+    uint32_t slot = (uint32_t)(job - pso_jobs);
+    unsigned i = ahead && pso_n_workers > 1 ? 1 : 0, best = i;
+    X12PsoWorker *w;
 
-    retro_spsc_write(&pso_in, &i, sizeof(i));
-    retro_eventcount_notify(&pso_ec);
+    for (; i < pso_n_workers; i++) {
+        if (pso_workers[i].load < pso_workers[best].load) {
+            best = i;
+        }
+    }
+    w = &pso_workers[best];
+    w->load++;
+    retro_spsc_write(&w->in, &slot, sizeof(slot));
+    retro_eventcount_notify(&w->ec);
+}
+
+static bool pso_idle(void)
+{
+    unsigned i = pso_n_workers > 1 ? 1 : 0;
+
+    for (; i < pso_n_workers; i++) {
+        if (!pso_workers[i].load) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* one block at a time from the worker */
@@ -2364,41 +2264,60 @@ static void block_ask(X12 *x)
 {
     X12PsoJob *job;
 
-    if (!pso_started || x->n_block == X12_BLOCKS ||
+    if (!pso_n_workers || x->n_block == X12_BLOCKS ||
         retro_atomic_load_relaxed_int(&x->block_state) != BLOCK_NONE) {
         return;
     }
     job = pso_job(x, NULL, NULL, NULL);
     if (job) {
         retro_atomic_store_relaxed_int(&x->block_state, BLOCK_ASKED);
-        pso_send(job);
+        pso_send(job, false);
     }
 }
 
-/* Shaders a draw cannot do without: a canonical sibling, which stands in for
- * others while theirs are made, or a state that has none. A pipeline state
- * they lack is made at the draw, on the draw thread. */
-void x12_alone(void *xv, void *vs, void *gs, void *ps)
+/* the files' for this, if no worker has it yet */
+static X12Seeded *pso_seeded_idle(X12 *x, const X12Recipe *r)
+{
+    unsigned n = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded), i;
+    uint64_t id = shaders_id(r->vs, r->gs, r->ps);
+
+    for (i = 0; i < n; i++) {
+        X12Seeded *q = &x->seeded[i];
+
+        if (x->seeded_id[i] == id && !memcmp(&q->r, r, sizeof(*r)) &&
+            retro_atomic_load_relaxed_int(&q->state) == SEEDED_IDLE) {
+            return q;
+        }
+    }
+    return NULL;
+}
+
+/* Shaders that are built. alone: a draw has no others to go with while
+ * theirs is made, as they are a canonical sibling, which stands in for
+ * others, or a state that has none. */
+void x12_shaders(void *xv, void *vs, void *gs, void *ps, int alone)
 {
     X12 *x = xv;
-    X12Alone *a;
+    X12Set *a;
     unsigned i;
 
-    for (i = 0; i < x->n_alone; i++) {
-        if (x->alone[i].ps == ps && x->alone[i].vs == vs &&
-            x->alone[i].gs == gs) {
+    for (i = 0; i < x->n_set; i++) {
+        if (x->set[i].ps == ps && x->set[i].vs == vs && x->set[i].gs == gs) {
+            x->set[i].alone |= !!alone;
             return;
         }
     }
-    if (!vs || !ps || i == X12_ALONE) {
+    if (!vs || !ps || i == X12_SETS) {
         return;
     }
-    a = &x->alone[x->n_alone++];
+    a = &x->set[x->n_set++];
+    memset(a, 0, sizeof(*a));
     a->vs = vs;
     a->gs = gs;
     a->ps = ps;
-    a->seeded = a->recipe = 0;
-    st_alone++;
+    a->id = shaders_id(a->vs->hash, gs ? a->gs->hash : 0, a->ps->hash);
+    a->alone = !!alone;
+    st_sets += a->alone;
     x12_addref(vs);
     x12_addref(ps);
     if (gs) {
@@ -2406,8 +2325,45 @@ void x12_alone(void *xv, void *vs, void *gs, void *ps)
     }
 }
 
+/* A pipeline state of the files whose shaders are there, to a worker: those
+ * of shaders a draw cannot do without first. */
+static bool seeded_step(X12 *x)
+{
+    unsigned n = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded);
+    unsigned pass, i;
+
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < x->n_set; i++) {
+            X12Set *a = &x->set[i];
+
+            if (a->alone == !!pass) {
+                continue;
+            }
+            for (; a->made < n; a->made++) {
+                X12Seeded *q = &x->seeded[a->made];
+                X12PsoJob *job;
+
+                if (x->seeded_id[a->made] != a->id ||
+                    retro_atomic_load_relaxed_int(&q->state) != SEEDED_IDLE) {
+                    continue;
+                }
+                job = pso_job(x, a->vs, a->gs, a->ps);
+                if (!job) {
+                    return false;
+                }
+                retro_atomic_store_relaxed_int(&q->state, SEEDED_CLAIMED);
+                job->into = q;
+                a->made++;
+                pso_send(job, true);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /* r to the worker, unless it is known, made or not */
-static bool case_make(X12 *x, const X12Alone *a, const X12Recipe *r)
+static bool case_make(X12 *x, const X12Set *a, const X12Recipe *r)
 {
     unsigned n = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded);
     X12PsoJob *job;
@@ -2416,17 +2372,17 @@ static bool case_make(X12 *x, const X12Alone *a, const X12Recipe *r)
     if (n >= X12_RECIPES / 2 || recipe_known(x, r)) {
         return false;
     }
-    job = pso_job(x, a->vs, a->gs, a->ps); /* the worker is idle: there is */
+    job = pso_job(x, a->vs, a->gs, a->ps); /* a worker is idle: there is */
     if (!job) {
         return false;
     }
+    x->seeded_id[n] = a->id;
     x->seeded[n].r = *r;
     x->seeded[n].in_case = true;
     retro_atomic_store_relaxed_int(&x->seeded[n].state, SEEDED_CLAIMED);
     retro_atomic_store_release_int(&x->n_seeded, (int)n + 1);
-    job->seeded = false;
-    job->in_case = &x->seeded[n];
-    pso_send(job);
+    job->into = &x->seeded[n];
+    pso_send(job, true);
     st_case++;
     return true;
 }
@@ -2435,7 +2391,7 @@ static bool case_make(X12 *x, const X12Alone *a, const X12Recipe *r)
  * and stencil test the game uses, and the other depth write: characters,
  * stages and effects a game has not shown yet differ from those it has in
  * these. */
-static bool case_from(X12 *x, const X12Alone *a, const X12Recipe *base)
+static bool case_from(X12 *x, const X12Set *a, const X12Recipe *base)
 {
     X12Recipe r;
     unsigned c, s;
@@ -2467,44 +2423,121 @@ static bool case_from(X12 *x, const X12Alone *a, const X12Recipe *base)
     return case_make(x, a, &r);
 }
 
-/* At a flip: one more pipeline state in case, if the worker has nothing to
- * do. A few states looked at each time. */
-static void case_step(X12 *x)
+/* One more pipeline state in case. A few states looked at each flip. */
+static bool case_step(X12 *x)
 {
     unsigned n = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded);
-    unsigned looked = 0, sets = 0;
+    unsigned sets = 0;
 
-    if (!pso_started || !x->n_alone || pso_land(x)) {
-        return;
-    }
-    while (looked < 512 && sets < x->n_alone) {
-        X12Alone *a = &x->alone[x->alone_at % x->n_alone];
+    while (x->looked < 512 && sets < x->n_set) {
+        X12Set *a = &x->set[x->set_at % x->n_set];
 
-        for (; a->seeded < n && looked < 512; a->seeded++, looked++) {
-            /* looked at again after one is made: it may give more */
+        for (; a->alone && a->seeded < n && x->looked < 512;
+             a->seeded++, x->looked++) {
             const X12Seeded *q = &x->seeded[a->seeded];
 
+            /* looked at again after one is made: it may give more */
             if (!q->in_case && q->r.vs == a->vs->hash) {
-                looked += 32;
+                x->looked += 32;
                 if (case_from(x, a, &q->r)) {
-                    return;
+                    return true;
                 }
             }
         }
-        for (; a->recipe < x->n_recipes && looked < 512;
-             a->recipe++, looked++) {
+        for (; a->alone && a->recipe < x->n_recipes && x->looked < 512;
+             a->recipe++, x->looked++) {
             if (x->recipes[a->recipe].vs == a->vs->hash) {
-                looked += 32;
+                x->looked += 32;
                 if (case_from(x, a, &x->recipes[a->recipe])) {
-                    return;
+                    return true;
                 }
             }
         }
-        if (looked < 512) {
-            x->alone_at++;
+        if (x->looked < 512) {
+            x->set_at++;
             sets++;
         }
     }
+    return false;
+}
+
+/* Work for the workers that have none: at a flip, and while the game does
+ * not flip, as when it loads */
+static void ahead_step(X12 *x)
+{
+    pso_land(x);
+    x->looked = 0;
+    while (pso_idle() && (seeded_step(x) || case_step(x))) {
+    }
+}
+
+void x12_ahead(void *xv)
+{
+    if (pso_idle()) {
+        ahead_step(xv);
+    }
+}
+
+/* The bound state's is being made: one there is of the same shaders,
+ * targets, layout and blending that culls, tests the stencil or writes the
+ * depth another way, for this draw. */
+int x12_pso_near(void *xv)
+{
+    X12 *x = xv;
+    X12PsoKey k;
+    X12Recipe r;
+    ID3D12PipelineState *best = NULL;
+    unsigned n = (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded);
+    unsigned i, least = ~0u;
+    uint64_t id;
+
+    if (!x->vs || !x->ps) {
+        return 0;
+    }
+    pso_key(x, &k);
+    recipe_of(x, &k, &r);
+    id = shaders_id(r.vs, r.gs, r.ps);
+    for (i = 0; i < n + x->n_recipes; i++) {
+        bool file = i < n;
+        const X12Recipe *c;
+        unsigned off;
+
+        if ((file ? x->seeded_id[i] : x->recipe_id[i - n]) != id ||
+            (file && retro_atomic_load_acquire_int(&x->seeded[i].state) !=
+                         SEEDED_MADE)) {
+            continue;
+        }
+        c = file ? &x->seeded[i].r : &x->recipes[i - n];
+        if (c->topo != r.topo || c->rt != r.rt || c->rt2 != r.rt2 ||
+            c->ds != r.ds || c->coverage != r.coverage ||
+            c->independent != r.independent || c->n != r.n ||
+            c->depth[0] != r.depth[0] || c->depth[2] != r.depth[2] ||
+            memcmp(c->blend, r.blend, sizeof(r.blend)) ||
+            memcmp(c->el, r.el, sizeof(r.el))) {
+            continue;
+        }
+        off = !!memcmp(c->raster, r.raster, sizeof(r.raster)) +
+              2 * !!memcmp(&c->depth[3], &r.depth[3], 11 * sizeof(r.depth[0])) +
+              4 * (c->depth[1] != r.depth[1]);
+        if (off < least) {
+            least = off;
+            best = file ? x->seeded[i].pso : x->recipe_pso[i - n];
+        }
+    }
+    if (!best) {
+        return 0;
+    }
+    x->cur_pso = best;
+    x->dirty &= ~D_PSO;
+    x->near_pso = true;
+    st_near++;
+    return 1;
+}
+
+/* a draw not made, for want of shaders or a pipeline state */
+void x12_left_out(void)
+{
+    st_left_out++;
 }
 
 int x12_pso_ready(void *xv)
@@ -2513,8 +2546,14 @@ int x12_pso_ready(void *xv)
     X12PsoKey k;
     X12Recipe r;
     X12PsoJob *job;
+    X12Seeded *file;
     uint32_t i;
 
+    if (x->near_pso) {
+        x->near_pso = false; /* that was for the last draw */
+        x->cur_pso = NULL;
+        x->dirty |= D_PSO;
+    }
     if (x->cur_pso && !(x->dirty & D_PSO)) {
         return 1; /* the last draw's */
     }
@@ -2526,12 +2565,11 @@ int x12_pso_ready(void *xv)
     if (pso_find(x, &k)) {
         return 1;
     }
-    if (!pso_started) {
+    if (!pso_n_workers) {
         return 1; /* made at the draw */
     }
     for (i = 0; i < X12_PSO_JOBS; i++) {
-        if (pso_jobs[i].busy && !pso_jobs[i].seeded && !pso_jobs[i].block &&
-            !pso_jobs[i].in_case &&
+        if (pso_jobs[i].busy && !pso_jobs[i].block && !pso_jobs[i].into &&
             !memcmp(&pso_jobs[i].key, &k, sizeof(k))) {
             return 0; /* on its way */
         }
@@ -2545,16 +2583,21 @@ int x12_pso_ready(void *xv)
     default:
         break;
     }
+    file = pso_seeded_idle(x, &r);
     job = pso_job(x, x->vs, x->gs, x->ps);
     if (job) {
+        if (file) {
+            /* one of the files', before its turn */
+            retro_atomic_store_relaxed_int(&file->state, SEEDED_CLAIMED);
+            job->into = file;
+        }
         job->key = k;
         job->r = r;
-        job->seeded = false;
         x->vs->used = x->ps->used = true;
         if (x->gs) {
             x->gs->used = true;
         }
-        pso_send(job);
+        pso_send(job, false);
     }
     return 0;
 }
@@ -2633,7 +2676,7 @@ static void recipe_plain(X12Recipe *r)
 
 /* The game's pipeline states, from its seed file and, for title, from the
  * dictionary's entry for the title that runs: each is made when a worker has
- * built its shaders (x12_warm). Before the first of those is asked for. */
+ * built its shaders (seeded_step). Before the first of those is asked for. */
 void x12_seed_load(void *xv, int title)
 {
     X12 *x = xv;
@@ -2665,6 +2708,7 @@ void x12_seed_load(void *xv, int title)
             }
         }
         if (k == m) {
+            x->seeded_id[m] = shaders_id(r->vs, r->gs, r->ps);
             x->seeded[m++].r = *r;
         } else {
             x->seeded[k].in_case = false;
@@ -2674,24 +2718,6 @@ void x12_seed_load(void *xv, int title)
     }
     g_free(file);
     retro_atomic_store_release_int(&x->n_seeded, (int)m);
-}
-
-/* ...and those of the renderer's own passes, whose shaders no worker
- * builds */
-void x12_seed_own(void *xv, void *vs, void *ps)
-{
-    X12 *x = xv;
-    X12PsoJob *job;
-
-    if (!vs || !ps || !pso_started ||
-        !retro_atomic_load_relaxed_int(&x->n_seeded)) {
-        return;
-    }
-    job = pso_job(x, vs, NULL, ps);
-    if (job) {
-        job->seeded = true;
-        pso_send(job);
-    }
 }
 
 /* This session's into the game's seed file, before what the file had: of
@@ -3279,14 +3305,17 @@ void x12_report(void)
                 st_pso_cold + st_pso_warm, st_pso_cold, st_pso_ahead,
                 st_pso_seeded);
     info_report("nv2a: d3d12: pipeline states made in case: %u for %u "
-                "shader sets, %u drawn with", st_case, st_alone,
+                "shader sets, %u drawn with", st_case, st_sets,
                 st_case_drawn);
+    info_report("nv2a: d3d12: for want of a pipeline state or shaders: %u "
+                "draws with a pipeline state like theirs, %u left out",
+                st_near, st_left_out);
     info_report("nv2a: d3d12: textures: %u with memory of their own, %u "
                 "placed in %u blocks, %u taken from those let go of",
                 st_tex, st_tex_placed, st_blocks, st_tex_spare);
     memset(st_waits, 0, sizeof(st_waits));
     st_submits = st_pso_cold = st_pso_warm = st_pso_ahead = 0;
-    st_case = st_case_drawn = st_alone = 0;
+    st_case = st_case_drawn = st_sets = st_near = st_left_out = 0;
     st_pso_seeded = st_tex = st_tex_spare = st_tex_placed = 0;
 }
 
@@ -3312,13 +3341,16 @@ static void device_free(X12 *x)
     while (x->n_spare) {
         spare_drop(x);
     }
-    for (i = 0; i < x->n_alone; i++) {
-        x12_release(x->alone[i].vs);
-        if (x->alone[i].gs) {
-            x12_release(x->alone[i].gs);
+    for (i = 0; i < x->n_set; i++) {
+        x12_release(x->set[i].vs);
+        if (x->set[i].gs) {
+            x12_release(x->set[i].gs);
         }
-        x12_release(x->alone[i].ps);
+        x12_release(x->set[i].ps);
     }
+    g_free(x->set);
+    g_free(x->seeded_id);
+    g_free(x->recipe_id);
     for (i = 0; x->seeded &&
                 i < (unsigned)retro_atomic_load_relaxed_int(&x->n_seeded);
          i++) {
@@ -3537,6 +3569,8 @@ void *x12_create(void *device, void *shared)
         if (small && atoi(small) >= 65536) {
             x->cb_pages.size = (size_t)atoi(small);
         }
+        small = getenv("XEMU_D3D12_SLOW_PSO");
+        x->slow_pso = small ? (unsigned)atoi(small) : 0;
     }
     x->up_pages.size = X12_UPLOAD_PAGE;
     x->zero = make_buffer(x, 65536, D3D12_HEAP_TYPE_UPLOAD,
@@ -3564,6 +3598,9 @@ void *x12_create(void *device, void *shared)
     x->recipe_pso = g_malloc_n(X12_RECIPES, sizeof(x->recipe_pso[0]));
     x->seeded = g_malloc0_n(X12_RECIPES, sizeof(X12Seeded));
     x->known = g_malloc0_n(X12_KNOWN, sizeof(x->known[0]));
+    x->set = g_malloc0_n(X12_SETS, sizeof(x->set[0]));
+    x->seeded_id = g_malloc0_n(X12_RECIPES, sizeof(x->seeded_id[0]));
+    x->recipe_id = g_malloc0_n(X12_RECIPES, sizeof(x->recipe_id[0]));
     pso_start();
     /* the first block now, the second on the worker once half is taken */
     x->block_next = block_make(x);

@@ -1182,6 +1182,12 @@ static void update_surface_part(NV2AState *d, bool upload, bool color)
         pgraph_d3d11_cost(COST_SURFACE_UP, from);
         refresh_any_dirty(d);
     }
+    if ((*binding)->frame_time != pg->frame_time) {
+        /* two or three pictures may take turns */
+        (*binding)->frames_drawn =
+            pg->frame_time - (*binding)->frame_time <= 3
+                ? (*binding)->frames_drawn + 1 : 0;
+    }
     (*binding)->frame_time = pg->frame_time;
 }
 

@@ -12,6 +12,7 @@
 #define d3d11_renderer_state d3d12_renderer_state
 #define xemu_libretro_d3d11 xemu_libretro_d3d12
 #define pgraph_d3d11_bind_shaders pgraph_d3d12_bind_shaders
+#define pgraph_d3d11_may_leave_out pgraph_d3d12_may_leave_out
 #define pgraph_d3d11_bind_sibling pgraph_d3d12_bind_sibling
 #define pgraph_d3d11_bind_targets pgraph_d3d12_bind_targets
 #define pgraph_d3d11_bind_textures pgraph_d3d12_bind_textures

@@ -103,36 +103,50 @@ again while the frontend reads.
 - anti-aliased surface modes give vectors in the wrong unit
 - the vertex stage costs twice while the upscaler is on
 
+## No draw waits for the driver to compile
+
+Making a pipeline state is where the driver compiles, for a tenth of a
+second and more with the larger shaders. With Smooth First Play on a draw
+whose state has none yet asks a worker for it (`x12_pso_ready`) and goes, in
+this order, with
+
+1. the canonical sibling's shaders, if theirs is there,
+2. a pipeline state like its own (`x12_pso_near`): the same shaders,
+   targets, layout, blending and depth test, with another cull mode, stencil
+   test or depth write,
+3. nothing: it is left out, and so is one whose shaders are not built.
+
+A picture is short of something for the frames until then. That is only for
+pictures drawn anew each frame (`pgraph_d3d11_may_leave_out`: a surface
+drawn to in more than two frames running); one a game draws once and then
+samples or shows would stay short of it, and there the draw still makes its
+pipeline state, as all do with Smooth First Play off.
+
+Up to 8 workers make them, as many as the host has threads over three. The
+first takes only what draws ask for. The others get their work at flips
+(`ahead_step`): the pipeline states of the game's files whose shaders are
+built, and then
+
 ## Pipeline states made in case
 
-A draw whose pipeline state is not there yet goes with other shaders (the
-canonical sibling), but those need one too, for the same blend, depth and
-raster state and layout; a missing one was made on the draw thread. So for
-each set of shaders nothing stands in for (`x12_alone`: a sibling, or a
-state that has none) the worker makes them ahead (`case_step`): from each
-state known for the same vertex stage, from the files or the session, with
-each cull mode and stencil test the game has used and with the other depth
-write. That is where a character or stage the game has not shown yet
-differs from those it has. One is made at a flip at most, and only when the
-worker has nothing else to do. They are not written to the seed file unless
-drawn with. The log says how many there were and how many were of use.
+For each set of shaders a draw cannot do without (`x12_shaders`, alone: a
+sibling, or a state that has none), from each state known for the same
+vertex stage, from the files or the session, one with each cull mode and
+stencil test the game has used and one with the other depth write
+(`case_step`). That is where a character or stage the game has not shown yet
+differs from those it has. They are not written to the seed file unless
+drawn with. The log says how many there were and how many were of use, and
+how many draws went with a pipeline state like theirs or were left out.
+
+`XEMU_D3D12_SLOW_PSO` (ms) makes each take that long and
+`XEMU_D3D12_PSO_WORKERS` sets the number of workers, both for tests.
 
 ## What is not in it
 
 - everything the Direct3D 11 renderer lacks
-- a pipeline state is where the driver compiles. Before a draw the front
-  asks whether the bound state has one; if not it is made on a worker
-  (`x12_pso_ready`) and the draw goes with the canonical sibling's shaders,
-  as it does while the shaders themselves are built. What is still made at
-  a draw: a sibling's own pipeline state the first time it meets a blend,
-  depth, rasterizer, layout or target combination, a state that has no
-  sibling, and the renderer's own blit and clear passes. In the first 400
-  frames of a Dead or Alive 3 fight that is about half of them. Shaders the
-  worker has just built go through a pipeline state of no use but this one
-  there (`x12_warm`), so that the driver compiles them on the worker and a
-  pipeline state a draw then makes with them finds them compiled, where
-  the driver keeps what it compiled; one a draw makes with shaders the
-  front compiled at that draw is still compiled there.
+- the shaders and pipeline states of a picture's first two frames are made
+  at its draws when nothing made them ahead: at the start of the Xbox, and
+  right after a savestate is loaded
 - the renderer waits for the GPU where it reads a surface back for the CPU,
   and would where a ring of allocators, upload pages or descriptor tables
   has come round to an entry the GPU still uses; see "Pacing".
@@ -154,7 +168,7 @@ Beside a game's shader states its seed file keeps the pipeline states it was
 drawn with (section 6, `X12Recipe`): the shaders by the hash of their
 bytes, and the blend, depth, rasterizer, input layout and target formats as
 values. When a worker has built a state's shaders it makes the pipeline
-states the file has for them (`seeded_make`), and a draw finds them by what
+states the file has for them (`seeded_step`), and a draw finds them by what
 is bound. The renderer's own passes are made at the same time. A record
 whose shaders this build no longer writes is never made, and is the first to
 go when the file is full. A field that has no effect (the factors of a

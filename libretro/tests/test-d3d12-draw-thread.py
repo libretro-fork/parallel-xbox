@@ -46,7 +46,7 @@ typedef struct { struct { PGRAPHD3D11State *d3d11_renderer_state;
                           bool host_flip_pending; } pgraph; } NV2AState;
 static unsigned gpu;
 static unsigned completed(X12 *x) { (void)x; return gpu; }
-static void case_step(X12 *x) { (void)x; }
+static void ahead_step(X12 *x) { (void)x; }
 /* a frame is three submits */
 static void pgraph_d3d11_present(NV2AState *d)
 { d->pgraph.d3d11_renderer_state->ctx->submitted += 3; }
@@ -165,8 +165,9 @@ typedef struct X12Shader { uint64_t hash; } X12Shader;
 typedef struct X12 {
     X12Seeded *seeded;
     retro_atomic_int_t n_seeded;
-    X12Alone alone[X12_ALONE];
-    unsigned n_alone, alone_at;
+    X12Set *set;
+    unsigned n_set, set_at, looked;
+    uint64_t *seeded_id, *recipe_id;
     uint64_t *known;
     uint32_t cull[X12_CULLS], stencil[X12_STENCILS][11];
     unsigned n_cull, n_stencil;
@@ -174,14 +175,15 @@ typedef struct X12 {
     ID3D12PipelineState **recipe_pso;
     unsigned n_recipes;
 } X12;
-typedef struct X12PsoJob { X12Seeded *in_case; bool seeded; } X12PsoJob;
-static bool pso_started = true;
-static unsigned st_case, st_alone, busy;
+typedef struct X12PsoJob { X12Seeded *into; } X12PsoJob;
+static unsigned st_case, st_sets, busy, file_first;
 static X12PsoJob the_job;
 static unsigned pso_land(X12 *x) { (void)x; return busy; }
 static X12PsoJob *pso_job(X12 *x, X12Shader *v, X12Shader *g, X12Shader *p)
 { (void)x; (void)v; (void)g; (void)p; return busy ? NULL : &the_job; }
-static void pso_send(X12PsoJob *job) { (void)job; busy = 1; }
+static void pso_send(X12PsoJob *job, bool ahead)
+{ file_first += ahead && !st_case && !job->into->in_case; busy = 1; }
+static bool pso_idle(void) { return !busy; }
 static void x12_addref(void *o) { (void)o; }
 /* PRODUCTION */
 static bool has(const X12 *x, uint64_t ps, uint32_t cull, uint32_t stencil)
@@ -210,6 +212,9 @@ int main(void)
     x.recipes = calloc(X12_RECIPES, sizeof(*x.recipes));
     x.recipe_pso = calloc(X12_RECIPES, sizeof(*x.recipe_pso));
     x.known = calloc(X12_KNOWN, sizeof(*x.known));
+    x.set = calloc(X12_SETS, sizeof(*x.set));
+    x.seeded_id = calloc(X12_RECIPES, sizeof(*x.seeded_id));
+    x.recipe_id = calloc(X12_RECIPES, sizeof(*x.recipe_id));
     /* the vertex stage drawn one way, and what else the game uses drawn
      * with others */
     memset(&r, 0, sizeof(r));
@@ -218,27 +223,36 @@ int main(void)
     recipe_note(&x, &r, (void *)&x);
     r.vs = 9; r.raster[1] = 1; r.depth[3] = 1; r.depth[4] = 255;
     recipe_note(&x, &r, (void *)&x);
-    x12_alone(&x, &vs, NULL, &sibling);
-    x12_alone(&x, &vs, NULL, &sibling);
-    CHECK(x.n_alone == 1, "a shader set was taken twice");
+    /* one of the game's file, for the sibling */
+    r.vs = 1; r.ps = 100; r.raster[1] = 1; r.depth[3] = 0; r.depth[4] = 0;
+    x.seeded[0].r = r;
+    x.seeded_id[0] = shaders_id(1, 0, 100);
+    recipe_known(&x, &r);
+    x.n_seeded = 1;
+    r.vs = 9; r.ps = 2; r.depth[3] = 1; r.depth[4] = 255;
+    x12_shaders(&x, &vs, NULL, &sibling, 1);
+    x12_shaders(&x, &vs, NULL, &sibling, 1);
+    CHECK(x.n_set == 1, "a shader set was taken twice");
     busy = 1; /* a draw waits for the worker */
-    case_step(&x);
-    CHECK(!x.n_seeded, "made in case while the worker had work");
+    ahead_step(&x);
+    CHECK(x.n_seeded == 1 && !x.seeded[0].state, "made in case while the worker had work");
     busy = 0;
     for (flips = 0; flips < 2000; flips++) {
         int had = x.n_seeded;
 
-        case_step(&x);
+        ahead_step(&x);
         CHECK(x.n_seeded - had <= 1, "more than one at a flip");
         busy = 0;
     }
+    CHECK(file_first == 1 && x.seeded[0].state == SEEDED_CLAIMED,
+          "the file's was not the first");
     for (i = 1; i <= 3; i += 2) {
         for (k = 0; k < 2; k++) {
             CHECK(has(&x, 100, i, k), "cull %d stencil %d not made", i, k);
         }
     }
     for (i = 0; i < x.n_seeded; i++) {
-        CHECK(x.seeded[i].in_case && x.seeded[i].r.vs == 1, "of no use");
+        CHECK((x.seeded[i].in_case || !i) && x.seeded[i].r.vs == 1, "of no use");
         for (k = 0; k < i; k++) {
             CHECK(memcmp(&x.seeded[i].r, &x.seeded[k].r, sizeof(r)),
                   "one made twice");
@@ -249,32 +263,34 @@ int main(void)
     r.raster[1] = 2;
     recipe_note(&x, &r, (void *)&x);
     for (flips = 0; flips < 2000; flips++) {
-        case_step(&x);
+        ahead_step(&x);
         busy = 0;
     }
     CHECK((unsigned)x.n_seeded > made && has(&x, 100, 2, 0) &&
           has(&x, 100, 2, 1), "a new cull mode was not");
-    printf("PASS: %d made in case, none twice\n", x.n_seeded);
+    printf("PASS: %d made in case, none twice\n", x.n_seeded - 1);
     return 0;
 }
 '''
 names = ('static void case_again(', 'static bool recipe_known(',
          'static void case_values(', 'static void recipe_note(',
-         'void x12_alone(', 'static bool case_make(',
-         'static bool case_from(', 'static void case_step(')
+         'void x12_shaders(', 'static bool seeded_step(',
+         'static bool case_make(', 'static bool case_from(',
+         'static bool case_step(', 'static void ahead_step(')
 bodies = [function(back, name) for name in names]
 if not all(bodies):
     print('FAIL: shaders nothing stands in for get no pipeline states ahead')
     case = None
 else:
-    defines = re.findall(r'^#define X12_(?:RECIPES|ALONE|KNOWN|CULLS|STENCILS)'
+    defines = re.findall(r'^#define X12_(?:RECIPES|SETS|KNOWN|CULLS|STENCILS)'
                          r' .*$', back, re.M)
     types = [recipe.group(),
              re.search(r'^enum \{ SEEDED_IDLE.*?;', back, re.M).group()]
-    for name in ('X12Seeded', 'X12Alone'):
+    for name in ('X12Seeded', 'X12Set'):
         types.append(re.search(r'^typedef struct ' + name + r' \{.*?^\} ' +
                                name + ';', back, re.M | re.S).group())
     case = case.replace('/* DEFINES */', '\n'.join(defines))
+    types.append(function(back, 'static uint64_t shaders_id('))
     case = case.replace('/* TYPES */', '\n'.join(types))
     case = case.replace('/* PRODUCTION */', '\n'.join(bodies))
 

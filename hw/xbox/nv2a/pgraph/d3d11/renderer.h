@@ -78,6 +78,7 @@ typedef struct D3D11Surface {
     ID3D11ShaderResourceView *srv;
     bool draw_dirty, download_pending, upload_pending, watch_read_off;
     int draw_time, frame_time;
+    unsigned frames_drawn; /* without a pause of some frames between */
     /* a copy to sample while the surface is the target, or without alpha */
     ID3D11Texture2D *copy_tex;
     ID3D11RenderTargetView *copy_rtv;
@@ -329,6 +330,9 @@ D3D11StateObject *pgraph_d3d11_state_lookup(Lru *lru, const uint32_t key[8]);
 void pgraph_d3d11_init_shaders(PGRAPHState *pg);
 void pgraph_d3d11_finalize_shaders(PGRAPHState *pg);
 void pgraph_d3d11_bind_shaders(PGRAPHState *pg);
+#ifdef PGRAPH_D3D12
+bool pgraph_d3d11_may_leave_out(PGRAPHD3D11State *r);
+#endif
 bool pgraph_d3d11_bind_sibling(PGRAPHState *pg);
 bool pgraph_d3d11_compile(PGRAPHD3D11State *r, GlslcStage stage,
                           const char *glsl, D3D11Module *mod,
