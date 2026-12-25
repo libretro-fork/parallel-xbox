@@ -23,10 +23,22 @@ typedef struct PgraphMotion PgraphMotion;
 
 PgraphMotion *pgraph_motion_new(void);
 void pgraph_motion_free(PgraphMotion *mo);
+/* What a binding's constant block last went through here with. All zero at
+ * first, and again (frame) when the constants may have changed unseen. */
+typedef struct PgraphMotionLast {
+    unsigned frame, prev_frame;
+    uint32_t at;
+    const uint8_t *prev;
+} PgraphMotionLast;
+
 /* The draw about to go, its vertex constants in ubo: kept for the next
- * frame. Returns what the same draw of the frame before had, or ubo. */
+ * frame. changed: not what they were at the binding's draw before. Returns
+ * what the same draw of the frame before had, or ubo; same: as it did for
+ * the binding's draw before. */
 const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
-                                  const uint8_t *ubo, size_t size);
+                                  const uint8_t *ubo, size_t size,
+                                  PgraphMotionLast *last, bool changed,
+                                  bool *same);
 /* A frame was shown: its draws become the ones before */
 void pgraph_motion_frame(PgraphMotion *mo);
 /* this frame's sub-pixel offset, in pixels, each in [-0.5, 0.5] */

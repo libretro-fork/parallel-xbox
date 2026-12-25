@@ -2454,7 +2454,8 @@ static void set_psh_texscale_values(PGRAPHState *pg,
 
 /* The constants this draw had a frame ago behind its own, and the frame's
  * jitter in clip space (glsl/motion.c) */
-static bool vk_motion_uniforms(PGRAPHState *pg, ShaderBinding *binding)
+static bool vk_motion_uniforms(PGRAPHState *pg, ShaderBinding *binding,
+                               bool own_changed)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
     ShaderModuleInfo *mod = binding->vsh.module_info;
@@ -2463,14 +2464,16 @@ static bool vk_motion_uniforms(PGRAPHState *pg, ShaderBinding *binding)
     const uint8_t *was;
     float j[4] = { 0, 0, 0, 0 };
     unsigned int w, h;
-    bool changed = false;
+    bool changed = false, same;
 
     if (!mod->mv_members || !r->color_binding) {
+        mod->mv_last.frame = 0;
         return false;
     }
     /* matched by the vertex stage, whose block this is: the draw keeps
      * its match when its state goes from a sibling's stages to its own */
-    was = pgraph_motion_prev(r->mo, mod, ubo, own);
+    was = pgraph_motion_prev(r->mo, mod, ubo, own, &mod->mv_last, own_changed,
+                             &same);
     w = MAX(r->color_binding->image_ci.extent.width, 1);
     h = MAX(r->color_binding->image_ci.extent.height, 1);
     pgraph_motion_jitter(r->mo, &j[0], &j[1]);
@@ -2478,7 +2481,7 @@ static bool vk_motion_uniforms(PGRAPHState *pg, ShaderBinding *binding)
     r->color_binding->mv_jitter[1] = j[1];
     j[0] *= 2.0f / (float)w;
     j[1] *= 2.0f / (float)h;
-    for (unsigned k = 0; k < mod->mv_members; k++) {
+    for (unsigned k = 0; !same && k < mod->mv_members; k++) {
         size_t from = mod->mv_map[k].from, to = mod->mv_map[k].to;
         size_t bytes = mod->mv_map[k].bytes;
 
@@ -2518,7 +2521,7 @@ static void update_shader_uniforms_tracked(PGRAPHState *pg)
     }
 
     if (vk_ready_vertex_parameters(pg, binding)) changed |= 1;
-    if (r->motion && vk_motion_uniforms(pg, binding)) changed |= 1;
+    if (r->motion && vk_motion_uniforms(pg, binding, changed)) changed |= 1;
 
     PshUniformValues psh_values;
     pgraph_glsl_set_psh_uniform_values(pg, binding->psh.uniform_locs,

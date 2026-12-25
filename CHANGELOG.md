@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct3D 12: the thread that draws makes no calls into Direct3D for a draw any more. It writes down what is to be done, and a thread of its own makes the command lists and gives them to the GPU: the runtime's and the driver's share was half of all it did. In a Dead or Alive 3 fight at Unlocked FPS 120 it takes 7 ms a frame on a slow machine where it took 16, and where Vulkan takes 12.
+- Temporal upscaler, Direct3D 12 and 11 and Vulkan: less work a draw for the motion vectors. Draws that share their constants keep them once for the next frame, and take the last frame's once.
 - Closing: the process could stay behind for good after the content was closed. Windows ends every other thread before the core's exit handler runs, and that handler waited for a lock the RCU thread may have had at that moment. It does not take it any more when no other thread is left.
 - Dead or Alive 3, Unlocked FPS: checking every frame that the patch still fits the game takes a quarter less time. Each of its reads looked the page up twice.
 - Direct3D 12, 11 and 9: the thread that draws works a third less for a frame. Every draw compared the vertex program's 192 constants one by one and copied them three times, a draw that changed textures hashed the whole of the next one again, and each texture of each draw went through every surface. In a Dead or Alive 3 fight on the beach it took 19 ms a frame on Direct3D 12 on a slow machine and now 13, where Vulkan takes 11; whole frames now take as long as Vulkan's there, the GPU's own work left out.

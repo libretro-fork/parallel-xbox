@@ -12,10 +12,16 @@
  * page instead of being rewritten. Nothing is waited for but a read-back,
  * as on Direct3D 11.
  *
+ * This thread calls no method of a command list, nor of the queue: the
+ * runtime's and the driver's part of a draw is more than the rest of it. It
+ * writes the commands down in a ring, and one other thread, the recorder,
+ * makes the lists of them and gives them to the GPU (rec_run). Everything
+ * else is this thread's: what the recorder uses of an object is in the
+ * command, and the object is kept until the fence.
+ *
  * No pipeline state is made on this thread. A draw without one is kept by
- * what it has bound (X12Late), between the list closed before it and the one
- * opened after it, and the lists go to the GPU in order as the workers'
- * states come (queue_run).
+ * what it has bound (X12Late), with its place among the commands, and the
+ * recorder stops there until a worker's state has come (late_run).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -89,6 +95,14 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 #define X12_LATE_PAGE (1u << 20)
 #define X12_RETIRE 8192
 #define X12_ALLOCATORS 32
+#define X12_LISTS_AHEAD 4 /* made with the device */
+/* the commands for the recorder: words, a power of two; the room any entry
+ * of the front's may take; and after how many it is told */
+#define X12_RING (1u << 20)
+#define X12_RING_ROOM 8192
+#define X12_RING_TELL 4096
+/* descriptors let go of, until the recorder is past them: all there are */
+#define X12_LET_GO 4096
 #define X12_PSOS 4096
 #define X12_PSO_BUCKETS 1024
 #define X12_SRV_TABLES 32768     /* of four, in the visible heap */
@@ -113,8 +127,8 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 #define X12_BLOCK_UNITS 1024
 #define X12_BLOCK_LARGEST (X12_BLOCK_UNITS / 4)
 #define X12_PARK_SUBMITS 64
-/* lists and late draws there may be before the GPU gets them */
-#define X12_QUEUE 512
+/* late draws there may be before the recorder is past them */
+#define X12_LATES 512
 /* draws after which a list goes to a GPU that is nearly through, as on
  * Vulkan (eager_submit_after_draw), and at a change of target */
 #define X12_EARLY_DRAWS 128
@@ -293,7 +307,8 @@ typedef struct X12Late {
     unsigned ref, topology;
     bool indexed;
     unsigned count, instances, start, start_instance;
-    int base, query; /* its slot, or -1 */
+    int base;
+    ID3D12PipelineState *pso; /* once the recorder may go on; NULL: no draw */
 } X12Late;
 
 enum {
@@ -306,27 +321,42 @@ struct X12 {
     X12Obj o;
     ID3D12Device *dev;
     ID3D12CommandQueue *queue;
-    ID3D12GraphicsCommandList *list; /* the open one */
-    bool open, recorded;             /* something is in it */
-    unsigned draws;                  /* in it */
-    /* closed lists and, where one is NULL, late draws, in the order the GPU
-     * gets them. Each has a fence value: submitted is the last one's,
-     * executed that of the last the GPU was given. */
-    ID3D12GraphicsCommandList *line[X12_QUEUE], *idle[X12_QUEUE + 2];
-    X12Late *late; /* one a place in line */
-    unsigned line_r, line_w, n_idle, executed;
+    bool open;      /* a list is, here: it closes at the next submit */
+    unsigned draws; /* in it */
+    /* Late draws: up to late_w there are, to late_ok the recorder may do
+     * them, to late_done it has, and to late_r they are let go of here. */
+    X12Late *late;
+    unsigned late_w, late_r, late_ok;
+    retro_atomic_int_t late_ready, late_done;
     bool running;
+    /* The commands, from this thread to the recorder: words, rec_in and
+     * rec_out counting them, cw those that rec_in is not told of yet. */
+    uint32_t *ring;
+    unsigned cw, cw_told, cw_done;
+    retro_atomic_int_t rec_in, rec_out;
+    retro_atomic_int_t rec_quit;
+    retro_eventcount_t rec_ec;
+    sthread_t *rec_thread; /* NULL: this thread does it, in rec_tell() */
+    struct {
+        X12Heap *h;
+        unsigned index, at;
+    } let_go[X12_LET_GO];
+    unsigned let_go_r, let_go_w;
     bool gpu_upload; /* memory of the GPU's that the CPU writes */
     ID3D12Fence *fence;
     HANDLE event;
     ID3D12RootSignature *root;
     XemuLibretroD3D11 *shared;
     unsigned submitted, completed, flushes;
+    /* the recorder's: a list goes with its allocator */
     struct {
         ID3D12CommandAllocator *a;
+        ID3D12GraphicsCommandList *l;
         unsigned fence;
-    } alloc[X12_ALLOCATORS];
-    unsigned n_alloc, cur_alloc;
+    } list[X12_ALLOCATORS];
+    unsigned n_list, cur_list;
+    bool list_open;
+    HANDLE rec_event;
     struct {
         IUnknown *p;
         unsigned fence;
@@ -457,13 +487,12 @@ static void *obj_new(X12 *x, int kind, size_t size)
 
 /* --- The queue ------------------------------------------------------------ */
 
-enum { RUN_DONE, RUN_STATE, RUN_ALLOCATOR };
-static int queue_run(X12 *x);
+static bool late_run(X12 *x);
 
 static unsigned completed(X12 *x)
 {
-    if (x->line_r != x->line_w) {
-        queue_run(x);
+    if (x->late_r != x->late_w) {
+        late_run(x);
     }
     x->completed = (unsigned)ID3D12Fence_GetCompletedValue(x->fence);
     return x->completed;
@@ -491,13 +520,98 @@ static void retire_drain(X12 *x)
 }
 
 static void submit(X12 *x);
-static void queue_finish(X12 *x, unsigned value);
 
-/* the open list, to put something in */
-static ID3D12GraphicsCommandList *record(X12 *x)
+/* What the recorder is told: a word with the command and how many words it
+ * has, then what the method takes. */
+enum {
+    R_WRAP, R_OPEN, R_CLOSE, R_BARRIER, R_QUERY_BEGIN, R_QUERY_END, R_TIME,
+    R_TIMES, R_COPY_TEXTURE, R_COPY, R_CLEAR_RT, R_CLEAR_DS, R_TARGETS, R_PSO,
+    R_CB, R_TABLE, R_VIEWPORT, R_SCISSOR, R_FACTOR, R_REF, R_TOPOLOGY, R_VB,
+    R_IB, R_DRAW, R_DRAW_INDEXED, R_LATE
+};
+
+typedef struct X12CopyTexture {
+    D3D12_TEXTURE_COPY_LOCATION to, from;
+} X12CopyTexture;
+
+typedef struct X12ClearRt {
+    D3D12_CPU_DESCRIPTOR_HANDLE rt;
+    float rgba[4];
+} X12ClearRt;
+
+typedef struct X12ClearDs {
+    D3D12_CPU_DESCRIPTOR_HANDLE ds;
+    D3D12_CLEAR_FLAGS flags;
+    float depth;
+    UINT8 stencil;
+} X12ClearDs;
+
+typedef struct X12Targets {
+    unsigned n;
+    bool depth;
+    D3D12_CPU_DESCRIPTOR_HANDLE rt[2], ds;
+} X12Targets;
+
+/* a root constant buffer's address, or a table */
+typedef struct X12Root {
+    UINT64 at;
+    unsigned slot;
+} X12Root;
+
+/* of either kind of draw: base is an indexed one's */
+typedef struct X12DrawArgs {
+    unsigned count, instances, start, start_instance;
+    int base;
+} X12DrawArgs;
+
+static bool rec_run(X12 *x);
+
+/* Commands up to here to the recorder. What the CPU wrote for them, in
+ * memory that is not cached, is out of its buffers before (the fence): the
+ * thread that hands them to the GPU is another. */
+static void rec_tell(X12 *x)
 {
-    x->recorded = true;
-    return x->list;
+    if (x->cw_told == x->cw) {
+        return;
+    }
+    x->cw_told = x->cw;
+    retro_atomic_thread_fence_seq_cst();
+    retro_atomic_store_release_int(&x->rec_in, (int)x->cw);
+    if (x->rec_thread) {
+        retro_eventcount_notify(&x->rec_ec);
+    } else {
+        rec_run(x);
+    }
+}
+
+static void rec_wait(X12 *x, unsigned upto);
+
+static void put(X12 *x, unsigned op, const void *data, size_t bytes)
+{
+    unsigned words = 1 + (unsigned)(bytes + 3) / 4;
+    unsigned at = x->cw & (X12_RING - 1);
+
+    if (at + words > X12_RING) {
+        x->ring[at] = R_WRAP | (X12_RING - at) << 8;
+        x->cw += X12_RING - at;
+        at = 0;
+    }
+    x->ring[at] = op | words << 8;
+    if (bytes) {
+        memcpy(&x->ring[at + 1], data, bytes);
+    }
+    x->cw += words;
+}
+
+/* before a command, or a few that belong together */
+static void record(X12 *x)
+{
+    if (x->cw - x->cw_told >= X12_RING_TELL) {
+        rec_tell(x);
+    }
+    if (x->cw - x->cw_done > X12_RING - X12_RING_ROOM) {
+        rec_wait(x, x->cw - (X12_RING - X12_RING_ROOM));
+    }
 }
 
 /* What a session cost the draw thread, for the log when the device goes:
@@ -505,13 +619,42 @@ static ID3D12GraphicsCommandList *record(X12 *x)
  * pipeline states it made itself, apart by whether the driver had already
  * compiled their shaders. */
 enum {
-    W_RETIRE, W_ALLOCATOR, W_PAGE, W_READBACK, W_SRV_TABLES,
+    W_RETIRE, W_RECORDER, W_PAGE, W_READBACK, W_SRV_TABLES,
     W_SAMPLER_TABLES, W_END, W_STATES, W_SITES
 };
 static unsigned st_waits[W_SITES], st_submits, st_pso_cold, st_pso_warm,
                 st_pso_ahead, st_pso_seeded, st_case, st_sets,
                 st_case_drawn, st_near, st_left_out, st_tex, st_tex_spare,
                 st_tex_placed, st_blocks, st_late, st_early;
+static retro_atomic_int_t st_recorder; /* ms it was at work for */
+
+/* one more list and its allocator, for the recorder */
+static bool list_make(X12 *x)
+{
+    ID3D12CommandAllocator *a = NULL;
+    ID3D12GraphicsCommandList *l = NULL;
+
+    if (FAILED(ID3D12Device_CreateCommandAllocator(
+            x->dev, D3D12_COMMAND_LIST_TYPE_DIRECT, &x12_IID_CommandAllocator,
+            (void **)&a))) {
+        return false;
+    }
+    if (FAILED(ID3D12Device_CreateCommandList(
+            x->dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, a, NULL,
+            &x12_IID_GraphicsCommandList, (void **)&l))) {
+        ID3D12CommandAllocator_Release(a);
+        return false;
+    }
+    ID3D12GraphicsCommandList_Close(l); /* as made it is open */
+    x->list[x->n_list].a = a;
+    x->list[x->n_list].l = l;
+    x->list[x->n_list++].fence = 0;
+    return true;
+}
+
+/* until every late draw there is may go to the recorder, and not a wait for
+ * the GPU: the thread waits for the workers here */
+static void late_finish(X12 *x);
 
 static void wait_for(X12 *x, unsigned value, int site)
 {
@@ -528,7 +671,7 @@ static void wait_for(X12 *x, unsigned value, int site)
     }
     st_waits[site]++;
     from = cost_now();
-    queue_finish(x, value);
+    late_finish(x);
     if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(x->fence, value,
                                                    x->event))) {
         WaitForSingleObject(x->event, 2000);
@@ -569,19 +712,28 @@ static void transition(X12 *x, X12Tex *t, D3D12_RESOURCE_STATES state)
     b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     b.Transition.StateBefore = t->state;
     b.Transition.StateAfter = state;
-    ID3D12GraphicsCommandList_ResourceBarrier(record(x), 1, &b);
+    record(x);
+    put(x, R_BARRIER, &b, sizeof(b));
     t->state = state;
+}
+
+static void copy_texture(X12 *x, const D3D12_TEXTURE_COPY_LOCATION *to,
+                         const D3D12_TEXTURE_COPY_LOCATION *from)
+{
+    X12CopyTexture c;
+
+    c.to = *to;
+    c.from = *from;
+    record(x);
+    put(x, R_COPY_TEXTURE, &c, sizeof(c));
 }
 
 static void query_segment_end(X12 *x, X12Query *q)
 {
     unsigned slot = q->slots[q->n - 1];
 
-    ID3D12GraphicsCommandList_EndQuery(record(x), x->qheap,
-                                       D3D12_QUERY_TYPE_OCCLUSION, slot);
-    ID3D12GraphicsCommandList_ResolveQueryData(
-        record(x), x->qheap, D3D12_QUERY_TYPE_OCCLUSION, slot, 1, x->qread,
-        (UINT64)slot * 8);
+    record(x);
+    put(x, R_QUERY_END, &slot, sizeof(slot));
     q->fence = pending(x);
 }
 
@@ -595,68 +747,27 @@ static void query_slot(X12 *x, X12Query *q)
 
 static void query_segment_begin(X12 *x, X12Query *q)
 {
-    ID3D12GraphicsCommandList_BeginQuery(record(x), x->qheap,
-                                         D3D12_QUERY_TYPE_OCCLUSION,
-                                         q->slots[q->n - 1]);
+    record(x);
+    put(x, R_QUERY_BEGIN, &q->slots[q->n - 1], sizeof(q->slots[0]));
 }
 
-/* A list to record into: one whose commands the GPU has been given. The
- * allocator changes with it, but while there are lists that wait in line:
- * they can share one, as they were recorded one after another. */
 static void list_open(X12 *x)
 {
-    unsigned i, pick = x->n_alloc;
     X12Query *q = x->q_open;
-    ID3D12DescriptorHeap *heaps[2];
 
     completed(x);
-    if (x->line_r == x->line_w) {
-        for (i = 0; i < x->n_alloc; i++) {
-            if ((int)(x->completed - x->alloc[i].fence) >= 0) {
-                pick = i;
-                break;
-            }
-        }
-        if (pick == x->n_alloc) {
-            if (x->n_alloc < X12_ALLOCATORS &&
-                SUCCEEDED(ID3D12Device_CreateCommandAllocator(
-                    x->dev, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                    &x12_IID_CommandAllocator,
-                    (void **)&x->alloc[pick].a))) {
-                x->n_alloc++;
-            } else {
-                pick = (x->cur_alloc + 1) % x->n_alloc;
-                wait_for(x, x->alloc[pick].fence, W_ALLOCATOR);
-            }
-        }
-        x->cur_alloc = pick;
-        ID3D12CommandAllocator_Reset(x->alloc[pick].a);
-    }
-    if (x->n_idle) {
-        x->list = x->idle[--x->n_idle];
-        ID3D12GraphicsCommandList_Reset(x->list, x->alloc[x->cur_alloc].a,
-                                        NULL);
-    } else {
-        ID3D12Device_CreateCommandList(
-            x->dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-            x->alloc[x->cur_alloc].a, NULL, &x12_IID_GraphicsCommandList,
-            (void **)&x->list);
-    }
+    record(x);
+    put(x, R_OPEN, NULL, 0);
     x->open = true;
-    x->recorded = false;
     x->draws = 0;
     x->dirty = D_ALL;
     x->list_pso = NULL;
     x->cb_set[0] = x->cb_set[1] = 0;
-    heaps[0] = x->vis_srv;
-    heaps[1] = x->vis_sampler;
-    ID3D12GraphicsCommandList_SetGraphicsRootSignature(x->list, x->root);
-    ID3D12GraphicsCommandList_SetDescriptorHeaps(x->list, 2, heaps);
     x->timed = x->theap && x->time_w - x->time_r < X12_TIMES;
     if (x->timed) {
-        ID3D12GraphicsCommandList_EndQuery(x->list, x->theap,
-                                           D3D12_QUERY_TYPE_TIMESTAMP,
-                                           x->time_w % X12_TIMES * 2);
+        unsigned at = x->time_w % X12_TIMES;
+
+        put(x, R_TIME, &at, sizeof(at));
     }
     if (q) {
         query_slot(x, q);
@@ -665,7 +776,7 @@ static void list_open(X12 *x)
     retire_drain(x);
 }
 
-/* The open list into line. The frontend's textures as it takes them, unless
+/* The open list to the GPU. The frontend's textures as it takes them, unless
  * more of the same is to follow. */
 static void list_close(X12 *x, bool rest)
 {
@@ -683,42 +794,25 @@ static void list_close(X12 *x, bool rest)
     if (x->timed) {
         unsigned at = x->time_w++ % X12_TIMES;
 
-        ID3D12GraphicsCommandList_EndQuery(x->list, x->theap,
-                                           D3D12_QUERY_TYPE_TIMESTAMP,
-                                           at * 2 + 1);
-        ID3D12GraphicsCommandList_ResolveQueryData(
-            x->list, x->theap, D3D12_QUERY_TYPE_TIMESTAMP, at * 2, 2,
-            x->tread, (UINT64)at * 16);
+        put(x, R_TIMES, &at, sizeof(at));
         x->tfence[at] = pending(x);
     }
-    ID3D12GraphicsCommandList_Close(x->list);
-    x->line[x->line_w++ % X12_QUEUE] = x->list;
-    x->list = NULL;
-    x->open = false;
     x->submitted++;
-    x->alloc[x->cur_alloc].fence = x->submitted;
-}
-
-/* room in line for a list, a late draw and the list after it */
-static void queue_room(X12 *x)
-{
-    if (x->line_w - x->line_r > X12_QUEUE - 4) {
-        wait_for(x, x->submitted, W_STATES);
-    }
+    put(x, R_CLOSE, &x->submitted, sizeof(x->submitted));
+    x->open = false;
 }
 
 static void submit(X12 *x)
 {
     unsigned i;
 
-    queue_room(x);
     st_submits++;
     list_close(x, true);
     if (x->shared) {
         retro_atomic_store_release_int(&x->shared->submitted,
                                        (int)x->submitted);
     }
-    queue_run(x);
+    rec_tell(x);
     list_open(x);
     /* frame textures the front let go of, once the frontend has, too */
     for (i = 0; i < x->n_parked;) {
@@ -737,7 +831,7 @@ static void submit(X12 *x)
 /* a list to a GPU that is through with all but the last it was given */
 static void submit_early(X12 *x, unsigned draws)
 {
-    if (x->draws >= draws && !x->q_open && x->line_r == x->line_w &&
+    if (x->draws >= draws && !x->q_open && x->late_ok == x->late_w &&
         x->submitted - completed(x) <= 1) {
         st_early++;
         submit(x);
@@ -802,11 +896,11 @@ int x12_behind(void *xv)
 {
     X12 *x = xv;
 
-    if (x->line_r == x->line_w) {
+    if (x->late_r == x->late_w) {
         return 0;
     }
     pso_land(x);
-    return queue_run(x) != RUN_DONE;
+    return !late_run(x);
 }
 
 static void times_read(X12 *x)
@@ -1091,8 +1185,22 @@ static D3D12_CPU_DESCRIPTOR_HANDLE heap_at(const X12Heap *h, unsigned i)
     return v;
 }
 
-static unsigned heap_take(X12Heap *h)
+static unsigned heap_take(X12 *x, X12Heap *h)
 {
+    if (!h->nfree && x->let_go_r != x->let_go_w) {
+        rec_tell(x);
+        rec_wait(x, x->let_go[(x->let_go_w - 1) % X12_LET_GO].at);
+    }
+    while (x->let_go_r != x->let_go_w) {
+        unsigned i = x->let_go_r % X12_LET_GO;
+
+        if ((int)((unsigned)retro_atomic_load_acquire_int(&x->rec_out) -
+                  x->let_go[i].at) < 0) {
+            break;
+        }
+        x->let_go[i].h->free[x->let_go[i].h->nfree++] = x->let_go[i].index;
+        x->let_go_r++;
+    }
     return h->nfree ? h->free[--h->nfree] : 0;
 }
 
@@ -1270,8 +1378,7 @@ static void upload(X12 *x, X12Tex *t, unsigned sub, const uint8_t *src,
     to.pResource = t->res;
     to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     to.SubresourceIndex = sub;
-    ID3D12GraphicsCommandList_CopyTextureRegion(record(x), &to, 0, 0, 0, &from,
-                                                NULL);
+    copy_texture(x, &to, &from);
 }
 
 static unsigned texel_bytes(DXGI_FORMAT f);
@@ -1419,7 +1526,8 @@ static bool tex_place(X12 *x, X12Tex *t, const D3D12_RESOURCE_DESC *rd)
     memset(&b, 0, sizeof(b));
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
     b.Aliasing.pResourceAfter = t->res;
-    ID3D12GraphicsCommandList_ResourceBarrier(record(x), 1, &b);
+    record(x);
+    put(x, R_BARRIER, &b, sizeof(b));
     return true;
 }
 
@@ -1693,8 +1801,7 @@ void x12_copy(void *xv, void *dstv, void *srcv)
             to.pResource = dst->rb;
             to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
             to.PlacedFootprint = dst->fp[p];
-            ID3D12GraphicsCommandList_CopyTextureRegion(record(x), &to, 0, 0, 0,
-                                                        &from, NULL);
+            copy_texture(x, &to, &from);
         }
         dst->rb_fence = pending(x);
     } else if (dst->res && !src->res) {
@@ -1711,7 +1818,14 @@ void x12_copy(void *xv, void *dstv, void *srcv)
     } else if (dst->res && src->res) {
         transition(x, src, D3D12_RESOURCE_STATE_COPY_SOURCE);
         transition(x, dst, D3D12_RESOURCE_STATE_COPY_DEST);
-        ID3D12GraphicsCommandList_CopyResource(record(x), dst->res, src->res);
+        {
+            ID3D12Resource *both[2];
+
+            both[0] = dst->res;
+            both[1] = src->res;
+            record(x);
+            put(x, R_COPY, both, sizeof(both));
+        }
     }
 }
 
@@ -1812,7 +1926,7 @@ HRESULT x12_view(void *xv, int kind, void *texv, DXGI_FORMAT format,
     x12_addref(t);
     v->format = format ? format : t->desc.Format;
     if (kind == X12_RTV) {
-        v->index = heap_take(&x->rtv);
+        v->index = heap_take(x, &x->rtv);
         ID3D12Device_CreateRenderTargetView(x->dev, t->res, NULL,
                                             heap_at(&x->rtv, v->index));
     } else if (kind == X12_DSV) {
@@ -1821,7 +1935,7 @@ HRESULT x12_view(void *xv, int kind, void *texv, DXGI_FORMAT format,
         memset(&d, 0, sizeof(d));
         d.Format = format;
         d.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-        v->index = heap_take(&x->dsv);
+        v->index = heap_take(x, &x->dsv);
         ID3D12Device_CreateDepthStencilView(x->dev, t->res, &d,
                                             heap_at(&x->dsv, v->index));
     } else {
@@ -1848,7 +1962,7 @@ HRESULT x12_view(void *xv, int kind, void *texv, DXGI_FORMAT format,
             d.Texture2D.PlaneSlice = d.Format ==
                                      DXGI_FORMAT_X24_TYPELESS_G8_UINT;
         }
-        v->index = heap_take(&x->srv);
+        v->index = heap_take(x, &x->srv);
         ID3D12Device_CreateShaderResourceView(x->dev, t->res, &d,
                                               heap_at(&x->srv, v->index));
     }
@@ -1868,7 +1982,7 @@ HRESULT x12_state(void *xv, int kind, const void *desc, size_t size,
 
         /* one layout in both */
         memcpy(&sd, desc, sizeof(sd));
-        s->index = heap_take(&x->sampler);
+        s->index = heap_take(x, &x->sampler);
         ID3D12Device_CreateSampler(x->dev, &sd,
                                    heap_at(&x->sampler, s->index));
     }
@@ -2955,8 +3069,8 @@ int x12_pso_ready(void *xv)
         return 1; /* the last draw's */
     }
     pso_land(x);
-    if (x->line_r != x->line_w) {
-        queue_run(x);
+    if (x->late_r != x->late_w) {
+        late_run(x);
     }
     if (!x->vs || !x->ps) {
         return 1;
@@ -3475,13 +3589,27 @@ static D3D12_RECT scissor_of(const X12 *x)
     return rc;
 }
 
-/* The state bound, into the open list for a draw. false: no draw; late: its
- * pipeline state is a worker's yet, and nothing was put in the list but the
- * transitions. */
+static void targets_of(X12 *x, const X12View *rt, const X12View *rt2,
+                       const X12View *ds, X12Targets *t)
+{
+    memset(t, 0, sizeof(*t));
+    if (rt) {
+        t->rt[t->n++] = heap_at(&x->rtv, rt->index);
+        if (rt2) {
+            t->rt[t->n++] = heap_at(&x->rtv, rt2->index);
+        }
+    }
+    if (ds) {
+        t->depth = true;
+        t->ds = heap_at(&x->dsv, ds->index);
+    }
+}
+
+/* The state bound, for a draw. false: no draw; late: its pipeline state is a
+ * worker's yet, and nothing was put down but the transitions. */
 static bool apply(X12 *x, bool indexed, bool *late)
 {
     unsigned i;
-    ID3D12GraphicsCommandList *l = x->list;
 
     for (i = 0; i < 4; i++) {
         X12View *v = x->srvs[i];
@@ -3515,73 +3643,61 @@ static bool apply(X12 *x, bool indexed, bool *late)
     }
     record(x);
     if (x->dirty & D_TARGETS) {
-        D3D12_CPU_DESCRIPTOR_HANDLE rt[2], ds;
+        X12Targets t;
 
-        if (x->rt) {
-            rt[0] = heap_at(&x->rtv, x->rt->index);
-        }
-        if (x->rt && x->rt2) {
-            rt[1] = heap_at(&x->rtv, x->rt2->index);
-        }
-        if (x->ds) {
-            ds = heap_at(&x->dsv, x->ds->index);
-        }
-        ID3D12GraphicsCommandList_OMSetRenderTargets(
-            l, x->rt ? (x->rt2 ? 2 : 1) : 0, x->rt ? rt : NULL, FALSE,
-            x->ds ? &ds : NULL);
+        targets_of(x, x->rt, x->rt2, x->ds, &t);
+        put(x, R_TARGETS, &t, sizeof(t));
     }
     if (x->list_pso != x->cur_pso) {
-        ID3D12GraphicsCommandList_SetPipelineState(l, x->cur_pso);
+        put(x, R_PSO, &x->cur_pso, sizeof(x->cur_pso));
         x->list_pso = x->cur_pso;
     }
     /* at every draw: a buffer's page may have been started over since
      * the draw before, with nothing bound or written in between */
     for (i = 0; i < 2; i++) {
-        UINT64 va = cb_place(x, x->cb[i]);
+        X12Root r = { cb_place(x, x->cb[i]), i };
 
-        if (x->cb_set[i] != va) {
-            ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
-                l, i, va);
-            x->cb_set[i] = va;
+        if (x->cb_set[i] != r.at) {
+            put(x, R_CB, &r, sizeof(r));
+            x->cb_set[i] = r.at;
         }
     }
     if (x->dirty & D_SRV) {
-        D3D12_GPU_DESCRIPTOR_HANDLE h;
+        X12Root r = { 0, 2 };
 
         srv_table(x);
-        h.ptr = x->srv_table;
-        ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(l, 2, h);
+        r.at = x->srv_table;
+        put(x, R_TABLE, &r, sizeof(r));
     }
     if (x->dirty & D_SAMPLER) {
-        D3D12_GPU_DESCRIPTOR_HANDLE h;
+        X12Root r = { 0, 3 };
 
         sampler_table(x);
-        h.ptr = x->sampler_table;
-        ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(l, 3, h);
+        r.at = x->sampler_table;
+        put(x, R_TABLE, &r, sizeof(r));
     }
     if (x->dirty & D_VIEWPORT) {
-        ID3D12GraphicsCommandList_RSSetViewports(l, 1, &x->vp);
+        put(x, R_VIEWPORT, &x->vp, sizeof(x->vp));
     }
     if (x->dirty & D_SCISSOR) {
         D3D12_RECT rc = scissor_of(x);
 
-        ID3D12GraphicsCommandList_RSSetScissorRects(l, 1, &rc);
+        put(x, R_SCISSOR, &rc, sizeof(rc));
     }
     if (x->dirty & D_FACTOR) {
-        ID3D12GraphicsCommandList_OMSetBlendFactor(l, x->factor);
+        put(x, R_FACTOR, x->factor, sizeof(x->factor));
     }
     if (x->dirty & D_REF) {
-        ID3D12GraphicsCommandList_OMSetStencilRef(l, x->ref);
+        put(x, R_REF, &x->ref, sizeof(x->ref));
     }
     if (x->dirty & D_TOPOLOGY) {
-        ID3D12GraphicsCommandList_IASetPrimitiveTopology(
-            l, (D3D12_PRIMITIVE_TOPOLOGY)x->topology);
+        put(x, R_TOPOLOGY, &x->topology, sizeof(x->topology));
     }
     if (x->dirty & D_VB) {
         D3D12_VERTEX_BUFFER_VIEW v[16];
 
         vertex_views(x, v);
-        ID3D12GraphicsCommandList_IASetVertexBuffers(l, 0, x->vb_top, v);
+        put(x, R_VB, v, x->vb_top * sizeof(v[0]));
     }
     if (indexed && (x->dirty & D_IB) && x->ib && x->ib->pages.n) {
         D3D12_INDEX_BUFFER_VIEW v;
@@ -3589,31 +3705,31 @@ static bool apply(X12 *x, bool indexed, bool *late)
         v.BufferLocation = x->ib->pages.p[x->ib->pages.cur].va;
         v.SizeInBytes = (UINT)x->ib->size;
         v.Format = DXGI_FORMAT_R32_UINT;
-        ID3D12GraphicsCommandList_IASetIndexBuffer(l, &v);
+        put(x, R_IB, &v, sizeof(v));
         x->dirty &= ~D_IB;
     }
     x->dirty &= D_IB;
     return true;
 }
 
-/* The draw that apply() found late: into line, after what is in the open
- * list and before what follows. Its place is one fence value, which the pages
- * it reads are kept for. */
+/* The draw that apply() found late, in its place among the commands. What it
+ * reads is kept with what the open list does. */
 static void late_draw(X12 *x, bool indexed, unsigned count,
                       unsigned instances, unsigned start, int base,
                       unsigned start_instance)
 {
     X12Late *l;
-    bool closed;
     unsigned i;
 
-    queue_room(x);
-    closed = x->recorded;
-    if (closed) {
-        list_close(x, false);
+    if (x->late_w - x->late_r == X12_LATES) {
+        st_waits[W_RECORDER]++;
+        late_finish(x);
+        rec_tell(x);
+        rec_wait(x, x->cw);
+        late_run(x);
     }
-    x->open = false; /* what waits below does not submit */
-    l = &x->late[x->line_w % X12_QUEUE];
+    record(x);
+    l = &x->late[x->late_w % X12_LATES];
     memset(l, 0, sizeof(*l));
     pso_key(x, &l->key);
     recipe_of(x, &l->key, &l->r);
@@ -3652,86 +3768,18 @@ static void late_draw(X12 *x, bool indexed, unsigned count,
     l->start = start;
     l->start_instance = start_instance;
     l->base = base;
-    l->query = -1;
-    if (x->q_open) {
-        unsigned had = x->q_open->n;
-
-        query_slot(x, x->q_open);
-        if (x->q_open->n > had) {
-            l->query = (int)x->q_open->slots[had];
-        }
-    }
-    x->line[x->line_w++ % X12_QUEUE] = NULL;
-    x->submitted++;
+    put(x, R_LATE, &x->late_w, sizeof(x->late_w));
+    x->late_w++;
+    /* it leaves its own state bound */
+    x->dirty = D_ALL;
+    x->list_pso = NULL;
+    x->cb_set[0] = x->cb_set[1] = 0;
     st_late++;
-    if (closed) {
-        list_open(x);
-    } else {
-        x->open = true;
-        /* the tables are the late draw's; what comes binds its own */
-        x->dirty |= D_SRV | D_SAMPLER;
-    }
     /* the flag, then the look: a state made in between is seen here, or its
      * worker sees the flag */
     retro_atomic_store_relaxed_int(&pso_line, 1);
     retro_atomic_thread_fence_seq_cst();
     x12_behind(x);
-}
-
-static void late_put(X12 *x, ID3D12GraphicsCommandList *c, const X12Late *l,
-                     ID3D12PipelineState *pso)
-{
-    D3D12_CPU_DESCRIPTOR_HANDLE rt[2], ds;
-    D3D12_GPU_DESCRIPTOR_HANDLE h;
-    unsigned i;
-
-    if (l->rt) {
-        rt[0] = heap_at(&x->rtv, l->rt->index);
-    }
-    if (l->rt2) {
-        rt[1] = heap_at(&x->rtv, l->rt2->index);
-    }
-    if (l->ds) {
-        ds = heap_at(&x->dsv, l->ds->index);
-    }
-    ID3D12GraphicsCommandList_OMSetRenderTargets(
-        c, l->rt ? (l->rt2 ? 2 : 1) : 0, l->rt ? rt : NULL, FALSE,
-        l->ds ? &ds : NULL);
-    ID3D12GraphicsCommandList_SetPipelineState(c, pso);
-    for (i = 0; i < 2; i++) {
-        ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
-            c, i, l->cb[i]);
-    }
-    h.ptr = l->srv_table;
-    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, 2, h);
-    h.ptr = l->sampler_table;
-    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, 3, h);
-    ID3D12GraphicsCommandList_RSSetViewports(c, 1, &l->vp);
-    ID3D12GraphicsCommandList_RSSetScissorRects(c, 1, &l->sc);
-    ID3D12GraphicsCommandList_OMSetBlendFactor(c, l->factor);
-    ID3D12GraphicsCommandList_OMSetStencilRef(c, l->ref);
-    ID3D12GraphicsCommandList_IASetPrimitiveTopology(
-        c, (D3D12_PRIMITIVE_TOPOLOGY)l->topology);
-    ID3D12GraphicsCommandList_IASetVertexBuffers(c, 0, 16, l->vb);
-    if (l->query >= 0) {
-        ID3D12GraphicsCommandList_BeginQuery(
-            c, x->qheap, D3D12_QUERY_TYPE_OCCLUSION, (UINT)l->query);
-    }
-    if (l->indexed) {
-        ID3D12GraphicsCommandList_IASetIndexBuffer(c, &l->ib);
-        ID3D12GraphicsCommandList_DrawIndexedInstanced(
-            c, l->count, l->instances, l->start, l->base, l->start_instance);
-    } else {
-        ID3D12GraphicsCommandList_DrawInstanced(c, l->count, l->instances,
-                                                l->start, l->start_instance);
-    }
-    if (l->query >= 0) {
-        ID3D12GraphicsCommandList_EndQuery(
-            c, x->qheap, D3D12_QUERY_TYPE_OCCLUSION, (UINT)l->query);
-        ID3D12GraphicsCommandList_ResolveQueryData(
-            c, x->qheap, D3D12_QUERY_TYPE_OCCLUSION, (UINT)l->query, 1,
-            x->qread, (UINT64)l->query * 8);
-    }
 }
 
 /* The draw's shaders, if they are built by now: it is then as any other of
@@ -3798,150 +3846,371 @@ static void late_free(X12Late *l)
     hold(&l->ps, NULL);
 }
 
-/* an allocator the GPU is through with, for late draws; -1: none */
-static int late_allocator(X12 *x)
+/* The late draws whose states have come: the recorder may do them, in
+ * order. Those it has done are let go of. Whether none waits for a state. */
+static bool late_run(X12 *x)
 {
-    unsigned i;
-
-    x->completed = (unsigned)ID3D12Fence_GetCompletedValue(x->fence);
-    for (i = 0; i < x->n_alloc; i++) {
-        if (i != x->cur_alloc &&
-            (int)(x->completed - x->alloc[i].fence) >= 0) {
-            break;
-        }
-    }
-    if (i == x->n_alloc) {
-        if (i == X12_ALLOCATORS ||
-            FAILED(ID3D12Device_CreateCommandAllocator(
-                x->dev, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                &x12_IID_CommandAllocator, (void **)&x->alloc[i].a))) {
-            return -1;
-        }
-        x->n_alloc++;
-    }
-    ID3D12CommandAllocator_Reset(x->alloc[i].a);
-    return (int)i;
-}
-
-static void queue_execute(X12 *x, ID3D12GraphicsCommandList **lists,
-                          unsigned n, unsigned upto)
-{
-    unsigned i;
-
-    if (n) {
-        ID3D12CommandQueue_ExecuteCommandLists(x->queue, n,
-                                               (ID3D12CommandList **)lists);
-    }
-    if (upto != x->executed) {
-        x->executed = upto;
-        ID3D12CommandQueue_Signal(x->queue, x->fence, upto);
-    }
-    for (i = 0; i < n; i++) {
-        /* they can be recorded into again at once */
-        if (x->n_idle < ARRAY_SIZE(x->idle)) {
-            x->idle[x->n_idle++] = lists[i];
-        } else {
-            ID3D12GraphicsCommandList_Release(lists[i]);
-        }
-    }
-}
-
-/* What is in line to the GPU, up to the first draw whose pipeline state is
- * not there. RUN_ALLOCATOR: up to one there is no memory for yet. */
-static int queue_run(X12 *x)
-{
-    ID3D12GraphicsCommandList *batch[32], *c = NULL;
-    unsigned n = 0, upto = x->executed;
-    int a = -1, ret = RUN_DONE;
+    unsigned done, had = x->late_ok;
 
     if (x->running) {
-        return RUN_STATE;
+        return false;
     }
     x->running = true;
-    while (x->line_r != x->line_w) {
-        unsigned at = x->line_r % X12_QUEUE;
+    while (x->late_ok != x->late_w) {
+        X12Late *l = &x->late[x->late_ok % X12_LATES];
+        X12Pso *p;
+        int front = l->front ? late_front(x, l) : 1;
 
-        if (x->line[at]) {
-            if (c) {
-                ID3D12GraphicsCommandList_Close(c);
-                batch[n++] = c;
-                c = NULL;
-            }
-            batch[n++] = x->line[at];
-            x->line[at] = NULL;
-        } else {
-            X12Late *l = &x->late[at];
-            X12Pso *p, none = { 0 };
-            int front = l->front ? late_front(x, l) : 1;
-
-            if (!front) {
-                ret = RUN_STATE;
-                break;
-            }
-            p = front < 0 ? &none : pso_find(x, &l->key);
+        if (!front) {
+            break;
+        }
+        if (front > 0) {
+            p = pso_find(x, &l->key);
             if (!p && !pso_coming(&l->key) &&
                 pso_ask(x, &l->key, &l->r, l->vs, l->gs, l->ps)) {
                 p = pso_find(x, &l->key);
             }
             if (!p) {
-                ret = RUN_STATE;
                 break;
             }
-            if (p->pso) {
-                if (a < 0) {
-                    a = late_allocator(x);
-                    if (a < 0) {
-                        ret = RUN_ALLOCATOR;
-                        break;
-                    }
-                }
-                if (!c) {
-                    ID3D12DescriptorHeap *heaps[2];
-
-                    if (x->n_idle) {
-                        c = x->idle[--x->n_idle];
-                        ID3D12GraphicsCommandList_Reset(c, x->alloc[a].a,
-                                                        NULL);
-                    } else {
-                        ID3D12Device_CreateCommandList(
-                            x->dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                            x->alloc[a].a, NULL,
-                            &x12_IID_GraphicsCommandList, (void **)&c);
-                    }
-                    heaps[0] = x->vis_srv;
-                    heaps[1] = x->vis_sampler;
-                    ID3D12GraphicsCommandList_SetGraphicsRootSignature(
-                        c, x->root);
-                    ID3D12GraphicsCommandList_SetDescriptorHeaps(c, 2,
-                                                                 heaps);
-                }
-                late_put(x, c, l, p->pso);
-                x->alloc[a].fence = upto + 1;
-            }
-            late_free(l);
+            l->pso = p->pso;
         }
-        x->line_r++;
-        upto++;
-        if (n >= ARRAY_SIZE(batch) - 2 && !c) {
-            queue_execute(x, batch, n, upto);
-            n = 0;
+        x->late_ok++;
+    }
+    if (x->late_ok != had) {
+        /* and what late_front() wrote for them, as in rec_tell() */
+        retro_atomic_thread_fence_seq_cst();
+        retro_atomic_store_release_int(&x->late_ready, (int)x->late_ok);
+        if (x->rec_thread) {
+            retro_eventcount_notify(&x->rec_ec);
+        } else {
+            rec_run(x);
         }
     }
-    if (c) {
-        ID3D12GraphicsCommandList_Close(c);
-        batch[n++] = c;
+    done = (unsigned)retro_atomic_load_acquire_int(&x->late_done);
+    while (x->late_r != done) {
+        late_free(&x->late[x->late_r++ % X12_LATES]);
     }
-    queue_execute(x, batch, n, upto);
-    if (ret == RUN_DONE && retro_atomic_load_relaxed_int(&pso_line)) {
+    if (x->late_ok == x->late_w && retro_atomic_load_relaxed_int(&pso_line)) {
         retro_atomic_store_relaxed_int(&pso_line, 0);
     }
-    if (ret == RUN_ALLOCATOR && x->flip_wait) {
-        ID3D12Fence_SetEventOnCompletion(x->fence, x->executed,
-                                         x->flip_event);
-    }
     x->running = false;
-    return ret;
+    return x->late_ok == x->late_w;
 }
+
+static void late_finish(X12 *x)
+{
+    while (x->late_ok != x->late_w && !x->running) {
+        int key = retro_eventcount_prepare_wait(&pso_made);
+
+        pso_land(x);
+        if (late_run(x)) {
+            retro_eventcount_cancel_wait(&pso_made);
+            break;
+        }
+        st_waits[W_STATES]++;
+        retro_eventcount_commit_wait(&pso_made, key);
+    }
+}
+
+/* until the recorder is through with the commands up to there */
+static void rec_wait(X12 *x, unsigned upto)
+{
+    int64_t from = 0;
+
+    x->cw_done = (unsigned)retro_atomic_load_acquire_int(&x->rec_out);
+    while ((int)(x->cw_done - upto) < 0) {
+        int key;
+
+        if (!from) {
+            from = cost_now();
+            rec_tell(x);
+            late_finish(x);
+        }
+        key = retro_eventcount_prepare_wait(&pso_made);
+        x->cw_done = (unsigned)retro_atomic_load_acquire_int(&x->rec_out);
+        if ((int)(x->cw_done - upto) >= 0 || !x->rec_thread) {
+            retro_eventcount_cancel_wait(&pso_made);
+            break;
+        }
+        retro_eventcount_commit_wait(&pso_made, key);
+    }
+    if (from) {
+        st_waits[W_RECORDER]++;
+        pgraph_d3d11_cost(COST_GPU, from);
+    }
+}
+
+/* --- The recorder ----------------------------------------------------------
+ *
+ * What follows, up to the next such line, is on its thread. It reads the
+ * ring, what a late draw that may go has in it, and what of the device never
+ * changes. */
+
+/* a list whose commands the GPU is through with; it waits for one when all
+ * there may be are out */
+static ID3D12GraphicsCommandList *rec_open(X12 *x)
+{
+    unsigned done = (unsigned)ID3D12Fence_GetCompletedValue(x->fence), i;
+    ID3D12DescriptorHeap *heaps[2];
+    ID3D12GraphicsCommandList *l;
+
+    for (i = 0; i < x->n_list; i++) {
+        if ((int)(done - x->list[i].fence) >= 0) {
+            break;
+        }
+    }
+    if (i == x->n_list && (i == X12_ALLOCATORS || !list_make(x))) {
+        i = (x->cur_list + 1) % x->n_list;
+        if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(
+                x->fence, x->list[i].fence, x->rec_event))) {
+            WaitForSingleObject(x->rec_event, 2000);
+        }
+    }
+    x->cur_list = i;
+    l = x->list[i].l;
+    ID3D12CommandAllocator_Reset(x->list[i].a);
+    ID3D12GraphicsCommandList_Reset(l, x->list[i].a, NULL);
+    heaps[0] = x->vis_srv;
+    heaps[1] = x->vis_sampler;
+    ID3D12GraphicsCommandList_SetGraphicsRootSignature(l, x->root);
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(l, 2, heaps);
+    x->list_open = true;
+    return l;
+}
+
+static void rec_targets(ID3D12GraphicsCommandList *c, const X12Targets *t)
+{
+    ID3D12GraphicsCommandList_OMSetRenderTargets(
+        c, t->n, t->n ? t->rt : NULL, FALSE, t->depth ? &t->ds : NULL);
+}
+
+static void rec_late(X12 *x, ID3D12GraphicsCommandList *c, const X12Late *l)
+{
+    D3D12_GPU_DESCRIPTOR_HANDLE h;
+    X12Targets t;
+    unsigned i;
+
+    targets_of(x, l->rt, l->rt2, l->ds, &t);
+    rec_targets(c, &t);
+    ID3D12GraphicsCommandList_SetPipelineState(c, l->pso);
+    for (i = 0; i < 2; i++) {
+        ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
+            c, i, l->cb[i]);
+    }
+    h.ptr = l->srv_table;
+    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, 2, h);
+    h.ptr = l->sampler_table;
+    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, 3, h);
+    ID3D12GraphicsCommandList_RSSetViewports(c, 1, &l->vp);
+    ID3D12GraphicsCommandList_RSSetScissorRects(c, 1, &l->sc);
+    ID3D12GraphicsCommandList_OMSetBlendFactor(c, l->factor);
+    ID3D12GraphicsCommandList_OMSetStencilRef(c, l->ref);
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(
+        c, (D3D12_PRIMITIVE_TOPOLOGY)l->topology);
+    ID3D12GraphicsCommandList_IASetVertexBuffers(c, 0, 16, l->vb);
+    if (l->indexed) {
+        ID3D12GraphicsCommandList_IASetIndexBuffer(c, &l->ib);
+        ID3D12GraphicsCommandList_DrawIndexedInstanced(
+            c, l->count, l->instances, l->start, l->base, l->start_instance);
+    } else {
+        ID3D12GraphicsCommandList_DrawInstanced(c, l->count, l->instances,
+                                                l->start, l->start_instance);
+    }
+}
+
+/* What is in the ring, up to a late draw that may not go yet. Whether there
+ * was anything. */
+static bool rec_run(X12 *x)
+{
+    unsigned at = (unsigned)retro_atomic_load_relaxed_int(&x->rec_out);
+    unsigned from = at, told = at;
+    unsigned end = (unsigned)retro_atomic_load_acquire_int(&x->rec_in);
+    ID3D12GraphicsCommandList *c = x->list[x->cur_list].l;
+
+    while (at != end) {
+        const uint32_t *w = &x->ring[at & (X12_RING - 1)];
+        unsigned op = *w & 0xff, words = *w >> 8, v = words > 1 ? w[1] : 0;
+        union {
+            D3D12_RESOURCE_BARRIER barrier;
+            X12CopyTexture copy;
+            ID3D12Resource *both[2];
+            X12ClearRt rt;
+            X12ClearDs ds;
+            X12Targets targets;
+            ID3D12PipelineState *pso;
+            X12Root root;
+            D3D12_VIEWPORT vp;
+            D3D12_RECT sc;
+            float factor[4];
+            D3D12_VERTEX_BUFFER_VIEW vb[16];
+            D3D12_INDEX_BUFFER_VIEW ib;
+            X12DrawArgs draw;
+        } u;
+
+        if (op != R_WRAP && words > 1) {
+            memcpy(&u, w + 1, (words - 1) * 4);
+        }
+        switch (op) {
+        case R_OPEN:
+            c = rec_open(x);
+            break;
+        case R_CLOSE:
+            ID3D12GraphicsCommandList_Close(c);
+            x->list_open = false;
+            x->list[x->cur_list].fence = v;
+            ID3D12CommandQueue_ExecuteCommandLists(x->queue, 1,
+                                                   (ID3D12CommandList **)&c);
+            ID3D12CommandQueue_Signal(x->queue, x->fence, v);
+            break;
+        case R_BARRIER:
+            ID3D12GraphicsCommandList_ResourceBarrier(c, 1, &u.barrier);
+            break;
+        case R_QUERY_BEGIN:
+            ID3D12GraphicsCommandList_BeginQuery(
+                c, x->qheap, D3D12_QUERY_TYPE_OCCLUSION, v);
+            break;
+        case R_QUERY_END:
+            ID3D12GraphicsCommandList_EndQuery(
+                c, x->qheap, D3D12_QUERY_TYPE_OCCLUSION, v);
+            ID3D12GraphicsCommandList_ResolveQueryData(
+                c, x->qheap, D3D12_QUERY_TYPE_OCCLUSION, v, 1, x->qread,
+                (UINT64)v * 8);
+            break;
+        case R_TIME:
+            ID3D12GraphicsCommandList_EndQuery(
+                c, x->theap, D3D12_QUERY_TYPE_TIMESTAMP, v * 2);
+            break;
+        case R_TIMES:
+            ID3D12GraphicsCommandList_EndQuery(
+                c, x->theap, D3D12_QUERY_TYPE_TIMESTAMP, v * 2 + 1);
+            ID3D12GraphicsCommandList_ResolveQueryData(
+                c, x->theap, D3D12_QUERY_TYPE_TIMESTAMP, v * 2, 2, x->tread,
+                (UINT64)v * 16);
+            break;
+        case R_COPY_TEXTURE:
+            ID3D12GraphicsCommandList_CopyTextureRegion(
+                c, &u.copy.to, 0, 0, 0, &u.copy.from, NULL);
+            break;
+        case R_COPY:
+            ID3D12GraphicsCommandList_CopyResource(c, u.both[0], u.both[1]);
+            break;
+        case R_CLEAR_RT:
+            ID3D12GraphicsCommandList_ClearRenderTargetView(
+                c, u.rt.rt, u.rt.rgba, 0, NULL);
+            break;
+        case R_CLEAR_DS:
+            ID3D12GraphicsCommandList_ClearDepthStencilView(
+                c, u.ds.ds, u.ds.flags, u.ds.depth, u.ds.stencil, 0, NULL);
+            break;
+        case R_TARGETS:
+            rec_targets(c, &u.targets);
+            break;
+        case R_PSO:
+            ID3D12GraphicsCommandList_SetPipelineState(c, u.pso);
+            break;
+        case R_CB:
+            ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
+                c, u.root.slot, u.root.at);
+            break;
+        case R_TABLE: {
+            D3D12_GPU_DESCRIPTOR_HANDLE h;
+
+            h.ptr = u.root.at;
+            ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(
+                c, u.root.slot, h);
+            break;
+        }
+        case R_VIEWPORT:
+            ID3D12GraphicsCommandList_RSSetViewports(c, 1, &u.vp);
+            break;
+        case R_SCISSOR:
+            ID3D12GraphicsCommandList_RSSetScissorRects(c, 1, &u.sc);
+            break;
+        case R_FACTOR:
+            ID3D12GraphicsCommandList_OMSetBlendFactor(c, u.factor);
+            break;
+        case R_REF:
+            ID3D12GraphicsCommandList_OMSetStencilRef(c, v);
+            break;
+        case R_TOPOLOGY:
+            ID3D12GraphicsCommandList_IASetPrimitiveTopology(
+                c, (D3D12_PRIMITIVE_TOPOLOGY)v);
+            break;
+        case R_VB:
+            ID3D12GraphicsCommandList_IASetVertexBuffers(
+                c, 0, (words - 1) * 4 / sizeof(u.vb[0]), u.vb);
+            break;
+        case R_IB:
+            ID3D12GraphicsCommandList_IASetIndexBuffer(c, &u.ib);
+            break;
+        case R_DRAW:
+            ID3D12GraphicsCommandList_DrawInstanced(
+                c, u.draw.count, u.draw.instances, u.draw.start,
+                u.draw.start_instance);
+            break;
+        case R_DRAW_INDEXED:
+            ID3D12GraphicsCommandList_DrawIndexedInstanced(
+                c, u.draw.count, u.draw.instances, u.draw.start, u.draw.base,
+                u.draw.start_instance);
+            break;
+        case R_LATE: {
+            const X12Late *l = &x->late[v % X12_LATES];
+
+            if ((int)((unsigned)retro_atomic_load_acquire_int(
+                          &x->late_ready) - v) <= 0) {
+                end = at; /* it stays the next */
+                continue;
+            }
+            if (l->pso) {
+                rec_late(x, c, l);
+            }
+            retro_atomic_store_release_int(&x->late_done, (int)(v + 1));
+            break;
+        }
+        default: /* R_WRAP */
+            break;
+        }
+        at += words;
+        if (at - told >= X12_RING_ROOM) {
+            told = at;
+            retro_atomic_store_release_int(&x->rec_out, (int)at);
+        }
+    }
+    retro_atomic_store_release_int(&x->rec_out, (int)at);
+    return at != from;
+}
+
+static void rec_thread(void *arg)
+{
+    X12 *x = arg;
+    int64_t from = cost_now(), busy = 0;
+
+    for (;;) {
+        int key;
+
+        if (rec_run(x)) {
+            retro_eventcount_notify(&pso_made); /* rec_wait() */
+            continue;
+        }
+        key = retro_eventcount_prepare_wait(&x->rec_ec);
+        if (rec_run(x)) {
+            retro_eventcount_cancel_wait(&x->rec_ec);
+            retro_eventcount_notify(&pso_made);
+            continue;
+        }
+        if (retro_atomic_load_acquire_int(&x->rec_quit)) {
+            retro_eventcount_cancel_wait(&x->rec_ec);
+            break;
+        }
+        busy += cost_now() - from;
+        retro_atomic_store_relaxed_int(&st_recorder, (int)(busy / 1000));
+        retro_eventcount_commit_wait(&x->rec_ec, key);
+        from = cost_now();
+    }
+}
+
+/* --- Late draws and draws -------------------------------------------------- */
 
 void x12_late_shaders(void *xv, X12Front *f)
 {
@@ -3955,30 +4224,6 @@ void x12_settle(void *xv)
     wait_for(x, pending(x), W_END);
 }
 
-/* Up to a fence value to the GPU, for a read-back: the thread waits for the
- * workers here. */
-static void queue_finish(X12 *x, unsigned value)
-{
-    while ((int)(x->executed - value) < 0 && !x->running) {
-        int key = retro_eventcount_prepare_wait(&pso_made);
-        int ret;
-
-        pso_land(x);
-        ret = queue_run(x);
-        if (ret == RUN_STATE && (int)(x->executed - value) < 0) {
-            st_waits[W_STATES]++;
-            retro_eventcount_commit_wait(&pso_made, key);
-            continue;
-        }
-        retro_eventcount_cancel_wait(&pso_made);
-        if (ret == RUN_ALLOCATOR &&
-            SUCCEEDED(ID3D12Fence_SetEventOnCompletion(
-                x->fence, x->executed, x->event))) {
-            WaitForSingleObject(x->event, 2000);
-        }
-    }
-}
-
 void x12_draw(void *xv, unsigned count, unsigned start, int indexed, int base)
 {
     X12 *x = xv;
@@ -3990,11 +4235,10 @@ void x12_draw(void *xv, unsigned count, unsigned start, int indexed, int base)
         }
         return;
     }
-    if (indexed) {
-        ID3D12GraphicsCommandList_DrawIndexedInstanced(x->list, count, 1,
-                                                       start, base, 0);
-    } else {
-        ID3D12GraphicsCommandList_DrawInstanced(x->list, count, 1, start, 0);
+    {
+        X12DrawArgs d = { count, 1, start, 0, base };
+
+        put(x, indexed ? R_DRAW_INDEXED : R_DRAW, &d, sizeof(d));
     }
     if (++x->draws % X12_EARLY_DRAWS == 0) {
         submit_early(x, X12_EARLY_DRAWS);
@@ -4008,8 +4252,9 @@ void x12_draw_instanced(void *xv, unsigned count, unsigned instances,
     bool late = false;
 
     if (apply(x, false, &late)) {
-        ID3D12GraphicsCommandList_DrawInstanced(x->list, count, instances, 0,
-                                                start_instance);
+        X12DrawArgs d = { count, instances, 0, start_instance, 0 };
+
+        put(x, R_DRAW, &d, sizeof(d));
         x->draws++;
     } else if (late) {
         late_draw(x, false, count, instances, 0, 0, start_instance);
@@ -4020,10 +4265,13 @@ void x12_clear_color(void *xv, void *rtv, const float *rgba)
 {
     X12 *x = xv;
     X12View *v = rtv;
+    X12ClearRt c;
 
     transition(x, v->tex, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    ID3D12GraphicsCommandList_ClearRenderTargetView(
-        record(x), heap_at(&x->rtv, v->index), rgba, 0, NULL);
+    c.rt = heap_at(&x->rtv, v->index);
+    memcpy(c.rgba, rgba, sizeof(c.rgba));
+    record(x);
+    put(x, R_CLEAR_RT, &c, sizeof(c));
 }
 
 void x12_clear_depth(void *xv, void *dsv, unsigned flags, float depth,
@@ -4031,6 +4279,7 @@ void x12_clear_depth(void *xv, void *dsv, unsigned flags, float depth,
 {
     X12 *x = xv;
     X12View *v = dsv;
+    X12ClearDs c;
 
     if (v->format == DXGI_FORMAT_D16_UNORM) {
         flags &= ~(unsigned)D3D12_CLEAR_FLAG_STENCIL;
@@ -4039,9 +4288,13 @@ void x12_clear_depth(void *xv, void *dsv, unsigned flags, float depth,
         return;
     }
     transition(x, v->tex, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    ID3D12GraphicsCommandList_ClearDepthStencilView(
-        record(x), heap_at(&x->dsv, v->index), (D3D12_CLEAR_FLAGS)flags, depth,
-        (UINT8)stencil, 0, NULL);
+    memset(&c, 0, sizeof(c));
+    c.ds = heap_at(&x->dsv, v->index);
+    c.flags = (D3D12_CLEAR_FLAGS)flags;
+    c.depth = depth;
+    c.stencil = (UINT8)stencil;
+    record(x);
+    put(x, R_CLEAR_DS, &c, sizeof(c));
 }
 
 /* --- Queries ---------------------------------------------------------------- */
@@ -4118,13 +4371,13 @@ static bool x12_in_vram; /* the last device's gpu_upload */
 void x12_report(void)
 {
     info_report("nv2a: d3d12: %u submits, %u waits for the GPU (retired %u, "
-                "allocators %u, upload pages %u, readbacks %u, texture "
+                "recorder %u, upload pages %u, readbacks %u, texture "
                 "tables %u, sampler tables %u)",
                 st_submits,
-                st_waits[W_RETIRE] + st_waits[W_ALLOCATOR] +
+                st_waits[W_RETIRE] + st_waits[W_RECORDER] +
                     st_waits[W_PAGE] + st_waits[W_READBACK] +
                     st_waits[W_SRV_TABLES] + st_waits[W_SAMPLER_TABLES],
-                st_waits[W_RETIRE], st_waits[W_ALLOCATOR], st_waits[W_PAGE],
+                st_waits[W_RETIRE], st_waits[W_RECORDER], st_waits[W_PAGE],
                 st_waits[W_READBACK], st_waits[W_SRV_TABLES],
                 st_waits[W_SAMPLER_TABLES]);
     info_report("nv2a: d3d12: pipeline states: %u made at a draw, %u of "
@@ -4146,6 +4399,8 @@ void x12_report(void)
                 "constants and vertices in %s memory",
                 st_late, st_waits[W_STATES], st_early,
                 x12_in_vram ? "the GPU's" : "the system's");
+    info_report("nv2a: d3d12: the recorder thread made the lists: %u ms of "
+                "work", (unsigned)retro_atomic_load_relaxed_int(&st_recorder));
     st_late = st_early = 0;
     memset(st_waits, 0, sizeof(st_waits));
     st_submits = st_pso_cold = st_pso_warm = st_pso_ahead = 0;
@@ -4164,6 +4419,14 @@ static void device_free(X12 *x)
         Sleep(1);
     }
     wait_for(x, pending(x), W_END);
+    if (x->rec_thread) {
+        retro_atomic_store_release_int(&x->rec_quit, 1);
+        retro_eventcount_notify(&x->rec_ec);
+        sthread_join(x->rec_thread);
+        x->rec_thread = NULL;
+        retro_eventcount_free(&x->rec_ec);
+    }
+    late_run(x); /* those it did are let go of */
     for (i = 0; i < X12_PSOS; i++) {
         if (x->psos[i].pso) {
             ID3D12PipelineState_Release(x->psos[i].pso);
@@ -4231,14 +4494,17 @@ static void device_free(X12 *x)
     g_free(x->srv.free);
     g_free(x->sampler.free);
     X12_DROP(x->root);
-    ID3D12GraphicsCommandList_Close(x->list);
-    X12_DROP(x->list);
-    for (i = 0; i < x->n_idle; i++) {
-        X12_DROP(x->idle[i]);
+    if (x->list_open) {
+        ID3D12GraphicsCommandList_Close(x->list[x->cur_list].l);
+    }
+    for (i = 0; i < x->n_list; i++) {
+        X12_DROP(x->list[i].l);
+        X12_DROP(x->list[i].a);
     }
     g_free(x->late);
-    for (i = 0; i < x->n_alloc; i++) {
-        X12_DROP(x->alloc[i].a);
+    g_free(x->ring);
+    if (x->rec_event) {
+        CloseHandle(x->rec_event);
     }
     if (x->shared) {
         x->shared->fence = NULL;
@@ -4306,7 +4572,16 @@ void x12_release(void *ov)
         X12Heap *h = o->kind == X12_RTV ? &x->rtv
                      : o->kind == X12_DSV ? &x->dsv : &x->srv;
 
-        h->free[h->nfree++] = v->index;
+        if (o->kind == X12_SRV) {
+            h->free[h->nfree++] = v->index; /* only ever copied from here */
+        } else {
+            /* the recorder may be about to read it */
+            unsigned k = x->let_go_w++ % X12_LET_GO;
+
+            x->let_go[k].h = h;
+            x->let_go[k].index = v->index;
+            x->let_go[k].at = x->cw;
+        }
         x12_release(v->tex);
         break;
     }
@@ -4338,6 +4613,24 @@ void x12_release(void *ov)
     g_free(o);
 }
 
+/* Without the thread, or with XEMU_D3D12_RECORDER=0 (a test's), the draw
+ * thread makes the lists itself. */
+static void rec_start(X12 *x)
+{
+    const char *set = getenv("XEMU_D3D12_RECORDER");
+
+    x->rec_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    /* the workers' eventcount is what the draw thread waits on for it */
+    if ((set && !atoi(set)) || !pso_n_workers || !x->rec_event ||
+        !retro_eventcount_init(&x->rec_ec)) {
+        return;
+    }
+    x->rec_thread = sthread_create(rec_thread, x);
+    if (!x->rec_thread) {
+        retro_eventcount_free(&x->rec_ec);
+    }
+}
+
 void *x12_create(void *device, void *shared)
 {
     X12 *x = g_malloc0(sizeof(*x));
@@ -4361,27 +4654,22 @@ void *x12_create(void *device, void *shared)
          SUCCEEDED(ID3D12Device_CreateFence(x->dev, 0, D3D12_FENCE_FLAG_NONE,
                                             &x12_IID_Fence,
                                             (void **)&x->fence)) &&
-         SUCCEEDED(ID3D12Device_CreateCommandAllocator(
-             x->dev, D3D12_COMMAND_LIST_TYPE_DIRECT,
-             &x12_IID_CommandAllocator, (void **)&x->alloc[0].a)) &&
-         SUCCEEDED(ID3D12Device_CreateCommandList(
-             x->dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, x->alloc[0].a, NULL,
-             &x12_IID_GraphicsCommandList, (void **)&x->list));
-    x->n_alloc = 1;
+         list_make(x);
+    for (i = 1; ok && i < X12_LISTS_AHEAD; i++) {
+        list_make(x);
+    }
     x->event = CreateEventA(NULL, FALSE, FALSE, NULL);
     x->root = ok ? make_root(x) : NULL;
     if (!x->root) {
         error_report("nv2a: d3d12: the device has no queue for the renderer");
         x->o.refs = 1;
-        if (x->list) {
-            ID3D12GraphicsCommandList_Close(x->list);
-        }
         x->shared = NULL;
         g_free(x); /* what was made is the process's to lose: startup */
         return NULL;
     }
-    x->open = true;
-    x->late = g_malloc0_n(X12_QUEUE, sizeof(*x->late));
+    x->late = g_malloc0_n(X12_LATES, sizeof(*x->late));
+    x->ring = g_malloc0_n(X12_RING, sizeof(*x->ring));
+    memset(x->ring, 0xff, X12_RING * sizeof(*x->ring)); /* there, not later */
     x->gpu_upload = x12_in_vram = gpu_upload_there(x);
     heap_init(x, &x->rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2048);
     heap_init(x, &x->dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1024);
@@ -4401,7 +4689,7 @@ void *x12_create(void *device, void *shared)
     sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     sv.Texture2D.MipLevels = 1;
-    x->null_srv = heap_take(&x->srv);
+    x->null_srv = heap_take(x, &x->srv);
     ID3D12Device_CreateShaderResourceView(x->dev, NULL, &sv,
                                           heap_at(&x->srv, x->null_srv));
     memset(&sd, 0, sizeof(sd));
@@ -4410,7 +4698,7 @@ void *x12_create(void *device, void *shared)
         D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sd.MaxAnisotropy = 1;
     sd.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
-    x->null_sampler = heap_take(&x->sampler);
+    x->null_sampler = heap_take(x, &x->sampler);
     ID3D12Device_CreateSampler(x->dev, &sd,
                                heap_at(&x->sampler, x->null_sampler));
 
@@ -4475,15 +4763,8 @@ void *x12_create(void *device, void *shared)
     block_land(x);
     x->topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
     x->factor[0] = x->factor[1] = x->factor[2] = x->factor[3] = 1.0f;
-    {
-        ID3D12DescriptorHeap *heaps[2];
-
-        heaps[0] = x->vis_srv;
-        heaps[1] = x->vis_sampler;
-        ID3D12GraphicsCommandList_SetGraphicsRootSignature(x->list, x->root);
-        ID3D12GraphicsCommandList_SetDescriptorHeaps(x->list, 2, heaps);
-    }
-    x->dirty = D_ALL;
+    rec_start(x);
+    list_open(x);
     {
         D3D11_TEXTURE2D_DESC td;
         D3D11_MAPPED_SUBRESOURCE m;

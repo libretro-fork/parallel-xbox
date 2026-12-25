@@ -16,7 +16,8 @@ and does not do holds here.
 The back:
 
 - one open command list on a queue of its own, submitted when the front
-  flushes (a frame), reads something back or asks for a query's count
+  flushes (a frame), reads something back or asks for a query's count. The
+  draw thread only writes down what goes in it; see "The recorder"
 - a pipeline state per bound state (shaders, blend, depth, rasterizer,
   input layout, topology class, target formats), cached
 - the four textures and samplers of the pixel stage as descriptor tables;
@@ -129,29 +130,47 @@ samples or shows would stay short of it. There, for the renderer's own
 passes, and for every draw with Smooth First Play off, the draw is kept:
 
 - What it has bound is noted (`X12Late`): root addresses, views, vertex and
-  index ranges, and the recipe of its pipeline state. The open command list
-  is closed before it and another opened after it (`late_draw`), and the
-  thread goes on drawing.
-- Closed lists and kept draws stand in line (`line`) and go to the GPU in
-  that order as the states come (`queue_run`): a scene's missing ones are
-  made by all workers at once, where each stopped the draw thread before.
-  With nothing in line a list is submitted as it is closed.
+  index ranges, and the recipe of its pipeline state. It has its place among
+  the commands for the recorder (`late_draw`), and the thread goes on
+  drawing.
+- The recorder stops at such a draw until its state has come (`late_run`),
+  in order: a scene's missing ones are made by all workers at once, where
+  each stopped the draw thread before.
 - A draw whose shaders are not built either is kept with the values its
   uniforms have (`D3D11Late` in `d3d11/shaders.c`). The front is asked for
   the shaders until its worker has them (`late_build`), and the constants
   are laid out then.
-- While something is in line no picture is handed over (`x12_behind`): the
+- While such a draw waits no picture is handed over (`x12_behind`): the
   last one stays, the game goes on up to its next flip but one, and the
   worker that makes a state wakes the thread.
 
 So the draw thread makes no pipeline state and builds no shader, but where
 the host gives it no thread. It stands still for them in one place: when a
-surface is read back to RAM and a draw to it waits in line.
+surface is read back to RAM and a draw to it still waits.
 
 Up to 8 workers make them, as many as the host has threads over three. The
 first takes only what draws ask for. The others get their work at flips
 (`ahead_step`): the pipeline states of the game's files whose shaders are
 built, and then
+
+## The recorder
+
+The calls that fill a command list, the runtime's and the driver's work for a
+draw, were half of what the draw thread did, and the emulated CPU waits for
+that thread. They are another thread's (`rec_thread`):
+
+- The draw thread writes each command, an operation and its arguments, into
+  a ring of 4 MB (`put`), tells of them every few hundred draws and at a
+  submit (`rec_tell`), and goes on. No lock: one position each way, and an
+  eventcount for the thread to sleep on.
+- The recorder replays them (`rec_run`), closes a list where a submit was,
+  gives it to the queue and signals its fence value, which the draw thread
+  had given out already. It has the lists and their allocators to itself.
+- What a command refers to is kept until the fence, as before. Render target
+  and depth descriptors, which are read as a command is replayed, are given
+  out again once the recorder is past the last that could name them
+  (`let_go`).
+- Without a thread the draw thread replays the ring itself.
 
 ## Pipeline states made in case
 
@@ -168,9 +187,9 @@ how many draws went with a pipeline state like theirs or were left out.
 
 `XEMU_D3D12_SLOW_PSO` (ms) makes each take that long,
 `XEMU_D3D12_PSO_WORKERS` sets the number of workers, and
-`XEMU_D3D12_HOLD_GUEST` has the game wait while draws are in line, so that
+`XEMU_D3D12_HOLD_GUEST` has the game wait while such draws wait, so that
 the pictures of a harness whose frames take no time can be checked by
-number. All are for tests.
+number. `XEMU_D3D12_RECORDER=0` has no recorder. All are for tests.
 
 ## What is not in it
 
@@ -179,7 +198,7 @@ number. All are for tests.
   the workers have them, the last one staying until then: at the start of
   the Xbox, and right after a savestate is loaded
 - the renderer waits for the GPU where it reads a surface back for the CPU,
-  and would where a ring of allocators, upload pages or descriptor tables
+  and would where a ring of upload pages or descriptor tables
   has come round to an entry the GPU still uses; see "Pacing".
 
 ## Pacing

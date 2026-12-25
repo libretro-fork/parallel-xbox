@@ -18,6 +18,7 @@
 #include "hw/xbox/nv2a/pgraph/surface.h"
 #include "hw/xbox/nv2a/pgraph/texture.h"
 #include "hw/xbox/nv2a/pgraph/glsl/shaders.h"
+#include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 #include "hw/xbox/nv2a/pgraph/glsl/uniform-cache.h"
 #include "hw/xbox/nv2a/pgraph/blend.h"
 #include "hw/xbox/nv2a/pgraph/vram-ranges.h"
@@ -151,6 +152,7 @@ typedef struct D3D11ShaderBinding {
      * jitter, and each constant's place among those of the frame before
      * (the compiler lays out only what a stage reads) */
     int prev_loc, jitter_loc;
+    PgraphMotionLast motion_last;
     bool drawn; /* a draw asked for it: it goes into the game's seed */
     /* a vertex stage that runs the program it is handed (shaders.c): the
      * program's and its controls' places in the stage's block, 0: none */
@@ -363,7 +365,9 @@ void pgraph_d3d11_motion_init(PGRAPHD3D11State *r);
 void pgraph_d3d11_motion_finalize(PGRAPHD3D11State *r);
 const uint8_t *pgraph_d3d11_motion_prev(PGRAPHD3D11State *r,
                                         const void *binding,
-                                        const uint8_t *ubo, size_t size);
+                                        const uint8_t *ubo, size_t size,
+                                        PgraphMotionLast *last, bool changed,
+                                        bool *same);
 void pgraph_d3d11_motion_frame(PGRAPHD3D11State *r);
 void pgraph_d3d11_motion_jitter(PGRAPHD3D11State *r, float *x, float *y);
 MString *pgraph_d3d11_motion_source(MString *src, GlslcStage stage);

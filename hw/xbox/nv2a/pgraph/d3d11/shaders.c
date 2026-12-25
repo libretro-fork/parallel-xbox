@@ -644,6 +644,7 @@ static unsigned binding_build(ID3D11Device *device, unsigned gen,
         mstring_unref(src);
     }
     b->prev_loc = b->jitter_loc = 0;
+    memset(&b->motion_last, 0, sizeof(b->motion_last));
     if (b->motion) {
         const GlslcLayout *l = &b->vsh.uniforms;
         int j = uniform_loc(l, "mvJitter");
@@ -1331,14 +1332,16 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
         /* the constants this draw had a frame ago behind its own, and the
          * frame's jitter in clip space */
         size_t n = (size_t)b->prev_loc;
-        const uint8_t *was = pgraph_d3d11_motion_prev(r, b, b->vsh.ubo, n);
+        bool same;
+        const uint8_t *was = pgraph_d3d11_motion_prev(
+            r, b, b->vsh.ubo, n, &b->motion_last, b->vsh.ubo_dirty, &same);
         float j[4] = { 0, 0, 0, 0 };
         unsigned k;
 
         pgraph_d3d11_motion_jitter(r, &j[0], &j[1]);
         j[0] *= 2.0f / (float)(SURF_W(r->color_binding));
         j[1] *= 2.0f / (float)(SURF_H(r->color_binding));
-        for (k = 0; k < b->prev_members; k++) {
+        for (k = 0; !same && k < b->prev_members; k++) {
             uint8_t *to = b->vsh.ubo + b->prev_map[k].to;
             const uint8_t *from = was + b->prev_map[k].from;
             size_t bytes = b->prev_map[k].bytes;
@@ -1354,6 +1357,8 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
             memcpy(b->vsh.ubo + b->jitter_loc, j, sizeof(j));
             b->vsh.ubo_dirty = true;
         }
+    } else {
+        b->motion_last.frame = 0;
     }
     apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
                    PshUniform__COUNT, NULL, 0);

@@ -250,13 +250,15 @@ MString *pgraph_glsl_motion_source(MString *src, int stage)
 #define MOTION_ARENA (24u << 20)
 
 typedef struct MotionDraw {
-    const void *binding; /* NULL: free */
+    const void *binding;
     unsigned nth;
+    unsigned frame; /* free when not the frame's */
     uint32_t offset, size;
 } MotionDraw;
 
 typedef struct MotionFrame {
     MotionDraw draws[MOTION_DRAWS];
+    unsigned frame;
     uint8_t *arena;
     size_t used;
 } MotionFrame;
@@ -270,6 +272,7 @@ struct PgraphMotion {
         unsigned n;
     } counts[1024];
     unsigned frame;
+    float jitter[2]; /* the frame's */
 };
 
 static unsigned slot_of(const void *binding, unsigned nth)
@@ -287,7 +290,7 @@ static MotionDraw *frame_find(MotionFrame *f, const void *binding,
     for (tries = 0; tries < 64; tries++) {
         MotionDraw *m = &f->draws[(at + tries) & (MOTION_DRAWS - 1)];
 
-        if (!m->binding) {
+        if (m->frame != f->frame) {
             return add ? m : NULL;
         }
         if (m->binding == binding && m->nth == nth) {
@@ -295,72 +298,6 @@ static MotionDraw *frame_find(MotionFrame *f, const void *binding,
         }
     }
     return NULL;
-}
-
-PgraphMotion *pgraph_motion_new(void)
-{
-    PgraphMotion *mo = g_malloc0(sizeof(*mo));
-
-    mo->frames[0].arena = g_malloc(MOTION_ARENA);
-    mo->frames[1].arena = g_malloc(MOTION_ARENA);
-    return mo;
-}
-
-void pgraph_motion_free(PgraphMotion *mo)
-{
-    if (mo) {
-        g_free(mo->frames[0].arena);
-        g_free(mo->frames[1].arena);
-        g_free(mo);
-    }
-}
-
-/* The draw about to go, its vertex constants in ubo: kept for the next
- * frame. Returns what the same draw of the frame before had, or ubo. */
-const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
-                                  const uint8_t *ubo, size_t size)
-{
-    MotionFrame *cur = &mo->frames[mo->cur], *prev = &mo->frames[!mo->cur];
-    unsigned c = (unsigned)(((uintptr_t)binding >> 4) * 2654435761u) & 1023;
-    unsigned tries, nth = 0;
-    MotionDraw *m;
-
-    for (tries = 0; tries < 16; tries++, c = (c + 1) & 1023) {
-        if (!mo->counts[c].binding) {
-            mo->counts[c].binding = binding;
-        }
-        if (mo->counts[c].binding == binding) {
-            nth = mo->counts[c].n++;
-            break;
-        }
-    }
-    if (tries == 16) {
-        return ubo;
-    }
-    if (cur->used + size <= MOTION_ARENA &&
-        (m = frame_find(cur, binding, nth, true)) && !m->binding) {
-        m->binding = binding;
-        m->nth = nth;
-        m->offset = (uint32_t)cur->used;
-        m->size = (uint32_t)size;
-        memcpy(cur->arena + cur->used, ubo, size);
-        cur->used += size;
-    }
-    m = frame_find(prev, binding, nth, false);
-    return m && m->size == size ? prev->arena + m->offset : ubo;
-}
-
-/* A frame was shown: its draws become the ones before */
-void pgraph_motion_frame(PgraphMotion *mo)
-{
-    MotionFrame *f;
-
-    mo->cur = !mo->cur;
-    f = &mo->frames[mo->cur];
-    memset(f->draws, 0, sizeof(f->draws));
-    f->used = 0;
-    memset(mo->counts, 0, sizeof(mo->counts));
-    mo->frame++;
 }
 
 static float halton(unsigned i, unsigned base)
@@ -375,11 +312,108 @@ static float halton(unsigned i, unsigned base)
     return v;
 }
 
-/* this frame's sub-pixel offset, in pixels, each in [-0.5, 0.5] */
-void pgraph_motion_jitter(const PgraphMotion *mo, float *x, float *y)
+static void motion_jitter(PgraphMotion *mo)
 {
     unsigned i = mo->frame % 16 + 1;
 
-    *x = halton(i, 2) - 0.5f;
-    *y = halton(i, 3) - 0.5f;
+    mo->jitter[0] = halton(i, 2) - 0.5f;
+    mo->jitter[1] = halton(i, 3) - 0.5f;
+}
+
+PgraphMotion *pgraph_motion_new(void)
+{
+    PgraphMotion *mo = g_malloc0(sizeof(*mo));
+
+    mo->frames[0].arena = g_malloc(MOTION_ARENA);
+    mo->frames[1].arena = g_malloc(MOTION_ARENA);
+    mo->frames[0].frame = 1;
+    mo->frames[1].frame = ~0u; /* has none */
+    motion_jitter(mo);
+    return mo;
+}
+
+void pgraph_motion_free(PgraphMotion *mo)
+{
+    if (mo) {
+        g_free(mo->frames[0].arena);
+        g_free(mo->frames[1].arena);
+        g_free(mo);
+    }
+}
+
+/* The draw about to go, its vertex constants in ubo: kept for the next
+ * frame. Returns what the same draw of the frame before had, or ubo. Draws
+ * in a row mostly share their constants: those are kept once, and the
+ * caller hears when it has what is returned. */
+const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
+                                  const uint8_t *ubo, size_t size,
+                                  PgraphMotionLast *last, bool changed,
+                                  bool *same)
+{
+    MotionFrame *cur = &mo->frames[mo->cur], *prev = &mo->frames[!mo->cur];
+    unsigned c = (unsigned)(((uintptr_t)binding >> 4) * 2654435761u) & 1023;
+    unsigned tries, nth = 0, now = mo->frame + 1;
+    const uint8_t *was = NULL;
+    MotionDraw *m;
+
+    *same = false;
+    for (tries = 0; tries < 16; tries++, c = (c + 1) & 1023) {
+        if (!mo->counts[c].binding) {
+            mo->counts[c].binding = binding;
+        }
+        if (mo->counts[c].binding == binding) {
+            nth = mo->counts[c].n++;
+            break;
+        }
+    }
+    if (changed || last->frame != now) {
+        last->frame = 0;
+    }
+    if (tries == 16) {
+        last->prev = NULL;
+        return ubo;
+    }
+    if (!last->frame && cur->used + size <= MOTION_ARENA) {
+        memcpy(cur->arena + cur->used, ubo, size);
+        last->at = (uint32_t)cur->used;
+        last->frame = now;
+        cur->used += size;
+    }
+    if (last->frame && (m = frame_find(cur, binding, nth, true)) &&
+        m->frame != now) {
+        m->frame = now;
+        m->binding = binding;
+        m->nth = nth;
+        m->offset = last->at;
+        m->size = (uint32_t)size;
+    }
+    m = frame_find(prev, binding, nth, false);
+    if (m && m->size == size) {
+        was = prev->arena + m->offset;
+        *same = was == last->prev && last->prev_frame == now;
+    }
+    last->prev = was;
+    last->prev_frame = now;
+    return was ? was : ubo;
+}
+
+/* A frame was shown: its draws become the ones before */
+void pgraph_motion_frame(PgraphMotion *mo)
+{
+    MotionFrame *f;
+
+    mo->cur = !mo->cur;
+    f = &mo->frames[mo->cur];
+    f->used = 0;
+    memset(mo->counts, 0, sizeof(mo->counts));
+    mo->frame++;
+    f->frame = mo->frame + 1;
+    motion_jitter(mo);
+}
+
+/* this frame's sub-pixel offset, in pixels, each in [-0.5, 0.5] */
+void pgraph_motion_jitter(const PgraphMotion *mo, float *x, float *y)
+{
+    *x = mo->jitter[0];
+    *y = mo->jitter[1];
 }

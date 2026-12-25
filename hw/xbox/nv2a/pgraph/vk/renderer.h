@@ -35,6 +35,7 @@
 #include "hw/xbox/nv2a/pgraph/scanout.h"
 #include "hw/xbox/nv2a/pgraph/texture.h"
 #include "hw/xbox/nv2a/pgraph/glsl/shaders.h"
+#include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 #include "hw/xbox/nv2a/pgraph/pool.h"
 #include "hw/xbox/nv2a/pgraph/glsl/uniform-cache.h"
 
@@ -243,6 +244,7 @@ typedef struct ShaderModuleInfo {
     uint32_t mv_own, mv_jitter;
     uint16_t mv_members;
     bool mv_mapped;
+    PgraphMotionLast mv_last;
     uint16_t ready_vertex_index; /* bank slot+1, zero for ordinary modules */
     uint8_t ready_geometry_index; /* finite GS slot+1, zero for ordinary owners */
     uint8_t ready_fragment_index; /* finite 2D FS slot+1, zero for ordinary owners */

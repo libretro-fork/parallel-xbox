@@ -1908,7 +1908,7 @@ d3d_run() {
      # No draw waits for a ring to come round. The ROM is too light to
      # fill one; that a game is held at its flips before it does is
      # test-d3d12-draw-thread.py's.
-     grep -q "waits for the GPU (retired 0, allocators 0, upload pages 0, " \
+     grep -q "waits for the GPU (retired 0, recorder 0, upload pages 0, " \
        "$work/gpu_d${dn}_cb.txt" || {
        echo "FAIL: Direct3D $dn: a draw waited for a ring: $(grep 'waits for the GPU (' "$work/gpu_d${dn}_cb.txt")"; exit 1; }
      # On a driver that takes long to compile (XEMU_D3D12_SLOW_PSO, ms) a
@@ -1935,6 +1935,24 @@ d3d_run() {
      done
      grep -Eq "d3d12: [1-9][0-9]* draws kept until" "$work/gpu_d${dn}_slow.txt" || {
        echo "FAIL: Direct3D $dn: no draw waited for a slow driver's pipeline state"; exit 1; }
+     # The lists are the recorder thread's. Without it (the host gave no
+     # thread) the draw thread makes them, to the same pictures.
+     grep -Eq "recorder thread made the lists: [1-9][0-9]* ms" "$work/gpu_d${dn}_cb.txt" || {
+       echo "FAIL: Direct3D $dn: no thread but the draw thread made command lists"; exit 1; }
+     echo "== without the recorder thread, Direct3D $dn"
+     XEMU_D3D12_RECORDER=0 XEMU_D3D12_SLOW_PSO=20 timeout 600 $h \
+       "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
+       --opt xemu_memory=64 --frames 1480 --strict \
+       --pixel 130:320:100 --pixel 345:320:100 --pixel 460:320:120 \
+       --pixel 770 --pixel 1250 --pixel 1470 \
+       --peek 0x300014 >"$work/gpu_d${dn}_alone.txt" 2>&1
+     d11_want "$work/gpu_d${dn}_alone.txt" "no recorder" \
+       "pixel_130_320_100=0xff0000" "pixel_345_320_100=0xff0000" \
+       "pixel_460_320_120=0xff0000" "pixel_770=0x001cff" \
+       "pixel_1250=0x828282" "pixel_1470=0x0000ff" \
+       "peek_0x300014=0xff0000ff"
+     grep -q "recorder thread made the lists: 0 ms" "$work/gpu_d${dn}_alone.txt" || {
+       echo "FAIL: Direct3D $dn: the recorder thread ran though it was turned off"; exit 1; }
      # A frame is handed over as the renderer's own texture: one the
      # frontend still has must not be drawn into. The harness reads each
      # again when it is done with it, and fails the run when it changed.
