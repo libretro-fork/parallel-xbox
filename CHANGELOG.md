@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Vulkan: vertices a game writes every frame no longer make the emulated CPU fault at every page of them, every frame, for the renderer to see that they changed: such pages are compared with what they held instead. In a Dead or Alive 3 fight at Unlocked FPS 120 that was 160 faults a frame, now 13, and a frame takes 17% less time on a slow machine.
+- Temporal upscaler, Vulkan and Direct3D 12: a HUD, hair and leaves have motion vectors of their own. What is blended over a scene left the scene's, so health bars were taken to move with the camera behind them, and smeared.
+- Temporal upscaler: draws a game sorts by their distance (hair, leaves) are told apart by what they draw, not only by their place in the frame. When the order changed they got one another's place in the last frame, and vectors of a hundred pixels.
+- Tests: `test-vk-shader-object-owners` builds again.
 - Temporal upscaler, Vulkan and Direct3D 12: motion vectors pointed the wrong way. `libretro.h` described them backwards until RetroArch's correction of 24 December, and the core had followed it, so DLSS, FSR and XeSS looked for everything that moved on the wrong side of it. They now go from where a pixel is to where it was in the frame before.
 - Temporal upscaler: the jitter goes over as many offsets as the amount of upscaling needs, 32 in a Performance mode, instead of always 16. Direct3D 12 keeps a frame's jitter with its surface, for games that draw the next frame before one is shown.
 - `libretro.h` synced with RetroArch.

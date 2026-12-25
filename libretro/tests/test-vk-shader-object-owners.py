@@ -45,6 +45,8 @@ names=[('init_uniform_layout',glsl),('alloc_shader_module_info',glsl),
 parts={name:function(text,name) for name,text in names}
 types='\n'.join(re.search(r'typedef struct '+name+r' \{.*?\} '+name+r';',header,re.S)[0]
                 for name in ['VkShaderObjectCreateContext','ShaderModuleInfo','ShaderModuleCacheKey','ShaderModuleCacheEntry'])
+motion=(r/'hw/xbox/nv2a/pgraph/glsl/motion.h').read_text()
+types=re.search(r'typedef struct PgraphMotionLast \{.*?\} PgraphMotionLast;',motion,re.S)[0]+'\n'+types
 types+='\n'+re.search(r'typedef enum FinishReason \{.*?\} FinishReason;',header,re.S)[0]
 template=Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',types)
 

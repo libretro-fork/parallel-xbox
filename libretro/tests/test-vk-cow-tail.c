@@ -44,7 +44,7 @@ static void pgraph_vk_download_surfaces_in_range_if_dirty(PGRAPHState *pg,hwaddr
  if(cpu_write_download){ram[lo+4096]^=0x73;late_dirty=true;cpu_write_download=false;}
  if(writeback_download){ram[lo]^=0xa7;pgraph_vk_vertex_cow_cache_invalidate(&r,lo,1);writeback_download=false;}
 }
-static bool memory_region_test_and_clear_dirty(void *mr,hwaddr addr,hwaddr size,unsigned client){assert(mr==&late_dirty&&addr+size<=RAMSIZE&&size&&client==0);bool found=late_dirty;late_dirty=false;return found;}
+static bool pgraph_vk_vertex_range_dirty(NV2AState *s,hwaddr addr,hwaddr size,bool again){assert(s==&d&&again&&addr+size<=RAMSIZE&&size);bool found=late_dirty;late_dirty=false;return found;}
 static void pgraph_vk_finish(PGRAPHState *pg,int reason){assert(pg==&d.pgraph&&reason==0);check_readers();finishes++;r.vertex_arena_used=false;}
 static void pgraph_vk_settle_all_slots(PGRAPHState *pg){assert(pg==&d.pgraph);check_readers();nreaders=0;settles++;}
 static void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg,hwaddr addr,void *data,VkDeviceSize size){assert(pg==&d.pgraph&&data==ram+addr&&addr+size<=RAMSIZE);memcpy(mirror+addr,data,size);}

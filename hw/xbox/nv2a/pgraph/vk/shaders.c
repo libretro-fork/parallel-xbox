@@ -29,6 +29,7 @@
 #include "hw/xbox/nv2a/pgraph/spv/psh.h"
 #include "hw/xbox/nv2a/pgraph/glsl/uniform-cache.h"
 #include "hw/xbox/nv2a/pgraph/glsl/motion.h"
+#include "hw/xbox/nv2a/pgraph/motion-geometry.h"
 #include <encodings/xxh3.h>
 #include <retro_spsc.h>
 #include <retro_atomic.h>
@@ -2472,8 +2473,8 @@ static bool vk_motion_uniforms(PGRAPHState *pg, ShaderBinding *binding,
     }
     /* matched by the vertex stage, whose block this is: the draw keeps
      * its match when its state goes from a sibling's stages to its own */
-    was = pgraph_motion_prev(r->mo, mod, ubo, own, &mod->mv_last, own_changed,
-                             &same);
+    was = pgraph_motion_prev(r->mo, mod, pgraph_motion_geometry(pg), ubo, own,
+                             &mod->mv_last, own_changed, &same);
     w = MAX(r->color_binding->image_ci.extent.width, 1);
     h = MAX(r->color_binding->image_ci.extent.height, 1);
     pgraph_motion_jitter(r->mo, &j[0], &j[1]);

@@ -300,6 +300,7 @@ void pgraph_vk_init_buffers(NV2AState *d)
     r->bitmap_size = memory_region_size(d->vram) / TARGET_PAGE_SIZE;
     r->vertex_consumed_bitmap = bitmap_new(r->bitmap_size);
     r->vertex_stale_bitmap = bitmap_new(r->bitmap_size);
+    pgraph_vk_vertex_hot_init(r);
 
     /* Two arenas for copy-on-write snapshots of vertex ranges whose mirror
      * pages unsettled work still reads (draw.c sync_vertex_ram_buffer). */
@@ -439,6 +440,7 @@ void pgraph_vk_finalize_buffers(NV2AState *d)
     r->vertex_consumed_bitmap = NULL;
     g_free(r->vertex_stale_bitmap);
     r->vertex_stale_bitmap = NULL;
+    pgraph_vk_vertex_hot_finalize(r);
 
     destroy_vram_buffer(r);
 }

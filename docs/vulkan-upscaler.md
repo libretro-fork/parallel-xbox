@@ -31,8 +31,10 @@ In this mode:
 
 - every colour surface has a second image, RG16F, for its motion vectors
   (`SurfaceBinding.mv_image`), the last attachment of its render pass. A
-  clear of all colour channels clears it too. A blended draw does not write
-  it, so what is blended over a surface leaves that surface's motion; that
+  clear of all colour channels clears it too. A draw blended over what is
+  there by its alpha writes its own where that is a half or more (a HUD,
+  hair, leaves) and leaves the other's elsewhere; one blended any other way,
+  as light that is added is, leaves it (`pgraph_motion_blend`). That
   needs the GPU's `independentBlend`, without which the upscaler is not
   used at all.
 - the shader object route and its prepared stages are off: they draw with

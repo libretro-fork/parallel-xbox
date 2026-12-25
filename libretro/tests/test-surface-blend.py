@@ -23,10 +23,12 @@ for name in ('pipeline_cache_entry_init', 'pipeline_reg_values', 'check_render_p
 a=source.index('    NV2A_VK_DGROUP_BEGIN("Creating pipeline")',source.index('static void create_pipeline'))
 b=source.index('    PipelineKey key;',a)
 parts.append('static void pipeline_prefix(PGRAPHState *pg) {\n'+source[a:b]+'\n    key_rebuilds++;\n}')
+motion = (repo/'hw/xbox/nv2a/pgraph/glsl/motion.h').read_text()
+motion = motion[motion.index('enum { PGRAPH_MOTION_KEEP'):motion.index('/* What a binding')]
 constants = (repo/'hw/xbox/nv2a/pgraph/vk/constants.h').read_text()
 maps = '\n'.join(re.search(r'static const [^;]+ '+name+r'\[\] = \{.*?\};', constants, re.S)[0]
                  for name in ('pgraph_blend_factor_vk_map','pgraph_blend_equation_vk_map'))
-code = Path(__file__).with_suffix('.c').read_text().replace('/* MAPS */', maps).replace('/* PRODUCTION */', '\n'.join(parts))
+code = Path(__file__).with_suffix('.c').read_text().replace('/* MAPS */', motion+maps).replace('/* PRODUCTION */', '\n'.join(parts))
 gl = (repo/'hw/xbox/nv2a/pgraph/gl/draw.c').read_text()
 gl_constants = (repo/'hw/xbox/nv2a/pgraph/gl/constants.h').read_text()
 gl_maps = '\n'.join(re.search(r'static const [^;]+ '+name+r'\[\] = \{.*?\};', gl_constants, re.S)[0]

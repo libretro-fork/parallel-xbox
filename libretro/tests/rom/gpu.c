@@ -1912,6 +1912,49 @@ void gpu_main(void)
             triangle();
             method(NV097_SET_DEPTH_TEST_ENABLE, 0);
             method(NV097_SET_DEPTH_MASK, 0);
+            if (frame >= 5250) {
+                /* Two squares that stand still blended over it by their
+                 * alpha, as a HUD is: one nearly opaque, whose pixels are
+                 * its own and so without motion, and a faint one, under
+                 * which the triangle's motion stays. */
+                static const u32 at[6][2] = {
+                    { 0, 0x43480000u }, { 1, 0x43480000u }, /* y 200 */
+                    { 1, 0x43960000u }, { 1, 0x43960000u }, /* y 300 */
+                    { 0, 0x43960000u }, { 0, 0x43480000u },
+                };
+                static const u32 x[2][2] = {
+                    { 0x43BE0000u, 0x43D20000u }, /* 380, 420 */
+                    { 0x43DC0000u, 0x43F00000u }, /* 440, 480 */
+                };
+
+                method(NV097_SET_VIEWPORT_OFFSET, 0);
+                method(0x0344u, 0x302); /* SET_BLEND_FUNC: source alpha */
+                method(0x0348u, 0x303); /* and one minus it */
+                method(0x0350u, 0x8006);
+                method(0x0304u, 1);
+                method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4,
+                       0u | (4u << 4) | (20u << 8));
+                method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT,
+                       2u | (4u << 4) | (20u << 8));
+                method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 4);
+                method(NV097_SET_COMBINER_SPECULAR_FOG_CW1, 0x1400u);
+                method(NV097_SET_BEGIN_END, 5); /* triangles */
+                push(0x40000000u | (60u << 18) | NV097_INLINE_ARRAY);
+                for (u32 i = 0; i < 12; i++) {
+                    push(x[i / 6][at[i % 6][0]]);
+                    push(at[i % 6][1]);
+                    push(0);
+                    push(0x3F800000u);
+                    push(i < 6 ? 0xE0FFFFFFu : 0x40FFFFFFu);
+                }
+                method(NV097_SET_BEGIN_END, 0);
+                method(0x0304u, 0);
+                method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
+                method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT,
+                       2u | (4u << 4) | (16u << 8));
+                method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 8);
+                method(NV097_SET_COMBINER_SPECULAR_FOG_CW1, 0x1800u);
+            }
         }
         if (frame == 5280) {
             method(NV097_SET_VIEWPORT_OFFSET, 0);

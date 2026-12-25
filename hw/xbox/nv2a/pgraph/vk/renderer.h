@@ -882,6 +882,25 @@ typedef struct PGRAPHVkState {
     unsigned long *vertex_consumed_bitmap;
     unsigned long *vertex_stale_bitmap;
     size_t bitmap_size;
+    /* Pages of vertices the game writes every frame (vertex.c
+     * pgraph_vk_vertex_range_dirty): not write protected, compared. */
+    struct {
+        unsigned long *map; /* pages that are */
+        uint16_t *slot;     /* a page's, in what is below */
+        struct VertexHotSeen {
+            int frame; /* it was last found written in */
+            unsigned run; /* of frames one after another it was */
+        } *seen;
+        uint8_t *data; /* what each held when it was last looked at */
+        struct VertexHotSlot {
+            unsigned put, kicks; /* the guest's, as it was looked at */
+            int frame;
+            unsigned quiet; /* frames it was looked at and as before */
+        } *slots;
+        uint16_t *free;
+        unsigned nfree;
+    } vertex_hot;
+    hwaddr vertex_hot_base; /* of the pages being asked about */
     StorageBuffer vertex_arena[2];
     bool vertex_arena_coherent[2];
     /* First unflushed non-coherent write; UINT64_MAX means clean. */
@@ -1254,6 +1273,10 @@ void pgraph_vk_bind_vertex_attributes(NV2AState *d, unsigned int min_element,
 void pgraph_vk_bind_vertex_attributes_inline(NV2AState *d);
 void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg, hwaddr offset, void *data,
                                     VkDeviceSize size);
+void pgraph_vk_vertex_hot_init(PGRAPHVkState *r);
+void pgraph_vk_vertex_hot_finalize(PGRAPHVkState *r);
+bool pgraph_vk_vertex_range_dirty(NV2AState *d, hwaddr addr, hwaddr size,
+                                  bool again);
 void pgraph_vk_vertex_mark_stale(PGRAPHState *pg, hwaddr addr,
                                  VkDeviceSize size);
 void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *r, hwaddr addr,

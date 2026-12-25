@@ -14,6 +14,7 @@
 #include <retro_atomic.h>
 #include <rthreads/rthreads.h>
 #include <rthreads/retro_eventcount.h>
+#include "hw/xbox/nv2a/pgraph/motion-geometry.h"
 #include "hw/xbox/nv2a/pgraph/seed.h"
 #include "ui/xemu-settings.h"
 
@@ -1335,7 +1336,8 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
         size_t n = (size_t)b->prev_loc;
         bool same;
         const uint8_t *was = pgraph_d3d11_motion_prev(
-            r, b, b->vsh.ubo, n, &b->motion_last, b->vsh.ubo_dirty, &same);
+            r, b, pgraph_motion_geometry(pg), b->vsh.ubo, n, &b->motion_last,
+            b->vsh.ubo_dirty, &same);
         float j[4] = { 0, 0, 0, 0 };
         unsigned k;
 

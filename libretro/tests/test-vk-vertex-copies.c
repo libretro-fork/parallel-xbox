@@ -43,8 +43,8 @@ static uint32_t rnd(void){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return see
 static bool bit(const uint64_t *p,size_t n){return (p[n/64]>>(n%64))&1;}
 static size_t find_next_bit(const uint64_t *p,size_t end,size_t start){while(start<end&&!bit(p,start))start++;return start;}
 static void bitmap_set(uint64_t *p,size_t start,size_t n){for(size_t i=start;i<start+n;i++)p[i/64]|=UINT64_C(1)<<(i%64);}
-static bool memory_region_test_and_clear_dirty(void *mr,hwaddr addr,hwaddr size,int client){
- assert(mr==dirty&&client==0&&nquery<nexpected);assert(addr==expected[nquery].addr&&size==expected[nquery].size);nquery++;
+static bool pgraph_vk_vertex_range_dirty(NV2AState *s,hwaddr addr,hwaddr size,bool again){
+ assert(s==&d&&!again&&nquery<nexpected);assert(addr==expected[nquery].addr&&size==expected[nquery].size);nquery++;
  bool found=false;for(size_t i=addr/4096;i<(addr+size)/4096;i++){found|=dirty[i];dirty[i]=false;}return found;
 }
 static void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg,hwaddr addr,const void *data,VkDeviceSize size){

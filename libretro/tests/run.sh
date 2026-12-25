@@ -1606,7 +1606,9 @@ case $r in
    # cleared none, from 5150 with shaders the worker built; from 5210 it is
    # drawn depth tested over a cleared depth buffer, and the depth handed
    # over is nearer in it than around it (before, drawn without a depth
-   # buffer, the far plane's everywhere)
+   # buffer, the far plane's everywhere); from 5250 two still squares are
+   # blended over it: where one is nearly opaque there is no motion, as for
+   # a HUD, and under the faint one the triangle's stays
    vk_up="--vulkan --opt xemu_renderer=vulkan --opt xemu_memory=64"
    vk_want() {
      vk_log=$1; vk_what=$2; shift 2
@@ -1621,6 +1623,7 @@ case $r in
      --pixel 5130:400:250 --pixel 5130:10:10 --mv 5130:400:250 \
      --mv 5130:10:10 --mv 5153:440:250 --mv 5185:480:250 \
      --mv 5240:400:250 --mv 5240:10:10 --pixel 5240:400:250 \
+     --mv 5262:400:250 --mv 5262:460:250 \
      >"$work/gpu_vk_mv.txt"
    vk_want "$work/gpu_vk_mv.txt" "motion vectors" \
      "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
@@ -1628,7 +1631,8 @@ case $r in
      "mv_5153_440_250=-2.0,0.0" "mv_5185_480_250=-2.0,0.0" \
      "depth_5130_400_250=far" "pixel_5240_400_250=0x00ff00" \
      "mv_5240_400_250=-2.0,0.0" "depth_5240_400_250=nearer" \
-     "mv_5240_10_10=0.0,0.0" "depth_5240_10_10=far"
+     "mv_5240_10_10=0.0,0.0" "depth_5240_10_10=far" \
+     "mv_5262_400_250=0.0,0.0" "mv_5262_460_250=-2.0,0.0"
    # ...at the whole scale nearest the render size an upscaler asks for,
    # twice the Xbox's for one and a half times: the frame is that size, the
    # vectors in its pixels, and what the earlier scenarios read back from
@@ -1975,16 +1979,18 @@ d3d_run() {
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
-         --opt xemu_memory=64 --upscaler --frames 5195 --strict \
+         --opt xemu_memory=64 --upscaler --frames 5270 --strict \
          --pixel 5130:400:250 --pixel 5130:10:10 --mv 5130:400:250 \
          --mv 5130:10:10 --mv 5153:440:250 --mv 5185:480:250 \
+         --mv 5262:400:250 --mv 5262:460:250 \
          >"$work/gpu_d12_mv.txt"
        # (from 5150 with shaders the worker built: the sibling's, then
        # the state's own)
        d11_want "$work/gpu_d12_mv.txt" "motion vectors" \
          "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
          "mv_5130_400_250=-2.0,0.0" "mv_5130_10_10=0.0,0.0" \
-         "mv_5153_440_250=-2.0,0.0" "mv_5185_480_250=-2.0,0.0"
+         "mv_5153_440_250=-2.0,0.0" "mv_5185_480_250=-2.0,0.0" \
+         "mv_5262_400_250=0.0,0.0" "mv_5262_460_250=-2.0,0.0"
        # ...and at the render size an upscaler asks for, one and a half
        # times the Xbox's: the frame is that size, the vectors in its pixels,
        # and what the earlier scenarios read back from surfaces is the same

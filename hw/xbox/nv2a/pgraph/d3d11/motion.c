@@ -35,11 +35,13 @@ void pgraph_d3d11_motion_finalize(PGRAPHD3D11State *r)
 
 const uint8_t *pgraph_d3d11_motion_prev(PGRAPHD3D11State *r,
                                         const void *binding,
+                                        uint32_t geometry,
                                         const uint8_t *ubo, size_t size,
                                         PgraphMotionLast *last, bool changed,
                                         bool *same)
 {
-    return pgraph_motion_prev(r->mo, binding, ubo, size, last, changed, same);
+    return pgraph_motion_prev(r->mo, binding, geometry, ubo, size, last,
+                              changed, same);
 }
 
 void pgraph_d3d11_motion_frame(PGRAPHD3D11State *r)

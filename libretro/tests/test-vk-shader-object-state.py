@@ -27,6 +27,8 @@ constants=(r/'hw/xbox/nv2a/pgraph/vk/constants.h').read_text()
 polygon_map=re.search(r'static const VkPolygonMode pgraph_polygon_mode_vk_map\[\] = \{.*?\};',constants,re.S)[0]
 vsh_regs=(r/'hw/xbox/nv2a/pgraph/vsh_regs.h').read_text()
 polygon_enum=re.search(r'enum ShaderPolygonMode \{.*?\};',vsh_regs,re.S)[0]
+motion=(r/'hw/xbox/nv2a/pgraph/glsl/motion.h').read_text()
+motion=motion[motion.index('enum { PGRAPH_MOTION_KEEP'):motion.index('/* What a binding')]
 polygon_map=polygon_enum+'\n'+polygon_map
 template=Path(__file__).with_suffix('.c').read_text().replace('/* POLYGON_MAP */',polygon_map)
 def wiring(text):
@@ -136,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix='vk-so-dynamic-') as tmp:
     p=Path(tmp);source=p/'test.c';exe=p/('test.exe' if os.name=='nt' else 'test')
     cmd=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-I'+str(r),'-I'+str(r/'deps/vulkan-headers'),str(source),'-o',str(exe)]
     def run_dynamic(body,negative=False):
-        source.write_text(dynamic_template.replace('/* MAPS */',maps).replace('/* PRODUCTION */',write+'\n'+body))
+        source.write_text(dynamic_template.replace('/* MAPS */',motion+maps).replace('/* PRODUCTION */',write+'\n'+body))
         subprocess.run(cmd,env=env,check=True)
         result=subprocess.run([str(exe)],env=env,capture_output=True,text=True,timeout=60)
         if negative:assert result.returncode!=0 and re.search('assertion|Assertion',result.stderr),(result.returncode,result.stdout,result.stderr)

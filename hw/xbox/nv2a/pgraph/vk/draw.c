@@ -2324,10 +2324,18 @@ static void pipeline_job_fill(PGRAPHState *pg, const ShaderState *st,
     }
 
     job->cba[0] = color_blend_attachment;
-    /* motion vectors beside the colour: what is blended over a surface
-     * leaves that surface's */
+    /* motion vectors beside the colour */
+    int mv_how = pgraph_motion_blend(
+        blend, color_blend_attachment.colorWriteMask != 0);
     job->cba[1] = (VkPipelineColorBlendAttachmentState){
-        .colorWriteMask = color_blend_attachment.blendEnable ? 0 :
+        .blendEnable = mv_how == PGRAPH_MOTION_BLEND,
+        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        .colorBlendOp = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .alphaBlendOp = VK_BLEND_OP_ADD,
+        .colorWriteMask = mv_how == PGRAPH_MOTION_KEEP ? 0 :
             VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT,
     };
     job->cb = (VkPipelineColorBlendStateCreateInfo){
@@ -3669,9 +3677,10 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
         vkCmdSetColorBlendEnableEXT(cmd, 0, 1, &blend_enable);
         if (r->motion) {
             /* the motion vectors' target, as pipeline_job_fill has it */
-            VkColorComponentFlags mv_mask = blend_enable ? 0 :
+            int how = pgraph_motion_blend(blend, write_mask != 0);
+            VkColorComponentFlags mv_mask = how == PGRAPH_MOTION_KEEP ? 0 :
                 VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
-            VkBool32 mv_blend = VK_FALSE;
+            VkBool32 mv_blend = how == PGRAPH_MOTION_BLEND;
             vkCmdSetColorWriteMaskEXT(cmd, 1, 1, &mv_mask);
             vkCmdSetColorBlendEnableEXT(cmd, 1, 1, &mv_blend);
         }
@@ -3692,7 +3701,15 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
         };
         vkCmdSetColorBlendEquationEXT(cmd, 0, 1, &eq);
         if (r->motion) {
-            vkCmdSetColorBlendEquationEXT(cmd, 1, 1, &eq);
+            static const VkColorBlendEquationEXT mv_eq = {
+                .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+                .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                .colorBlendOp = VK_BLEND_OP_ADD,
+                .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+                .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+                .alphaBlendOp = VK_BLEND_OP_ADD,
+            };
+            vkCmdSetColorBlendEquationEXT(cmd, 1, 1, &mv_eq);
         }
     }
 
@@ -4391,9 +4408,8 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         }
     }
     if (extend && lo + extend->size > addr &&
-        memory_region_test_and_clear_dirty(d->vram, addr,
-                                            lo + extend->size - addr,
-                                            DIRTY_MEMORY_NV2A)) {
+        pgraph_vk_vertex_range_dirty(d, addr, lo + extend->size - addr,
+                                     true)) {
         /* A CPU write during a download/settle must not reuse an older
          * prefix. Only recheck prefix pages that this draw actually reads. */
         dirty = true;
@@ -4624,8 +4640,7 @@ static void sync_vertex_ram_buffer(PGRAPHState *pg)
 
         NV2A_VK_DPRINTF("- %d: %08"HWADDR_PRIx" %zd bytes", i, addr, size);
 
-        bool dirty = memory_region_test_and_clear_dirty(d->vram, addr, size,
-                                                        DIRTY_MEMORY_NV2A);
+        bool dirty = pgraph_vk_vertex_range_dirty(d, addr, size, false);
         bool stale = find_next_bit(r->vertex_stale_bitmap, end_bit,
                                    start_bit) < end_bit;
         bool consumed = find_next_bit(r->vertex_consumed_bitmap, end_bit,

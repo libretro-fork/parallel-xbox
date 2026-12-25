@@ -164,6 +164,151 @@ void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *r, hwaddr addr,
     }
 }
 
+/* Vertices a game writes every frame. To see a write the page is protected
+ * once it was read, and the next write to it faults: for the emulated CPU an
+ * exception and two system calls a page and frame, to learn what the frames
+ * before told. A page found written in VERTEX_HOT_AFTER frames one after
+ * another is left writable instead, its dirty bit as it is, and compared
+ * with what it held; after VERTEX_HOT_QUIET frames without a change it is
+ * protected again. */
+#define VERTEX_HOT_PAGES 2048
+#define VERTEX_HOT_AFTER 8
+#define VERTEX_HOT_QUIET 30
+
+void pgraph_vk_vertex_hot_init(PGRAPHVkState *r)
+{
+    r->vertex_hot.map = bitmap_new(r->bitmap_size);
+    r->vertex_hot.slot = g_new0(uint16_t, r->bitmap_size);
+    r->vertex_hot.seen = g_new0(struct VertexHotSeen, r->bitmap_size);
+    r->vertex_hot.slots = g_new0(struct VertexHotSlot, VERTEX_HOT_PAGES);
+    r->vertex_hot.data = g_malloc0((size_t)VERTEX_HOT_PAGES *
+                                   TARGET_PAGE_SIZE);
+    r->vertex_hot.free = g_new0(uint16_t, VERTEX_HOT_PAGES);
+    for (unsigned i = 0; i < VERTEX_HOT_PAGES; i++) {
+        r->vertex_hot.free[i] = VERTEX_HOT_PAGES - 1 - i;
+    }
+    r->vertex_hot.nfree = VERTEX_HOT_PAGES;
+}
+
+void pgraph_vk_vertex_hot_finalize(PGRAPHVkState *r)
+{
+    g_free(r->vertex_hot.map);
+    g_free(r->vertex_hot.slot);
+    g_free(r->vertex_hot.seen);
+    g_free(r->vertex_hot.slots);
+    g_free(r->vertex_hot.data);
+    g_free(r->vertex_hot.free);
+    memset(&r->vertex_hot, 0, sizeof(r->vertex_hot));
+}
+
+/* A page that is compared: whether it is other than at the last look. The
+ * game can count on a draw to read what was written before it gave the GPU
+ * the draw, not on more: with nothing given since, nothing is compared. */
+static bool vertex_hot_changed(NV2AState *d, size_t page, bool again)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    unsigned slot = r->vertex_hot.slot[page];
+    struct VertexHotSlot *h = &r->vertex_hot.slots[slot];
+    uint8_t *held = r->vertex_hot.data + (size_t)slot * TARGET_PAGE_SIZE;
+    const uint8_t *now = d->vram_ptr + page * TARGET_PAGE_SIZE;
+    unsigned put = (unsigned)retro_atomic_load_acquire_int(
+        &d->pfifo.regs[NV_PFIFO_CACHE1_DMA_PUT]);
+    unsigned kicks =
+        (unsigned)retro_atomic_load_acquire_int(&d->pfifo.guest_kicks);
+
+    if (!again && h->put == put && h->kicks == kicks) {
+        return false;
+    }
+    h->put = put;
+    h->kicks = kicks;
+    if (memcmp(held, now, TARGET_PAGE_SIZE)) {
+        /* (before the caller copies the page: a write in between is seen
+         * at the next look) */
+        memcpy(held, now, TARGET_PAGE_SIZE);
+        h->frame = pg->frame_time;
+        h->quiet = 0;
+        return true;
+    }
+    if (h->frame != pg->frame_time) {
+        h->frame = pg->frame_time;
+        if (++h->quiet == VERTEX_HOT_QUIET) {
+            /* its bit is set yet: the next look clears it, and protects */
+            clear_bit(page, r->vertex_hot.map);
+            r->vertex_hot.free[r->vertex_hot.nfree++] = slot;
+            r->vertex_hot.seen[page].run = 0;
+        }
+    }
+    return false;
+}
+
+/* Pages found written, and protected again */
+static void vertex_pages_written(void *opaque, hwaddr addr, hwaddr size)
+{
+    NV2AState *d = opaque;
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    size_t page = (r->vertex_hot_base + addr) / TARGET_PAGE_SIZE;
+    size_t end = (r->vertex_hot_base + addr + size - 1) / TARGET_PAGE_SIZE + 1;
+
+    for (; page < end; page++) {
+        struct VertexHotSeen *s = &r->vertex_hot.seen[page];
+        struct VertexHotSlot *h;
+        unsigned slot;
+
+        if (s->run && s->frame == pg->frame_time) {
+            continue;
+        }
+        s->run = s->run && s->frame == pg->frame_time - 1 ? s->run + 1 : 1;
+        s->frame = pg->frame_time;
+        if (s->run < VERTEX_HOT_AFTER || !r->vertex_hot.nfree) {
+            continue;
+        }
+        slot = r->vertex_hot.free[--r->vertex_hot.nfree];
+        h = &r->vertex_hot.slots[slot];
+        r->vertex_hot.slot[page] = slot;
+        set_bit(page, r->vertex_hot.map);
+        /* written, for good: one more fault, and none after. Then the
+         * copy: a write that came before the bit is in it. */
+        memory_region_set_client_dirty(d->vram, page * TARGET_PAGE_SIZE,
+                                       TARGET_PAGE_SIZE, DIRTY_MEMORY_NV2A);
+        retro_atomic_thread_fence_seq_cst();
+        memcpy(r->vertex_hot.data + (size_t)slot * TARGET_PAGE_SIZE,
+               d->vram_ptr + page * TARGET_PAGE_SIZE, TARGET_PAGE_SIZE);
+        h->put = h->kicks = 0;
+        h->frame = pg->frame_time;
+        h->quiet = 0;
+    }
+}
+
+/* Whether the guest wrote to whole pages of vertices since they were last
+ * asked about. again: at any time since, not only before it gave the GPU
+ * its last work. */
+bool pgraph_vk_vertex_range_dirty(NV2AState *d, hwaddr addr, hwaddr size,
+                                  bool again)
+{
+    PGRAPHVkState *r = d->pgraph.vk_renderer_state;
+    size_t page = addr / TARGET_PAGE_SIZE;
+    size_t end = (addr + size + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE;
+    bool dirty = false;
+
+    while (page < end) {
+        size_t hot = find_next_bit(r->vertex_hot.map, end, page);
+
+        if (hot > page) {
+            r->vertex_hot_base = page * TARGET_PAGE_SIZE;
+            dirty |= memory_region_test_and_clear_dirty_ranges(
+                d->vram, r->vertex_hot_base, (hot - page) * TARGET_PAGE_SIZE,
+                DIRTY_MEMORY_NV2A, vertex_pages_written, d);
+        }
+        for (page = hot; page < end && test_bit(page, r->vertex_hot.map);
+             page++) {
+            dirty |= vertex_hot_changed(d, page, again);
+        }
+    }
+    return dirty;
+}
+
 /* For a foreign consumer of the NV2A dirty bit on this range: declare the
  * vertex mirror behind guest RAM, so the next draw refreshes it. */
 void pgraph_vk_vertex_mark_stale(PGRAPHState *pg, hwaddr addr,

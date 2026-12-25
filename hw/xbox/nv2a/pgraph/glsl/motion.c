@@ -16,7 +16,9 @@
  *             in the seven a geometry stage's inputs have left where a
  *             GPU takes 64, as Vulkan lets it
  *   geometry  the two passed through
- *   fragment  location 1: xy the motion in pixels
+ *   fragment  location 1: xy the motion in pixels, w what a blended draw's
+ *             is blended by (pgraph_motion_blend): one where it is more
+ *             than half opaque, zero elsewhere
  *
  * A renderer fills prev_<member> from the matched draw and binds a second
  * colour target.
@@ -238,21 +240,30 @@ MString *pgraph_glsl_motion_source(MString *src, int stage)
         mstring_append(out,
                        "  fragMotion = vec4(mvPrev / mvCur.w - "
                        "mvCur.xy / mvCur.z, 0.0, 0.0);\n");
-        mstring_append(out, p);
+        /* main() is the last function; the colour is whole at its end */
+        s = strrchr(p, '}');
+        append_range(out, p, s);
+        mstring_append(out, "  fragMotion.a = step(0.5, fragColor.a);\n");
+        mstring_append(out, s);
         mstring_unref(src);
         return out;
     }
 }
 
 /* The constants of the frame before, for a renderer: a draw is matched by
- * its shader binding and how many draws with that binding came before it
- * in the frame. Vertices the game moved on the CPU stand still to this, as
- * does a draw without a match. */
+ * its shader binding and how many draws with it came before it in the frame,
+ * and by the geometry it draws too. Draws sorted by their distance, hair and
+ * leaves, come in another order every now and then; birds flapping their
+ * wings take another mesh. Where the two find different draws it is the one
+ * whose constants are closer. Vertices the game moved on the CPU stand still
+ * to this, as does a draw without a match. */
 #define MOTION_DRAWS 16384            /* a frame's, a power of two */
+#define MOTION_COUNTS 8192            /* the same, of different ones */
 #define MOTION_ARENA (24u << 20)
 
 typedef struct MotionDraw {
     const void *binding;
+    uint32_t geometry; /* 0: any, nth of the binding */
     unsigned nth;
     unsigned frame; /* free when not the frame's */
     uint32_t offset, size;
@@ -268,27 +279,29 @@ typedef struct MotionFrame {
 struct PgraphMotion {
     MotionFrame frames[2];
     unsigned cur;
-    /* how many draws each binding made this frame */
+    /* how many draws each binding and geometry made this frame */
     struct {
         const void *binding;
-        unsigned n;
-    } counts[1024];
+        uint32_t geometry;
+        unsigned frame, n;
+    } counts[MOTION_COUNTS];
     unsigned frame;
     float jitter[2]; /* the frame's */
     unsigned phases; /* after which the jitter starts over */
 };
 
-static unsigned slot_of(const void *binding, unsigned nth)
+static unsigned slot_of(const void *binding, uint32_t geometry, unsigned nth)
 {
-    uint64_t h = (uint64_t)(uintptr_t)binding * 0x9E3779B97F4A7C15ull;
+    uint64_t h = (uint64_t)(uintptr_t)binding * 0x9E3779B97F4A7C15ull +
+                 geometry * 0xC2B2AE3D27D4EB4Full;
 
     return (unsigned)((h >> 40) + nth * 2654435761u);
 }
 
 static MotionDraw *frame_find(MotionFrame *f, const void *binding,
-                              unsigned nth, bool add)
+                              uint32_t geometry, unsigned nth, bool add)
 {
-    unsigned at = slot_of(binding, nth), tries;
+    unsigned at = slot_of(binding, geometry, nth), tries;
 
     for (tries = 0; tries < 64; tries++) {
         MotionDraw *m = &f->draws[(at + tries) & (MOTION_DRAWS - 1)];
@@ -296,11 +309,35 @@ static MotionDraw *frame_find(MotionFrame *f, const void *binding,
         if (m->frame != f->frame) {
             return add ? m : NULL;
         }
-        if (m->binding == binding && m->nth == nth) {
+        if (m->binding == binding && m->geometry == geometry &&
+            m->nth == nth) {
             return m;
         }
     }
     return NULL;
+}
+
+/* how many there were before this one; -1: no room to tell */
+static int draw_count(PgraphMotion *mo, const void *binding,
+                      uint32_t geometry)
+{
+    unsigned at = slot_of(binding, geometry, 0), tries, now = mo->frame + 1;
+
+    for (tries = 0; tries < 16; tries++, at++) {
+        unsigned c = at & (MOTION_COUNTS - 1);
+
+        if (mo->counts[c].frame != now) {
+            mo->counts[c].frame = now;
+            mo->counts[c].binding = binding;
+            mo->counts[c].geometry = geometry;
+            mo->counts[c].n = 0;
+        }
+        if (mo->counts[c].binding == binding &&
+            mo->counts[c].geometry == geometry) {
+            return (int)mo->counts[c].n++;
+        }
+    }
+    return -1;
 }
 
 static float halton(unsigned i, unsigned base)
@@ -345,57 +382,79 @@ void pgraph_motion_free(PgraphMotion *mo)
     }
 }
 
+/* how far two draws' constants are apart */
+static float apart(const uint8_t *a, const uint8_t *b, size_t size)
+{
+    float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f }, x[4], y[4];
+    size_t at;
+    int i;
+
+    for (at = 0; at + sizeof(x) <= size; at += sizeof(x)) {
+        memcpy(x, a + at, sizeof(x));
+        memcpy(y, b + at, sizeof(y));
+        for (i = 0; i < 4; i++) {
+            float d = fabsf(x[i] - y[i]);
+
+            /* not a number, or no position: as far as anything goes */
+            sum[i] += d < 1e6f ? d : (x[i] == y[i] ? 0.0f : 1e6f);
+        }
+    }
+    return sum[0] + sum[1] + sum[2] + sum[3];
+}
+
 /* The draw about to go, its vertex constants in ubo: kept for the next
  * frame. Returns what the same draw of the frame before had, or ubo. Draws
  * in a row mostly share their constants: those are kept once, and the
  * caller hears when it has what is returned. */
 const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
-                                  const uint8_t *ubo, size_t size,
-                                  PgraphMotionLast *last, bool changed,
-                                  bool *same)
+                                  uint32_t geometry, const uint8_t *ubo,
+                                  size_t size, PgraphMotionLast *last,
+                                  bool changed, bool *same)
 {
     MotionFrame *cur = &mo->frames[mo->cur], *prev = &mo->frames[!mo->cur];
-    unsigned c = (unsigned)(((uintptr_t)binding >> 4) * 2654435761u) & 1023;
-    unsigned tries, nth = 0, now = mo->frame + 1;
+    unsigned now = mo->frame + 1;
     const uint8_t *was = NULL;
-    MotionDraw *m;
+    int i;
 
     *same = false;
-    for (tries = 0; tries < 16; tries++, c = (c + 1) & 1023) {
-        if (!mo->counts[c].binding) {
-            mo->counts[c].binding = binding;
-        }
-        if (mo->counts[c].binding == binding) {
-            nth = mo->counts[c].n++;
-            break;
-        }
-    }
     if (changed || last->frame != now) {
         last->frame = 0;
+        if (cur->used + size <= MOTION_ARENA) {
+            memcpy(cur->arena + cur->used, ubo, size);
+            last->at = (uint32_t)cur->used;
+            last->frame = now;
+            cur->used += size;
+        }
     }
-    if (tries == 16) {
-        last->prev = NULL;
-        return ubo;
+    for (i = 0; i < 2; i++) {
+        /* by the geometry, then by the order alone */
+        uint32_t g = i ? 0 : geometry | 1;
+        int nth = draw_count(mo, binding, g);
+        MotionDraw *m;
+
+        if (nth < 0) {
+            continue;
+        }
+        if (last->frame && (m = frame_find(cur, binding, g, nth, true)) &&
+            m->frame != now) {
+            m->frame = now;
+            m->binding = binding;
+            m->geometry = g;
+            m->nth = nth;
+            m->offset = last->at;
+            m->size = (uint32_t)size;
+        }
+        if ((m = frame_find(prev, binding, g, nth, false)) &&
+            m->size == size) {
+            const uint8_t *found = prev->arena + m->offset;
+
+            if (!was || (found != was && apart(ubo, found, size) <
+                                             apart(ubo, was, size))) {
+                was = found;
+            }
+        }
     }
-    if (!last->frame && cur->used + size <= MOTION_ARENA) {
-        memcpy(cur->arena + cur->used, ubo, size);
-        last->at = (uint32_t)cur->used;
-        last->frame = now;
-        cur->used += size;
-    }
-    if (last->frame && (m = frame_find(cur, binding, nth, true)) &&
-        m->frame != now) {
-        m->frame = now;
-        m->binding = binding;
-        m->nth = nth;
-        m->offset = last->at;
-        m->size = (uint32_t)size;
-    }
-    m = frame_find(prev, binding, nth, false);
-    if (m && m->size == size) {
-        was = prev->arena + m->offset;
-        *same = was == last->prev && last->prev_frame == now;
-    }
+    *same = was && was == last->prev && last->prev_frame == now;
     last->prev = was;
     last->prev_frame = now;
     return was ? was : ubo;
@@ -420,7 +479,6 @@ void pgraph_motion_frame(PgraphMotion *mo)
     mo->cur = !mo->cur;
     f = &mo->frames[mo->cur];
     f->used = 0;
-    memset(mo->counts, 0, sizeof(mo->counts));
     mo->frame++;
     f->frame = mo->frame + 1;
     motion_jitter(mo);

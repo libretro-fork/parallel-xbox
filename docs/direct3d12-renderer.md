@@ -90,7 +90,9 @@ The NV2A is sent vertices and the constants its vertex stage places them
 with, and no camera, so a surface's motion is found by running the vertex
 stage twice (`pgraph/glsl/motion.c`): once as the draw has it, once with
 the constants the same draw had in the frame before, matched by its shader
-state and its place among the frame's draws with that state. The pixel
+state and its place among the frame's draws with that state, and among those
+that draw the same vertices too; where the two find different draws, the one
+with the closer constants. The pixel
 stage writes the way back from the first to the second, in pixels, to a
 second target (what moved right by two has -2); the stages are the
 generators', rewritten as text. The jitter is as `vulkan-upscaler.md` has
@@ -99,8 +101,9 @@ copied into textures of the frame's slot, since the surfaces are drawn into
 again while the frontend reads.
 
 - vertices the game moves on the CPU, and a draw with no match, stand still
-- blended draws leave the motion of what is behind them; there is no
-  transparency mask
+- a draw blended over what is there by its alpha writes its motion where
+  that is a half or more; one blended any other way leaves the motion of what
+  is behind it. There is no transparency mask
 - the frame has the height the upscaler asks for, whatever the Internal
   Resolution option says: the surfaces' scale is a fraction (in 256ths),
   the one that brings the picture shown to that height, and every surface

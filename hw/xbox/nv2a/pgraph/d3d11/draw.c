@@ -274,17 +274,19 @@ static void apply_state(NV2AState *d)
 
         memset(&desc, 0, sizeof(desc));
         if (r->motion) {
-            /* motion vectors beside the colour: what is blended over a
-             * surface leaves that surface's */
+            /* motion vectors beside the colour */
+            int how = pgraph_motion_blend(blend, mask != 0);
+
             desc.IndependentBlendEnable = TRUE;
-            desc.RenderTarget[1].SrcBlend = D3D11_BLEND_ONE;
-            desc.RenderTarget[1].DestBlend = D3D11_BLEND_ZERO;
+            desc.RenderTarget[1].BlendEnable = how == PGRAPH_MOTION_BLEND;
+            desc.RenderTarget[1].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+            desc.RenderTarget[1].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
             desc.RenderTarget[1].BlendOp = D3D11_BLEND_OP_ADD;
             desc.RenderTarget[1].SrcBlendAlpha = D3D11_BLEND_ONE;
             desc.RenderTarget[1].DestBlendAlpha = D3D11_BLEND_ZERO;
             desc.RenderTarget[1].BlendOpAlpha = D3D11_BLEND_OP_ADD;
             desc.RenderTarget[1].RenderTargetWriteMask =
-                (blend & NV_PGRAPH_BLEND_EN) ? 0 : 3;
+                how == PGRAPH_MOTION_KEEP ? 0 : 3;
         }
         desc.RenderTarget[0].BlendEnable = !!(blend & NV_PGRAPH_BLEND_EN);
         desc.RenderTarget[0].SrcBlend = blend_factor(sfactor, false);

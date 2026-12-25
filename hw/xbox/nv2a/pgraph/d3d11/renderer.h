@@ -367,6 +367,7 @@ void pgraph_d3d11_motion_init(PGRAPHD3D11State *r);
 void pgraph_d3d11_motion_finalize(PGRAPHD3D11State *r);
 const uint8_t *pgraph_d3d11_motion_prev(PGRAPHD3D11State *r,
                                         const void *binding,
+                                        uint32_t geometry,
                                         const uint8_t *ubo, size_t size,
                                         PgraphMotionLast *last, bool changed,
                                         bool *same);
