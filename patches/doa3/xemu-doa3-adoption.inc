@@ -16,6 +16,8 @@ typedef struct Doa3AdoptionReadContext {
     struct {
         uint32_t guest;
         uint8_t *host;
+        MemoryRegion *region;
+        hwaddr offset;
     } pages[DOA3_ADOPTION_READ_PAGES];
     /* Where each record is, by its guest page and by its host page: a
      * record's index plus one, zero for none (open addressing, at most half
@@ -53,6 +55,28 @@ static bool doa3_adoption_read_refuse(Doa3AdoptionReadContext *r)
     r->failed = true;
     return false;
 }
+static void doa3_adoption_copy(uint8_t *to, const uint8_t *from, unsigned n)
+{
+    /* Nearly every read is 4 to 16 bytes: two moves that overlap, where an
+     * inline memcpy() of any size is a REP MOVS. */
+    if (n >= 8 && n <= 16) {
+        uint64_t low, high;
+        memcpy(&low, from, 8);
+        memcpy(&high, from + n - 8, 8);
+        memcpy(to, &low, 8);
+        memcpy(to + n - 8, &high, 8);
+    } else if (n >= 4 && n < 8) {
+        uint32_t low, high;
+        memcpy(&low, from, 4);
+        memcpy(&high, from + n - 4, 4);
+        memcpy(to, &low, 4);
+        memcpy(to + n - 4, &high, 4);
+    } else {
+        memcpy(to, from, n);
+    }
+}
+/* A page is translated and checked once in a pass: the CPU is stopped for all
+ * of it and nothing it writes is a page table. The bytes are read, and their owner told, at every read. */
 static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
                                      unsigned size)
 {
@@ -65,8 +89,6 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
         uint32_t guest = (address + done) & (uint32_t)TARGET_PAGE_MASK;
         unsigned n = MIN(size - done, TARGET_PAGE_SIZE - ((address + done) &
                                                           ~TARGET_PAGE_MASK));
-        /* This caches only the index of an existing identity record. The
-         * actual cloth reader below still translates and notifies every read. */
         unsigned i = r->count;
         if (r->last < r->count) {
             DOA3_ADOPTION_LOOKUP_WORK(true);
@@ -98,6 +120,8 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
             if (doa3_adoption_host_seen(r, host))
                 return doa3_adoption_read_refuse(r);
             r->pages[r->count].guest = guest;
+            r->pages[r->count].region = mr;
+            r->pages[r->count].offset = offset;
             r->pages[r->count++].host = host;
             /* (at is the empty slot the search for this page ended on) */
             r->by_guest[at] = r->count;
@@ -106,11 +130,13 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
                 at = (at + 1) & (DOA3_ADOPTION_READ_SLOTS - 1);
             r->by_host[at] = r->count;
         }
+        unsigned in = (address + done) & ~TARGET_PAGE_MASK;
         r->last = i;
+        lr_dsp_ownership_callback(NULL, r->pages[i].region,
+                                  r->pages[i].offset + in, n, false);
+        doa3_adoption_copy((uint8_t *)data + done, r->pages[i].host + in, n);
         done += n;
     }
-    if (!doa3_cloth_guest_read(NULL, address, data, size))
-        return doa3_adoption_read_refuse(r);
     return true;
 }
 typedef struct Doa3AdoptionMap {

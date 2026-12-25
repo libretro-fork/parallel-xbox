@@ -16,6 +16,9 @@ extern bool qemu_uuid_set;
 /* Exit notifiers will run with BQL held. */
 void qemu_add_exit_notifier(Notifier *notify);
 void qemu_remove_exit_notifier(Notifier *notify);
+/* Whether an exit handler runs with every other thread ended already, their
+ * locks as they left them: it may neither take one nor wait for a thread. */
+bool qemu_threads_gone(void);
 
 void qemu_add_machine_init_done_notifier(Notifier *notify);
 void qemu_remove_machine_init_done_notifier(Notifier *notify);

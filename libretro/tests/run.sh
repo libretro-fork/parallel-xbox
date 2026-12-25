@@ -213,6 +213,8 @@ case $core in
             python3 "$here/test-win32-thread-exit.py" "$here/../.." \
             "${HARNESS_CC:-x86_64-w64-mingw32-gcc}"
         wine "$work/bin/threadexit.exe"
+        python3 "$here/test-win32-exit-lock.py" "$here/../.." \
+            "${HARNESS_CC:-x86_64-w64-mingw32-gcc}" wine
         python3 "$here/test-win32-raw-socket.py" "$here/../.." \
             "${HARNESS_CC:-x86_64-w64-mingw32-gcc}" --build-only "$work/bin/rawsocket.exe"
         wine "$work/bin/rawsocket.exe"

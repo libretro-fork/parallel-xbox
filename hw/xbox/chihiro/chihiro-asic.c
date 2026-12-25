@@ -760,7 +760,7 @@ static void asic_thread(void *arg)
 
 static void asic_exit_notify(Notifier *n, void *data)
 {
-    if (!asic.thread_running) return;
+    if (!asic.thread_running || qemu_threads_gone()) return;
     qemu_mutex_lock(&asic.lock);
     asic.exiting = true;
     qemu_cond_broadcast(&asic.kick);

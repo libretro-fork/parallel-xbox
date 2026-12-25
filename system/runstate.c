@@ -677,8 +677,33 @@ void qemu_remove_exit_notifier(Notifier *notify)
     notifier_remove(notify);
 }
 
+/* Whether the process is on its way out with this thread its only one.
+ * Windows ends all others, wherever they are, before a library's exit
+ * handlers run: a lock one of them had stays taken for good. */
+bool qemu_threads_gone(void)
+{
+#ifdef _WIN32
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    FARPROC in_shutdown =
+        ntdll ? GetProcAddress(ntdll, "RtlDllShutdownInProgress") : NULL;
+
+    return in_shutdown &&
+           ((BOOLEAN (WINAPI *)(void))(void (*)(void))in_shutdown)();
+#else
+    return false;
+#endif
+}
+
 static void qemu_run_exit_notifiers(void)
 {
+    if (qemu_threads_gone()) {
+        /* the RCU thread may have been in a callback, with the lock */
+        if (!bql_locked()) {
+            bql_update_status(true);
+        }
+        notifier_list_notify(&exit_notifiers, NULL);
+        return;
+    }
     BQL_LOCK_GUARD();
     notifier_list_notify(&exit_notifiers, NULL);
 }

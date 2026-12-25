@@ -130,6 +130,7 @@ static void *memory_region_get_ram_ptr(MemoryRegion *m)
     (void)m;
     return ram;
 }
+static unsigned read_notes; /* reads their owner was told of */
 static void lr_dsp_ownership_callback(void *o, MemoryRegion *m, hwaddr a,
                                       unsigned n, bool w)
 {
@@ -137,8 +138,10 @@ static void lr_dsp_ownership_callback(void *o, MemoryRegion *m, hwaddr a,
     (void)m;
     (void)a;
     (void)n;
-    (void)w;
-    ownership++;
+    if (w)
+        ownership++;
+    else
+        read_notes++;
 }
 static void memory_region_set_dirty(MemoryRegion *m, hwaddr o, unsigned n)
 {
@@ -212,36 +215,37 @@ static void counters(void)
 }
 static void read_lookup_controls(void)
 {
- Doa3AdoptionReadContext r={0};uint8_t b[2]={0};unsigned calls=fixture_read_calls;
- counters();ram[0x500000]=0x11;assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x11);
+ Doa3AdoptionReadContext r={0};uint8_t b[2]={0};unsigned calls=read_notes;
+ counters();calls=read_notes;ram[0x500000]=0x11;assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x11);
  unsigned maps=translates;ram[0x500000]=0x22;
- assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x22&&translates==maps&&fixture_read_calls==calls+2);
- fail_read=0x500000;assert(!doa3_adoption_guest_read(&r,0x500000,b,1)&&r.failed&&fixture_read_calls==calls+3);
- assert(!doa3_adoption_guest_read(&r,0x500001,b,1)&&fixture_read_calls==calls+3);
+ assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x22&&translates==maps&&read_notes==calls+2);
+ /* one refusal is the pass's */
+ fail_map=translates+1;assert(!doa3_adoption_guest_read(&r,0x501000,b,1)&&r.failed&&read_notes==calls+2);
+ assert(!doa3_adoption_guest_read(&r,0x500001,b,1)&&read_notes==calls+2);
  counters();memset(&r,0,sizeof(r));ram[0x600000]=0x33;
  assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&doa3_adoption_guest_read(&r,0x600000,b,1));
  assert(r.count==2&&r.last==1&&doa3_adoption_guest_read(&r,0x500000,b,1)&&r.last==0);
  /* An invalid hint must fall back to the original bounded search. */
  r.last=UINT32_MAX;assert(doa3_adoption_guest_read(&r,0x600000,b,1)&&r.last==1&&b[0]==0x33);
- calls=fixture_read_calls;alias_map=translates+1;alias_shift=64;
- assert(!doa3_adoption_guest_read(&r,0x700000,b,1)&&r.failed&&fixture_read_calls==calls);
+ calls=read_notes;alias_map=translates+1;alias_shift=64;
+ assert(!doa3_adoption_guest_read(&r,0x700000,b,1)&&r.failed&&read_notes==calls);
  for(unsigned flags=0;flags<=4;flags=flags?flags*2:1){
   counters();memset(&r,0,sizeof(r));assert(doa3_adoption_guest_read(&r,0x500000,b,1));
-  assert(doa3_adoption_guest_read(&r,0x500001,b,1));calls=fixture_read_calls;fail_map=2;bad_flags=flags;
-  assert(!doa3_adoption_guest_read(&r,0x600000,b,1)&&r.failed&&fixture_read_calls==calls);
+  assert(doa3_adoption_guest_read(&r,0x500001,b,1));calls=read_notes;fail_map=2;bad_flags=flags;
+  assert(!doa3_adoption_guest_read(&r,0x600000,b,1)&&r.failed&&read_notes==calls);
  }
  counters();memset(&r,0,sizeof(r));ram[0x500fff]=0x44;ram[0x501000]=0x55;
  assert(doa3_adoption_guest_read(&r,0x500fff,b,2)&&b[0]==0x44&&b[1]==0x55&&r.count==2);
- calls=fixture_read_calls;maps=translates;ram[0x501000]=0x66;
- assert(doa3_adoption_guest_read(&r,0x500fff,b,2)&&b[1]==0x66&&fixture_read_calls==calls+1&&translates==maps);
+ calls=read_notes;maps=translates;ram[0x501000]=0x66;
+ assert(doa3_adoption_guest_read(&r,0x500fff,b,2)&&b[1]==0x66&&read_notes==calls+2&&translates==maps);
  /* Count lookup work only, never infer latency from these operation counts. */
- counters();memset(&r,0,sizeof(r));lookup_last_checks=lookup_linear_checks=0;calls=fixture_read_calls;
+ counters();memset(&r,0,sizeof(r));lookup_last_checks=lookup_linear_checks=0;calls=read_notes;
  unsigned baseline=0;
  for(unsigned page=0;page<64;page++)for(unsigned repeat=0;repeat<16;repeat++){
   assert(doa3_adoption_guest_read(&r,0x100000+page*4096+repeat,b,1));
   baseline+=repeat?page+1:page;
  }
- assert(r.count==64&&translates==64&&fixture_read_calls==calls+1024);
+ assert(r.count==64&&translates==64&&read_notes==calls+1024);
  assert(lookup_linear_checks+lookup_last_checks<baseline);
  printf("PASS read last-index: %u linear + %u hint checks versus %u original linear comparisons, all1024 fresh reads and64 admissions retained\n",lookup_linear_checks,lookup_last_checks,baseline);
  /* The slot tables: every record found again in any order, none admitted
@@ -257,8 +261,8 @@ static void read_lookup_controls(void)
  assert(r.count==DOA3_ADOPTION_READ_PAGES&&translates==DOA3_ADOPTION_READ_PAGES);
  assert(lookup_linear_checks<16*5*DOA3_ADOPTION_READ_PAGES);
  printf("PASS read slots: %u comparisons for %u reads of %u pages\n",lookup_linear_checks,5*DOA3_ADOPTION_READ_PAGES,DOA3_ADOPTION_READ_PAGES);
- calls=fixture_read_calls;
- assert(!doa3_adoption_guest_read(&r,0x100000+DOA3_ADOPTION_READ_PAGES*4096,b,1)&&r.failed&&fixture_read_calls==calls);
+ calls=read_notes;
+ assert(!doa3_adoption_guest_read(&r,0x100000+DOA3_ADOPTION_READ_PAGES*4096,b,1)&&r.failed&&read_notes==calls);
  counters();memset(&r,0,sizeof(r));
  assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
 }

@@ -36,6 +36,7 @@
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 #include "qemu/osdep.h"
+#include "system/system.h"
 #include "qemu/bswap.h"
 #include "qemu/thread.h"
 #include "qemu/timer.h"
@@ -1332,7 +1333,7 @@ bool chihiro_netboard_init(const char *firmware_path, const char serial[16],
 
 void chihiro_netboard_exit(void)
 {
-    if (!nb_present) return;
+    if (!nb_present || qemu_threads_gone()) return;
     bool was_running;
     if (nb_tick) {
         timer_free(nb_tick);
