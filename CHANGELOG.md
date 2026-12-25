@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fog on what a vertex program draws without writing any (Blade II's character shadows): it takes the fog the vertices before it left, as the console's graphics chip does, not that of no distance. One value a draw, the mean of the last six vertices', where the chip has one for each.
+- Indexed triangles, quads and strips a game draws one after another with nothing in between are one draw, as ranges of vertices already were. For scenes of many small pieces.
 - Cylinder wrap: a texture coordinate a game asks to have interpolated the short way round, over the seam of a texture that repeats, is. Without it the whole texture is squeezed into the strip at the seam (the bands over the sea in Yager). On every renderer but Direct3D 9, which has no geometry stage.
 - Both CPU cores: RCPSS, RCPPS, RSQRTSS and RSQRTPS give the Pentium III's 12-bit results, not the exact quotient. A game that replays recorded inputs through its physics (Colin McRae Rally 3's Super Special Stage) goes another way with any other. They are faster, too.
 - Vertex state programs, which some games compute constants with (NBA Jam's player shadows), have their address register, which always read 0, and `r11` and `r12`; one that used `r12` crashed the core.

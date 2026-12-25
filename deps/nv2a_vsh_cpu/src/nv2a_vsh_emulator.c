@@ -41,12 +41,17 @@ static inline void fetch_value(float *out, const Nv2aVshExecutionState *state,
                                const Nv2aVshInput *input) {
   const float *in;
 
+  static const float kNothing[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
   switch (input->type) {
     default:
-      assert(!"Invalid input type");
+      in = kNothing;
+      break;
 
     case NV2ART_TEMPORARY:
-      if (input->index == 12) {
+      if (input->index > 12) {
+        in = kNothing;  // there is no such register
+      } else if (input->index == 12) {
         in = state->output_regs;
       } else {
         in = &state->temp_regs[input->index * 4];
@@ -86,19 +91,23 @@ static inline void apply_operation(Nv2aVshExecutionState *state,
     float *outreg;
     switch (out->type) {
       case NV2ART_INPUT:
-        assert(!"Attempt to write to input register.");
-
       case NV2ART_NONE:
+      default:
         continue;
 
       case NV2ART_OUTPUT:
-        assert(out->index < 13 && "Invalid result register target.");
+        if (out->index >= 13) {
+          continue;  // there is no such output
+        }
         outreg = &state->output_regs[out->index * 4];
         break;
 
       case NV2ART_TEMPORARY:
-        assert(out->index < 12 && "Invalid temp register target.");
-        outreg = &state->temp_regs[out->index * 4];
+        if (out->index > 12) {
+          continue;  // there is no such register
+        }
+        outreg = out->index == 12 ? state->output_regs
+                                  : &state->temp_regs[out->index * 4];
         break;
 
       case NV2ART_CONTEXT:
@@ -111,10 +120,6 @@ static inline void apply_operation(Nv2aVshExecutionState *state,
       case NV2ART_ADDRESS:
         outreg = state->address_reg;
         break;
-
-      default:
-        assert(!"Invalid output type");
-        return;
     }
 
     if (out->writemask & NV2AWM_X) {

@@ -334,6 +334,9 @@ typedef struct PGRAPHState {
     /* Set by NV097_SET_FOG_PARAMS, which writes NV_PGRAPH_FOGPARAM0/1, the
      * only registers fogParam derives from. */
     bool fog_params_dirty;
+    /* Added to fogParam.x for a draw whose program writes no fog
+     * (fog-carry.c); 0 for any other. Not a register: not saved. */
+    float fog_carry_bias;
 
     VertexAttribute vertex_attributes[NV2A_VERTEXSHADER_ATTRIBUTES];
     uint16_t compressed_attrs;

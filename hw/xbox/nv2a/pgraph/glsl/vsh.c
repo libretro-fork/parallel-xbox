@@ -804,6 +804,9 @@ void pgraph_glsl_set_vsh_uniform_values(PGRAPHState *pg, const VshState *state,
         uint32_t param_0 = pgraph_reg_r(pg, NV_PGRAPH_FOGPARAM0);
         uint32_t param_1 = pgraph_reg_r(pg, NV_PGRAPH_FOGPARAM1);
         values->fogParam[0][0] = *(float *)&param_0;
+        if (pg->fog_carry_bias != 0.0f) {
+            values->fogParam[0][0] += pg->fog_carry_bias;
+        }
         values->fogParam[0][1] = *(float *)&param_1;
     }
 

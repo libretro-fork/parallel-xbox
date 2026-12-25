@@ -499,6 +499,7 @@ SOURCES_TARGET := \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/uniform-cache.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/vsh-ff.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/vsh-prog.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/fog-carry.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/glsl/vsh.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/null/renderer.c \
 	$(CORE_DIR)/hw/xbox/nv2a/pgraph/pgraph.c \

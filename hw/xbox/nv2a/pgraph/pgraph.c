@@ -32,6 +32,7 @@
 #include "cost.h"
 #include "swizzle.h"
 #include "nv2a_vsh_emulator.h"
+#include "fog-carry.h"
 #include "seed.h"
 
 #define PG_GET_MASK(reg, mask) GET_MASK(pgraph_reg_r(pg, reg), mask)
@@ -517,6 +518,7 @@ void pgraph_init(NV2AState *d)
     g_nv2a = d;
 
     PGRAPHState *pg = &d->pgraph;
+    pgraph_fog_carry_reset(pg);
     /* every page ahead until the first rebuild: an access before the
      * renderer has surfaces at most asks for a download of nothing */
     for (unsigned long w = 0; w < PGRAPH_CPU_WORDS; w++) {
@@ -935,6 +937,67 @@ static void pgraph_method_inc(MethodFunc handler, uint32_t end,
     }                                                          \
     DEF_METHOD_INT(gclass, name)
 
+/* A list or strip of indices that the next one follows with nothing in
+ * between, END, BEGIN and its first indices, goes on as one draw: a game's
+ * many small strips are few draws then. words: from END's argument on.
+ * Returns the words taken, 0 to draw. */
+#define PGRAPH_JOIN_MAX 0x8000 /* of indices, before the next strip */
+static size_t pgraph_join_elements(PGRAPHState *pg, unsigned int subchannel,
+                                   const uint32_t *words, size_t available)
+{
+    uint32_t begin, element, first, last, raster;
+    unsigned int length = pg->inline_elements_length, method;
+
+    if (available < 5 || !length || length > PGRAPH_JOIN_MAX ||
+        pg->draw_arrays_length || pg->inline_buffer_length ||
+        pg->inline_array_length) {
+        return 0;
+    }
+    begin = ldl_le_p(words + 1);
+    element = ldl_le_p(words + 3);
+    if (begin != (1u << 18 | subchannel << 13 | NV097_SET_BEGIN_END) ||
+        ldl_le_p(words + 2) != pg->primitive_mode ||
+        (element & 0xA003E003) != subchannel << 13 || /* a method's header */
+        !((element >> 18) & 0x7FF)) {
+        return 0;
+    }
+    method = element & 0x1FFC;
+    if (method != NV097_ARRAY_ELEMENT16 && method != NV097_ARRAY_ELEMENT32) {
+        return 0;
+    }
+    switch (pg->primitive_mode) {
+    case PRIM_TYPE_TRIANGLES:
+        return length % 3 ? 0 : 3;
+    case PRIM_TYPE_QUADS:
+        return length % 4 ? 0 : 3;
+    case PRIM_TYPE_TRIANGLE_STRIP:
+        break;
+    default:
+        return 0;
+    }
+    raster = pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER);
+    if (raster & (NV_PGRAPH_SETUPRASTER_FRONTFACEMODE |
+                  NV_PGRAPH_SETUPRASTER_BACKFACEMODE)) {
+        return 0; /* the triangles in between would show as lines or points */
+    }
+    /* Triangles without area in between, an even number of vertices up to
+     * the next strip: its winding and flat colours stay its own. */
+    first = ldl_le_p(words + 4);
+    if (method == NV097_ARRAY_ELEMENT16) {
+        first &= 0xFFFF;
+    }
+    last = pg->inline_elements[length - 1];
+    pg->inline_elements[length++] = last;
+    if (!(length & 1)) {
+        pg->inline_elements[length++] = last;
+    }
+    pg->inline_elements[length++] = first;
+    pg->inline_elements_length = length;
+    pg->inline_elements_min = MIN(pg->inline_elements_min, first);
+    pg->inline_elements_max = MAX(pg->inline_elements_max, first);
+    return 3;
+}
+
 int pgraph_method(NV2AState *d, unsigned int subchannel,
                    unsigned int method, uint32_t parameter,
                    uint32_t *parameters, size_t num_words_available,
@@ -1108,6 +1171,14 @@ int pgraph_method(NV2AState *d, unsigned int subchannel,
         if (handler == NULL)
             return num_processed;
         size_t num_words_consumed = 1;
+        if (method == NV097_SET_BEGIN_END && num_words_available == 1 &&
+            parameter == NV097_SET_BEGIN_END_OP_END) {
+            size_t joined = pgraph_join_elements(pg, subchannel, parameters,
+                                                 max_lookahead_words);
+            if (joined) {
+                return joined;
+            }
+        }
         handler(d, pg, subchannel, method, parameter, parameters,
                 num_words_available, &num_words_consumed, inc);
 
@@ -2872,6 +2943,7 @@ DEF_METHOD(NV097, SET_BEGIN_END)
             return;
         }
         nv2a_profile_inc_counter(NV2A_PROF_BEGIN_ENDS);
+        pgraph_fog_carry_end(d);
         pgraph_renderer(&d->pgraph)->ops.draw_end(d);
         pgraph_reset_inline_buffers(pg);
         pg->primitive_mode = PRIM_TYPE_INVALID;
@@ -2883,6 +2955,7 @@ DEF_METHOD(NV097, SET_BEGIN_END)
         assert(parameter <= NV097_SET_BEGIN_END_OP_POLYGON);
         pg->primitive_mode = parameter;
         pgraph_reset_inline_buffers(pg);
+        pgraph_fog_carry_begin(pg);
         pgraph_renderer(&d->pgraph)->ops.draw_begin(d);
     }
 }
