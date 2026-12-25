@@ -224,6 +224,12 @@ typedef struct PGRAPHD3D11State {
     D3D11ShaderBinding *shader_entries;
     D3D11ShaderBinding *shader_binding;
     bool sibling_retry; /* drawn with a sibling: look again next draw */
+#ifdef PGRAPH_D3D12
+    /* draws whose shaders are being built (shaders.c) */
+    struct D3D11Late *late;
+    bool late_bound;    /* shader_binding is not built, the device has not
+                         * its stages */
+#endif
     /* the frontend's temporal upscaler takes the frames (motion.c) */
     bool motion, motion_reset;
     /* host pixels per guest pixel, in 256ths: the Internal Resolution

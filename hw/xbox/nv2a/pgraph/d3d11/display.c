@@ -428,6 +428,12 @@ void pgraph_d3d11_present(NV2AState *d)
 #endif
     pgraph_d3d11_seed_service(pg);
 #ifdef PGRAPH_D3D12
+    if (x12_behind(r->ctx)) {
+        /* the picture is not whole yet: the last one stays, and this is
+         * asked again when a pipeline state comes */
+        retro_atomic_store_relaxed_int(&pg->scanout_changed, 1);
+        return;
+    }
     {
         int pick = slot_pick(r);
 

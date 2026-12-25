@@ -163,7 +163,7 @@ retro_atomic_int_t nv2a_libretro_waiter;
 static inline void pfifo_idle_wait(NV2AState *d)
 {
     const PGRAPHRenderer *renderer = pgraph_renderer(&d->pgraph);
-    bool report_pending = false;
+    bool report_pending = false, guest_waits = false;
 
     if (!d->pgraph.host_flip_pending &&
         d->pgraph.reports_pending && renderer &&
@@ -210,12 +210,16 @@ static inline void pfifo_idle_wait(NV2AState *d)
          * this pass took marked done, a full fence, then the look at the
          * waiter flag, which that thread stores and fences before it looks
          * (nv2a_libretro_guest_busy) */
-        if (!report_pending) {
+        if (!report_pending && renderer && renderer->ops.guest_waits &&
+            renderer->ops.guest_waits(d)) {
+            guest_waits = true;
+        }
+        if (!report_pending && !guest_waits) {
             retro_atomic_store_release_int(&d->pfifo.guest_done,
                                            d->pfifo.guest_seen);
         }
         retro_atomic_thread_fence_seq_cst();
-        if (!report_pending &&
+        if (!report_pending && !guest_waits &&
             retro_atomic_load_relaxed_int(&nv2a_libretro_waiter)) {
             qemu_notify_event();
         }

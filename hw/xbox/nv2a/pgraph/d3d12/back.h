@@ -62,7 +62,34 @@ void x12_query_begin(void *x, void *q);
 void x12_query_end(void *x, void *q);
 HRESULT x12_query_data(void *x, void *q, void *data);
 void x12_flush(void *x);
+/* The next draws' shaders are not built: build() is asked for them until it
+ * returns 1, or -1 for draws that are not to be. Until x12_set() has others.
+ * refs: the draws that need it; the back's. */
+typedef struct X12Built {
+    void *vs, *gs, *ps;
+    unsigned input_mask;     /* the attributes the vertex stage reads */
+    const void *cb[2];       /* the stages' constants */
+    size_t cb_size[2];
+} X12Built;
+typedef struct X12Front {
+    unsigned refs;
+    int (*build)(struct X12Front *f, X12Built *out);
+} X12Front;
+void x12_late_shaders(void *x, X12Front *f);
+/* every draw to the GPU and through it, whatever that waits for */
+void x12_settle(void *x);
+/* a worker of the front's has built something. The waker is taken while the
+ * device is sure to be there, before the result is handed over. */
+typedef struct X12Waker {
+    void (*wake)(void *);
+    void *arg;
+} X12Waker;
+X12Waker x12_waker(void *x);
+void x12_made(const X12Waker *w);
 void x12_flip(void *x);
+/* Whether draws made are still to reach the GPU, for want of a pipeline
+ * state. Those that have come since are given to it. */
+int x12_behind(void *x);
 int x12_flip_ready(void *x);
 void x12_flip_hold(void *x);
 void x12_flip_waker(void *x, void (*wake)(void *), void *arg);

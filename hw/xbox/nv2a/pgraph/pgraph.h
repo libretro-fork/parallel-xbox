@@ -166,6 +166,9 @@ typedef struct PGRAPHRenderer {
          * Pending results keep guest work outstanding across interruptible
          * eventcount parks; unsubmitted work waits for the next FIFO kick. */
         int (*poll_pending_report)(NV2AState *d);
+        /* Optional, owner thread only: the guest's work is not done though
+         * the thread has nothing to do. The renderer kicks it when it is. */
+        bool (*guest_waits)(NV2AState *d);
         /* Optional: build a vertex program's shaders at upload time. */
         void (*prewarm_vertex_program)(NV2AState *d);
         void (*surface_flush)(NV2AState *d);

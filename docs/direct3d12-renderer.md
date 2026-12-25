@@ -125,8 +125,28 @@ this order, with
 A picture is short of something for the frames until then. That is only for
 pictures drawn anew each frame (`pgraph_d3d11_may_leave_out`: a surface
 drawn to in more than two frames running); one a game draws once and then
-samples or shows would stay short of it, and there the draw still makes its
-pipeline state, as all do with Smooth First Play off.
+samples or shows would stay short of it. There, for the renderer's own
+passes, and for every draw with Smooth First Play off, the draw is kept:
+
+- What it has bound is noted (`X12Late`): root addresses, views, vertex and
+  index ranges, and the recipe of its pipeline state. The open command list
+  is closed before it and another opened after it (`late_draw`), and the
+  thread goes on drawing.
+- Closed lists and kept draws stand in line (`line`) and go to the GPU in
+  that order as the states come (`queue_run`): a scene's missing ones are
+  made by all workers at once, where each stopped the draw thread before.
+  With nothing in line a list is submitted as it is closed.
+- A draw whose shaders are not built either is kept with the values its
+  uniforms have (`D3D11Late` in `d3d11/shaders.c`). The front is asked for
+  the shaders until its worker has them (`late_build`), and the constants
+  are laid out then.
+- While something is in line no picture is handed over (`x12_behind`): the
+  last one stays, the game goes on up to its next flip but one, and the
+  worker that makes a state wakes the thread.
+
+So the draw thread makes no pipeline state and builds no shader, but where
+the host gives it no thread. It stands still for them in one place: when a
+surface is read back to RAM and a draw to it waits in line.
 
 Up to 8 workers make them, as many as the host has threads over three. The
 first takes only what draws ask for. The others get their work at flips
@@ -146,15 +166,18 @@ plays (`case_due`): most are never drawn with. They are not written to the seed 
 drawn with. The log says how many there were and how many were of use, and
 how many draws went with a pipeline state like theirs or were left out.
 
-`XEMU_D3D12_SLOW_PSO` (ms) makes each take that long and
-`XEMU_D3D12_PSO_WORKERS` sets the number of workers, both for tests.
+`XEMU_D3D12_SLOW_PSO` (ms) makes each take that long,
+`XEMU_D3D12_PSO_WORKERS` sets the number of workers, and
+`XEMU_D3D12_HOLD_GUEST` has the game wait while draws are in line, so that
+the pictures of a harness whose frames take no time can be checked by
+number. All are for tests.
 
 ## What is not in it
 
 - everything the Direct3D 11 renderer lacks
-- the shaders and pipeline states of a picture's first two frames are made
-  at its draws when nothing made them ahead: at the start of the Xbox, and
-  right after a savestate is loaded
+- the first pictures of a scene whose shaders nothing made ahead come when
+  the workers have them, the last one staying until then: at the start of
+  the Xbox, and right after a savestate is loaded
 - the renderer waits for the GPU where it reads a surface back for the CPU,
   and would where a ring of allocators, upload pages or descriptor tables
   has come round to an entry the GPU still uses; see "Pacing".
@@ -170,6 +193,11 @@ game ran ahead of the GPU until a ring was full and then stood still in the
 middle of a frame, for as long as the GPU needed for a page of constants.
 The rings hold more than the frames that can be on their way, and their
 first pages are made when the renderer starts.
+
+A list goes to the GPU before the flip, too, when it has nearly nothing to
+do: after 128 draws, or 64 and a change of target, while at most one list is
+still on the GPU (`submit_early`), as on Vulkan. Submitted whole at the flip
+a frame's drawing only began when the CPU was through with it.
 
 ## Pipeline states in the seed file
 
@@ -220,6 +248,17 @@ GPU has run the last command list with a draw that read from it. The front
 writes a buffer only when a value in it changes, so a menu's draws go many
 frames, and many pages, without a write. `XEMU_D3D12_CB_PAGE` (a test's)
 makes the pages small.
+
+## Where the CPU writes
+
+Constants, vertices and indices go to the GPU upload heap where the device
+has one (`gpu_upload_there`): memory of the GPU's that the CPU writes, on a
+system with Resizable BAR, a runtime with `D3D12_FEATURE_D3D12_OPTIONS16`
+and a driver that offers it. Every draw reads them, and from the upload heap
+each read crosses the bus. Without one, or when it is full, they are in the
+upload heap as before. What textures are copied from is always there. The
+log says at shutdown which it was; `XEMU_D3D12_GPU_UPLOAD=0` turns it off.
+vkd3d has none, so the tests run without.
 
 ## What a session cost
 

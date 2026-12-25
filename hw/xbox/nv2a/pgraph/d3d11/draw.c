@@ -1078,6 +1078,9 @@ static bool prepare_draw(NV2AState *d, const AttrSource *src,
         return false;
     }
 #ifdef PGRAPH_D3D12
+    if (r->late_bound) {
+        return true;
+    }
     /* everything of the draw is bound: its pipeline state is known. One
      * not made yet is made on a worker, the draw going with the sibling's
      * shaders; the sibling's layout is its own */

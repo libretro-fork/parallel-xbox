@@ -1697,9 +1697,18 @@ d11_want() {
             echo "FAIL: Direct3D $dn $d11_what: $want expected, $(grep "^${want%%=*}=" "$d11_log")"; exit 1; }
     done
 }
+# Neither a shader nor a pipeline state is made on Direct3D 12's draw thread
+d12_none_at_a_draw() { # <log>
+  grep -Eq "shader seed: .*, 0 built at a draw" "$1" &&
+    grep -q "pipeline states: 0 made at a draw" "$1" || {
+    echo "FAIL: Direct3D 12 compiled at a draw: $(grep -E 'shader seed: |made at a draw' "$1")"; exit 1; }
+}
 d3d_run() {
   dn=$1
   d11="--d3d$dn --opt xemu_renderer=d3d$dn"
+  # The game goes on while draws wait for a pipeline state; the harness's
+  # frames take no time, so those checked by number have it wait
+  export XEMU_D3D12_HOLD_GUEST=1
   echo "== the display, Direct3D $dn"
   set +e
   timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
@@ -1903,6 +1912,8 @@ d3d_run() {
      # On a driver that takes long to compile (XEMU_D3D12_SLOW_PSO, ms) a
      # draw goes with another pipeline state or is left out until its own
      # is there: from pictures drawn anew each frame, never for good.
+     # Those of any other are kept until it is, and nothing is made at a
+     # draw: not in the first run either, of a ROM nothing knows.
      echo "== a driver that compiles slowly, Direct3D $dn"
      XEMU_D3D12_SLOW_PSO=100 XEMU_D3D12_PSO_WORKERS=2 timeout 600 $h \
        "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
@@ -1917,6 +1928,11 @@ d3d_run() {
        "pixel_460_320_120=0xff0000" "pixel_690=0xff0000" \
        "pixel_770=0x001cff" "pixel_1090=0x000000" "pixel_1250=0x828282" \
        "pixel_1410=0x0000ff" "pixel_1470=0x0000ff" "peek_0x300014=0xff0000ff"
+     for log in "" _cb _slow; do
+       d12_none_at_a_draw "$work/gpu_d${dn}$log.txt"
+     done
+     grep -Eq "d3d12: [1-9][0-9]* draws kept until" "$work/gpu_d${dn}_slow.txt" || {
+       echo "FAIL: Direct3D $dn: no draw waited for a slow driver's pipeline state"; exit 1; }
      # A frame is handed over as the renderer's own texture: one the
      # frontend still has must not be drawn into. The harness reads each
      # again when it is done with it, and fails the run when it changed.
@@ -1980,8 +1996,8 @@ d3d_run() {
        d11_want "$work/gpu_d${dn}_seed_$pass.txt" "seed, $pass run" \
          "pixel_460_320_120=0xff0000"
      done
-     # (Direct3D 12 builds none at a draw of a picture drawn each frame)
-     atdraw='[1-9][0-9]*'; [ "$dn" = 12 ] && atdraw='[0-9]+'
+     # (Direct3D 12 builds none at a draw)
+     atdraw='[1-9][0-9]*'; [ "$dn" = 12 ] && atdraw=0
      grep -Eq "shader seed: [1-9][0-9]* states \([1-9][0-9]* new\), 0 built ahead, $atdraw built at a draw" \
        "$work/gpu_d${dn}_seed_first.txt" || {
        echo "FAIL: Direct3D $dn: the first run wrote no shader seed"; exit 1; }
@@ -1989,13 +2005,12 @@ d3d_run() {
        "$work/gpu_d${dn}_seed_second.txt" || {
        echo "FAIL: Direct3D $dn: seeded states were built at a draw: $(grep 'shader seed' "$work/gpu_d${dn}_seed_second.txt")"; exit 1; }
      if [ "$dn" = 12 ]; then
-       # ...and so are its pipeline states. At draws either run makes only
-       # those of its first frames, before the game has a name
-       p1=$(sed -n 's/.*pipeline states: \([0-9]*\) made at a draw.*/\1/p' "$work/gpu_d12_seed_first.txt")
-       p2=$(sed -n 's/.*pipeline states: \([0-9]*\) made at a draw.*/\1/p' "$work/gpu_d12_seed_second.txt")
+       # ...and so are its pipeline states
+       d12_none_at_a_draw "$work/gpu_d12_seed_first.txt"
+       d12_none_at_a_draw "$work/gpu_d12_seed_second.txt"
        grep -Eq "pipeline states: .* [1-9][0-9]* more from the game's seed" \
-         "$work/gpu_d12_seed_second.txt" && [ "${p2:-99}" -le "${p1:-0}" ] || {
-         echo "FAIL: Direct3D 12: the seed's pipeline states were made at a draw: ${p1:-?} the first time, ${p2:-?} the second"; exit 1; }
+         "$work/gpu_d12_seed_second.txt" || {
+         echo "FAIL: Direct3D 12: the seed's pipeline states were not made: $(grep 'pipeline states:' "$work/gpu_d12_seed_second.txt")"; exit 1; }
        # ...and the textures it samples lie in blocks
        grep -Eq "textures: .* [1-9][0-9]* placed in [1-9]" \
          "$work/gpu_d12_seed_second.txt" || {

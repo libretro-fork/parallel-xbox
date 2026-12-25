@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Direct3D 12: the draw thread compiles nothing any more. A new scene, a loaded savestate, a picture drawn only once and the renderer's own passes still had it make shaders and pipeline states (22 in one session of Dead or Alive 3, the longest 78 ms). Such a draw is now kept, and handed to the GPU in its place among the others when a worker has what it needs; all workers build a scene's missing ones at once, and the last picture stays until they are there.
+- Direct3D 12: constants, vertices and indices are in the graphics card's memory where the system allows it (Resizable BAR and a recent Windows and driver), as on Vulkan. Every draw read them over the bus.
+- Direct3D 12: the GPU is given a frame's drawing in parts as it runs out of work, as on Vulkan, not all of it at the flip.
 - The two signed blend equations, which add a pixel's bytes to the surface's or take them away as numbers from -128 to 127: they were done as ordinary ones, whose result is another for any byte above 127 (the white and blue specks on the step edges of the palace floor in Dead or Alive 2 Ultimate, Scaler's shadow). On every renderer.
 - The graphics chip's colour space conversion: a draw whose colours and textures are Y, Cb and Cr comes out RGB. Its video was right before, but fog and constants a game gives as YCbCr were taken for RGB (WWF Raw's videos in the arena came out green with a red flash).
 - Fog on what a vertex program draws without writing any: vertices the fixed function drew before it leave theirs too (the pale patch that follows the cars in V-Rally 3).

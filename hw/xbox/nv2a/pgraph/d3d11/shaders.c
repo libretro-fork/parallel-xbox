@@ -762,8 +762,16 @@ static void spec_worker_fn(void *opaque)
             job->gen) {
             binding_build(job->device, job->gen, &job->built, false);
         }
-        /* as many slots as the ring holds numbers: always room */
-        retro_spsc_write(&spec_out, &slot, sizeof(slot));
+        {
+#ifdef PGRAPH_D3D12
+            X12Waker wake = x12_waker(job->device);
+#endif
+            /* as many slots as the ring holds numbers: always room */
+            retro_spsc_write(&spec_out, &slot, sizeof(slot));
+#ifdef PGRAPH_D3D12
+            x12_made(&wake);
+#endif
+        }
     }
 }
 
@@ -931,6 +939,13 @@ static bool spec_pending(uint64_t hash)
     return false;
 }
 
+#ifdef PGRAPH_D3D12
+static void uniform_values(PGRAPHState *pg, const VshState *vsh,
+                           const int *vsh_locs, const int *psh_locs,
+                           VshUniformValues *vsh_out,
+                           PshUniformValues *psh_out);
+#endif
+
 /* states built at the draw that first met them, for the log at shutdown */
 static unsigned built_at_draw;
 /* ...and first meetings drawn through the stage that runs any program */
@@ -955,6 +970,114 @@ static void runs_any_program(D3D11ShaderBinding *ab, const VshState *vsh)
         ab->vsh.ubo_dirty = true;
     }
 }
+
+#ifdef PGRAPH_D3D12
+/* A draw whose shaders are not built, with nothing else to draw it by, on a
+ * target that is not drawn again and again: kept by the back until the
+ * worker is through (X12Front). What it draws with is all there but the
+ * places its uniforms have. */
+#define LATE_SLOTS 256
+
+typedef struct D3D11Late {
+    X12Front front;
+    PGRAPHD3D11State *r;
+    uint64_t hash;
+    ShaderState state;
+    VshUniformValues vsh;
+    PshUniformValues psh;
+    float jitter[4];
+} D3D11Late;
+
+/* The draw thread, from the back */
+static int late_build(X12Front *f, X12Built *out)
+{
+    D3D11Late *l = container_of(f, D3D11Late, front);
+    PGRAPHD3D11State *r = l->r;
+    LruNode *node = lru_lookup(&r->shader_cache, l->hash, &l->state);
+    D3D11ShaderBinding *b = container_of(node, D3D11ShaderBinding, node);
+    unsigned k;
+
+    if (!b->initialized) {
+        spec_land(r);
+    }
+    if (!b->initialized) {
+        spec_queue(r, l->hash, &l->state);
+        return 0;
+    }
+    if (b->failed) {
+        return -1;
+    }
+    apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &l->vsh,
+                   VshUniform__COUNT);
+    apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &l->psh,
+                   PshUniform__COUNT);
+    if (b->prev_loc > 0 && (size_t)b->jitter_loc + 16 <= b->vsh.ubo_size) {
+        /* its first frame: where it is is where it was */
+        for (k = 0; k < b->prev_members; k++) {
+            memcpy(b->vsh.ubo + b->prev_map[k].to,
+                   b->vsh.ubo + b->prev_map[k].from, b->prev_map[k].bytes);
+        }
+        memcpy(b->vsh.ubo + b->jitter_loc, l->jitter, sizeof(l->jitter));
+    }
+    /* the next draw's own go to its buffer whole */
+    b->vsh.ubo_dirty = b->psh.ubo_dirty = true;
+    out->vs = b->vs;
+    out->gs = b->gs;
+    out->ps = b->ps;
+    out->input_mask = b->vsh.input_mask;
+    out->cb[0] = b->vsh.ubo;
+    out->cb_size[0] = b->vsh.cb ? b->vsh.ubo_size : 0;
+    out->cb[1] = b->psh.ubo;
+    out->cb_size[1] = b->psh.cb ? b->psh.ubo_size : 0;
+    return 1;
+}
+
+static D3D11ShaderBinding *late_binding(PGRAPHD3D11State *r,
+                                        D3D11ShaderBinding *b, uint64_t hash)
+{
+    spec_queue(r, hash, &b->state);
+    b->topology = topology_for_state(&b->state);
+    b->vsh.input_mask = ~0u; /* not known: every array the draw has */
+    r->sibling_retry = true;
+    r->late_bound = true;
+    return b;
+}
+
+/* The bound state's values for the draw, which the back keeps it with */
+static void late_bind(PGRAPHState *pg, D3D11ShaderBinding *b)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    int locs[MAX(VshUniform__COUNT, PshUniform__COUNT)];
+    D3D11Late *l = NULL;
+    unsigned i;
+
+    for (i = 0; i < LATE_SLOTS && !l; i++) {
+        if (!r->late[i].front.refs) {
+            l = &r->late[i];
+        }
+    }
+    if (!l) {
+        x12_settle(r->ctx);
+        l = &r->late[0];
+    }
+    for (i = 0; i < ARRAY_SIZE(locs); i++) {
+        locs[i] = 1;
+    }
+    l->front.build = late_build;
+    l->r = r;
+    l->state = b->state;
+    l->hash = xxh3_64((const uint8_t *)&l->state, sizeof(l->state), 0);
+    uniform_values(pg, &b->state.vsh, locs, locs, &l->vsh, &l->psh);
+    memset(l->jitter, 0, sizeof(l->jitter));
+    if (r->motion && r->color_binding) {
+        pgraph_d3d11_motion_jitter(r, &l->jitter[0], &l->jitter[1]);
+        l->jitter[0] *= 2.0f / (float)(SURF_W(r->color_binding));
+        l->jitter[1] *= 2.0f / (float)(SURF_H(r->color_binding));
+    }
+    x12_late_shaders(r->ctx, &l->front);
+    ID3D11DeviceContext_IASetPrimitiveTopology(r->ctx, b->topology);
+}
+#endif
 
 /* The binding to draw an unbuilt state with. */
 static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
@@ -1042,6 +1165,8 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
             spec_queue(r, hash, &own);
             return NULL;
         }
+        /* the draw is kept until the worker has built it */
+        return late_binding(r, b, hash);
 #endif
     }
     from = cost_now();
@@ -1088,16 +1213,56 @@ static D3D11ShaderBinding *runs_any_instead(PGRAPHD3D11State *r,
     return ab;
 }
 
+/* The draw's values of the uniforms a state's stages can have, those with a
+ * place in locs */
+static void uniform_values(PGRAPHState *pg, const VshState *vsh,
+                           const int *vsh_locs, const int *psh_locs,
+                           VshUniformValues *vsh_out,
+                           PshUniformValues *psh_out)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    int i;
+
+    pgraph_glsl_set_vsh_uniform_values(pg, vsh, vsh_locs, vsh_out);
+    vsh_out->pointScale[0] = (float)r->scale8 / 256.0f;
+    pgraph_glsl_set_psh_uniform_values(pg, psh_locs, psh_out);
+    for (i = 0; i < 4; i++) {
+        psh_out->texScale[i] = r->texture_scale[i];
+    }
+    {
+        /* the generators' values are for a whole scale, the next above
+         * the surfaces' own: in host pixels as they are, the scale itself
+         * as the two floats the stage reads here */
+        unsigned whole = pg->surface_scale_factor ? pg->surface_scale_factor
+                                                  : 1;
+        float fx = (float)(psh_out->surfaceScale[0][0] / (int)whole) *
+                   (float)r->scale8 / 256.0f;
+        float fy = (float)(psh_out->surfaceScale[0][1] / (int)whole) *
+                   (float)r->scale8 / 256.0f;
+        int j;
+
+        memcpy(&psh_out->surfaceScale[0][0], &fx, 4);
+        memcpy(&psh_out->surfaceScale[0][1], &fy, 4);
+        if (r->scale8 != whole << 8) {
+            for (i = 0; i < 8; i++) {
+                for (j = 0; j < 4; j++) {
+                    psh_out->clipRegion[i][j] = (int)d3d_scale(
+                        r->scale8,
+                        (unsigned)psh_out->clipRegion[i][j] / whole);
+                }
+            }
+        }
+    }
+}
+
 static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
     VshUniformValues vsh_values;
     PshUniformValues psh_values;
-    int i;
 
-    pgraph_glsl_set_vsh_uniform_values(pg, &b->state.vsh, b->vsh_locs,
-                                       &vsh_values);
-    vsh_values.pointScale[0] = (float)r->scale8 / 256.0f;
+    uniform_values(pg, &b->state.vsh, b->vsh_locs, b->psh_locs, &vsh_values,
+                   &psh_values);
     apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &vsh_values,
                    VshUniform__COUNT);
     if (b->prev_loc > 0 && r->color_binding &&
@@ -1129,34 +1294,6 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
             b->vsh.ubo_dirty = true;
         }
     }
-    pgraph_glsl_set_psh_uniform_values(pg, b->psh_locs, &psh_values);
-    for (i = 0; i < 4; i++) {
-        psh_values.texScale[i] = r->texture_scale[i];
-    }
-    {
-        /* the generators' values are for a whole scale, the next above
-         * the surfaces' own: in host pixels as they are, the scale itself
-         * as the two floats the stage reads here */
-        unsigned whole = pg->surface_scale_factor ? pg->surface_scale_factor
-                                                  : 1;
-        float fx = (float)(psh_values.surfaceScale[0][0] / (int)whole) *
-                   (float)r->scale8 / 256.0f;
-        float fy = (float)(psh_values.surfaceScale[0][1] / (int)whole) *
-                   (float)r->scale8 / 256.0f;
-        int j;
-
-        memcpy(&psh_values.surfaceScale[0][0], &fx, 4);
-        memcpy(&psh_values.surfaceScale[0][1], &fy, 4);
-        if (r->scale8 != whole << 8) {
-            for (i = 0; i < 8; i++) {
-                for (j = 0; j < 4; j++) {
-                    psh_values.clipRegion[i][j] = (int)d3d_scale(
-                        r->scale8,
-                        (unsigned)psh_values.clipRegion[i][j] / whole);
-                }
-            }
-        }
-    }
     apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
                    PshUniform__COUNT);
 #ifdef PGRAPH_D3D9
@@ -1175,6 +1312,14 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
     D3D11ShaderBinding *b = r->shader_binding;
     ID3D11Buffer *none = NULL;
+
+#ifdef PGRAPH_D3D12
+    bool late = r->late_bound;
+
+    r->late_bound = false;
+#else
+    const bool late = false;
+#endif
 
     if (!b || r->sibling_retry ||
         pgraph_glsl_check_shader_state_dirty(pg, &b->state)) {
@@ -1201,9 +1346,19 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
         }
         if (runs_any_always && !r->motion && !b->failed) {
             b = runs_any_instead(r, b);
+#ifdef PGRAPH_D3D12
+            r->late_bound = false; /* built, whatever it stands in for */
+#endif
         }
         b->drawn = true;
-        if (b != r->shader_binding) {
+#ifdef PGRAPH_D3D12
+        if (r->late_bound) {
+            r->shader_binding = b;
+            late_bind(pg, b);
+            return;
+        }
+#endif
+        if (b != r->shader_binding || late) {
             r->shader_binding = b;
             if (!b->failed) {
                 ID3D11DeviceContext_VSSetShader(r->ctx, b->vs, NULL, 0);
@@ -1471,6 +1626,10 @@ void pgraph_d3d11_init_shaders(PGRAPHState *pg)
     r->shader_cache.post_node_evict = shader_entry_post_evict;
     r->shader_binding = NULL;
     r->sibling_retry = false;
+#ifdef PGRAPH_D3D12
+    r->late = g_malloc0_n(LATE_SLOTS, sizeof(*r->late));
+    r->late_bound = false;
+#endif
     retro_eventcount_init(&r->seed_writeback_complete);
     retro_atomic_store_relaxed_int(&r->seed_writeback_pending, 0);
     spec_gen++;
@@ -1505,6 +1664,10 @@ void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
     stage_stale = true;
     stage_sweep();
     g_free(r->shader_entries);
+#ifdef PGRAPH_D3D12
+    g_free(r->late);
+    r->late = NULL;
+#endif
     r->shader_entries = NULL;
     r->shader_binding = NULL;
 }

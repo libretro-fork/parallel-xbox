@@ -123,6 +123,7 @@ static void pgraph_d3d11_finalize(NV2AState *d)
     }
 #ifdef PGRAPH_D3D12
     pg->host_flip_pending = false;
+    x12_settle(r->ctx); /* draws that wait for what goes below */
 #endif
     ID3D11DeviceContext_ClearState(r->ctx);
     pgraph_d3d11_finalize_display(pg);
@@ -194,11 +195,29 @@ static bool pgraph_d3d11_flip_stall_ready(NV2AState *d)
 }
 #endif
 
+#ifdef PGRAPH_D3D12
+/* Draws may still wait for a pipeline state. The game goes on meanwhile, up
+ * to its next flip, and the last picture stays; under the tests, whose
+ * frames take no time, it waits (XEMU_D3D12_HOLD_GUEST). */
+static bool pgraph_d3d11_guest_waits(NV2AState *d)
+{
+    static int hold = -1;
+
+    if (hold < 0) {
+        hold = getenv("XEMU_D3D12_HOLD_GUEST") != NULL;
+    }
+    return hold && x12_behind(d->pgraph.d3d11_renderer_state->ctx);
+}
+#endif
+
 static void pgraph_d3d11_process_pending(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
 
+#ifdef PGRAPH_D3D12
+    x12_behind(r->ctx);
+#endif
     if (!retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending) &&
         !retro_atomic_load_relaxed_int(&r->seed_writeback_pending) &&
         !retro_atomic_load_relaxed_int(&pg->sync_pending) &&
@@ -295,6 +314,7 @@ static PGRAPHRenderer pgraph_d3d11_renderer = {
         .flip_stall = pgraph_d3d11_flip_stall,
 #ifdef PGRAPH_D3D12
         .flip_stall_ready = pgraph_d3d11_flip_stall_ready,
+        .guest_waits = pgraph_d3d11_guest_waits,
 #endif
         .flush_draw = pgraph_d3d11_flush_draw,
         .get_report = pgraph_d3d11_get_report,

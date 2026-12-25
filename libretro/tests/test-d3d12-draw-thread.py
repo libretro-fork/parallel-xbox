@@ -49,6 +49,7 @@ typedef struct { struct { PGRAPHD3D11State *d3d11_renderer_state;
 static unsigned gpu;
 static unsigned completed(X12 *x) { (void)x; return gpu; }
 static void ahead_step(X12 *x) { (void)x; }
+static int x12_behind(X12 *x) { (void)x; return 0; }
 static uint64_t GetTickCount64(void) { return 0; }
 static unsigned armed;
 static void x12_flip_hold(X12 *x) { (void)x; armed++; }
@@ -369,7 +370,22 @@ def run(source, work):
     return subprocess.run([str(exe)]).returncode
 
 
+# By number, as older headers have neither: a wrong one is refused by the
+# runtime and leaves every constant and vertex on the CPU's side of the bus,
+# which no picture shows. And what a draw asks for may not make a state
+# where there are workers.
+upload = (re.search(r'X12_FEATURE_OPTIONS16 \(\(D3D12_FEATURE\)45\)', back) and
+          re.search(r'X12_HEAP_GPU_UPLOAD \(\(D3D12_HEAP_TYPE\)5\)', back) and
+          'make_buffer(x, pg->size, X12_HEAP_GPU_UPLOAD' in back)
+print('PASS: constants and vertices go to the GPU upload heap' if upload else
+      'FAIL: constants and vertices never go to the GPU upload heap')
+get = function(back, 'static ID3D12PipelineState *pso_get(')
+late = re.search(r'if \(pso_n_workers\) \{.*?\*late = true;\s*return NULL;\s*\}'
+                 r'.*recipe_make\(', get, re.S)
+print('PASS: a draw has a worker make its state' if late else
+      'FAIL: a draw makes its own pipeline state')
+
 with tempfile.TemporaryDirectory() as work:
     failed = [run(source, work) if source else 1
               for source in (code, case, clear)]
-    sys.exit(any(failed))
+    sys.exit(any(failed) or not upload or not late)
