@@ -26,6 +26,11 @@ void pgraph_d3d11_module_free(D3D11Module *mod)
         free(mod->push.members);
         free(mod->dxbc);
     }
+#ifdef PGRAPH_D3D12
+    if (mod->cb) {
+        x12_constants_gone(mod->cb);
+    }
+#endif
     g_free(mod->ubo);
     g_free(mod->push_data);
     if (mod->cb) {
@@ -35,6 +40,16 @@ void pgraph_d3d11_module_free(D3D11Module *mod)
         ID3D11Buffer_Release(mod->push_cb);
     }
     memset(mod, 0, sizeof(*mod));
+}
+
+/* Registers and constants changed behind the write markers: a loaded state */
+void pgraph_d3d11_uniforms_flush(PGRAPHD3D11State *r)
+{
+    r->vsh_uni_src.valid = false;
+    r->vsh_uni_src.ff_valid = false;
+    if (!++r->uni_epoch) {
+        r->uni_epoch = 1; /* 0 is no one's */
+    }
 }
 
 static ID3D11Buffer *make_cb(ID3D11Device *device, size_t size)
@@ -258,6 +273,21 @@ static int uniform_loc(const GlslcLayout *l, const char *name)
     return -1;
 }
 
+/* bytes, 4 to 16 of them and a multiple of 4: no call for each uniform */
+static inline bool words_differ(const uint8_t *a, const uint8_t *b,
+                                size_t bytes)
+{
+    uint32_t p, q, diff = 0;
+    size_t i;
+
+    for (i = 0; i < bytes; i += 4) {
+        memcpy(&p, a + i, 4);
+        memcpy(&q, b + i, 4);
+        diff |= p ^ q;
+    }
+    return diff != 0;
+}
+
 static void uniform_write(D3D11Module *mod, const GlslcLayout *l,
                           uint8_t *block, size_t block_size, bool *dirty,
                           int loc, const void *values, size_t bytes)
@@ -271,26 +301,50 @@ static void uniform_write(D3D11Module *mod, const GlslcLayout *l,
         return;
     }
     count = MIN(bytes / element, u->dim_a ? u->dim_a : 1);
+    if (count > 1 && stride == element &&
+        u->offset + count * element <= block_size) {
+        /* as it is in the block: the 192 constants in one go */
+        if (memcmp(block + u->offset, src, count * element)) {
+            memcpy(block + u->offset, src, count * element);
+            *dirty = true;
+        }
+        return;
+    }
     for (i = 0; i < count; i++) {
         size_t off = u->offset + i * stride;
 
         if (off + element > block_size) {
             break;
         }
-        if (memcmp(block + off, src + i * element, element)) {
+        if (words_differ(block + off, src + i * element, element)) {
             memcpy(block + off, src + i * element, element);
             *dirty = true;
         }
     }
 }
 
+/* src: the values are its, and those of a section the block has already are
+ * passed over (glsl/uniform-cache.h) */
 static void apply_uniforms(D3D11Module *mod, const UniformInfo *info,
-                           const int *locs, const void *values, size_t count)
+                           const int *locs, const void *values, size_t count,
+                           const VshUniformSource *src, unsigned epoch)
 {
+    bool has[UNISEC__COUNT] = { false };
     size_t i;
 
+    if (src && mod->uni_epoch == epoch) {
+        for (i = UNISEC_LIVE + 1; i < UNISEC__COUNT; i++) {
+            has[i] = mod->uni_gen[i] == src->gen[i];
+        }
+    }
+    mod->uni_epoch = 0; /* holds no one's */
+    if (src) {
+        mod->uni_epoch = epoch;
+        memcpy(mod->uni_gen, src->gen, sizeof(mod->uni_gen));
+    }
     for (i = 0; i < count; i++) {
-        if (locs[i] > 0) {
+        if (locs[i] > 0 &&
+            !(src && has[(unsigned)pgraph_vsh_uniform_section[i]])) {
             uniform_write(mod, &mod->uniforms, mod->ubo, mod->ubo_size,
                           &mod->ubo_dirty, locs[i],
                           (const char *)values + info[i].val_offs,
@@ -302,17 +356,26 @@ static void apply_uniforms(D3D11Module *mod, const UniformInfo *info,
 static void flush_cb(PGRAPHD3D11State *r, ID3D11Buffer *cb,
                      const uint8_t *data, size_t size, bool *dirty)
 {
+#ifndef PGRAPH_D3D12
     D3D11_MAPPED_SUBRESOURCE m;
+#endif
 
     if (!cb || !*dirty) {
         return;
     }
+#ifdef PGRAPH_D3D12
+    /* a draw takes them from here to the page the GPU reads */
+    (void)size;
+    x12_constants(r->ctx, cb, data);
+    *dirty = false;
+#else
     if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)cb, 0,
                                           D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, data, size);
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)cb, 0);
         *dirty = false;
     }
+#endif
 }
 
 /* Direct3D draws a point one pixel wide and has no point coordinates. A
@@ -942,7 +1005,6 @@ static bool spec_pending(uint64_t hash)
 #ifdef PGRAPH_D3D12
 static void uniform_values(PGRAPHState *pg, const VshState *vsh,
                            const int *vsh_locs, const int *psh_locs,
-                           VshUniformValues *vsh_out,
                            PshUniformValues *psh_out);
 #endif
 
@@ -1008,9 +1070,9 @@ static int late_build(X12Front *f, X12Built *out)
         return -1;
     }
     apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &l->vsh,
-                   VshUniform__COUNT);
+                   VshUniform__COUNT, NULL, 0);
     apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &l->psh,
-                   PshUniform__COUNT);
+                   PshUniform__COUNT, NULL, 0);
     if (b->prev_loc > 0 && (size_t)b->jitter_loc + 16 <= b->vsh.ubo_size) {
         /* its first frame: where it is is where it was */
         for (k = 0; k < b->prev_members; k++) {
@@ -1067,7 +1129,8 @@ static void late_bind(PGRAPHState *pg, D3D11ShaderBinding *b)
     l->r = r;
     l->state = b->state;
     l->hash = xxh3_64((const uint8_t *)&l->state, sizeof(l->state), 0);
-    uniform_values(pg, &b->state.vsh, locs, locs, &l->vsh, &l->psh);
+    uniform_values(pg, &b->state.vsh, locs, locs, &l->psh);
+    l->vsh = r->vsh_uni_src.values;
     memset(l->jitter, 0, sizeof(l->jitter));
     if (r->motion && r->color_binding) {
         pgraph_d3d11_motion_jitter(r, &l->jitter[0], &l->jitter[1]);
@@ -1214,17 +1277,16 @@ static D3D11ShaderBinding *runs_any_instead(PGRAPHD3D11State *r,
 }
 
 /* The draw's values of the uniforms a state's stages can have, those with a
- * place in locs */
+ * place in locs: the vertex stage's in vsh_uni_src */
 static void uniform_values(PGRAPHState *pg, const VshState *vsh,
                            const int *vsh_locs, const int *psh_locs,
-                           VshUniformValues *vsh_out,
                            PshUniformValues *psh_out)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
     int i;
 
-    pgraph_glsl_set_vsh_uniform_values(pg, vsh, vsh_locs, vsh_out);
-    vsh_out->pointScale[0] = (float)r->scale8 / 256.0f;
+    pgraph_vsh_uniform_source_refresh(pg, &r->vsh_uni_src, vsh, vsh_locs);
+    r->vsh_uni_src.values.pointScale[0] = (float)r->scale8 / 256.0f;
     pgraph_glsl_set_psh_uniform_values(pg, psh_locs, psh_out);
     for (i = 0; i < 4; i++) {
         psh_out->texScale[i] = r->texture_scale[i];
@@ -1258,13 +1320,12 @@ static void uniform_values(PGRAPHState *pg, const VshState *vsh,
 static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
-    VshUniformValues vsh_values;
     PshUniformValues psh_values;
 
-    uniform_values(pg, &b->state.vsh, b->vsh_locs, b->psh_locs, &vsh_values,
-                   &psh_values);
-    apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &vsh_values,
-                   VshUniform__COUNT);
+    uniform_values(pg, &b->state.vsh, b->vsh_locs, b->psh_locs, &psh_values);
+    apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs,
+                   &r->vsh_uni_src.values, VshUniform__COUNT,
+                   &r->vsh_uni_src, r->uni_epoch);
     if (b->prev_loc > 0 && r->color_binding &&
         (size_t)b->jitter_loc + 16 <= b->vsh.ubo_size) {
         /* the constants this draw had a frame ago behind its own, and the
@@ -1295,7 +1356,7 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
         }
     }
     apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
-                   PshUniform__COUNT);
+                   PshUniform__COUNT, NULL, 0);
 #ifdef PGRAPH_D3D9
     if (b->tex_size_loc > 0) {
         uniform_write(&b->psh, &b->psh.uniforms, b->psh.ubo, b->psh.ubo_size,
@@ -1621,6 +1682,7 @@ void pgraph_d3d11_init_shaders(PGRAPHState *pg)
     for (i = 0; i < SHADER_CACHE_ENTRIES; i++) {
         lru_add_free(&r->shader_cache, &r->shader_entries[i].node);
     }
+    pgraph_d3d11_uniforms_flush(r);
     r->shader_cache.init_node = shader_entry_init;
     r->shader_cache.compare_nodes = shader_entry_compare;
     r->shader_cache.post_node_evict = shader_entry_post_evict;

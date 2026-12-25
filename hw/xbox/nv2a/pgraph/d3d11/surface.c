@@ -958,14 +958,18 @@ void pgraph_d3d11_download_surfaces_in_range_if_dirty(NV2AState *d,
 {
     PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
     D3D11Surface *s;
+    bool any = false;
 
     QTAILQ_FOREACH (s, &r->surfaces, entry) {
         if (s->draw_dirty &&
             pgraph_vram_ranges_overlap(s->vram_addr, s->size, start, size)) {
             surface_download(d, s);
+            any = true;
         }
     }
-    refresh_any_dirty(d);
+    if (any) { /* every draw asks, for each texture */
+        refresh_any_dirty(d);
+    }
 }
 
 void pgraph_d3d11_download_dirty_surfaces(NV2AState *d)
@@ -1337,6 +1341,7 @@ void pgraph_d3d11_surface_flush(NV2AState *d)
         surface_evict(d, s);
     }
     reload_scale(pg);
+    pgraph_d3d11_uniforms_flush(r);
     pg->surface_color.buffer_dirty = true;
     pg->surface_zeta.buffer_dirty = true;
     refresh_any_dirty(d);

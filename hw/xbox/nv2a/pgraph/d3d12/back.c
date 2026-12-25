@@ -93,6 +93,7 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 #define X12_PSO_BUCKETS 1024
 #define X12_SRV_TABLES 32768     /* of four, in the visible heap */
 #define X12_SRV_SEGMENTS 16
+#define X12_SRV_KNOWN 1024       /* a power of two */
 #define X12_SAMPLER_TABLES 512
 #define X12_QUERIES 256
 #define X12_QUERY_SLOTS 1024     /* the rest: continuations over a submit */
@@ -118,6 +119,7 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
  * Vulkan (eager_submit_after_draw), and at a change of target */
 #define X12_EARLY_DRAWS 128
 #define X12_EARLY_SWITCH 64
+#define X12_TIMES 64 /* lists whose time on the GPU is out */
 
 typedef struct X12 X12;
 
@@ -169,6 +171,7 @@ typedef struct X12Buffer {
      * so a buffer that is not written again is put in a page again when
      * a draw finds its page started over */
     uint8_t *shadow;
+    const uint8_t *from; /* the front's memory it is in instead */
     UINT64 va;
     unsigned cb_page, cb_gen;
     bool cb_dirty;
@@ -361,6 +364,12 @@ struct X12 {
     SIZE_T vis_srv_cpu, vis_sampler_cpu;
     UINT64 vis_srv_gpu, vis_sampler_gpu;
     unsigned srv_at, seg_fence[X12_SRV_SEGMENTS];
+    /* tables that are still in the ring, by the views in them */
+    struct {
+        unsigned ids[4], at;
+        bool used;
+    } srv_known[X12_SRV_KNOWN];
+    unsigned vb_top; /* slots there have been arrays in */
     struct {
         unsigned ids[4];
         bool used;
@@ -388,7 +397,7 @@ struct X12 {
     retro_atomic_int_t n_seeded;
     X12Set *set;
     unsigned n_set, set_at, looked;
-    uint64_t flip_at;         /* when the game last flipped */
+    int64_t flip_at;          /* when the game last flipped */
     unsigned case_flip;       /* and the flip case_step last went at */
     uint64_t *seeded_id, *recipe_id; /* shaders_id of each */
     uint64_t *known; /* hashes of the recipes there are, open addressing */
@@ -402,6 +411,12 @@ struct X12 {
     void (*flip_wake)(void *);
     void *flip_wake_arg;
 
+    /* the time the GPU was at each list, for the log (cost.h) */
+    ID3D12QueryHeap *theap;
+    ID3D12Resource *tread;
+    UINT64 tfreq;
+    unsigned tfence[X12_TIMES], time_r, time_w;
+    bool timed; /* the open list has a place */
     ID3D12QueryHeap *qheap;
     ID3D12Resource *qread;
     unsigned q_spare;
@@ -637,6 +652,12 @@ static void list_open(X12 *x)
     heaps[1] = x->vis_sampler;
     ID3D12GraphicsCommandList_SetGraphicsRootSignature(x->list, x->root);
     ID3D12GraphicsCommandList_SetDescriptorHeaps(x->list, 2, heaps);
+    x->timed = x->theap && x->time_w - x->time_r < X12_TIMES;
+    if (x->timed) {
+        ID3D12GraphicsCommandList_EndQuery(x->list, x->theap,
+                                           D3D12_QUERY_TYPE_TIMESTAMP,
+                                           x->time_w % X12_TIMES * 2);
+    }
     if (q) {
         query_slot(x, q);
         query_segment_begin(x, q);
@@ -658,6 +679,17 @@ static void list_close(X12 *x, bool rest)
         if (x->frames[i]) {
             transition(x, x->frames[i], x->frames[i]->rest);
         }
+    }
+    if (x->timed) {
+        unsigned at = x->time_w++ % X12_TIMES;
+
+        ID3D12GraphicsCommandList_EndQuery(x->list, x->theap,
+                                           D3D12_QUERY_TYPE_TIMESTAMP,
+                                           at * 2 + 1);
+        ID3D12GraphicsCommandList_ResolveQueryData(
+            x->list, x->theap, D3D12_QUERY_TYPE_TIMESTAMP, at * 2, 2,
+            x->tread, (UINT64)at * 16);
+        x->tfence[at] = pending(x);
     }
     ID3D12GraphicsCommandList_Close(x->list);
     x->line[x->line_w++ % X12_QUEUE] = x->list;
@@ -777,12 +809,35 @@ int x12_behind(void *xv)
     return queue_run(x) != RUN_DONE;
 }
 
+static void times_read(X12 *x)
+{
+    uint64_t *t = NULL;
+    D3D12_RANGE none = { 0, 0 };
+
+    if (!x->theap || x->time_r == x->time_w ||
+        (int)(completed(x) - x->tfence[x->time_r % X12_TIMES]) < 0 ||
+        FAILED(ID3D12Resource_Map(x->tread, 0, NULL, (void **)&t))) {
+        return;
+    }
+    while (x->time_r != x->time_w &&
+           (int)(x->completed - x->tfence[x->time_r % X12_TIMES]) >= 0) {
+        unsigned at = x->time_r++ % X12_TIMES * 2;
+
+        if (t[at + 1] > t[at]) {
+            pgraph_d3d11_frame_gpu((t[at + 1] - t[at]) * 1000000 /
+                                  x->tfreq * 1000);
+        }
+    }
+    ID3D12Resource_Unmap(x->tread, 0, &none);
+}
+
 void x12_flip(void *xv)
 {
     X12 *x = xv;
 
     x->flip_fence[x->flips++ % ARRAY_SIZE(x->flip_fence)] = x->submitted;
-    x->flip_at = GetTickCount64();
+    x->flip_at = cost_now();
+    times_read(x);
     ahead_step(x);
 }
 
@@ -960,7 +1015,7 @@ static UINT64 cb_place(X12 *x, X12Buffer *b)
         if (!to) {
             return x->zero_va;
         }
-        memcpy(to, b->shadow, size);
+        memcpy(to, b->from ? b->from : b->shadow, b->size);
         b->cb_page = pg->cur;
         b->cb_gen = pg->p[pg->cur].gen;
         b->va = pg->p[pg->cur].va + offset;
@@ -1599,6 +1654,22 @@ void x12_update(void *xv, void *tex, const void *data, unsigned pitch)
     upload(xv, tex, 0, data, pitch, 0, UP_ROWS);
 }
 
+void x12_constants(void *xv, void *buffer, const void *data)
+{
+    X12 *x = xv;
+    X12Buffer *b = buffer;
+
+    b->from = data;
+    b->cb_dirty = true;
+    x->dirty |= D_CB;
+}
+
+/* still bound, it reads as it last did, or as nothing */
+void x12_constants_gone(void *buffer)
+{
+    ((X12Buffer *)buffer)->from = NULL;
+}
+
 void x12_copy(void *xv, void *dstv, void *srcv)
 {
     X12 *x = xv;
@@ -1675,6 +1746,7 @@ HRESULT x12_map(void *xv, void *res, D3D11_MAP how,
         if (b->bind & D3D11_BIND_CONSTANT_BUFFER) {
             /* into a page at the draw that reads them (cb_place) */
             m->pData = b->shadow;
+            b->from = NULL;
             b->cb_dirty = true;
             x->dirty |= D_CB;
             return S_OK;
@@ -2730,7 +2802,7 @@ static bool case_step(X12 *x)
  * loads, which is while it does not flip, and seldom while it plays. */
 static bool case_due(X12 *x)
 {
-    if (GetTickCount64() - x->flip_at >= 1000) {
+    if (cost_now() - x->flip_at >= 1000000) {
         return true;
     }
     if (x->flips - x->case_flip < X12_CASE_FLIPS) {
@@ -3245,6 +3317,7 @@ void x12_vertex_buffer(void *xv, unsigned slot, void *buffer,
 
     if (slot < 16) {
         hold(&x->vb[slot], buffer);
+        x->vb_top = MAX(x->vb_top, slot + 1);
         x->vb_stride[slot] = stride;
         x->vb_offset[slot] = offset;
         x->dirty |= D_VB;
@@ -3282,13 +3355,33 @@ void x12_clear_state(void *xv)
 /* the four views the pixel stage reads, as a table in the visible heap */
 static void srv_table(X12 *x)
 {
-    unsigned i, seg, at;
+    const unsigned per = X12_SRV_TABLES / X12_SRV_SEGMENTS;
+    unsigned i, seg, at, ids[4], h = 0;
     D3D12_CPU_DESCRIPTOR_HANDLE dst;
     unsigned inc = x->srv.inc;
 
+    for (i = 0; i < 4; i++) {
+        X12View *v = x->srvs[i];
+
+        ids[i] = v && !(x->rt && v->tex == x->rt->tex) ? v->o.id : 0;
+        h = (h ^ ids[i]) * 16777619u;
+    }
+    h = (h ^ h >> 13) & (X12_SRV_KNOWN - 1);
+    if (x->srv_known[h].used &&
+        /* two stretches from being written over */
+        x->srv_at - x->srv_known[h].at < X12_SRV_TABLES - 2 * per &&
+        !memcmp(x->srv_known[h].ids, ids, sizeof(ids))) {
+        at = x->srv_known[h].at % X12_SRV_TABLES;
+        x->seg_fence[at / per] = pending(x);
+        x->srv_table = x->vis_srv_gpu + (UINT64)at * 4 * inc;
+        return;
+    }
+    x->srv_known[h].used = true;
+    x->srv_known[h].at = x->srv_at;
+    memcpy(x->srv_known[h].ids, ids, sizeof(ids));
     at = x->srv_at++ % X12_SRV_TABLES;
-    seg = at / (X12_SRV_TABLES / X12_SRV_SEGMENTS);
-    if (at % (X12_SRV_TABLES / X12_SRV_SEGMENTS) == 0) {
+    seg = at / per;
+    if (at % per == 0) {
         /* into a stretch of the ring: what was last written there has
          * long been drawn, and is waited for if it has not */
         unsigned prev = (seg + X12_SRV_SEGMENTS - 1) % X12_SRV_SEGMENTS;
@@ -3488,7 +3581,7 @@ static bool apply(X12 *x, bool indexed, bool *late)
         D3D12_VERTEX_BUFFER_VIEW v[16];
 
         vertex_views(x, v);
-        ID3D12GraphicsCommandList_IASetVertexBuffers(l, 0, 16, v);
+        ID3D12GraphicsCommandList_IASetVertexBuffers(l, 0, x->vb_top, v);
     }
     if (indexed && (x->dirty & D_IB) && x->ib && x->ib->pages.n) {
         D3D12_INDEX_BUFFER_VIEW v;
@@ -4124,6 +4217,8 @@ static void device_free(X12 *x)
     }
     X12_DROP(x->zero);
     X12_DROP(x->qread);
+    X12_DROP(x->tread);
+    X12_DROP(x->theap);
     X12_DROP(x->qheap);
     X12_DROP(x->vis_srv);
     X12_DROP(x->vis_sampler);
@@ -4345,6 +4440,18 @@ void *x12_create(void *device, void *shared)
     qh.Count = X12_QUERY_SLOTS;
     ID3D12Device_CreateQueryHeap(x->dev, &qh, &x12_IID_QueryHeap,
                                  (void **)&x->qheap);
+    if (SUCCEEDED(ID3D12CommandQueue_GetTimestampFrequency(x->queue,
+                                                           &x->tfreq)) &&
+        x->tfreq) {
+        qh.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+        qh.Count = X12_TIMES * 2;
+        x->tread = make_buffer(x, X12_TIMES * 16, D3D12_HEAP_TYPE_READBACK,
+                               D3D12_RESOURCE_STATE_COPY_DEST);
+        if (x->tread) {
+            ID3D12Device_CreateQueryHeap(x->dev, &qh, &x12_IID_QueryHeap,
+                                         (void **)&x->theap);
+        }
+    }
     x->qread = make_buffer(x, X12_QUERY_SLOTS * 8, D3D12_HEAP_TYPE_READBACK,
                            D3D12_RESOURCE_STATE_COPY_DEST);
 

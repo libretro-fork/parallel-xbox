@@ -175,6 +175,67 @@ void pgraph_d3d11_cost_report(void)
     memset(cost, 0, sizeof(cost));
 }
 
+/* What a game's frames took, for a line of the log when the content goes: how
+ * far apart its flips were, and of that what this thread worked, what it was
+ * held at the flip for the GPU and, on Direct3D 12, what the GPU worked.
+ * Only of frames less than a tenth of a second apart: not of loading. */
+static struct {
+    int64_t flip_at, held_at; /* us, 0: none */
+    uint64_t cpu_at, held, gpu;
+    uint64_t n, sum, sum_cpu, sum_held, sum_gpu;
+} frame;
+
+static void frame_flip(bool held)
+{
+    FILETIME made, ended, kernel, user;
+    int64_t now = cost_now(), us = now - frame.flip_at;
+    uint64_t cpu = 0; /* tenths of a microsecond */
+
+    if (GetThreadTimes(GetCurrentThread(), &made, &ended, &kernel, &user)) {
+        cpu = (((uint64_t)kernel.dwHighDateTime + user.dwHighDateTime)
+               << 32) + kernel.dwLowDateTime + user.dwLowDateTime;
+    }
+    if (frame.flip_at && us > 0 && us < 100000) {
+        frame.n++;
+        frame.sum += (uint64_t)us;
+        frame.sum_cpu += cpu - frame.cpu_at;
+        frame.sum_held += frame.held;
+        frame.sum_gpu += frame.gpu;
+    }
+    frame.flip_at = now;
+    frame.cpu_at = cpu;
+    frame.held = frame.gpu = 0;
+    frame.held_at = held ? now : 0;
+}
+
+void pgraph_d3d11_frame_gpu(uint64_t ns)
+{
+    frame.gpu += ns;
+}
+
+static void frame_report(void)
+{
+    if (frame.n >= 300) {
+        unsigned every = (unsigned)(frame.sum / frame.n);
+        unsigned cpu = (unsigned)(frame.sum_cpu / frame.n / 10);
+        unsigned held = (unsigned)(frame.sum_held / frame.n);
+        unsigned gpu = (unsigned)(frame.sum_gpu / frame.n / 1000);
+        char on_gpu[32] = "";
+
+        if (gpu) {
+            snprintf(on_gpu, sizeof(on_gpu), ", the GPU %u.%02u", gpu / 1000,
+                     gpu / 10 % 100);
+        }
+        info_report("nv2a: " D3D_NAME ": %u frames, one every %u.%02u ms "
+                    "(%u a second); of each the draw thread worked %u.%02u "
+                    "ms and was held %u.%02u at the flip%s",
+                    (unsigned)frame.n, every / 1000, every / 10 % 100,
+                    every ? 1000000 / every : 0, cpu / 1000, cpu / 10 % 100,
+                    held / 1000, held / 10 % 100, on_gpu);
+    }
+    memset(&frame, 0, sizeof(frame));
+}
+
 static void pgraph_d3d11_flip_stall(NV2AState *d)
 {
     pgraph_d3d11_present(d);
@@ -186,12 +247,20 @@ static void pgraph_d3d11_flip_stall(NV2AState *d)
             !x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx);
     }
 #endif
+    frame_flip(d->pgraph.host_flip_pending);
 }
 
 #ifdef PGRAPH_D3D12
 static bool pgraph_d3d11_flip_stall_ready(NV2AState *d)
 {
-    return x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx);
+    if (!x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx)) {
+        return false;
+    }
+    if (frame.held_at) {
+        frame.held += (uint64_t)(cost_now() - frame.held_at);
+        frame.held_at = 0;
+    }
+    return true;
 }
 #endif
 
@@ -233,6 +302,7 @@ static void pgraph_d3d11_process_pending(NV2AState *d)
                     "another took their place", r->replaced_readbacks);
         r->replaced_readbacks = 0;
         pgraph_d3d11_cost_report();
+        frame_report();
 #ifdef PGRAPH_D3D12
         x12_report();
 #endif

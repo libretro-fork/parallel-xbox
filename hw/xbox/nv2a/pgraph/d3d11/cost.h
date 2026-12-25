@@ -28,6 +28,8 @@ enum {
 /* from: cost_now() before it */
 void pgraph_d3d11_cost(int kind, int64_t from);
 void pgraph_d3d11_cost_report(void);
+/* the GPU was at something for so many nanoseconds */
+void pgraph_d3d11_frame_gpu(uint64_t ns);
 
 /* microseconds; the core's own clocks go by the frontend's frames */
 static inline int64_t cost_now(void)

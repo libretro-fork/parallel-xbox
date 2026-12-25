@@ -14,7 +14,7 @@ typedef struct NV2AState {
  struct {int host_flip_pending,reports_pending,scanout_changed;} pgraph;
  int exiting;
 } NV2AState;
-typedef struct {struct {int (*poll_pending_report)(NV2AState*);} ops;} PGRAPHRenderer;
+typedef struct {struct {int (*poll_pending_report)(NV2AState*); bool (*guest_waits)(NV2AState*);} ops;} PGRAPHRenderer;
 static PGRAPHRenderer renderer;
 static bool held,poll_scope;
 static unsigned prepared,cancelled,committed,yielded,notified,polled,processed,race;
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix='pfifo-notifications-') as t:
  mutants={'missing-publisher':('d->pfifo.unlocked_work++;','(void)d;'),
           'missing-retirement':('d->pfifo.unlocked_work--;','(void)d;'),
           'lost-notification':('static void qemu_notify_event(void){notified++;}','static void qemu_notify_event(void){(void)notified;}'),
-          'false-guest-ack':('if (!report_pending) {','if (true) {')}
+          'false-guest-ack':('if (!report_pending && !guest_waits) {','if (true) {')}
  for name,(before,after) in mutants.items():
   assert before in code;run(code.replace(before,after),True);print('Rejected '+name,flush=True)
 

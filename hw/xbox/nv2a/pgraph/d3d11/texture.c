@@ -765,7 +765,7 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
         TextureShape state;
         hwaddr addr, palette_addr;
         size_t length, palette_length = 0;
-        D3D11Texture *t = r->texture_bindings[i];
+        D3D11Texture *t = r->texture_bindings[i], **memo;
         D3D11Surface *s;
         D3D11TextureKey key;
         bool indexed, dirty;
@@ -843,6 +843,23 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             srvs[i] = t->srv;
             continue;
         }
+        memo = &r->texture_memo[(addr >> 7 ^ addr >> 17 ^
+                                 state.color_format << 3) &
+                                (D3D11_TEXTURE_MEMO - 1)];
+        t = *memo;
+        if (t && t->srv && !t->possibly_dirty && t->key.vram_addr == addr &&
+            t->key.palette_addr == (indexed ? palette_addr : 0) &&
+            t->key.palette_length == palette_length &&
+            !memcmp(&t->key.state, &state, sizeof(state))) {
+            /* one of before, its memory not written since: a draw that
+             * changes textures hashes none of them again */
+            lru_lookup(&r->texture_cache, t->node.hash, &t->key);
+            t->draw_time = pg->draw_time;
+            r->texture_bindings[i] = t;
+            pg->texture_dirty[i] = false;
+            srvs[i] = t->srv;
+            continue;
+        }
         memset(&key, 0, sizeof(key));
         key.state = state;
         key.vram_addr = addr;
@@ -868,6 +885,7 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             pgraph_d3d11_cost(COST_TEXTURE, from);
         }
         t->possibly_dirty = false;
+        *memo = t;
         t->draw_time = pg->draw_time;
         r->texture_bindings[i] = t;
         pg->texture_dirty[i] = false;
@@ -912,5 +930,6 @@ void pgraph_d3d11_finalize_textures(PGRAPHState *pg)
     g_free(r->sampler_entries);
     r->sampler_entries = NULL;
     memset(r->texture_bindings, 0, sizeof(r->texture_bindings));
+    memset(r->texture_memo, 0, sizeof(r->texture_memo));
     memset(r->texture_srvs, 0, sizeof(r->texture_srvs));
 }

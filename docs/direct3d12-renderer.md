@@ -260,6 +260,9 @@ upload heap as before. What textures are copied from is always there. The
 log says at shutdown which it was; `XEMU_D3D12_GPU_UPLOAD=0` turns it off.
 vkd3d has none, so the tests run without.
 
+`x12_constants` hands the back the front's own copy of a stage's constants,
+so that a draw copies them once, to the page.
+
 ## What a session cost
 
 When the content is closed the log has, beside the shader seed's line, how
@@ -272,6 +275,12 @@ Direct3D 9 and 11 too) say for surfaces taken from RAM, brought to RAM and
 made, for textures, shaders and pipeline states at a draw, and for waits:
 how many, how many of 2 ms or more, the longest, and the sum. A report of
 stutter is read from those lines.
+
+One more line (`frame_report` in `d3d11/renderer.c`) says how many frames there
+were and how far apart, what the draw thread worked for each, how long it was
+held at the flip, and here also what the GPU worked (a timestamp at either
+end of a command list). A report of a low frame rate is read from that: which
+of the thread, the GPU or neither is near the frame's length.
 - uploads larger than a page and the first page of a kind allocate
 
 ## Tests

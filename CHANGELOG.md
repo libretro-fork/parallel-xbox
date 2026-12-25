@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct3D 12, 11 and 9: the thread that draws works a third less for a frame. Every draw compared the vertex program's 192 constants one by one and copied them three times, a draw that changed textures hashed the whole of the next one again, and each texture of each draw went through every surface. In a Dead or Alive 3 fight on the beach it took 19 ms a frame on Direct3D 12 on a slow machine and now 13, where Vulkan takes 11; whole frames now take as long as Vulkan's there, the GPU's own work left out.
+- Direct3D 12, 11 and 9: the log says at shutdown what a game's frames took: how far apart they were, what the thread that draws worked, how long it was held for the GPU, and on Direct3D 12 what the GPU worked.
 - Direct3D 12: the draw thread compiles nothing any more. A new scene, a loaded savestate, a picture drawn only once and the renderer's own passes still had it make shaders and pipeline states (22 in one session of Dead or Alive 3, the longest 78 ms). Such a draw is now kept, and handed to the GPU in its place among the others when a worker has what it needs; all workers build a scene's missing ones at once, and the last picture stays until they are there.
 - Direct3D 12: constants, vertices and indices are in the graphics card's memory where the system allows it (Resizable BAR and a recent Windows and driver), as on Vulkan. Every draw read them over the bus.
 - Direct3D 12: the GPU is given a frame's drawing in parts as it runs out of work, as on Vulkan, not all of it at the flip.

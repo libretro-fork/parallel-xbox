@@ -42,7 +42,7 @@ enum { D3D12_LOGIC_OP_NOOP = 4, D3D12_BLEND_ZERO = 1, D3D12_BLEND_ONE = 2,
        D3D12_STENCIL_OP_KEEP = 1 };
 /* AHEAD */
 typedef struct X12 { unsigned flip_fence[X12_FLIPS_AHEAD + 1], flips;
-                     unsigned submitted; uint64_t flip_at; } X12;
+                     unsigned submitted; int64_t flip_at; } X12;
 typedef struct { X12 *ctx; } PGRAPHD3D11State;
 typedef struct { struct { PGRAPHD3D11State *d3d11_renderer_state;
                           bool host_flip_pending; } pgraph; } NV2AState;
@@ -50,8 +50,11 @@ static unsigned gpu;
 static unsigned completed(X12 *x) { (void)x; return gpu; }
 static void ahead_step(X12 *x) { (void)x; }
 static int x12_behind(X12 *x) { (void)x; return 0; }
-static uint64_t GetTickCount64(void) { return 0; }
+static void times_read(X12 *x) { (void)x; }
 static unsigned armed;
+static struct { int64_t held_at; uint64_t held; } frame;
+static int64_t cost_now(void) { return 1; }
+static void frame_flip(bool held) { (void)held; }
 static void x12_flip_hold(X12 *x) { (void)x; armed++; }
 /* a frame is three submits */
 static void pgraph_d3d11_present(NV2AState *d)
@@ -184,10 +187,10 @@ typedef struct X12 {
     ID3D12PipelineState **recipe_pso;
     unsigned n_recipes;
     unsigned flips, case_flip;
-    uint64_t flip_at;
+    int64_t flip_at;
 } X12;
 static uint64_t now = 1000; /* the game loads: no flip since 0 */
-static uint64_t GetTickCount64(void) { return now; }
+static int64_t cost_now(void) { return (int64_t)now * 1000; }
 typedef struct X12PsoJob { X12Seeded *into; } X12PsoJob;
 static unsigned st_case, st_sets, busy, file_first;
 static X12PsoJob the_job;
@@ -279,7 +282,7 @@ int main(void)
      * most are never drawn with */
     for (flips = 0; flips < 60; flips++) {
         x.flips++;
-        x.flip_at = now += 16;
+        x.flip_at = (int64_t)(now += 16) * 1000;
         ahead_step(&x);
         busy = 0;
     }

@@ -40,6 +40,10 @@ HRESULT x12_shader(void *x, int stage, const void *bytes, size_t size,
 HRESULT x12_query(void *x, void **out);
 HRESULT x12_map(void *x, void *res, D3D11_MAP how,
                 D3D11_MAPPED_SUBRESOURCE *m);
+/* A constant buffer's contents are at data, its size of them, until this is
+ * called again or they are gone: read at the draws, not copied before. */
+void x12_constants(void *x, void *buffer, const void *data);
+void x12_constants_gone(void *buffer);
 void x12_copy(void *x, void *dst, void *src);
 void x12_update(void *x, void *tex, const void *data, unsigned pitch);
 void x12_set(void *x, int what, unsigned slot, unsigned n, void *const *o);

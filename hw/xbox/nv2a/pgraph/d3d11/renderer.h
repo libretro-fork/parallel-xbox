@@ -18,6 +18,7 @@
 #include "hw/xbox/nv2a/pgraph/surface.h"
 #include "hw/xbox/nv2a/pgraph/texture.h"
 #include "hw/xbox/nv2a/pgraph/glsl/shaders.h"
+#include "hw/xbox/nv2a/pgraph/glsl/uniform-cache.h"
 #include "hw/xbox/nv2a/pgraph/blend.h"
 #include "hw/xbox/nv2a/pgraph/vram-ranges.h"
 #include "hw/xbox/nv2a/pgraph/spv/glslc.h"
@@ -114,12 +115,16 @@ typedef struct D3D11Texture {
     int draw_time;
 } D3D11Texture;
 
+#define D3D11_TEXTURE_MEMO 1024 /* a power of two */
+
 typedef struct D3D11Module {
     GlslcLayout uniforms, push;
     uint8_t *ubo, *push_data;     /* the blocks as the shader reads them */
     size_t ubo_size, push_size;
     ID3D11Buffer *cb, *push_cb;
     bool ubo_dirty, push_dirty;
+    /* what of the draw thread's sources the block holds (apply_uniforms) */
+    unsigned uni_epoch, uni_gen[UNISEC__COUNT];
     uint8_t *dxbc;                /* vertex stage: for input layouts */
     size_t dxbc_size;
     /* the layouts, the bytecode and the shader itself are a shared
@@ -208,6 +213,8 @@ typedef struct PGRAPHD3D11State {
     Lru texture_cache;
     D3D11Texture *texture_entries;
     D3D11Texture *texture_bindings[NV2A_MAX_TEXTURES];
+    /* the last at an address, to find it without its data's hash */
+    D3D11Texture *texture_memo[D3D11_TEXTURE_MEMO];
     ID3D11ShaderResourceView *texture_srvs[NV2A_MAX_TEXTURES];
     float texture_scale[NV2A_MAX_TEXTURES];
 #ifdef PGRAPH_D3D9
@@ -223,6 +230,10 @@ typedef struct PGRAPHD3D11State {
     Lru shader_cache;
     D3D11ShaderBinding *shader_entries;
     D3D11ShaderBinding *shader_binding;
+    /* the vertex stage's values as the registers have them, read again only
+     * where they were written since; uni_epoch: another after a flush */
+    VshUniformSource vsh_uni_src;
+    unsigned uni_epoch;
     bool sibling_retry; /* drawn with a sibling: look again next draw */
 #ifdef PGRAPH_D3D12
     /* draws whose shaders are being built (shaders.c) */
@@ -326,6 +337,7 @@ unsigned int pgraph_d3d11_get_surface_scale_factor(NV2AState *d);
 void pgraph_d3d11_init_textures(NV2AState *d);
 void pgraph_d3d11_finalize_textures(PGRAPHState *pg);
 void pgraph_d3d11_bind_textures(NV2AState *d);
+void pgraph_d3d11_uniforms_flush(PGRAPHD3D11State *r);
 void pgraph_d3d11_mark_textures_possibly_dirty(NV2AState *d, hwaddr addr,
                                                hwaddr size);
 void pgraph_d3d11_state_cache_init(Lru *lru, D3D11StateObject **entries,
