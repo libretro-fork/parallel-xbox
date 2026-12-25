@@ -24,6 +24,7 @@ typedef struct {
     uint32_t program_data[136][4],vertex_state_shader_v0[4],vsh_constants[192][4];
     bool vsh_constants_dirty[192];
 } PGRAPHState;
+#define NV2A_DPRINTF(...) ((void)0)
 /* HANDLER */
 
 static unsigned comparisons;

@@ -1631,10 +1631,19 @@ DEF_METHOD(NV097, SET_POLY_OFFSET_FILL_ENABLE)
              NV_PGRAPH_SETUPRASTER_POFFSETFILLENABLE, parameter);
 }
 
+/* An enum the chip does not know leaves the register as it was: Rolling
+ * sets its depth function to 0 around draws that count on the last one. */
+static bool kelvin_takes_func(uint32_t parameter)
+{
+    return parameter >= 0x200 && parameter <= 0x207;
+}
+
 DEF_METHOD(NV097, SET_ALPHA_FUNC)
 {
-    PG_SET_MASK(NV_PGRAPH_CONTROL_0,
-             NV_PGRAPH_CONTROL_0_ALPHAFUNC, parameter & 0xF);
+    if (kelvin_takes_func(parameter)) {
+        PG_SET_MASK(NV_PGRAPH_CONTROL_0,
+                 NV_PGRAPH_CONTROL_0_ALPHAFUNC, parameter & 0xF);
+    }
 }
 
 DEF_METHOD(NV097, SET_ALPHA_REF)
@@ -1757,7 +1766,7 @@ DEF_METHOD(NV097, SET_BLEND_EQUATION)
 
 DEF_METHOD(NV097, SET_DEPTH_FUNC)
 {
-    if (parameter >= 0x200 && parameter <= 0x207) {
+    if (kelvin_takes_func(parameter)) {
         PG_SET_MASK(NV_PGRAPH_CONTROL_0, NV_PGRAPH_CONTROL_0_ZFUNC,
                     parameter & 0xF);
     }
@@ -1802,8 +1811,10 @@ DEF_METHOD(NV097, SET_STENCIL_MASK)
 
 DEF_METHOD(NV097, SET_STENCIL_FUNC)
 {
-    PG_SET_MASK(NV_PGRAPH_CONTROL_1,
-             NV_PGRAPH_CONTROL_1_STENCIL_FUNC, parameter & 0xF);
+    if (kelvin_takes_func(parameter)) {
+        PG_SET_MASK(NV_PGRAPH_CONTROL_1,
+                 NV_PGRAPH_CONTROL_1_STENCIL_FUNC, parameter & 0xF);
+    }
 }
 
 DEF_METHOD(NV097, SET_STENCIL_FUNC_REF)
@@ -1818,7 +1829,9 @@ DEF_METHOD(NV097, SET_STENCIL_FUNC_MASK)
              NV_PGRAPH_CONTROL_1_STENCIL_MASK_READ, parameter);
 }
 
-static unsigned int kelvin_map_stencil_op(uint32_t parameter)
+/* (last: the register's field, kept for an operation the chip refuses) */
+static unsigned int kelvin_map_stencil_op(uint32_t parameter,
+                                          unsigned int last)
 {
     unsigned int op;
     switch (parameter) {
@@ -1839,8 +1852,8 @@ static unsigned int kelvin_map_stencil_op(uint32_t parameter)
     case NV097_SET_STENCIL_OP_V_DECR:
         op = NV_PGRAPH_CONTROL_2_STENCIL_OP_V_DECR; break;
     default:
-        assert(!"Invalid kelvin map stencil operation");
-        break;
+        NV2A_DPRINTF("Unknown stencil operation: 0x%08x\n", parameter);
+        op = last; break;
     }
     return op;
 }
@@ -1849,21 +1862,24 @@ DEF_METHOD(NV097, SET_STENCIL_OP_FAIL)
 {
     PG_SET_MASK(NV_PGRAPH_CONTROL_2,
              NV_PGRAPH_CONTROL_2_STENCIL_OP_FAIL,
-             kelvin_map_stencil_op(parameter));
+             kelvin_map_stencil_op(parameter, PG_GET_MASK(
+                 NV_PGRAPH_CONTROL_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_FAIL)));
 }
 
 DEF_METHOD(NV097, SET_STENCIL_OP_ZFAIL)
 {
     PG_SET_MASK(NV_PGRAPH_CONTROL_2,
              NV_PGRAPH_CONTROL_2_STENCIL_OP_ZFAIL,
-             kelvin_map_stencil_op(parameter));
+             kelvin_map_stencil_op(parameter, PG_GET_MASK(
+                 NV_PGRAPH_CONTROL_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_ZFAIL)));
 }
 
 DEF_METHOD(NV097, SET_STENCIL_OP_ZPASS)
 {
     PG_SET_MASK(NV_PGRAPH_CONTROL_2,
              NV_PGRAPH_CONTROL_2_STENCIL_OP_ZPASS,
-             kelvin_map_stencil_op(parameter));
+             kelvin_map_stencil_op(parameter, PG_GET_MASK(
+                 NV_PGRAPH_CONTROL_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_ZPASS)));
 }
 
 DEF_METHOD(NV097, SET_SHADE_MODE)
@@ -1909,7 +1925,8 @@ DEF_METHOD(NV097, SET_POLYGON_OFFSET_BIAS)
     pgraph_reg_w(pg, NV_PGRAPH_ZOFFSETBIAS, parameter);
 }
 
-static unsigned int kelvin_map_polygon_mode(uint32_t parameter)
+static unsigned int kelvin_map_polygon_mode(uint32_t parameter,
+                                            unsigned int last)
 {
     unsigned int mode;
     switch (parameter) {
@@ -1920,8 +1937,8 @@ static unsigned int kelvin_map_polygon_mode(uint32_t parameter)
     case NV097_SET_FRONT_POLYGON_MODE_V_FILL:
         mode = NV_PGRAPH_SETUPRASTER_FRONTFACEMODE_FILL; break;
     default:
-        assert(!"Invalid kelvin map polygon mode");
-        break;
+        NV2A_DPRINTF("Unknown polygon mode: 0x%08x\n", parameter);
+        mode = last; break;
     }
     return mode;
 }
@@ -1930,14 +1947,16 @@ DEF_METHOD(NV097, SET_FRONT_POLYGON_MODE)
 {
     PG_SET_MASK(NV_PGRAPH_SETUPRASTER,
              NV_PGRAPH_SETUPRASTER_FRONTFACEMODE,
-             kelvin_map_polygon_mode(parameter));
+             kelvin_map_polygon_mode(parameter, PG_GET_MASK(
+                 NV_PGRAPH_SETUPRASTER, NV_PGRAPH_SETUPRASTER_FRONTFACEMODE)));
 }
 
 DEF_METHOD(NV097, SET_BACK_POLYGON_MODE)
 {
     PG_SET_MASK(NV_PGRAPH_SETUPRASTER,
              NV_PGRAPH_SETUPRASTER_BACKFACEMODE,
-             kelvin_map_polygon_mode(parameter));
+             kelvin_map_polygon_mode(parameter, PG_GET_MASK(
+                 NV_PGRAPH_SETUPRASTER, NV_PGRAPH_SETUPRASTER_BACKFACEMODE)));
 }
 
 DEF_METHOD(NV097, SET_CLIP_MIN)
@@ -1961,8 +1980,8 @@ DEF_METHOD(NV097, SET_CULL_FACE)
     case NV097_SET_CULL_FACE_V_FRONT_AND_BACK:
         face = NV_PGRAPH_SETUPRASTER_CULLCTRL_FRONT_AND_BACK; break;
     default:
-        assert(!"Invalid cull face parameter");
-        break;
+        NV2A_DPRINTF("Unknown cull face: 0x%08x\n", parameter);
+        return; /* discard */
     }
     PG_SET_MASK(NV_PGRAPH_SETUPRASTER, NV_PGRAPH_SETUPRASTER_CULLCTRL, face);
 }
@@ -3400,13 +3419,15 @@ DEF_METHOD_INC(NV097, SET_TRANSFORM_DATA)
 DEF_METHOD(NV097, LAUNCH_TRANSFORM_PROGRAM)
 {
     unsigned int program_start = parameter;
-    assert(program_start < NV2A_MAX_TRANSFORM_PROGRAM_LENGTH);
+    if (program_start >= NV2A_MAX_TRANSFORM_PROGRAM_LENGTH) {
+        return;
+    }
     Nv2aVshProgram program;
     Nv2aVshParseResult result = pgraph_vsh_state_program(
         &pg->vertex_state_program_cache, pg->program_data, program_start,
         &program);
     if (result != NV2AVPR_SUCCESS) {
-        assert(!"Invalid vertex state program");
+        NV2A_DPRINTF("Invalid vertex state program at %u\n", program_start);
         return;
     }
 

@@ -316,7 +316,7 @@ static Nv2aVshParseResult parse_outputs(Nv2aVshStep *out,
     }
     out->mac.outputs[0].type = NV2ART_ADDRESS;
     out->mac.outputs[0].index = 0;
-    out->mac.outputs[0].writemask = 0;
+    out->mac.outputs[0].writemask = NV2AWM_X;
   }
 
   return NV2AVPR_SUCCESS;

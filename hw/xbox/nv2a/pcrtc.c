@@ -22,6 +22,15 @@
 #include "nv2a_int.h"
 #include "ui/libretro-cadence.h"
 
+/* The lines of a frame, blank ones and all. SoulCalibur II at 720p waits
+ * for the beam to pass line 720, which a count of 525 never does. */
+static uint32_t raster_lines(const NV2AState *d)
+{
+    uint32_t last = d->pramdac.fp_vdisplay_end & 0xFFF;
+
+    return last >= 1079 ? 1125 : last >= 719 ? 750 : 525;
+}
+
 uint64_t pcrtc_read(void *opaque, hwaddr addr, unsigned int size)
 {
     (void)size;
@@ -40,9 +49,10 @@ uint64_t pcrtc_read(void *opaque, hwaddr addr, unsigned int size)
             break;
         case NV_PCRTC_RASTER: {
             /* HEURISTIC: engines that poll the beam read a scanline derived
-             * from the guest's time since its last vblank, 525 lines a
-             * frame counted from the vblank interrupt; where the hardware
-             * starts its count, and its vblank bit, are not modelled. */
+             * from the guest's time since its last vblank, the video
+             * mode's lines counted from the vblank interrupt; where the
+             * hardware starts its count, and its vblank bit, are not
+             * modelled. */
             int64_t interval = libretro_guest_vblank_interval_ns();
             int64_t into_frame = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
                                  d->vblank_vt;
@@ -51,7 +61,7 @@ uint64_t pcrtc_read(void *opaque, hwaddr addr, unsigned int size)
             } else if (into_frame >= interval) {
                 into_frame = interval - 1;
             }
-            r = muldiv64(into_frame, 525, interval);
+            r = muldiv64(into_frame, raster_lines(d), interval);
             break;
         }
         default:

@@ -60,7 +60,9 @@ static inline void fetch_value(float *out, const Nv2aVshExecutionState *state,
     case NV2ART_CONTEXT: {
       uint32_t offset = input->index;
       if (input->is_relative) {
-        offset += (int)state->address_reg[0];
+        // Held to c0-c191, for a program's index may be anything.
+        float index = (float)offset + state->address_reg[0];
+        offset = index > 0.0f ? (index < 191.0f ? (uint32_t)index : 191) : 0;
       }
       in = &state->context_regs[offset * 4];
     } break;
@@ -100,7 +102,9 @@ static inline void apply_operation(Nv2aVshExecutionState *state,
         break;
 
       case NV2ART_CONTEXT:
-        assert(out->index < 192 && "Invalid context register target.");
+        if (out->index >= 192) {
+          continue;  // there is no such constant
+        }
         outreg = &state->context_regs[out->index * 4];
         break;
 
@@ -160,6 +164,15 @@ static inline void apply(Nv2aVshExecutionState *state,
   }
 }
 
+static inline void mark_context_write(const Nv2aVshOperation *op,
+                                      bool *context_dirty) {
+  for (uint32_t i = 0; i < 2; ++i) {
+    if (op->outputs[i].type == NV2ART_CONTEXT && op->outputs[i].index < 192) {
+      context_dirty[op->outputs[i].index] = true;
+    }
+  }
+}
+
 static inline void apply_track_context_writes(Nv2aVshExecutionState *state,
                                               const Nv2aVshStep *step,
                                               bool *context_dirty) {
@@ -169,19 +182,11 @@ static inline void apply_track_context_writes(Nv2aVshExecutionState *state,
 
   if (step->mac.opcode) {
     apply_operation(state, &step->mac, mac_inputs);
-    if (step->mac.outputs[0].type == NV2ART_CONTEXT) {
-      context_dirty[step->mac.outputs[0].index] = true;
-    } else if (step->mac.outputs[1].type == NV2ART_CONTEXT) {
-      context_dirty[step->mac.outputs[1].index] = true;
-    }
+    mark_context_write(&step->mac, context_dirty);
   }
   if (step->ilu.opcode) {
     apply_operation(state, &step->ilu, ilu_input);
-    if (step->ilu.outputs[0].type == NV2ART_CONTEXT) {
-      context_dirty[step->ilu.outputs[0].index] = true;
-    } else if (step->ilu.outputs[1].type == NV2ART_CONTEXT) {
-      context_dirty[step->ilu.outputs[1].index] = true;
-    }
+    mark_context_write(&step->ilu, context_dirty);
   }
 }
 

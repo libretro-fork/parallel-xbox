@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Both CPU cores: RCPSS, RCPPS, RSQRTSS and RSQRTPS give the Pentium III's 12-bit results, not the exact quotient. A game that replays recorded inputs through its physics (Colin McRae Rally 3's Super Special Stage) goes another way with any other. They are faster, too.
+- Vertex state programs, which some games compute constants with (NBA Jam's player shadows), have their address register, which always read 0, and `r11` and `r12`; one that used `r12` crashed the core.
+- A comparison, stencil operation, polygon mode or cull face the console's graphics chip does not know leaves the last one in place, as there. It was taken as some other one, or ended RetroArch.
+- The video beam a game can read counts a 720p mode's 750 lines and a 1080i one's 1125, not always 525: Soulcalibur II waits for line 720 at 720p.
 - Direct3D 12: the driver may optimize the pixel shaders' arithmetic. All of it was marked to be computed exactly as written, which keeps a driver from fusing, reordering or folding any; now only what the depth, or a value the generators call precise, is made from.
 - Direct3D 12: colour and depth surfaces are made with the value games clear them to (black, the far depth). A driver needs it named for its fast clear, which matters most at a high internal resolution.
 - Direct3D 12: pipeline states made in case are made while a game loads, and seldom while it plays. In a Dead or Alive 3 fight some 60 were compiled of which none was drawn with; now 7.

@@ -306,6 +306,14 @@ jobs:
         run: python3 libretro/tests/test-sse-native-sqrt.py . cc
       - name: Ordered SSE comparisons preserve flags and exceptional inputs
         run: python3 libretro/tests/test-sse-ordered-compare.py . cc
+      - name: SSE reciprocals are the Pentium III's
+        run: python3 libretro/tests/test-sse-reciprocal.py . cc
+      - name: Values the NV2A refuses leave its registers alone
+        run: python3 libretro/tests/test-kelvin-refused.py . cc
+      - name: Vertex state programs have all their registers
+        run: |
+          python3 libretro/tests/test-vsh-state-registers.py . cc -fsanitize=address,undefined -fno-sanitize-recover=all
+          python3 libretro/tests/test-vsh-state-cache.py . gcc
       - name: Inline TCG hash lookup preserves atomic readers and retries
         run: python3 libretro/tests/test-qht-inline.py . cc
       - name: Inline hash lookup with address and undefined behavior sanitizers

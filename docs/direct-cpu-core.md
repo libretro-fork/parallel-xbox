@@ -194,7 +194,8 @@ is.
   runs 3,500 of them a frame.)
 - **Left to TCG**: FNINIT, FLDENV and FNSTENV, FNSAVE and FRSTOR, FXSAVE
   and FXRSTOR, LDMXCSR, FBLD and FBSTP, FXTRACT, FNOP; RSQRTPS, RSQRTSS,
-  RCPPS and RCPSS (approximations, each make's own); MASKMOVQ; every
+  RCPPS and RCPSS (approximations, each make's own;
+  the helpers have the Pentium III's); MASKMOVQ; every
   instruction a Pentium III does not have (TCG raises #UD). (EMMS is
   the host's: the recompiler's now sets the top of the x87 stack to zero
   as a processor does.)

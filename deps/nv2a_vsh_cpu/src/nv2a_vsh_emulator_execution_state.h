@@ -58,13 +58,14 @@ typedef struct Nv2aVshCPUFullExecutionState_ {
 // externally. Intended for use in vertex state shaders that just write to the
 // context registers.
 typedef struct Nv2aVshCPUXVSSExecutionState_ {
-  // Only v0 is used.
-  float input_regs[1 * 4];
+  // Only v0 is given a value.
+  float input_regs[16 * 4];
 
-  // No output registers are used.
-  float *output_regs;
+  // Nothing comes of these, but r12 reads o0.
+  float output_regs[13 * 4];
 
-  float temp_regs[11 * 4];
+  // r0-r11
+  float temp_regs[12 * 4];
 
   // Context regs should be initialized to a flat array of 192 registers.
   float *context_regs;
