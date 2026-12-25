@@ -91,8 +91,10 @@ with, and no camera, so a surface's motion is found by running the vertex
 stage twice (`pgraph/glsl/motion.c`): once as the draw has it, once with
 the constants the same draw had in the frame before, matched by its shader
 state and its place among the frame's draws with that state. The pixel
-stage writes the difference, in pixels, to a second target; the stages are
-the generators', rewritten as text. A frame's motion vectors and depth are
+stage writes the way back from the first to the second, in pixels, to a
+second target (what moved right by two has -2); the stages are the
+generators', rewritten as text. The jitter is as `vulkan-upscaler.md` has
+it. A frame's motion vectors and depth are
 copied into textures of the frame's slot, since the surfaces are drawn into
 again while the frontend reads.
 

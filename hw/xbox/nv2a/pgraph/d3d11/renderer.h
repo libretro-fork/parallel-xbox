@@ -97,6 +97,7 @@ typedef struct D3D11Surface {
     ID3D11Texture2D *mv_tex;
     ID3D11RenderTargetView *mv_rtv;
     struct D3D11Surface *zeta_with;
+    float mv_jitter[2]; /* the frame's it was drawn in, in pixels */
 } D3D11Surface;
 
 typedef struct D3D11TextureKey {
@@ -245,6 +246,7 @@ typedef struct PGRAPHD3D11State {
 #endif
     /* the frontend's temporal upscaler takes the frames (motion.c) */
     bool motion, motion_reset;
+    bool motion_flipped; /* a flip ended the frame being shown */
     /* host pixels per guest pixel, in 256ths: the Internal Resolution
      * option's whole multiple, or what brings the picture to the size the
      * upscaler asks for (up_scale8, 0 without one) */

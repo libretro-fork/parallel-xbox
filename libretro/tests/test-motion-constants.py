@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The constants of the frame before, for a temporal upscaler: each draw gets
 those of its own match, also where draws that share theirs keep them once,
-and is only told that it has them already when it does."""
+and is only told that it has them already when it does. The jitter takes as
+many offsets as the upscaler needs for how much it scales, and the motion
+goes from where a pixel is to where it was."""
 from pathlib import Path
 import subprocess, sys, tempfile
 
@@ -10,10 +12,14 @@ root = Path(sys.argv[1]).resolve()
 cc = sys.argv[2] if len(sys.argv) > 2 else 'cc'
 glsl = root / 'hw/xbox/nv2a/pgraph/glsl'
 source = (glsl / 'motion.c').read_text()
+source_text = source
 source = source[source.index('/* The constants of the frame before, for a'):]
 header = (glsl / 'motion.h').read_text()
 if 'PgraphMotionLast' not in header:
     print('FAIL: every draw keeps constants of its own')
+    sys.exit(1)
+if '"  fragMotion = vec4(mvPrev / mvCur.w - "' not in source_text:
+    print('FAIL: motion vectors do not point back to the frame before')
     sys.exit(1)
 types = header[header.index('typedef struct PgraphMotion PgraphMotion;'):
                header.rindex('#endif')]
@@ -84,6 +90,28 @@ int main(void)
         x0 = x;
         y0 = y;
         pgraph_motion_frame(mo);
+    }
+    for (n = 0; n < 5; n++) {
+        /* render / output: 1, 2/3, 1/2, 1/3 and, no bias told yet, none */
+        static const float bias[5] = { -1, -1.584963f, -2, -2.584963f, 0 };
+        static const unsigned want[5] = { 16, 18, 32, 72, 16 };
+        unsigned i;
+
+        pgraph_motion_scale(mo, (int)(bias[n] * 256));
+        pgraph_motion_frame(mo);
+        pgraph_motion_jitter(mo, &x0, &y0);
+        for (i = 1; i < 200; i++) {
+            pgraph_motion_frame(mo);
+            pgraph_motion_jitter(mo, &x, &y);
+            if (x == x0 && y == y0) {
+                break;
+            }
+        }
+        if (i != want[n]) {
+            printf("FAIL: %u offsets for a bias of %.2f, not %u\n", i,
+                   bias[n], want[n]);
+            return 1;
+        }
     }
     pgraph_motion_free(mo);
     if (!shared) {

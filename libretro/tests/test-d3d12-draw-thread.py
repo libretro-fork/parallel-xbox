@@ -43,7 +43,8 @@ enum { D3D12_LOGIC_OP_NOOP = 4, D3D12_BLEND_ZERO = 1, D3D12_BLEND_ONE = 2,
 /* AHEAD */
 typedef struct X12 { unsigned flip_fence[X12_FLIPS_AHEAD + 1], flips;
                      unsigned submitted; int64_t flip_at; } X12;
-typedef struct { X12 *ctx; } PGRAPHD3D11State;
+typedef struct { X12 *ctx; bool motion, motion_flipped; } PGRAPHD3D11State;
+static void pgraph_d3d11_motion_frame(PGRAPHD3D11State *r) { (void)r; }
 typedef struct { struct { PGRAPHD3D11State *d3d11_renderer_state;
                           bool host_flip_pending; } pgraph; } NV2AState;
 static unsigned gpu;
@@ -65,7 +66,7 @@ int main(void)
 {
     /* from close to the wrap of the fence's value */
     X12 x = { .submitted = 0xffffff00u };
-    PGRAPHD3D11State r = { &x };
+    PGRAPHD3D11State r = { .ctx = &x };
     NV2AState d = { { &r, false } };
     unsigned frame, polls = 0, held = 0, worst = 0;
 

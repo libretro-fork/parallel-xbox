@@ -239,6 +239,11 @@ static void frame_report(void)
 static void pgraph_d3d11_flip_stall(NV2AState *d)
 {
     pgraph_d3d11_present(d);
+    if (d->pgraph.d3d11_renderer_state->motion) {
+        /* the frame's draws become the ones before (glsl/motion.c) */
+        pgraph_d3d11_motion_frame(d->pgraph.d3d11_renderer_state);
+        d->pgraph.d3d11_renderer_state->motion_flipped = true;
+    }
 #ifdef PGRAPH_D3D12
     x12_flip(d->pgraph.d3d11_renderer_state->ctx);
     if (!x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx)) {

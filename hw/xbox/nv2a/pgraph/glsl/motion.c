@@ -3,9 +3,10 @@
  *
  * For a renderer that draws for a temporal upscaler: the vertex stage is
  * run twice, as the draw has it and with the constants the same draw had
- * in the frame before, and the pixel stage writes the difference of the
- * two positions, in pixels, to a second target. The stages are the
- * generators' Vulkan flavour, rewritten here as text:
+ * in the frame before, and the pixel stage writes the way back from the
+ * first position to the second, in pixels, to a second target: what moved
+ * right by two has -2, as the frontend's interface has it (libretro.h).
+ * The stages are the generators' Vulkan flavour, rewritten here as text:
  *
  *   vertex    the block's members again behind them with prev_ before
  *             their names, then vec4 mvJitter (xy: the frame's sub-pixel
@@ -23,6 +24,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
+#include <math.h>
 #include "motion.h"
 
 static void append_range(MString *out, const char *from, const char *to)
@@ -234,8 +236,8 @@ MString *pgraph_glsl_motion_source(MString *src, int stage)
         out = mstring_new();
         append_range(out, s, p);
         mstring_append(out,
-                       "  fragMotion = vec4(mvCur.xy / mvCur.z - "
-                       "mvPrev / mvCur.w, 0.0, 0.0);\n");
+                       "  fragMotion = vec4(mvPrev / mvCur.w - "
+                       "mvCur.xy / mvCur.z, 0.0, 0.0);\n");
         mstring_append(out, p);
         mstring_unref(src);
         return out;
@@ -273,6 +275,7 @@ struct PgraphMotion {
     } counts[1024];
     unsigned frame;
     float jitter[2]; /* the frame's */
+    unsigned phases; /* after which the jitter starts over */
 };
 
 static unsigned slot_of(const void *binding, unsigned nth)
@@ -314,7 +317,7 @@ static float halton(unsigned i, unsigned base)
 
 static void motion_jitter(PgraphMotion *mo)
 {
-    unsigned i = mo->frame % 16 + 1;
+    unsigned i = mo->frame % mo->phases + 1;
 
     mo->jitter[0] = halton(i, 2) - 0.5f;
     mo->jitter[1] = halton(i, 3) - 0.5f;
@@ -328,6 +331,7 @@ PgraphMotion *pgraph_motion_new(void)
     mo->frames[1].arena = g_malloc(MOTION_ARENA);
     mo->frames[0].frame = 1;
     mo->frames[1].frame = ~0u; /* has none */
+    mo->phases = 16;
     motion_jitter(mo);
     return mo;
 }
@@ -395,6 +399,17 @@ const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
     last->prev = was;
     last->prev_frame = now;
     return was ? was : ubo;
+}
+
+/* The jitter goes over every pixel of the output: eight offsets for each,
+ * by the size it is drawn at, as DLSS and FSR ask. The LOD bias the
+ * upscaler asks for tells that: log2(render / output) - 1, in 256ths. */
+void pgraph_motion_scale(PgraphMotion *mo, int lod_bias8)
+{
+    float pixels = exp2f(-2.0f * ((float)lod_bias8 / 256.0f + 1.0f));
+
+    mo->phases = pixels > 9.0f ? 72 : pixels < 2.0f ? 16 :
+                                      (unsigned)(8.0f * pixels + 0.5f);
 }
 
 /* A frame was shown: its draws become the ones before */

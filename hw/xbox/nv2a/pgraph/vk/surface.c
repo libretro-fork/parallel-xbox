@@ -3275,6 +3275,7 @@ void pgraph_vk_init_surfaces(PGRAPHState *pg)
         /* what the draws of the frame before had, for the motion vectors
          * beside each colour surface (glsl/motion.c) */
         r->mo = pgraph_motion_new();
+        pgraph_motion_scale(r->mo, r->motion_lod_bias8);
     }
 
     // Make sure all surface format types are supported. We don't expect issue

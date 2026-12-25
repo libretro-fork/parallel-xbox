@@ -493,6 +493,7 @@ void pgraph_d3d11_present(NV2AState *d)
             int i;
 
             r->lod_bias8 = bias;
+            pgraph_motion_scale(r->mo, bias);
             for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
                 pg->texture_dirty[i] = true;
             }
@@ -583,14 +584,21 @@ void pgraph_d3d11_present(NV2AState *d)
             r->present[slot].depth_format == DXGI_FORMAT_R16_TYPELESS
                 ? DXGI_FORMAT_R16_UNORM
                 : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
-        pgraph_d3d11_motion_jitter(r, &f->jitter_x, &f->jitter_y);
+        /* its own frame's: the next may be under way */
+        f->jitter_x = s->mv_jitter[0];
+        f->jitter_y = s->mv_jitter[1];
         f->inputs = f->motion && f->depth ? (r->motion_reset ? 2 : 1) : 0;
         r->motion_reset = false;
     } else if (r->motion) {
         r->motion_reset = true;
     }
     if (r->motion) {
-        pgraph_d3d11_motion_frame(r);
+        /* a frame of a game that does not flip (renderer.c flip_stall):
+         * its draws become the ones before */
+        if (!r->motion_flipped) {
+            pgraph_d3d11_motion_frame(r);
+        }
+        r->motion_flipped = false;
     }
     /* submitted before the other device is told of it */
     ID3D11DeviceContext_Flush(r->ctx);

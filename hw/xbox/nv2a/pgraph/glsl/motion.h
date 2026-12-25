@@ -41,6 +41,8 @@ const uint8_t *pgraph_motion_prev(PgraphMotion *mo, const void *binding,
                                   bool *same);
 /* A frame was shown: its draws become the ones before */
 void pgraph_motion_frame(PgraphMotion *mo);
+/* the texture LOD bias the upscaler asks for, in 256ths: how much it scales */
+void pgraph_motion_scale(PgraphMotion *mo, int lod_bias8);
 /* this frame's sub-pixel offset, in pixels, each in [-0.5, 0.5] */
 void pgraph_motion_jitter(const PgraphMotion *mo, float *x, float *y);
 

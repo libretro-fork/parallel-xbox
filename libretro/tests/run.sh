@@ -1601,7 +1601,8 @@ case $r in
    done
    overlay_check "Vulkan" --vulkan --opt xemu_renderer=vulkan
    # For the frontend's temporal upscaler: a triangle a constant of the
-   # vertex stage moves two pixels a frame has that motion and what is
+   # vertex stage moves two pixels to the right a frame has the way back
+   # from there, -2 (what the upscalers take, libretro.h), and what is
    # cleared none, from 5150 with shaders the worker built; from 5210 it is
    # drawn depth tested over a cleared depth buffer, and the depth handed
    # over is nearer in it than around it (before, drawn without a depth
@@ -1623,10 +1624,10 @@ case $r in
      >"$work/gpu_vk_mv.txt"
    vk_want "$work/gpu_vk_mv.txt" "motion vectors" \
      "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
-     "mv_5130_400_250=2.0,0.0" "mv_5130_10_10=0.0,0.0" \
-     "mv_5153_440_250=2.0,0.0" "mv_5185_480_250=2.0,0.0" \
+     "mv_5130_400_250=-2.0,0.0" "mv_5130_10_10=0.0,0.0" \
+     "mv_5153_440_250=-2.0,0.0" "mv_5185_480_250=-2.0,0.0" \
      "depth_5130_400_250=far" "pixel_5240_400_250=0x00ff00" \
-     "mv_5240_400_250=2.0,0.0" "depth_5240_400_250=nearer" \
+     "mv_5240_400_250=-2.0,0.0" "depth_5240_400_250=nearer" \
      "mv_5240_10_10=0.0,0.0" "depth_5240_10_10=far"
    # ...at the whole scale nearest the render size an upscaler asks for,
    # twice the Xbox's for one and a half times: the frame is that size, the
@@ -1642,7 +1643,7 @@ case $r in
      echo "FAIL: Vulkan frames are not at the scale nearest the size the upscaler asked for"; exit 1; }
    vk_want "$work/gpu_vk_size.txt" "render size" \
      "pixel_5130_800_500=0x00ff00" "pixel_5130_20_20=0x0000ff" \
-     "mv_5130_800_500=4.0,0.0" "mv_5130_20_20=0.0,0.0" \
+     "mv_5130_800_500=-4.0,0.0" "mv_5130_20_20=0.0,0.0" \
      "peek_0x300014=0xff0000ff" "peek_0x300018=0xffff0000" \
      "peek_0x300044=0xff0000ff" "peek_0x3000a0=0xff0000ff"
    # ...and turned on and then off while the content runs: the renderer
@@ -1657,9 +1658,9 @@ case $r in
      --mv 5130:400:250 --mv 5151:440:250 --mv 5152:440:250 \
      --mv 5153:440:250 --mv 5175:480:250 >"$work/gpu_vk_toggle.txt"
    vk_want "$work/gpu_vk_toggle.txt" "upscaler on and off" \
-     "pixel_5110_300_250=0x00ff00" "mv_5130_400_250=2.0,0.0" \
-     "mv_5151_440_250=2.0,0.0" "mv_5152_440_250=2.0,0.0" \
-     "mv_5153_440_250=2.0,0.0" "mv_5175_480_250=none" \
+     "pixel_5110_300_250=0x00ff00" "mv_5130_400_250=-2.0,0.0" \
+     "mv_5151_440_250=-2.0,0.0" "mv_5152_440_250=-2.0,0.0" \
+     "mv_5153_440_250=-2.0,0.0" "mv_5175_480_250=none" \
      "upscaler_resets=1" "pixel_5185_480_250=0x00ff00" \
      "pixel_5185_10_10=0x0000ff"
    echo "== GPU byte reinterpretation, Vulkan"
@@ -1982,8 +1983,8 @@ d3d_run() {
        # the state's own)
        d11_want "$work/gpu_d12_mv.txt" "motion vectors" \
          "pixel_5130_400_250=0x00ff00" "pixel_5130_10_10=0x0000ff" \
-         "mv_5130_400_250=2.0,0.0" "mv_5130_10_10=0.0,0.0" \
-         "mv_5153_440_250=2.0,0.0" "mv_5185_480_250=2.0,0.0"
+         "mv_5130_400_250=-2.0,0.0" "mv_5130_10_10=0.0,0.0" \
+         "mv_5153_440_250=-2.0,0.0" "mv_5185_480_250=-2.0,0.0"
        # ...and at the render size an upscaler asks for, one and a half
        # times the Xbox's: the frame is that size, the vectors in its pixels,
        # and what the earlier scenarios read back from surfaces is the same
@@ -1997,7 +1998,7 @@ d3d_run() {
          echo "FAIL: Direct3D 12 frames are not the size the upscaler asked for"; exit 1; }
        d11_want "$work/gpu_d12_size.txt" "render size" \
          "pixel_5130_600_375=0x00ff00" "pixel_5130_15_15=0x0000ff" \
-         "mv_5130_600_375=3.0,0.0" "mv_5130_15_15=0.0,0.0" \
+         "mv_5130_600_375=-3.0,0.0" "mv_5130_15_15=0.0,0.0" \
          "peek_0x300014=0xff0000ff" "peek_0x300018=0xffff0000" \
          "peek_0x300044=0xff0000ff" "peek_0x3000a0=0xff0000ff"
      fi

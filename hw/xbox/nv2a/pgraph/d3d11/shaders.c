@@ -1135,6 +1135,7 @@ static void late_bind(PGRAPHState *pg, D3D11ShaderBinding *b)
     memset(l->jitter, 0, sizeof(l->jitter));
     if (r->motion && r->color_binding) {
         pgraph_d3d11_motion_jitter(r, &l->jitter[0], &l->jitter[1]);
+        memcpy(r->color_binding->mv_jitter, l->jitter, sizeof(float) * 2);
         l->jitter[0] *= 2.0f / (float)(SURF_W(r->color_binding));
         l->jitter[1] *= 2.0f / (float)(SURF_H(r->color_binding));
     }
@@ -1339,6 +1340,7 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
         unsigned k;
 
         pgraph_d3d11_motion_jitter(r, &j[0], &j[1]);
+        memcpy(r->color_binding->mv_jitter, j, sizeof(float) * 2);
         j[0] *= 2.0f / (float)(SURF_W(r->color_binding));
         j[1] *= 2.0f / (float)(SURF_H(r->color_binding));
         for (k = 0; !same && k < b->prev_members; k++) {

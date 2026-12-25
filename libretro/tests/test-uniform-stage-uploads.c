@@ -43,7 +43,7 @@ static inline VkDeviceSize pgraph_vk_reserve_buffer(PGRAPHState*p,int i,VkDevice
 {assert(false);return 0;}
 static inline void pgraph_vk_ready_vertex_upload(PGRAPHState*p,ShaderModuleInfo*m,void*destination)
 {assert(false);}
-static inline bool vk_motion_uniforms(PGRAPHState*p,ShaderBinding*b){(void)p;(void)b;return false;} /* no upscaler */
+static inline bool vk_motion_uniforms(PGRAPHState*p,ShaderBinding*b,bool c){(void)p;(void)b;(void)c;return false;} /* no upscaler */
 static inline bool vk_ready_vertex_parameters(PGRAPHState*p,ShaderBinding*b)
 {assert(!b->vsh.module_info->ready_vertex_index);return false;}
 /* This ordinary-stage corpus must not enter the separately tested prepared

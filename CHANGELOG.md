@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Temporal upscaler, Vulkan and Direct3D 12: motion vectors pointed the wrong way. `libretro.h` described them backwards until RetroArch's correction of 24 December, and the core had followed it, so DLSS, FSR and XeSS looked for everything that moved on the wrong side of it. They now go from where a pixel is to where it was in the frame before.
+- Temporal upscaler: the jitter goes over as many offsets as the amount of upscaling needs, 32 in a Performance mode, instead of always 16. Direct3D 12 keeps a frame's jitter with its surface, for games that draw the next frame before one is shown.
+- `libretro.h` synced with RetroArch.
 - Direct3D 12: the thread that draws makes no calls into Direct3D for a draw any more. It writes down what is to be done, and a thread of its own makes the command lists and gives them to the GPU: the runtime's and the driver's share was half of all it did. In a Dead or Alive 3 fight at Unlocked FPS 120 it takes 7 ms a frame on a slow machine where it took 16, and where Vulkan takes 12.
 - Temporal upscaler, Direct3D 12 and 11 and Vulkan: less work a draw for the motion vectors. Draws that share their constants keep them once for the next frame, and take the last frame's once.
 - Closing: the process could stay behind for good after the content was closed. Windows ends every other thread before the core's exit handler runs, and that handler waited for a lock the RCU thread may have had at that moment. It does not take it any more when no other thread is left.

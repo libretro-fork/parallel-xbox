@@ -13,7 +13,9 @@ with, and no camera, so a surface's motion is found by running the vertex
 stage twice (`pgraph/glsl/motion.c`): once as the draw has it, once with
 the constants the same draw had in the frame before, matched by its vertex
 stage and its place among the frame's draws with that stage. The pixel
-stage writes the difference, in pixels, to a second colour target. The
+stage writes the way back from the first position to the second, in pixels,
+to a second colour target: what moved right by two has -2, as DLSS, FSR and
+XeSS take it and `libretro.h` has it since 24 December 2026. The
 stages are the generators', rewritten as text and compiled by the core's
 own compiler; the emitters that write SPIR-V directly are not used then.
 
@@ -51,6 +53,10 @@ In this mode:
   scales by a fraction and meets the size exactly; this renderer's scale is
   a whole number throughout.
 
+- the jitter goes over eight offsets for each pixel of the output that one
+  drawn covers: 18 at two thirds of the output's size, 32 at half, and 16
+  at least. How much is upscaled is told from the LOD bias asked for.
+
 ## What it does not do
 
 - vertices the game moves on the CPU, and a draw with no match in the frame
@@ -61,8 +67,6 @@ In this mode:
 - anti-aliased surface modes are not tested
 - the vertex stage costs twice while the upscaler is on, and each colour
   surface takes as much memory again
-- the sign conventions of the vectors and the jitter are the Direct3D 12
-  renderer's, which no upscaler has been run against either
 
 ## Tests
 
