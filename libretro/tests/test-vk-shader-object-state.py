@@ -128,6 +128,8 @@ dynamic_controls=[
  ('stencil pass and depth-fail swapped','pgraph_stencil_op_vk_map[zpass],\n                                 pgraph_stencil_op_vk_map[zfail]','pgraph_stencil_op_vk_map[zfail],\n                                 pgraph_stencil_op_vk_map[zpass]'),
  ('force fails to restore state after PSO','if (!force && r->dyn_last.valid','if ((force || !force) && r->dyn_last.valid'),
  ('utility clear does not invalidate state','r->dyn_last.valid = false;','/* utility cache remains valid */'),
+ ('depth margin omitted','vkCmdSetDepthBias(cmd, margin, 0.0f, margin_slope);','(void)vkCmdSetDepthBias;'),
+ ('cached SO draw ignores a changed offset','r->dyn_last.margin_slope == margin_slope','true'),
  ('cached SO draw ignores changed registers','r->dyn_last.control_0 == control_0','true'),
 ]
 with tempfile.TemporaryDirectory(prefix='vk-so-dynamic-') as tmp:

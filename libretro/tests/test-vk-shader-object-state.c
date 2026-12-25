@@ -46,8 +46,8 @@ static unsigned expected_polygon;
 static void vkCmdSetPolygonModeEXT(VkCommandBuffer c,VkPolygonMode v){(void)c;assert(v==pgraph_polygon_mode_vk_map[expected_polygon]);states|=1ull<<2;state_count++;}
 CAPTURE(vkCmdSetRasterizationSamplesEXT,3,VkSampleCountFlagBits,VK_SAMPLE_COUNT_1_BIT)
 static void vkCmdSetSampleMaskEXT(VkCommandBuffer c,VkSampleCountFlagBits n,const VkSampleMask*m){(void)c;assert(n==VK_SAMPLE_COUNT_1_BIT&&*m==~0u);states|=1ull<<4;state_count++;}
-CAPTURE(vkCmdSetDepthBiasEnableEXT,5,VkBool32,VK_FALSE)
-static void vkCmdSetDepthBias(VkCommandBuffer c,float a,float b,float d){(void)c;assert(a==0&&b==0&&d==0);states|=1ull<<6;state_count++;}
+CAPTURE(vkCmdSetDepthBiasEnableEXT,5,VkBool32,VK_TRUE)
+static void vkCmdSetDepthBias(VkCommandBuffer c,float a,float b,float d){(void)c;assert(a<0&&b==0&&d<0);states|=1ull<<6;state_count++;}
 CAPTURE(vkCmdSetAlphaToCoverageEnableEXT,7,VkBool32,VK_FALSE)
 CAPTURE(vkCmdSetDepthClampEnableEXT,8,VkBool32,VK_TRUE)
 static void vkCmdSetDepthBounds(VkCommandBuffer c,float a,float b){(void)c;assert(a==0&&b==1);states|=1ull<<9;state_count++;}
@@ -56,7 +56,7 @@ CAPTURE(vkCmdSetLogicOpEnableEXT,11,VkBool32,VK_FALSE)
 CAPTURE(vkCmdSetLogicOpEXT,12,VkLogicOp,VK_LOGIC_OP_COPY)
 static float expected_line;
 static void vkCmdSetLineWidth(VkCommandBuffer c,float w){(void)c;assert(w==expected_line);states|=1ull<<13;state_count++;}
-static void emit_dynamic_state(PGRAPHState*p,bool force){assert(force==expected_force&&p->vk_renderer_state->shader_objects.bound);p->vk_renderer_state->dyn_last.valid=true;emit_at=++serial;}
+static void emit_dynamic_state(PGRAPHState*p,bool force){assert(force==expected_force&&p->vk_renderer_state->shader_objects.bound);if(force)vkCmdSetDepthBias(p->vk_renderer_state->command_buffer,-64,0,-1);/* depth-margin.h */p->vk_renderer_state->dyn_last.valid=true;emit_at=++serial;}
 static void emit_dynamic_vertex_input(PGRAPHState*p){assert(p->vk_renderer_state->shader_objects.bound);vertex_at=++serial;}
 static void bind_descriptor_sets(PGRAPHState*p){(void)p;descriptor_at=++serial;}
 static void push_vertex_attr_values(PGRAPHState*p){(void)p;push_at=++serial;}

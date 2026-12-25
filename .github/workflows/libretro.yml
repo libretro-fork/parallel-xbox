@@ -312,6 +312,8 @@ jobs:
         run: python3 libretro/tests/test-kelvin-refused.py . cc
       - name: Cylinder wrap goes the short way round
         run: python3 libretro/tests/test-cylinder-wrap.py . cc
+      - name: The shaders' depth is never in front of the rasterizer's
+        run: python3 libretro/tests/test-depth-margin.py . cc -fsanitize=address,undefined -fno-sanitize-recover=all
       - name: Indexed draws with nothing in between are one, of the same triangles
         run: python3 libretro/tests/test-join-elements.py . cc
       - name: A program that writes no fog takes the fog of the vertices before

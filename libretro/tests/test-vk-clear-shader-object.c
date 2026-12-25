@@ -94,7 +94,8 @@ CAP(vkCmdSetPolygonModeEXT, 2, VkPolygonMode,
     scene ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL)
 CAP(vkCmdSetRasterizationSamplesEXT, 3, VkSampleCountFlagBits,
     VK_SAMPLE_COUNT_1_BIT)
-CAP(vkCmdSetDepthBiasEnableEXT, 5, VkBool32, VK_FALSE)
+/* what is drawn has the margin of depth-margin.h, a clear none */
+CAP(vkCmdSetDepthBiasEnableEXT, 5, VkBool32, scene ? VK_TRUE : VK_FALSE)
 CAP(vkCmdSetAlphaToCoverageEnableEXT, 7, VkBool32, VK_FALSE)
 CAP(vkCmdSetDepthClampEnableEXT, 8, VkBool32, scene ? VK_TRUE : VK_FALSE)
 CAP(vkCmdSetAlphaToOneEnableEXT, 10, VkBool32, VK_FALSE)

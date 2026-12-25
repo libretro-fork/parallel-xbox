@@ -53,7 +53,7 @@ enum {
 enum {
     T_TEMP = 0, T_INPUT = 1, T_OUTPUT = 2, T_XTEMP = 3, T_IMM = 4,
     T_SAMPLER = 6, T_RESOURCE = 7, T_CB = 8,
-    T_ODEPTH = 12, T_NULL = 13
+    T_ODEPTH = 12, T_NULL = 13, T_ODEPTH_GE = 38
 };
 
 enum { M_NONE = 0, M_NEG = 1, M_ABS = 2 };
@@ -288,6 +288,7 @@ typedef struct Ctx {
     uint32_t model, entry;
     int stage;           /* 0 pixel, 1 vertex, 2 geometry */
     uint32_t gs_in_prim, gs_out_topo, gs_max_verts, gs_in_verts;
+    int depth_ge; /* the depth is never in front of the rasterizer's */
     Sig isig[40], osig[40];
     unsigned n_isig, n_osig;
     OutVar outs[40];
@@ -615,7 +616,7 @@ static void put_dst(Ctx *c, const Op *o, unsigned mask)
         tok(c, t);
         return;
     }
-    if (o->type == T_ODEPTH) {
+    if (o->type == T_ODEPTH || o->type == T_ODEPTH_GE) {
         tok(c, t | 1);
         return;
     }
@@ -641,7 +642,8 @@ static unsigned dst_len(const Op *o)
 {
     unsigned n = 1, i;
 
-    if (o->type == T_NULL || o->type == T_ODEPTH) {
+    if (o->type == T_NULL || o->type == T_ODEPTH ||
+        o->type == T_ODEPTH_GE) {
         return 1;
     }
     for (i = 0; i < o->ndim; i++) {
@@ -1353,9 +1355,10 @@ static void declare_output(Ctx *c, uint32_t var, Ref *r)
         dcl1(c, X_DCL_OUTPUT_SIV, op_reg(T_OUTPUT, REG_POSITION, 4), 0xf, 1,
              1);
     } else if (builtin == SpvBuiltInFragDepth) {
-        add_sig(c->osig, &c->n_osig, "SV_Depth", 0, 0, 3, 0xffffffffu, 1,
-                0xe);
-        o = op_reg(T_ODEPTH, 0, 1);
+        add_sig(c->osig, &c->n_osig, c->depth_ge ? "SV_DepthGreaterEqual"
+                                                   : "SV_Depth",
+                0, 0, 3, 0xffffffffu, 1, 0xe);
+        o = op_reg(c->depth_ge ? T_ODEPTH_GE : T_ODEPTH, 0, 1);
         o.ndim = 0;
         dcl1(c, X_DCL_OUTPUT, o, 0, 0, 0);
     } else if (builtin < 0 && v->location >= 0 &&
@@ -1592,6 +1595,7 @@ static int setup(Ctx *c)
             break;
         case SpvOpExecutionMode:
             switch (w[2]) {
+            case SpvExecutionModeDepthGreater: c->depth_ge = 1; break;
             case SpvExecutionModeInputPoints:
                 c->gs_in_prim = 1; c->gs_in_verts = 1; break;
             case SpvExecutionModeInputLines:
@@ -1803,7 +1807,8 @@ static void flush_outputs(Ctx *c)
                 op_mod(op_comp(op_temp(reg, 4), 1), M_NEG), op_imm(0),
                 op_imm(0));
         } else if (builtin == SpvBuiltInFragDepth) {
-            Op o = op_reg(T_ODEPTH, 0, 1), s = op_one(op_temp(reg, 1));
+            Op o = op_reg(c->depth_ge ? T_ODEPTH_GE : T_ODEPTH, 0, 1),
+               s = op_one(op_temp(reg, 1));
 
             o.ndim = 0;
             ins_x(c, X_MOV, &o, NULL, 0, 1, 1, &s);
@@ -3214,7 +3219,8 @@ static void finish_declarations(Ctx *c)
         add_sig(c->isig, &c->n_isig, "SV_Position", 0, 1, 3, REG_POSITION,
                 0xf, c->in_decl[REG_POSITION] ? 0xf : 0);
         if (c->in_decl[REG_POSITION]) {
-            dcl1(c, X_DCL_INPUT_PS_SIV | (4u << 11),
+            /* beside an SV_DepthGreaterEqual it has to be centroid */
+            dcl1(c, X_DCL_INPUT_PS_SIV | ((c->depth_ge ? 5u : 4u) << 11),
                  op_reg(T_INPUT, REG_POSITION, 4), 0xf, 1, 1);
         }
     } else if (c->stage == 2) {

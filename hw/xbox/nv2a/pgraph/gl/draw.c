@@ -24,6 +24,7 @@
 #include "hw/xbox/nv2a/nv2a_int.h"
 #include "hw/xbox/nv2a/pgraph/cost.h"
 #include "hw/xbox/nv2a/pgraph/blend.h"
+#include "hw/xbox/nv2a/pgraph/depth-margin.h"
 #include "debug.h"
 #include "renderer.h"
 
@@ -330,7 +331,9 @@ void draw_begin(NV2AState *d, bool highres_depth)
     uint32_t blend = pgraph_surface_blend(pgraph_reg_r(pg, NV_PGRAPH_BLEND),
                                          pg->surface_shape.color_format);
     {
-        uint32_t key[13] = {
+        float margin, margin_slope;
+        pgraph_depth_margin(pg, false, &margin, &margin_slope);
+        uint32_t key[15] = {
             pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0) & GLST_CONTROL_0_FIELDS,
             pgraph_reg_r(pg, NV_PGRAPH_CONTROL_1) & GLST_CONTROL_1_FIELDS,
             pgraph_reg_r(pg, NV_PGRAPH_CONTROL_2) & GLST_CONTROL_2_FIELDS,
@@ -347,12 +350,17 @@ void draw_begin(NV2AState *d, bool highres_depth)
             /* Dithering follows the colour surface's channel depth. */
             pg->surface_shape.color_format,
         };
+        memcpy(&key[13], &margin, 4);
+        memcpy(&key[14], &margin_slope, 4);
         if (r->draw_state_key.valid &&
             !memcmp(r->draw_state_key.k, key, sizeof(key))) {
             goto gl_state_done;
         }
         memcpy(r->draw_state_key.k, key, sizeof(key));
         r->draw_state_key.valid = true;
+        /* The game's own offset is in the shaders' depth: this one keeps
+         * the rasterizer's in front of it. */
+        glPolygonOffset(margin_slope, margin);
     }
     glColorMask(mask_red, mask_green, mask_blue, mask_alpha);
     glDepthMask(!!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));
@@ -400,8 +408,7 @@ void draw_begin(NV2AState *d, bool highres_depth)
                     & NV_PGRAPH_SETUPRASTER_FRONTFACE
                         ? GL_CW : GL_CCW);
 
-    /* Polygon offset is handled in geometry and fragment shaders explicitly */
-    glDisable(GL_POLYGON_OFFSET_FILL);
+    glEnable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_POLYGON_OFFSET_LINE);
     glDisable(GL_POLYGON_OFFSET_POINT);
 

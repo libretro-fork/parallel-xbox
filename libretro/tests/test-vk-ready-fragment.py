@@ -54,6 +54,10 @@ def build(root,cc,fixture,out,baseline=None,gpu=True):
  # after taking its hash. The actual production generator body is unchanged.
  (out/'psh-ready-source.inc').write_bytes((root/'hw/xbox/nv2a/pgraph/glsl/psh-ready.inc').read_bytes())
  source=source.replace('#include "hw/xbox/nv2a/pgraph/glsl/psh-ready.inc"','#include "psh-ready-source.inc"')
+ if baseline:
+  # the frozen one has no layout of its depth: test-depth-margin.py
+  behind=function(source,'psh_depth_behind');assert behind in source
+  source=source.replace(behind,'static bool psh_depth_behind(const struct PixelShader *ps) { (void)ps;return false; }',1)
  actual+=source[source.index('struct InputInfo {'):source.index('void pgraph_glsl_set_psh_uniform_values(')]
  (out/'actual.c').write_text(actual)
  (out/'fixture.c').write_bytes(fixture_bytes)

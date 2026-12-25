@@ -23,6 +23,20 @@ def digest(path):
             return hashlib.sha256(view).hexdigest()
 
 
+# A layout says what a shader does already: the code is the same without it.
+DEPTH_LAYOUT = b'layout(depth_greater) out float gl_FragDepth;\n'
+
+
+def drop_unknown_layout(path, compilers):
+    """Both compilers get the same source, so none has a layout that one of
+    them is older than."""
+    if all(b'"depth_greater"' in source for source in compilers):
+        return
+    text = path.read_bytes()
+    if DEPTH_LAYOUT in text:
+        path.write_bytes(text.replace(DEPTH_LAYOUT, b''))
+
+
 def module_growth(before, after):
     if before.keys() != after.keys() or any(n <= 0 for n in (*before.values(), *after.values())):
         raise ValueError('incomplete or invalid emitted-module comparison')
@@ -78,11 +92,15 @@ def main():
         else:
             os.sched_setaffinity(0, {a.cpu})
     roots = {'baseline': a.baseline.resolve(), 'candidate': a.candidate.resolve()}
+    compilers = [(root/'hw/xbox/nv2a/pgraph/spv/glslc.c').read_bytes()
+                 for root in roots.values()]
     candidates = {0: [], 1: [], 2: []}
     seen = {0: set(), 1: set(), 2: set()}
     for path in sorted(a.corpus.resolve().rglob('*.glsl')):
         match = re.search(r'_(vsh(?:-pc)?|geom|psh)\.glsl$', path.name)
         if match:
+            if a.prepare_corpus:
+                drop_unknown_layout(path, compilers)
             with path.open('rb') as source:
                 source.seek(-1, 2); terminated = source.read(1) == b'\0'
             if not terminated and a.prepare_corpus:

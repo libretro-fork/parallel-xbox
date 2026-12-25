@@ -6,6 +6,7 @@
 #include "renderer.h"
 #include <encodings/xxh3.h>
 #include "ui/xemu-settings.h"
+#include "hw/xbox/nv2a/pgraph/depth-margin.h"
 
 #define STATE_CACHE_ENTRIES 256
 #define VERTEX_BUFFER_BYTES (16u << 20)
@@ -376,12 +377,22 @@ static void apply_state(NV2AState *d)
     memset(key, 0, sizeof(key));
     key[0] = setupraster & (NV_PGRAPH_SETUPRASTER_CULLENABLE |
                             NV_PGRAPH_SETUPRASTER_CULLCTRL |
-                            NV_PGRAPH_SETUPRASTER_FRONTFACE |
-                            NV_PGRAPH_SETUPRASTER_POFFSETFILLENABLE);
+                            NV_PGRAPH_SETUPRASTER_FRONTFACE);
+#ifdef PGRAPH_D3D9
     if (setupraster & NV_PGRAPH_SETUPRASTER_POFFSETFILLENABLE) {
         key[1] = pgraph_reg_r(pg, NV_PGRAPH_ZOFFSETFACTOR);
         key[2] = pgraph_reg_r(pg, NV_PGRAPH_ZOFFSETBIAS);
     }
+#else
+    {
+        /* the game's own offset is in the shaders' depth */
+        float margin, margin_slope;
+
+        pgraph_depth_margin(pg, false, &margin, &margin_slope);
+        memcpy(&key[1], &margin_slope, 4);
+        memcpy(&key[2], &margin, 4);
+    }
+#endif
     o = pgraph_d3d11_state_lookup(&r->raster_cache, key);
     r->cull_all = false;
     if (setupraster & NV_PGRAPH_SETUPRASTER_CULLENABLE) {
@@ -402,7 +413,7 @@ static void apply_state(NV2AState *d)
         }
         desc.FrontCounterClockwise =
             !!(setupraster & NV_PGRAPH_SETUPRASTER_FRONTFACE);
-        if (setupraster & NV_PGRAPH_SETUPRASTER_POFFSETFILLENABLE) {
+        {
             float f, b;
 
             memcpy(&f, &key[1], 4);

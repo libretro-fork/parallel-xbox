@@ -125,8 +125,7 @@ static void shader_objects_bind_draw(PGRAPHState *pg)
         vkCmdSetRasterizationSamplesEXT(r->command_buffer, VK_SAMPLE_COUNT_1_BIT);
         VkSampleMask mask = ~0u;
         vkCmdSetSampleMaskEXT(r->command_buffer, VK_SAMPLE_COUNT_1_BIT, &mask);
-        vkCmdSetDepthBiasEnableEXT(r->command_buffer, VK_FALSE);
-        vkCmdSetDepthBias(r->command_buffer, 0, 0, 0);
+        vkCmdSetDepthBiasEnableEXT(r->command_buffer, VK_TRUE);
         vkCmdSetAlphaToCoverageEnableEXT(r->command_buffer, VK_FALSE);
         if (r->shader_objects.features.depthClamp)
             vkCmdSetDepthClampEnableEXT(r->command_buffer, VK_TRUE);

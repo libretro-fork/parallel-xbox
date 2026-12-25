@@ -624,6 +624,7 @@ typedef struct PGRAPHVkState {
         uint32_t blend, blendcolor, control_0, setupraster;
         uint32_t control_1, control_2, topology;
         float line_width;
+        float margin, margin_slope;
     } dyn_last;
     /* Vertex input last set in this command buffer: vkCmdSetVertexInputEXT
      * rebuilds fetch state on some drivers (MEASURED on AMD Windows). */

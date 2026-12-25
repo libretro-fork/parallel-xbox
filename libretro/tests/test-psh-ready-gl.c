@@ -142,7 +142,7 @@ static MString *vertex(bool smooth)
     MString *s=mstring_from_str("#version 410\nout gl_PerVertex{vec4 gl_Position;float gl_PointSize;};\n");pgraph_glsl_get_vtx_header(s,true,smooth,false,false,false);
     mstring_append(s,"uniform int fixture;uniform int ui;uniform vec4 shadowCoord;\nvoid main(){\n"
         "vec2 pos=gl_VertexID==0?vec2(-1,-1):gl_VertexID==1?vec2(3,-1):vec2(-1,3);\n"
-        "gl_Position=vec4(pos,0,1);gl_PointSize=5.0;\n"
+        "gl_Position=vec4(pos,-1,1);gl_PointSize=5.0;\n"
         "vtxD0=vec4(float(gl_VertexID)*0.25,0.5,0.75,0.5);vtxD1=vec4(0.125);vtxB0=vec4(0.75,0.25,0.5,1);vtxB1=vec4(0.25);vtxFog=0.5;\n"
         "float q=fixture%7==0?0.0:fixture%7==1?-1.0:2.0;\n"
         "vtxT0=vec4((pos*0.5+0.5)*float(1<<(fixture%4)),0.25,q);vtxT1=vtxT0*vec4(-1,2,1,1);vtxT2=vtxT0*vec4(2,-1,1,1);vtxT3=vtxT0*vec4(-2,-2,1,1);\n"

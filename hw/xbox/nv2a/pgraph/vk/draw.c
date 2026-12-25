@@ -27,6 +27,7 @@
 #include "libretro/dsp-ownership.h"
 #include "hw/xbox/nv2a/pgraph/spv/clear.h"
 #include "hw/xbox/nv2a/pgraph/blend.h"
+#include "hw/xbox/nv2a/pgraph/depth-margin.h"
 #include <math.h>
 #include <retro_atomic.h>
 #include <rthreads/retro_eventcount.h>
@@ -850,7 +851,7 @@ static inline void pipeline_reg_values(PGRAPHState *pg, uint32_t *out)
         0x00000000,
         /* SETUPRASTER: FRONTFACE | CULLENABLE | CULLCTRL */
         0x10E00000,
-        /* ZOFFSETBIAS/FACTOR: not consumed (depthBiasEnable hardcoded off) */
+        /* ZOFFSETBIAS/FACTOR: VK_DYNAMIC_STATE_DEPTH_BIAS */
         0x00000000,
         0x00000000,
     };
@@ -991,6 +992,7 @@ static int fill_dynamic_states(PGRAPHVkState *r, VkDynamicState *out,
     int n = 0;
     out[n++] = VK_DYNAMIC_STATE_VIEWPORT;
     out[n++] = VK_DYNAMIC_STATE_SCISSOR;
+    out[n++] = VK_DYNAMIC_STATE_DEPTH_BIAS; /* depth-margin.h */
     if (blend_constants) {
         out[n++] = VK_DYNAMIC_STATE_BLEND_CONSTANTS;
     }
@@ -1881,7 +1883,7 @@ static void ahead_pre_state(const ShaderState *st,
         .lineWidth = 1.0f,
         .frontFace = VK_FRONT_FACE_CLOCKWISE,
         .cullMode = VK_CULL_MODE_NONE,
-        .depthBiasEnable = VK_FALSE,
+        .depthBiasEnable = VK_TRUE,
     };
     *ia = (VkPipelineInputAssemblyStateCreateInfo){
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -2215,7 +2217,7 @@ static void pipeline_job_fill(PGRAPHState *pg, const ShaderState *st,
                       NV_PGRAPH_SETUPRASTER_FRONTFACE) ?
                          VK_FRONT_FACE_COUNTER_CLOCKWISE :
                          VK_FRONT_FACE_CLOCKWISE,
-        .depthBiasEnable = VK_FALSE,
+        .depthBiasEnable = VK_TRUE,
         .pNext = rasterizer_next_struct,
     };
 
@@ -3620,7 +3622,15 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
                         get_primitive_topology(pg) :
                         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
+    float margin, margin_slope;
+    pgraph_depth_margin(pg, r->zeta_binding &&
+                                r->zeta_binding->host_fmt.vk_format ==
+                                    VK_FORMAT_D32_SFLOAT_S8_UINT,
+                        &margin, &margin_slope);
+
     if (!force && r->dyn_last.valid && r->dyn_last.blend == blend &&
+        r->dyn_last.margin == margin &&
+        r->dyn_last.margin_slope == margin_slope &&
         r->dyn_last.blendcolor == blendcolor &&
         r->dyn_last.control_0 == control_0 &&
         r->dyn_last.control_1 == control_1 &&
@@ -3633,6 +3643,7 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
     float blend_constant[4];
     pgraph_argb_pack32_to_rgba_float(blendcolor, blend_constant);
     vkCmdSetBlendConstants(cmd, blend_constant);
+    vkCmdSetDepthBias(cmd, margin, 0.0f, margin_slope);
 
     if (r->dyn_cull_front || r->shader_objects.draw) {
         VkCullModeFlags cull = VK_CULL_MODE_NONE;
@@ -3740,6 +3751,8 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
     r->dyn_last.control_1 = control_1;
     r->dyn_last.control_2 = control_2;
     r->dyn_last.topology = topo;
+    r->dyn_last.margin = margin;
+    r->dyn_last.margin_slope = margin_slope;
 }
 
 static void emit_dynamic_vertex_input(PGRAPHState *pg)

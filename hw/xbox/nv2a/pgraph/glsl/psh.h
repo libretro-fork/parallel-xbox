@@ -44,6 +44,9 @@ enum PshDepthFormat {
      * GL keys. GL now preserves helpers for both values; its generator cache
      * revision rejects the previous eager-kill binaries without changing keys. */
     DEPTH_FORMAT_HELPER_LIVENESS = 1 << 9,
+    /* What is drawn is a line or a point, which the device gives no depth
+     * bias: see pgraph_psh_depth_behind. */
+    DEPTH_FORMAT_NO_BIAS = 1 << 10,
 };
 
 typedef struct PshState {
@@ -110,6 +113,23 @@ typedef struct PshState {
     unsigned int surface_zeta_format;
     enum PshDepthFormat depth_format;
 } PshState;
+
+/* Whether the shader may say its depth is never in front of the
+ * rasterizer's, which lets the GPU leave out what is hidden before it is
+ * shaded. The renderers bias the rasterizer's depth to the front by
+ * pgraph_depth_margin for it. Not what is no plane in the screen's space (a
+ * w buffer), what a texture stage replaces, what is clamped to the far
+ * plane, or has no bias. */
+static inline bool pgraph_psh_depth_behind(const PshState *s)
+{
+    unsigned zw = PS_TEXTUREMODES_DOT_ZW;
+
+    return !s->z_perspective && s->depth_clipping &&
+           (s->depth_format & DEPTH_FORMAT_MASK) <= DEPTH_FORMAT_D16 &&
+           !(s->depth_format & DEPTH_FORMAT_NO_BIAS) &&
+           ((s->shader_stage_program >> 10) & 31) != zw &&
+           ((s->shader_stage_program >> 15) & 31) != zw;
+}
 
 /* One-based stage tag fits the geometry key's existing option padding. */
 static inline unsigned pgraph_glsl_ui_clamp_stage(const PshState *state)

@@ -617,7 +617,7 @@ typedef struct PGRAPHGLState {
      * pgraph_gl_draw_state_invalidate(). */
     struct {
         bool valid;
-        uint32_t k[13];
+        uint32_t k[15];
     } draw_state_key;
     /* Mirrors GL_LINE_SMOOTH so the line width, posed outside the cached
      * block, picks the right host range without a per-draw glIsEnabled

@@ -31,8 +31,9 @@ typedef struct {
     bool motion; /* no upscaler takes the frames */
     unsigned num_active_vertex_binding_descriptions,num_active_vertex_attribute_descriptions;
     VkVertexInputBindingDescription vertex_binding_descriptions[16];VkVertexInputAttributeDescription vertex_attribute_descriptions[16];
-    struct {bool valid;uint32_t blend,blendcolor,control_0,control_1,control_2,topology,setupraster;} dyn_last;
-    struct {bool valid;uint32_t k[13];} draw_state_key;
+    struct {bool valid;uint32_t blend,blendcolor,control_0,control_1,control_2,topology,setupraster;float margin,margin_slope;} dyn_last;
+    struct {struct {VkFormat vk_format;} host_fmt;} *zeta_binding;
+    struct {bool valid;uint32_t k[15];} draw_state_key;
 } PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;bool clearing;unsigned host_format,surface_scale_factor;
     struct {unsigned width,height;} surface_binding_dim;
@@ -52,6 +53,9 @@ static unsigned emissions;
 static VkColorBlendEquationEXT emitted;
 static void vkCmdSetColorBlendEquationEXT(VkCommandBuffer cmd,uint32_t first,uint32_t count,const VkColorBlendEquationEXT *eq) {emitted=*eq;emissions++;}
 #define vkCmdSetBlendConstants(...) ((void)0)
+#define vkCmdSetDepthBias(...) ((void)0)
+#define glPolygonOffset(...) ((void)0)
+#define pgraph_depth_margin(pg, f, c, s) ((void)(f), (void)(*(c) = -64.0f), (void)(*(s) = -1.0f))
 #define vkCmdSetCullModeEXT(cmd,cull) ((void)(cull))
 #define vkCmdSetFrontFaceEXT(...) ((void)0)
 #define vkCmdSetColorWriteMaskEXT(...) ((void)0)

@@ -631,6 +631,7 @@ static void emit(Writer *w,const PshState *state,SpvPshOptions opts,const Unifor
     if(state->combiner_dynamic){for(unsigned j=0;j<4;j++)word(w,c.maps[j]);word(w,c.bank);}
     if(has_convolution(state)){word(w,c.conv_weights);word(w,c.conv_offsets);}
     op(w,SpvOpExecutionMode,2,c.entry,(uint32_t)SpvExecutionModeOriginUpperLeft);op(w,SpvOpExecutionMode,2,c.entry,(uint32_t)SpvExecutionModeDepthReplacing);
+    if(pgraph_psh_depth_behind(state))op(w,SpvOpExecutionMode,2,c.entry,(uint32_t)SpvExecutionModeDepthGreater);
     for(unsigned j=0;j<9;j++){
         unsigned location=j<5?j:j<8?j+4:12;op(w,SpvOpDecorate,3,c.inputs[j],(uint32_t)SpvDecorationLocation,location);
         if(j>=5 || (j<4 && !state->smooth_shading))op(w,SpvOpDecorate,2,c.inputs[j],(uint32_t)SpvDecorationFlat);
@@ -697,6 +698,7 @@ static void emit(Writer *w,const PshState *state,SpvPshOptions opts,const Unifor
     case DEPTH_FORMAT_D24:{uint32_t z=divf(&c,ext1(&c,GLSLstd450Floor,c.f,c.z),c.cf[F_D24_SCALE]);depth=unary(&c,SpvOpBitcast,c.f,binary(&c,SpvOpIAdd,c.u,unary(&c,SpvOpBitcast,c.u,z),c.ui32[1]));break;}
     default:depth=divf(&c,c.z,extract(&c,c.clip,1));break;
     }
+    if(pgraph_psh_depth_behind(state))depth=ext2(&c,GLSLstd450FMax,c.f,depth,extract(&c,c.coord,2));
     op(w,SpvOpStore,2,c.depth,depth);
     if(c.kill_flag){
         uint32_t test=unary(&c,SpvOpLoad,c.b,c.kill_flag),yes=id(w),next=id(w);

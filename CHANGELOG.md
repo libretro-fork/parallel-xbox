@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Vulkan, OpenGL and Direct3D 11 and 12: the GPU can leave out what is hidden behind something nearer before it shades it, where every hidden pixel was shaded until now: 44 of 100 in a Dead or Alive 3 fight. The picture is the same to the pixel. How much faster depends on the GPU and its driver; the more so the higher the internal resolution.
 - Fog on what a vertex program draws without writing any (Blade II's character shadows): it takes the fog the vertices before it left, as the console's graphics chip does, not that of no distance. One value a draw, the mean of the last six vertices', where the chip has one for each.
 - Indexed triangles, quads and strips a game draws one after another with nothing in between are one draw, as ranges of vertices already were. For scenes of many small pieces.
 - Cylinder wrap: a texture coordinate a game asks to have interpolated the short way round, over the seam of a texture that repeats, is. Without it the whole texture is squeezed into the strip at the seam (the bands over the sea in Yager). On every renderer but Direct3D 9, which has no geometry stage.

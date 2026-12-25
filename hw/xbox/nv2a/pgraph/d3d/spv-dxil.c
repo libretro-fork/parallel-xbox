@@ -1029,6 +1029,7 @@ typedef struct Ctx {
     unsigned stage;   /* 0 fragment, 1 vertex, 2 geometry */
     uint32_t model, entry;
     unsigned gs_in_prim, gs_in_verts, gs_out_topo, gs_max_verts;
+    int depth_ge; /* the depth is never in front of the rasterizer's */
     Sig isig[MAX_SIG], osig[MAX_SIG];
     unsigned n_isig, n_osig;
     uint32_t outs[MAX_SIG];
@@ -1538,8 +1539,10 @@ static void declare_output(Ctx *c, uint32_t var, Ref *r)
         sig = add_sig(c->osig, &c->n_osig, "SV_Position", 0, 1, 3,
                       REG_POSITION, 0xf, 0, 3, 4);
     } else if (builtin == SpvBuiltInFragDepth) {
-        sig = add_sig(c->osig, &c->n_osig, "SV_Depth", 0, 65, 3, 0xffffffffu,
-                      1, 0xe, 17, 0);
+        sig = add_sig(c->osig, &c->n_osig, c->depth_ge ? "SV_DepthGreaterEqual"
+                                                         : "SV_Depth",
+                      0, c->depth_ge ? 67 : 65, 3, 0xffffffffu, 1, 0xe,
+                      c->depth_ge ? 19 : 17, 0);
     } else if (builtin < 0 && v->location >= 0 &&
                (unsigned)v->location <= MAX_VARYING &&
                pt->tkind != Y_STRUCT && pt->slots <= 4) {
@@ -3256,6 +3259,7 @@ static int setup(Ctx *c)
                 break;
             }
             switch (w[2]) {
+            case SpvExecutionModeDepthGreater: c->depth_ge = 1; break;
             case SpvExecutionModeInputPoints:
                 c->gs_in_prim = 1; c->gs_in_verts = 1; break;
             case SpvExecutionModeInputLines:
@@ -3351,7 +3355,7 @@ static int setup(Ctx *c)
         /* what the stage before wrote at row 0 */
         c->pos_in = (int)add_sig(c->isig, &c->n_isig, "SV_Position", 0, 1, 3,
                                  REG_POSITION, 0xf, c->stage == 2 ? 0xf : 0,
-                                 3, c->stage == 0 ? 4 : 0);
+                                 3, c->stage ? 0 : c->depth_ge ? 5 : 4);
     }
     /* the function's first block, which the prefix belongs to */
     start_block(c, bb_new(&c->m));
@@ -3732,7 +3736,7 @@ static void build_container(Ctx *c, Buf *b)
     memset(zero, 0, sizeof(zero));
     for (i = 0; i < c->n_osig; i++) {
         pos_out |= c->osig[i].kind == 3;
-        depth_out |= c->osig[i].kind == 17;
+        depth_out |= c->osig[i].kind == 17 || c->osig[i].kind == 19;
     }
     b_put(b, "DXBC", 4);
     b_put(b, zero, 16); /* the digest */
@@ -3878,8 +3882,8 @@ static void mark_exact(Ctx *c)
             }
         } else if (i->code == I_CALL && i->nops > 2 &&
                    !strcmp(m->fn[o[0]].name, "dx.op.storeOutput.f32") &&
-                   !strcmp(c->osig[m->con[o[2] & V_IDX].bits].name,
-                           "SV_Depth")) {
+                   !strncmp(c->osig[m->con[o[2] & V_IDX].bits].name,
+                            "SV_Depth", 8)) {
             i->exact = 1;
         }
     }

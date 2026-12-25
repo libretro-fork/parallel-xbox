@@ -53,3 +53,18 @@ for statuses, shader, noisy in [(['regression', 'inconclusive'], False, False),
     assert old_status(statuses, shader, noisy) == 'inconclusive'
     assert bench.comparison_status(statuses, shader_regressions=shader, noisy_shaders=noisy) == 'regression'
 print(f'Compiler gate: {cases} aggregate/stage/shader/code-growth/noise combinations PASS; old downgrade controls rejected')
+
+# A layout one compiler is older than goes from the source both get.
+import tempfile
+with tempfile.TemporaryDirectory(prefix='compile-gate-') as directory:
+    shader = Path(directory)/'0_psh.glsl'
+    text = b'#version 450\n' + bench.DEPTH_LAYOUT + b'void main() {}\n'
+    knows, older = b'!strcmp(k, "depth_greater")', b'!strcmp(k, "depth_any")'
+    shader.write_bytes(text)
+    bench.drop_unknown_layout(shader, [knows, knows])
+    assert shader.read_bytes() == text
+    bench.drop_unknown_layout(shader, [older, knows])
+    assert shader.read_bytes() == b'#version 450\nvoid main() {}\n'
+generator = Path(__file__).parents[2]/'hw/xbox/nv2a/pgraph/glsl/psh.c'
+assert bench.DEPTH_LAYOUT.decode().strip() in generator.read_text(encoding='utf-8')
+print('Compiler gate: identical sources across a layout PASS')

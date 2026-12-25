@@ -303,7 +303,7 @@ struct GlslcCtx {
         bi_vertexindex, bi_instanceindex, bi_pervertex_out, bi_gl_in;
     Type *t_pervertex;
     int geom_in_vertices; /* geometry: input primitive's vertex count */
-    bool depth_replacing;
+    bool depth_replacing, depth_greater;
     int local_size[3];
     bool have_local_size;
     bool geom_in_set, geom_out_set;
@@ -3735,6 +3735,9 @@ static void parse_qualifiers(C *c, Quals *q)
                     q->geom_mode = mode;
                     q->geom_points = !strcmp(k, "points");
                     q->geom_vertices = verts;
+                } else if (!strcmp(k, "depth_greater")) {
+                    /* of the redeclared gl_FragDepth */
+                    c->depth_greater = true;
                 } else if (!strcmp(k, "origin_upper_left") ||
                            !strcmp(k, "pixel_center_integer") ||
                            !strcmp(k, "early_fragment_tests") ||
@@ -4028,6 +4031,11 @@ static void parse_variables(C *c, const Quals *q, Type *base, bool global)
     for (;;) {
         const char *name = expect_ident(c);
         Type *t = parse_array_suffix(c, base);
+        if (global && q->is_out && !strcmp(name, "gl_FragDepth")) {
+            /* redeclared for its layout, which is the module's */
+            expect(c, P_SEMI);
+            return;
+        }
         if (global && q->is_in && c->stage == GLSLC_STAGE_GEOMETRY &&
             t->kind == TY_ARRAY && t->n == 0) {
             /* `in vec4 x[]`: one per input vertex */
@@ -5046,6 +5054,11 @@ static void emit_header(C *c, Header *m)
             header_op(m, SpvOpExecutionMode, 2);
             header_put(m, c->main_id);
             header_put(m, SpvExecutionModeDepthReplacing);
+            if (c->depth_greater) {
+                header_op(m, SpvOpExecutionMode, 2);
+                header_put(m, c->main_id);
+                header_put(m, SpvExecutionModeDepthGreater);
+            }
         }
         break;
     case GLSLC_STAGE_COMPUTE:

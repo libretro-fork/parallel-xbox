@@ -73,6 +73,10 @@ void mstring_test_cleanup(unsigned g){for(unsigned i=0;i<256;i++)if(owners[i].p&
     prefix='#include "hw/xbox/nv2a/pgraph/glsl/psh.h"\n#include "hw/xbox/nv2a/nv2a_regs.h"\n#include "hw/xbox/nv2a/pgraph/glsl/g8b8-lod.h"\n#define NV2A_UNIMPLEMENTED(...) ((void)0)\ngchar *mstring_test_strdup_printf(const gchar *,...);\n#define g_strdup_printf mstring_test_strdup_printf\n'
     source=(root/'hw/xbox/nv2a/pgraph/glsl/psh.c').read_text(encoding='utf-8')
     body=source[source.index('struct InputInfo {'):source.index('void pgraph_glsl_set_psh_uniform_values(')]
+    # The historical source has no layout of its depth: test-depth-margin.py.
+    behind=function(source,'static bool psh_depth_behind(')
+    assert behind in body
+    body=body.replace(behind,'static bool psh_depth_behind(const struct PixelShader *ps) { (void)ps; return false; }',1)
     has_default='PGRAPH_GLSL_GL_DEFAULT_HELPERS' in (root/'hw/xbox/nv2a/pgraph/glsl/psh.h').read_text()
     if has_default and not default_helpers:
         # Retain the entire original historical byte-comparison corpus under

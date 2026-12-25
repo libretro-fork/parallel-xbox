@@ -576,6 +576,11 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
                                                pg->primitive_mode, control)) {
         state->depth_format |= DEPTH_FORMAT_UI_CLAMP;
     }
+    if (pg->primitive_mode < PRIM_TYPE_TRIANGLES ||
+        GET_MASK(raster, NV_PGRAPH_SETUPRASTER_FRONTFACEMODE) !=
+            NV_PGRAPH_SETUPRASTER_FRONTFACEMODE_FILL) {
+        state->depth_format |= DEPTH_FORMAT_NO_BIAS;
+    }
 
     state->combiner_dynamic = false;
     state->alpha_dynamic = false;
@@ -1930,11 +1935,24 @@ static MString *psh_sm3_texture_sizes(MString *code)
     return out;
 }
 
+static bool psh_depth_behind(const struct PixelShader *ps)
+{
+    return !ps->ready && !ps->sm3 && pgraph_psh_depth_behind(ps->state);
+}
+
 static MString* psh_convert(struct PixelShader *ps)
 {
     MString *preflight = mstring_new();
     mstring_append_fmt(preflight, "#version %d\n\n",
                        ps->opts.vulkan ? 450 : (ps->opts.locations ? 410 : 400));
+    if (psh_depth_behind(ps)) {
+        mstring_append(preflight, ps->opts.vulkan ?
+            "layout(depth_greater) out float gl_FragDepth;\n" :
+            "#extension GL_ARB_conservative_depth : enable\n"
+            "#ifdef GL_ARB_conservative_depth\n"
+            "layout(depth_greater) out float gl_FragDepth;\n"
+            "#endif\n");
+    }
     /* Separable programs match stages by location: by name, an input the
      * vertex stage never writes lets the driver pack the rest differently
      * on each side (seen on AMD Windows GL). */
@@ -2716,6 +2734,11 @@ static MString* psh_convert(struct PixelShader *ps)
         // TODO: handle floating-point depth buffers properly
         mstring_append(ps->code, "gl_FragDepth = zvalue / clipRange.y;\n");
         break;
+    }
+    if (psh_depth_behind(ps)) {
+        /* true already, by the margin: what was said has to hold */
+        mstring_append(ps->code,
+                       "gl_FragDepth = max(gl_FragDepth, gl_FragCoord.z);\n");
     }
 
     /* Transfer the declaration buffer itself to the caller. Nothing retains
