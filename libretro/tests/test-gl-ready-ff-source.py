@@ -47,7 +47,7 @@ DEF_UNIFORM_INFO_ARR(VshUniform,VSH_UNIFORM_DECL_X)
   take=geometry.function
   geom=(r/'hw/xbox/nv2a/pgraph/glsl/geom.c').read_text()
   g='#include "hw/xbox/nv2a/pgraph/glsl/geom.h"\n'
-  for signature in ['static const char *get_vertex_order(', 'static void append_ui_prepare_impl(', 'static void append_ui_prepare(', 'static void append_ui_prepare_dynamic(', 'static void geom_rewrite_inputs(', 'static MString *pgraph_glsl_gen_geom_impl(', 'MString *pgraph_glsl_gen_geom(', 'MString *pgraph_glsl_gen_geom_dynamic(', 'int pgraph_glsl_geom_dynamic_variant(', 'void pgraph_glsl_geom_dynamic_state(', 'void pgraph_glsl_geom_dynamic_controls(']:
+  for signature in ['static const char *get_vertex_order(', 'static void gen_cylwrap(', 'static void append_ui_prepare_impl(', 'static void append_ui_prepare(', 'static void append_ui_prepare_dynamic(', 'static void geom_rewrite_inputs(', 'static MString *pgraph_glsl_gen_geom_impl(', 'MString *pgraph_glsl_gen_geom(', 'MString *pgraph_glsl_gen_geom_dynamic(', 'int pgraph_glsl_geom_dynamic_variant(', 'void pgraph_glsl_geom_dynamic_state(', 'void pgraph_glsl_geom_dynamic_controls(']:
    g+=take(geom,signature)+'\n'
   (d/'geometry.c').write_text(g)
   psh=(r/'hw/xbox/nv2a/pgraph/glsl/psh.c').read_text()

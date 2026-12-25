@@ -39,7 +39,8 @@ def prepare(root, baseline, mutation=''):
     old = (root/'libretro/tests/test-spv-geom.c').read_text(encoding='utf-8')
     strings = old[old.index('typedef struct {char *str;'):old.index('/* TYPES */')]
     generators = function(common, 'MString *pgraph_glsl_get_vtx_header(')+'\n'
-    for signature in ['static const char *get_vertex_order(', 'static void append_ui_prepare_impl(',
+    for signature in ['static const char *get_vertex_order(', 'static void gen_cylwrap(',
+                      'static void append_ui_prepare_impl(',
                       'static void append_ui_prepare(', 'static void append_ui_prepare_dynamic(',
                       'static void geom_rewrite_inputs(',
                       'static MString *pgraph_glsl_gen_geom_impl(',
@@ -63,6 +64,7 @@ def prepare(root, baseline, mutation=''):
         'strip': ('/* MUTATE_CONTROLS */', 'controls[0]^=16;'),
         'ui_enable': ('/* MUTATE_CONTROLS */', 'controls[0]&=1;'),
         'ui_stage': ('/* MUTATE_CONTROLS */', 'if((controls[0]>>1)&7)controls[0]=(controls[0]&1)|((((controls[0]>>1)&7)%4+1)<<1);'),
+        'cylwrap': ('/* MUTATE_CONTROLS */', 'controls[0]&=~0xff00;'),
         'provoking': ('/* MUTATE_CONTROLS */', 'controls[1]=0;'),
         'rotation': ('/* MUTATE_CONTROLS */', 'controls[2]=controls[3]=0;'),
     }
@@ -88,7 +90,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='native-geom-controls-') as temporary:
         directory = args.keep.resolve() if args.keep else Path(temporary)
         directory.mkdir(exist_ok=True, parents=True)
-        for mutation in ['', 'depth', 'provoking', 'rotation', 'ui_enable', 'ui_stage', 'strip']:
+        for mutation in ['', 'depth', 'provoking', 'rotation', 'ui_enable', 'ui_stage', 'strip', 'cylwrap']:
             tag = mutation or 'positive'
             c = directory/(tag+'.c')
             c.write_text(prepare(root, baseline, mutation), encoding='utf-8')

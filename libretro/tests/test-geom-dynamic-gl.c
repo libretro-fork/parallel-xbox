@@ -248,21 +248,25 @@ int main(void)
         assert(pgraph_glsl_geom_dynamic_variant(&s,opts)==(int)i);
         sources[i]=pgraph_glsl_gen_geom_dynamic(&s,opts);ready[i]=program(GL_GEOMETRY_SHADER,sources[i]);
     }
-    unsigned tests=0;uint64_t compared=0;
+    unsigned tests=0,wrapped=0;uint64_t compared=0;
+    static uint32_t plain[MAX_FLOATS];
     for(unsigned primitive=PRIM_TYPE_LINES;primitive<=PRIM_TYPE_POLYGON;primitive++)
     for(unsigned mode=POLY_MODE_FILL;mode<=POLY_MODE_LINE;mode++)
     for(unsigned smooth=0;smooth<2;smooth++)for(unsigned wide=0;wide<2;wide++)
-    for(unsigned ui=0;ui<=4;ui++)for(unsigned control=0;control<36;control++){
+    for(unsigned ui=0;ui<=4;ui++)for(unsigned control=0;control<36;control++)
+    for(unsigned cyl=0;cyl<(control%9?1u:3u);cyl++){
         GeomState s={.primitive_mode=primitive,.polygon_front_mode=mode,.polygon_back_mode=mode,
             .smooth_shading=smooth,.wide_lines=wide,.z_perspective=control&1,
-            .first_vertex_is_provoking=!!(control&2),.tri_rot0=(control/4)%3,.tri_rot1=(control/12)%3};
+            .first_vertex_is_provoking=!!(control&2),.tri_rot0=(control/4)%3,.tri_rot1=(control/12)%3,
+            .cylwrap=cyl==0?0:cyl==1?0xff:1u<<((control/9+ui*2+smooth)%8)};
         GenGeomGlslOptions opts={.locations=true,.ui_clamp_stage=ui};
         int lane=pgraph_glsl_geom_dynamic_variant(&s,opts);if(lane<0)continue;
         MString *dynamic=pgraph_glsl_gen_geom_dynamic(&s,opts);
         assert(!strcmp(dynamic->str,sources[lane]->str));mstring_unref(dynamic);
-        MString *reference=pgraph_glsl_gen_geom(&s,opts),*baseline=baseline_gen_geom(&s,opts);
-        assert(!strcmp(reference->str,baseline->str));mstring_unref(baseline);
-        for(unsigned target=0;target<2;target++){
+        MString *reference=pgraph_glsl_gen_geom(&s,opts);
+        if(!cyl){MString *baseline=baseline_gen_geom(&s,opts);
+        assert(!strcmp(reference->str,baseline->str));mstring_unref(baseline);}
+        for(unsigned target=0;target<2&&!cyl;target++){
             GenGeomGlslOptions other=opts;other.vulkan=target;other.locations=false;
             MString *a=pgraph_glsl_gen_geom(&s,other),*b=baseline_gen_geom(&s,other);
             assert(!strcmp(a->str,b->str));mstring_unref(a);mstring_unref(b);
@@ -270,6 +274,15 @@ int main(void)
         reference_inputs=input_mode(&s)==GL_LINES?2:input_mode(&s)==GL_TRIANGLES?3:4;
         GLuint exact=program(GL_GEOMETRY_SHADER,reference);mstring_unref(reference);
         unsigned expected=capture(vs[smooth],exact,&s,0);
+        if(!cyl)memcpy(plain,captured[0],sizeof(plain));
+        /* the wrap moves texture coordinates (20 on: T0..T3) and nothing else */
+        for(unsigned i=0;cyl&&i<expected;i++)if(plain[i]!=captured[0][i]){
+            unsigned at=i%RECORD_FLOATS;float now,was;
+            memcpy(&now,&captured[0][i],4);memcpy(&was,&plain[i],4);
+            if(isnan(now)&&isnan(was))continue;
+            if(at<20||at>=36||(at&3)>1||!(s.cylwrap&(1u<<((at-20)/4*2+(at&3))))){
+                fprintf(stderr,"cylinder wrap moves scalar %u\n",at);return 1;}
+            wrapped++;}
         int controls[4];pgraph_glsl_geom_dynamic_controls(&s,ui,controls);
         controls[0] |= (int)UINT32_C(0xa5a50000); /* Reserved bits cannot affect guest controls. */
         /* MUTATE_CONTROLS */
@@ -286,6 +299,7 @@ int main(void)
     for(unsigned i=0;i<GEOM_DYNAMIC_VARIANTS;i++){glDeleteProgram(ready[i]);mstring_unref(sources[i]);}
     glDeleteProgram(vs[0]);glDeleteProgram(vs[1]);glDeleteProgramPipelines(1,&pipeline);
     glDeleteQueries(1,&query);glDeleteBuffers(1,&buffer);glDeleteVertexArrays(1,&vao);
+    assert(wrapped);
     printf("PASS geometry: %u cases, %llu scalar checks, %u invariant startup stages; ordinary sources byte-exact\n",
            tests,(unsigned long long)compared,GEOM_DYNAMIC_VARIANTS);
     return 0;

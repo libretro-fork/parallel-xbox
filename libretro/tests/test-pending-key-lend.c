@@ -42,6 +42,7 @@ static ShaderBinding *get_shader_binding_for_state(PGRAPHVkState *r,const Shader
  if(poison){pump_d=pump_w_local;memset(pump_jobs,0xcd,sizeof(pump_jobs));}
  return expected_binding;
 }
+unsigned pgraph_glsl_cylwrap(PGRAPHState *pg){(void)pg;return 0;}
 /* PRODUCTION */
 static void flush_retry(PGRAPHState *pg){/* FLUSH */}
 int main(void){

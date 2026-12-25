@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cylinder wrap: a texture coordinate a game asks to have interpolated the short way round, over the seam of a texture that repeats, is. Without it the whole texture is squeezed into the strip at the seam (the bands over the sea in Yager). On every renderer but Direct3D 9, which has no geometry stage.
 - Both CPU cores: RCPSS, RCPPS, RSQRTSS and RSQRTPS give the Pentium III's 12-bit results, not the exact quotient. A game that replays recorded inputs through its physics (Colin McRae Rally 3's Super Special Stage) goes another way with any other. They are faster, too.
 - Vertex state programs, which some games compute constants with (NBA Jam's player shadows), have their address register, which always read 0, and `r11` and `r12`; one that used `r12` crashed the core.
 - A comparison, stencil operation, polygon mode or cull face the console's graphics chip does not know leaves the last one in place, as there. It was taken as some other one, or ended RetroArch.

@@ -20,6 +20,7 @@ static bool pgraph_is_reg_dirty(PGRAPHState *pg,unsigned reg){assert(reg/4<ARRAY
 typedef struct {struct{bool valid,ff_valid;}vsh_uni_src;bool uni_cache;void *shader_binding,*spec_binding;} PGRAPHGLState;
 static void uniform_cache_invalidate(bool *cache){*cache=false;}
 static void spec_binding_cancel(PGRAPHGLState *r){r->spec_binding=NULL;}
+unsigned pgraph_glsl_cylwrap(PGRAPHState *pg){(void)pg;return 0;} /* test-cylinder-wrap.py */
 /* PRODUCTION */
 typedef struct {ShaderState state;bool ui;uint32_t alpha_func,alpha_ref;} Projection;
 static Projection project(PGRAPHState *pg){

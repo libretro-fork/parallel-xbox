@@ -21,11 +21,80 @@
 
 #include "qemu/osdep.h"
 #include "hw/xbox/nv2a/pgraph/pgraph.h"
+#include "hw/xbox/nv2a/pgraph/psh_regs.h"
 #include "geom.h"
 
 /* wide_lines took the padding byte: the shader state size, and with it the
  * seed files and dictionary, must not move. */
 QEMU_BUILD_BUG_ON(sizeof(GeomState) != 20);
+
+unsigned pgraph_glsl_cylwrap(PGRAPHState *pg)
+{
+    uint32_t address[4], any = 0;
+    unsigned wrap = 0;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        address[i] = pgraph_reg_r(pg, NV_PGRAPH_TEXADDRESS0 + i * 4);
+        any |= address[i];
+    }
+    if (!(any & (NV_PGRAPH_TEXADDRESS0_WRAP_U |
+                 NV_PGRAPH_TEXADDRESS0_WRAP_V)) ||
+        pg->primitive_mode == PRIM_TYPE_POINTS) {
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        /* only a stage that looks its texture up by its own coordinates */
+        switch ((pgraph_reg_r(pg, NV_PGRAPH_SHADERPROG) >> (i * 5)) & 0x1F) {
+        case PS_TEXTUREMODES_PROJECT2D:
+        case PS_TEXTUREMODES_PROJECT3D:
+        case PS_TEXTUREMODES_BUMPENVMAP:
+        case PS_TEXTUREMODES_BUMPENVMAP_LUM:
+            break;
+        default:
+            continue;
+        }
+        if ((address[i] & NV_PGRAPH_TEXADDRESS0_WRAP_U) &&
+            GET_MASK(address[i], NV_PGRAPH_TEXADDRESS0_ADDRU) ==
+                NV_PGRAPH_TEXADDRESS0_ADDRU_WRAP) {
+            wrap |= 1u << (2 * i);
+        }
+        if ((address[i] & NV_PGRAPH_TEXADDRESS0_WRAP_V) &&
+            GET_MASK(address[i], NV_PGRAPH_TEXADDRESS0_ADDRV) ==
+                NV_PGRAPH_TEXADDRESS0_ADDRU_WRAP) {
+            wrap |= 2u << (2 * i);
+        }
+    }
+    return wrap;
+}
+
+/* The lines that move a vertex's wrapped coordinates by whole textures, to
+ * within half a one of the primitive's first vertex. (dynamic: gsControl.x
+ * has GeomState.cylwrap from bit 8 on.) */
+static void gen_cylwrap(char *out, size_t size, unsigned wrap,
+                        const char *first, bool dynamic)
+{
+    size_t n = 0;
+    int i;
+
+    out[0] = '\0';
+    for (i = 0; i < 8; i++) {
+        char axis = "xy"[i & 1];
+
+        if (dynamic) {
+            n += snprintf(out + n, size - n, "  if ((gsControl.x & %d) != 0)\n",
+                          256 << i);
+        } else if (!(wrap & (1u << i))) {
+            continue;
+        }
+        assert(n < size);
+        n += snprintf(out + n, size - n,
+                      "  vtxT%d.%c = cylwrap(v_vtxT%d[index].%cw, "
+                      "v_vtxT%d[%s].%cw);\n",
+                      i / 2, axis, i / 2, axis, i / 2, first, axis);
+        assert(n < size);
+    }
+}
 
 void pgraph_glsl_set_geom_state(PGRAPHState *pg, GeomState *state)
 {
@@ -49,6 +118,8 @@ void pgraph_glsl_set_geom_state(PGRAPHState *pg, GeomState *state)
 
     state->z_perspective = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0) &
                            NV_PGRAPH_CONTROL_0_Z_PERSPECTIVE_ENABLE;
+
+    state->cylwrap = (uint8_t)pgraph_glsl_cylwrap(pg);
 
     if (pgraph_renderer(pg)->ops.get_gpu_properties) {
         GPUProperties *gpu_props = pgraph_renderer(pg)->ops.get_gpu_properties();
@@ -584,6 +655,25 @@ static MString *pgraph_glsl_gen_geom_impl(const GeomState *state,
         provoking_index = "index";
     }
 
+    char wrap_body[1024] = "";
+    if (dynamic || state->cylwrap) {
+        /* coordinates and their divisor, of the vertex and of the first */
+        mstring_append(output,
+                       "float cylwrap(vec2 t, vec2 first) {\n"
+                       "  if (t.y == 0.0 || first.y == 0.0) return t.x;\n"
+                       "  float d = t.x / t.y - first.x / first.y;\n"
+                       "  if (!(abs(d) > 0.5)) return t.x;\n"
+                       "  return t.x - sign(d) * ceil(abs(d) - 0.5) * t.y;\n"
+                       "}\n");
+        /* a strip's quad has the third vertex in both its triangles */
+        gen_cylwrap(
+            wrap_body, sizeof(wrap_body), state->cylwrap,
+            need_triz ? "v[0]" :
+            dynamic && need_quadz ? "(gsControl.x & 16) != 0 ? 2 : 0" :
+            state->primitive_mode == PRIM_TYPE_QUAD_STRIP ? "2" : "0",
+            dynamic);
+    }
+
     mstring_append_fmt(
         output,
         "void emit_vertex(int index, mat4 pz) {\n"
@@ -598,6 +688,7 @@ static MString *pgraph_glsl_gen_geom_impl(const GeomState *state,
         "  vtxT1 = v_vtxT1[index];\n"
         "  vtxT2 = v_vtxT2[index];\n"
         "  vtxT3 = v_vtxT3[index];\n"
+        "%s"
         "  vtxPos0 = pz[0];\n"
         "  vtxPos1 = pz[1];\n"
         "  vtxPos2 = pz[2];\n"
@@ -610,7 +701,7 @@ static MString *pgraph_glsl_gen_geom_impl(const GeomState *state,
         provoking_index,
         provoking_index,
         provoking_index,
-        provoking_index, ui_emit);
+        provoking_index, wrap_body, ui_emit);
 
     if (need_triz || need_quadz) {
         mstring_append(
@@ -729,6 +820,7 @@ static MString *pgraph_glsl_gen_geom_impl(const GeomState *state,
             "  vtxT1 = v_vtxT1[index];\n"
             "  vtxT2 = v_vtxT2[index];\n"
             "  vtxT3 = v_vtxT3[index];\n"
+            "%s"
             "  vtxPos0 = pz[0];\n"
             "  vtxPos1 = pz[1];\n"
             "  vtxPos2 = pz[2];\n"
@@ -764,6 +856,7 @@ static MString *pgraph_glsl_gen_geom_impl(const GeomState *state,
                 "uniform vec2 gsSurfaceSize;\nuniform float gsLineWidth;\nuniform int gsKeepWinding;\n",
             dynamic ? "g_PointSize(index)" : "gl_in[index].gl_PointSize",
             provoking_index, provoking_index, provoking_index, provoking_index,
+            wrap_body,
             dynamic ? "g_Position(i0)" : "gl_in[i0].gl_Position",
             dynamic ? "g_Position(i1)" : "gl_in[i1].gl_Position");
     }
@@ -876,7 +969,8 @@ void pgraph_glsl_geom_dynamic_controls(const GeomState *state, unsigned ui_stage
     }
     assert(ui_stage <= 4);
     controls[0] = state->z_perspective | (ui_stage << 1) |
-                  (state->primitive_mode == PRIM_TYPE_QUAD_STRIP ? 16 : 0);
+                  (state->primitive_mode == PRIM_TYPE_QUAD_STRIP ? 16 : 0) |
+                  (state->cylwrap << 8);
     controls[1] = provoking;
     controls[2] = state->tri_rot0 == 0 ? 0 : state->tri_rot0 == 1 ? 1 : 2;
     controls[3] = state->tri_rot1 == 0 ? 0 : state->tri_rot1 == 1 ? 1 : 2;

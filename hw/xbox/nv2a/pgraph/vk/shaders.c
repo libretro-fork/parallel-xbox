@@ -1098,7 +1098,7 @@ static bool vk_module_line_options(const ShaderModuleCacheKey *key,
                 state->primitive_mode == PRIM_TYPE_LINE_STRIP;
     bool polygon_line = state->primitive_mode == PRIM_TYPE_POLYGON &&
                         state->polygon_front_mode == POLY_MODE_LINE;
-    if (!(line || polygon_line) || state->wide_lines ||
+    if (!(line || polygon_line) || state->wide_lines || state->cylwrap ||
         state->polygon_front_mode != state->polygon_back_mode) {
         return false;
     }
@@ -1121,7 +1121,8 @@ static bool vk_module_triangle_options(const ShaderModuleCacheKey *key,
     unsigned mode = state->primitive_mode;
     if ((mode != PRIM_TYPE_TRIANGLES && mode != PRIM_TYPE_TRIANGLE_STRIP &&
          mode != PRIM_TYPE_TRIANGLE_FAN && mode != PRIM_TYPE_POLYGON) ||
-        state->wide_lines || state->polygon_front_mode != state->polygon_back_mode ||
+        state->wide_lines || state->cylwrap ||
+        state->polygon_front_mode != state->polygon_back_mode ||
         (state->polygon_front_mode != POLY_MODE_FILL &&
          state->polygon_front_mode != POLY_MODE_LINE && state->polygon_front_mode != POLY_MODE_POINT) ||
         (mode == PRIM_TYPE_POLYGON && state->polygon_front_mode != POLY_MODE_FILL)) {
@@ -1156,7 +1157,8 @@ static bool vk_module_quad_options(const ShaderModuleCacheKey *key,
     }
     const GeomState *state = &key->geom.state;
     if ((state->primitive_mode != PRIM_TYPE_QUADS &&
-         state->primitive_mode != PRIM_TYPE_QUAD_STRIP) || state->wide_lines ||
+         state->primitive_mode != PRIM_TYPE_QUAD_STRIP) ||
+        state->wide_lines || state->cylwrap ||
         state->polygon_front_mode != state->polygon_back_mode ||
         (state->polygon_front_mode != POLY_MODE_FILL &&
          state->polygon_front_mode != POLY_MODE_LINE && state->polygon_front_mode != POLY_MODE_POINT)) {

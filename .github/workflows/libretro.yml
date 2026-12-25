@@ -310,6 +310,8 @@ jobs:
         run: python3 libretro/tests/test-sse-reciprocal.py . cc
       - name: Values the NV2A refuses leave its registers alone
         run: python3 libretro/tests/test-kelvin-refused.py . cc
+      - name: Cylinder wrap goes the short way round
+        run: python3 libretro/tests/test-cylinder-wrap.py . cc
       - name: Vertex state programs have all their registers
         run: |
           python3 libretro/tests/test-vsh-state-registers.py . cc -fsanitize=address,undefined -fno-sanitize-recover=all

@@ -37,7 +37,10 @@ typedef struct {
      * padding byte: the key keeps its size and every recorded seed. */
     bool wide_lines;
     short tri_rot0;
-    short tri_rot1;
+    int8_t tri_rot1;
+    /* Cylinder wrap (pgraph_glsl_cylwrap), in what was tri_rot1's high
+     * byte: a key without it is the bytes it always was. */
+    uint8_t cylwrap;
 } GeomState;
 
 typedef struct GenGeomGlslOptions {
@@ -48,6 +51,10 @@ typedef struct GenGeomGlslOptions {
 } GenGeomGlslOptions;
 
 void pgraph_glsl_set_geom_state(PGRAPHState *pg, GeomState *geom);
+
+/* The coordinates to interpolate the short way round, from edge to edge of
+ * a texture that repeats: bit 2 * stage for u, the next one for v. */
+unsigned pgraph_glsl_cylwrap(PGRAPHState *pg);
 
 bool pgraph_glsl_need_geom(const GeomState *state);
 

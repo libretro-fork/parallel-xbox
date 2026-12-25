@@ -15,7 +15,7 @@
 #define VK_READY_GEOMETRY_STAGES 16u
 #define GEOM_DYNAMIC_VARIANTS 16u
 #define VK_READY_GEOMETRY_BYTES 32u
-#define VK_READY_GEOMETRY_VERSION 1u
+#define VK_READY_GEOMETRY_VERSION 2u
 #define GSH_UBO_BINDING 14
 #define NV_PGRAPH_SETUPRASTER 1u
 #define NV_PGRAPH_SETUPRASTER_CULLENABLE 1u
@@ -71,7 +71,7 @@ int main(int argc,char**argv){assert(argc==2);output=argv[1];unsigned cases=0;
   PGRAPHVkState r;ShaderModuleCacheEntry entries[16];pgraph_vk_spirv_1_6=version;reset(&r,entries);fail_at=bad_layout=-1;export_words=true;
   assert(vk_ready_geometry_init(&r)&&r.ready_geometry.ready&&made==16&&!sources);export_words=false;
   for(unsigned i=0;i<16;i++){
-   assert(entries[i].key.geom.ready_kind==1&&entries[i].key.geom.ready_version==1);
+   assert(entries[i].key.geom.ready_kind==1&&entries[i].key.geom.ready_version==VK_READY_GEOMETRY_VERSION);
    assert(entries[i].key.geom.glsl_opts.control_ubo_binding==14&&entries[i].key.geom.glsl_opts.vulkan);
    for(unsigned z=0;z<2;z++)for(unsigned first=0;first<2;first++)for(unsigned rot=0;rot<3;rot++)for(unsigned ui=0;ui<5;ui++){
     ShaderModuleCacheKey key=entries[i].key;key.geom.state.z_perspective=z;key.geom.state.first_vertex_is_provoking=first;key.geom.state.tri_rot0=rot;key.geom.state.tri_rot1=2-rot;key.geom.glsl_opts.ui_clamp_stage=ui;
