@@ -34,6 +34,7 @@
 #include "hw/xbox/nv2a/pgraph/pgraph.h"
 #include "shaders.h"
 #include "psh.h"
+#include "hw/xbox/nv2a/pgraph/signed-blend.h"
 #include "g8b8-lod.h"
 
 DEF_UNIFORM_INFO_ARR(PshUniform, PSH_UNIFORM_DECL_X)
@@ -272,6 +273,35 @@ static bool psh_point_sprite_enabled(uint32_t raster, unsigned primitive)
      * requires matching front/back modes; use its front-mode selection. */
     return primitive >= PRIM_TYPE_TRIANGLES && primitive <= PRIM_TYPE_POLYGON &&
            GET_MASK(raster, NV_PGRAPH_SETUPRASTER_FRONTFACEMODE) == POLY_MODE_POINT;
+}
+
+unsigned pgraph_glsl_psh_signed_part(const PGRAPHState *pg)
+{
+    QEMU_BUILD_BUG_ON(SIGNED_PART_POSITIVE * DEPTH_FORMAT_POSITIVE !=
+                          DEPTH_FORMAT_POSITIVE ||
+                      SIGNED_PART_NEGATIVE * DEPTH_FORMAT_POSITIVE !=
+                          DEPTH_FORMAT_NEGATIVE);
+    return pg->signed_part * DEPTH_FORMAT_POSITIVE;
+}
+
+static unsigned psh_ycc_flags(PGRAPHState *pg, uint32_t control)
+{
+    unsigned i, flags = DEPTH_FORMAT_YCC;
+
+    if (!(control & NV_PGRAPH_CONTROL_0_CSCONVERT)) {
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        unsigned format = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_TEXFMT0 + i * 4),
+                                   NV_PGRAPH_TEXFMT0_COLOR);
+
+        if (pgraph_is_texture_enabled(pg, i) &&
+            (format == NV097_SET_TEXTURE_FORMAT_COLOR_LC_IMAGE_CR8YB8CB8YA8 ||
+             format == NV097_SET_TEXTURE_FORMAT_COLOR_LC_IMAGE_YB8CR8YA8CB8)) {
+            flags |= DEPTH_FORMAT_YCC_TEXTURE << i;
+        }
+    }
+    return flags;
 }
 
 void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
@@ -581,6 +611,8 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
             NV_PGRAPH_SETUPRASTER_FRONTFACEMODE_FILL) {
         state->depth_format |= DEPTH_FORMAT_NO_BIAS;
     }
+    state->depth_format |= pgraph_glsl_psh_signed_part(pg) |
+                           psh_ycc_flags(pg, control);
 
     state->combiner_dynamic = false;
     state->alpha_dynamic = false;
@@ -1935,6 +1967,36 @@ static MString *psh_sm3_texture_sizes(MString *code)
     return out;
 }
 
+/* What the framebuffer gets of the result: see DEPTH_FORMAT_OUTPUT */
+static void psh_append_output(struct PixelShader *ps)
+{
+    unsigned flags = ps->ready ? 0 : ps->state->depth_format;
+
+    if (flags & DEPTH_FORMAT_YCC) {
+        /* the video overlay's, whose bytes are Y from 16 and Cb and Cr
+         * about 128; Y is in red, Cb in green and Cr in blue */
+        mstring_append(ps->code,
+            "vec3 ycc = fragColor.rgb - vec3(16.0, 128.0, 128.0) / 255.0;\n"
+            "fragColor.rgb = clamp(vec3("
+            "ycc.x * 1.1640625 + ycc.z * 1.59765625, "
+            "ycc.x * 1.1640625 - ycc.y * 0.390625 - ycc.z * 0.8125, "
+            "ycc.x * 1.1640625 + ycc.y * 2.015625), 0.0, 1.0);\n");
+    }
+    if (flags & DEPTH_FORMAT_SIGNED) {
+        mstring_append(ps->code,
+            "vec4 signedByte = floor(clamp(fragColor, 0.0, 1.0) * 255.0 + 0.5);\n");
+        /* with shader model 3 the device tests the alpha after this */
+        mstring_append(ps->code,
+            flags & DEPTH_FORMAT_POSITIVE ?
+                "signedByte *= vec4(1.0) - step(vec4(128.0), signedByte);\n" :
+                "signedByte = (vec4(256.0) - signedByte) * "
+                "step(vec4(128.0), signedByte);\n");
+        mstring_append(ps->code, ps->sm3 && ps->state->alpha_test ?
+            "fragColor.rgb = signedByte.rgb / 255.0;\n" :
+            "fragColor = signedByte / 255.0;\n");
+    }
+}
+
 static bool psh_depth_behind(const struct PixelShader *ps)
 {
     return !ps->ready && !ps->sm3 && pgraph_psh_depth_behind(ps->state);
@@ -2591,6 +2653,16 @@ static MString* psh_convert(struct PixelShader *ps)
                 mstring_append(vars, "}\n");
             }
 
+            if (ps->state->depth_format & (DEPTH_FORMAT_YCC_TEXTURE << i)) {
+                /* back to what it is in memory */
+                mstring_append_fmt(vars,
+                    "t%d.rgb = vec3(16.0, 128.0, 128.0) / 255.0 + "
+                    "t%d.r * vec3(0.2566335, -0.1482108, 0.4389321) + "
+                    "t%d.g * vec3(0.5046303, -0.2914338, -0.3676769) + "
+                    "t%d.b * vec3(0.0977966, 0.4396446, -0.0712552);\n",
+                    i, i, i, i);
+            }
+
             if (ps->state->rect_tex[i]) {
                 if (ps->state->shadow_map[i] & 2) {
                     mstring_append_fmt(preflight,
@@ -2682,6 +2754,7 @@ static MString* psh_convert(struct PixelShader *ps)
             mstring_append(ps->code, "}\n");
         }
     }
+    psh_append_output(ps);
 
     for (int i = 0; i < ps->num_var_refs; i++) {
         mstring_append_fmt(vars, "vec4 %s = vec4(0);\n", ps->var_refs[i]);

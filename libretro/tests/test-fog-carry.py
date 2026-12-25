@@ -197,6 +197,66 @@ int main(void)
     CHECK(NEAR(pg->fog_carry_bias, 9 * param_y), "immediate vertices' fog is wrong");
     range(0, 6); end();
 
+    /* the fixed function's vertices, which leave the distance they are
+     * fogged by, in every mode, skinned or not */
+    {
+        /* skin, matrices, and what of 4 * first + 40 * second they are */
+        static const struct { unsigned skin; float first, second; } skins[] = {
+            { 0, 1, 0 }, { 1, 0.25f, 0.75f }, { 2, 0.25f, 0.5f },
+        };
+        float m0[4][4] = { { 0 } }, m1[4][4] = { { 0 } };
+        float plane[4] = { 0, 0, -2, 3 };
+        unsigned k;
+
+        for (i = 0; i < 3; i++) {
+            m0[i][i] = 1; m1[i][i] = 10;
+        }
+        memcpy(pg->vsh_constants[NV_IGRAPH_XF_XFCTX_MMAT0], m0, sizeof(m0));
+        memcpy(pg->vsh_constants[NV_IGRAPH_XF_XFCTX_MMAT1], m1, sizeof(m1));
+        memcpy(pg->vsh_constants[NV_IGRAPH_XF_XFCTX_FOG], plane, sizeof(plane));
+        for (i = 0; i < 6; i++) {
+            vertices[i][0] = 0; vertices[i][1] = 3;
+            vertices[i][2] = 4; vertices[i][3] = 1;
+        }
+        pg->vertex_attributes[NV2A_VERTEX_ATTR_WEIGHT].inline_value[0] = 0.25f;
+        pg->vertex_attributes[NV2A_VERTEX_ATTR_WEIGHT].inline_value[1] = 0.5f;
+        pg->vertex_attributes[NV2A_VERTEX_ATTR_SPECULAR].inline_value[3] = 1.5f;
+        pg->vertex_attributes[NV2A_VERTEX_ATTR_FOG].inline_value[0] = 21;
+        for (k = 0; k < 15; k++) {
+            unsigned mode = k % 5;
+            float scale = skins[k / 5].first + 10 * skins[k / 5].second;
+            float planar = -8 * scale + 3;
+            float want = mode == 0 ? 1 : mode == 1 ? 5 * scale :
+                         mode == 2 ? planar : mode == 3 ? fabsf(planar) : 21;
+            uint32_t *mode_reg = &pg->regs[NV_PGRAPH_CSV0_D / 4];
+
+            SET_MASK(*mode_reg, NV_PGRAPH_CSV0_D_MODE, 0);
+            SET_MASK(*mode_reg, NV_PGRAPH_CSV0_D_FOGGENMODE, mode);
+            SET_MASK(*mode_reg, NV_PGRAPH_CSV0_D_SKIN, skins[k / 5].skin);
+            begin();
+            CHECK(pg->fog_carry_bias == 0, "the fixed function's own fog is biased");
+            range(0, 6); end();
+            SET_MASK(*mode_reg, NV_PGRAPH_CSV0_D_MODE, 2);
+            program(0); begin();
+            CHECK(NEAR(pg->fog_carry_bias, want * param_y),
+                  "not the fixed function's fog");
+            range(0, 6); end();
+        }
+        /* with fog off it leaves what was there */
+        SET_MASK(pg->regs[NV_PGRAPH_CSV0_D / 4], NV_PGRAPH_CSV0_D_MODE, 0);
+        SET_MASK(pg->regs[NV_PGRAPH_CSV0_D / 4], NV_PGRAPH_CSV0_D_FOGGENMODE, 1);
+        pg->regs[NV_PGRAPH_CONTROL_3 / 4] = 0;
+        begin(); range(0, 6); end();
+        pg->regs[NV_PGRAPH_CONTROL_3 / 4] = NV_PGRAPH_CONTROL_3_FOGENABLE;
+        SET_MASK(pg->regs[NV_PGRAPH_CSV0_D / 4], NV_PGRAPH_CSV0_D_MODE, 2);
+        begin();
+        CHECK(NEAR(pg->fog_carry_bias, 21 * param_y), "vertices without fog leave some");
+        range(0, 6); end();
+        for (i = 0; i < 12; i++) {
+            vertices[i][0] = (float)i;
+        }
+    }
+
     /* past the end of memory, and fog that is no number */
     vertices[10][0] = NAN; vertices[11][0] = INFINITY;
     program(1); begin(); range(6, 6); end();     /* 6 7 8 9 NaN inf */

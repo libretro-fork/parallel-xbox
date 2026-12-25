@@ -337,6 +337,8 @@ typedef struct PGRAPHState {
     /* Added to fogParam.x for a draw whose program writes no fog
      * (fog-carry.c); 0 for any other. Not a register: not saved. */
     float fog_carry_bias;
+    /* The pass a draw with a signed blend equation is in (signed-blend.h) */
+    unsigned signed_part;
 
     VertexAttribute vertex_attributes[NV2A_VERTEXSHADER_ATTRIBUTES];
     uint16_t compressed_attrs;

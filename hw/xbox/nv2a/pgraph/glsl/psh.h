@@ -47,6 +47,17 @@ enum PshDepthFormat {
     /* What is drawn is a line or a point, which the device gives no depth
      * bias: see pgraph_psh_depth_behind. */
     DEPTH_FORMAT_NO_BIAS = 1 << 10,
+    /* A pass of a signed blend equation (signed-blend.h): the output as
+     * signed bytes, those above 0 or how far the others are below. */
+    DEPTH_FORMAT_POSITIVE = 1 << 11,
+    DEPTH_FORMAT_NEGATIVE = 1 << 12,
+    DEPTH_FORMAT_SIGNED = DEPTH_FORMAT_POSITIVE | DEPTH_FORMAT_NEGATIVE,
+    /* The stages work in YCbCr and their result is made RGB. The four bits
+     * from 14 on are the stages with a texture of YUV 4:2:2, which the
+     * renderers hold as RGB. */
+    DEPTH_FORMAT_YCC = 1 << 13,
+    DEPTH_FORMAT_YCC_TEXTURE = 1 << 14,
+    DEPTH_FORMAT_OUTPUT = DEPTH_FORMAT_SIGNED | DEPTH_FORMAT_YCC,
 };
 
 typedef struct PshState {
@@ -147,6 +158,8 @@ static inline unsigned pgraph_glsl_ui_clamp_stage(const PshState *state)
 }
 
 void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state);
+/* DEPTH_FORMAT_SIGNED's bits for the draw */
+unsigned pgraph_glsl_psh_signed_part(const PGRAPHState *pg);
 
 bool pgraph_glsl_psh_dynamic_pending_take(PshState *out);
 void pgraph_glsl_psh_dynamic_ready(const PshState *state);

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The two signed blend equations, which add a pixel's bytes to the surface's or take them away as numbers from -128 to 127: they were done as ordinary ones, whose result is another for any byte above 127 (the white and blue specks on the step edges of the palace floor in Dead or Alive 2 Ultimate, Scaler's shadow). On every renderer.
+- The graphics chip's colour space conversion: a draw whose colours and textures are Y, Cb and Cr comes out RGB. Its video was right before, but fog and constants a game gives as YCbCr were taken for RGB (WWF Raw's videos in the arena came out green with a red flash).
+- Fog on what a vertex program draws without writing any: vertices the fixed function drew before it leave theirs too (the pale patch that follows the cars in V-Rally 3).
 - Vulkan, OpenGL and Direct3D 11 and 12: the GPU can leave out what is hidden behind something nearer before it shades it, where every hidden pixel was shaded until now: 44 of 100 in a Dead or Alive 3 fight. The picture is the same to the pixel. How much faster depends on the GPU and its driver; the more so the higher the internal resolution.
 - Fog on what a vertex program draws without writing any (Blade II's character shadows): it takes the fog the vertices before it left, as the console's graphics chip does, not that of no distance. One value a draw, the mean of the last six vertices', where the chip has one for each.
 - Indexed triangles, quads and strips a game draws one after another with nothing in between are one draw, as ranges of vertices already were. For scenes of many small pieces.

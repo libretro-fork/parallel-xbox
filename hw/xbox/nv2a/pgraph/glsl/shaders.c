@@ -173,6 +173,8 @@ bool pgraph_glsl_check_shader_state_dirty(PGRAPHState *pg,
         pg->compressed_attrs != state->vsh.compressed_attrs ||
         pg->primitive_mode != state->geom.primitive_mode ||
         pgraph_glsl_cylwrap(pg) != state->geom.cylwrap ||
+        pgraph_glsl_psh_signed_part(pg) !=
+            (state->psh.depth_format & DEPTH_FORMAT_SIGNED) ||
         pg->surface_shape.zeta_format != state->psh.surface_zeta_format) {
         return true;
     }

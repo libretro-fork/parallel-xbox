@@ -40,7 +40,14 @@ static uint32_t ldl_le_p(const void *ptr){const uint8_t *p=ptr;reads++;return p[
 #define pgraph_method_log(...) ((void)0) /* Legacy candidates only. */
 static void pgraph_check_within_begin_end_block(PGRAPHState *pg){assert(pg==&d.pgraph);}
 static void flush_draw(NV2AState *state){assert(state==&d);flushes++;}
-static struct {struct {void (*flush_draw)(NV2AState *);} ops;} renderer={{flush_draw}};
+/* a signed blend equation's draw goes out twice, before its vertices are
+ * let go of (signed-blend.h) */
+static bool signed_draw;static unsigned order;
+static struct {int unused;} signed_blend;
+static bool pgraph_signed_blend_second(NV2AState *state){assert(state==&d&&(state->pgraph.draw_arrays_length>1));order=order*10+1;return signed_draw;}
+static void pgraph_signed_blend_pass(PGRAPHState *pg,void *blend,unsigned pass){(void)pg;assert(blend==&signed_blend&&pass==1);order=order*10+2;}
+static void draw_begin(NV2AState *state){assert(state==&d);order=order*10+3;}
+static struct {struct {void (*flush_draw)(NV2AState *);void (*draw_begin)(NV2AState *);} ops;} renderer={{flush_draw,draw_begin}};
 #define pgraph_renderer(pg) (&renderer)
 static void check(void){
  PGRAPHState *pg=&d.pgraph;assert(pg->inline_elements_length==nref);
@@ -84,9 +91,13 @@ int main(void){
  reset();draw(10,3);assert(d.pgraph.draw_arrays_length==1);words[0]=5|(40u<<16);
  method_ARRAY_ELEMENT16(&d,&d.pgraph,2,0x1800,words[0],NULL,0,&(size_t){1},true);
  oracle(10);oracle(11);oracle(12);oracle(5);oracle(40);check();assert(!d.pgraph.draw_arrays_length);
+order=0;reset();flushes=0;draw(20,2);draw(50,3);words[0]=7;
+ method_ARRAY_ELEMENT32(&d,&d.pgraph,2,0x1808,7,NULL,0,&(size_t){1},true);
+ oracle(50);oracle(51);oracle(52);oracle(7);check();assert(flushes==1);assert(order==1);
+ signed_draw=true;order=0;
  reset();flushes=0;draw(20,2);draw(50,3);words[0]=7;
  method_ARRAY_ELEMENT32(&d,&d.pgraph,2,0x1808,7,NULL,0,&(size_t){1},true);
- oracle(50);oracle(51);oracle(52);oracle(7);check();assert(flushes==1);
+ oracle(50);oracle(51);oracle(52);oracle(7);check();assert(flushes==1);assert(order==123);signed_draw=false;
  reset();pgraph_append_inline_elements_range(&d.pgraph,UINT32_MAX-2,5);for(unsigned i=0;i<5;i++)oracle(UINT32_MAX-2+i);check();
  pgraph_append_inline_elements_range(&d.pgraph,0,0);check();
  reset();for(unsigned i=0;i<ARRAY_SIZE(words);i++)words[i]=rnd();packet(false,false,ARRAY_SIZE(words));assert(nref==NV2A_MAX_BATCH_LENGTH);

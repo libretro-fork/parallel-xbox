@@ -16,6 +16,8 @@ static struct {
 
     /* a draw's last vertices, run when a draw asks for their fog */
     unsigned pending, base, start, mask;
+    bool fixed; /* by the fixed function, with these */
+    unsigned mode, skin;
     float in[PLACES][NV2A_VERTEXSHADER_ATTRIBUTES][4];
     uint32_t consts[NV2A_VERTEXSHADER_CONSTANTS][4];
     uint32_t program[NV2A_MAX_TRANSFORM_PROGRAM_LENGTH][VSH_TOKEN_SIZE];
@@ -65,6 +67,52 @@ static unsigned fog_mask(PGRAPHState *pg, unsigned start)
     return mask;
 }
 
+/* The distance the fixed function fogs a vertex by: glsl/vsh-ff.c */
+static float fixed_distance(const float in[NV2A_VERTEXSHADER_ATTRIBUTES][4])
+{
+    /* by NV_PGRAPH_CSV0_D_SKIN, whether the last weight is what the others
+     * leave of one */
+    static const uint8_t matrices[8] = { 0, 2, 2, 3, 3, 4, 4, 0 };
+    static const uint8_t rest[8] = { 0, 1, 0, 1, 0, 1, 0, 0 };
+    const float (*consts)[4] = (const float (*)[4])carry.consts;
+    const float *position = in[NV2A_VERTEX_ATTR_POSITION];
+    const float *plane = consts[NV_IGRAPH_XF_XFCTX_FOG];
+    unsigned i, row, n = matrices[carry.skin];
+    float eye[3] = { 0.0f, 0.0f, 0.0f }, left = 1.0f, distance;
+
+    if (carry.mode == NV_PGRAPH_CSV0_D_FOGGENMODE_SPEC_ALPHA) {
+        distance = in[NV2A_VERTEX_ATTR_SPECULAR][3];
+        return MIN(MAX(distance, 0.0f), 1.0f);
+    }
+    if (carry.mode == NV_PGRAPH_CSV0_D_FOGGENMODE_FOG_X) {
+        return in[NV2A_VERTEX_ATTR_FOG][0];
+    }
+    for (i = 0; i < MAX(n, 1); i++) {
+        const float (*m)[4] =
+            consts + NV_IGRAPH_XF_XFCTX_MMAT0 +
+            i * (NV_IGRAPH_XF_XFCTX_MMAT1 - NV_IGRAPH_XF_XFCTX_MMAT0);
+        float weight = 1.0f;
+
+        if (n) {
+            weight = rest[carry.skin] && i == n - 1 ?
+                         left : in[NV2A_VERTEX_ATTR_WEIGHT][i];
+            left -= weight;
+        }
+        for (row = 0; row < 3; row++) {
+            eye[row] += weight *
+                        (position[0] * m[row][0] + position[1] * m[row][1] +
+                         position[2] * m[row][2] + position[3] * m[row][3]);
+        }
+    }
+    if (carry.mode == NV_PGRAPH_CSV0_D_FOGGENMODE_RADIAL) {
+        return sqrtf(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
+    }
+    distance = plane[0] * eye[0] + plane[1] * eye[1] + plane[2] * eye[2] +
+               plane[3];
+    return carry.mode == NV_PGRAPH_CSV0_D_FOGGENMODE_ABS_PLANAR ?
+               fabsf(distance) : distance;
+}
+
 static void run_pending(void)
 {
     Nv2aVshCPUXVSSExecutionState regs;
@@ -73,6 +121,13 @@ static void run_pending(void)
     unsigned v, n = carry.pending;
 
     carry.pending = 0;
+    if (carry.fixed) {
+        for (v = 0; v < n; v++) {
+            carry.fog[(carry.base + v) % PLACES] =
+                fixed_distance((const float (*)[4])carry.in[v]);
+        }
+        return;
+    }
     if (!n || pgraph_vsh_state_program(&carry.steps, carry.program,
                                        carry.start, &program) !=
                   NV2AVPR_SUCCESS) {
@@ -171,9 +226,10 @@ void pgraph_fog_carry_end(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     const uint8_t *packed = NULL;
+    bool fixed = !runs_program(pg);
     unsigned i, v, n = 0, kept, start, mask, packed_size = 0, packed_at = 0;
 
-    if (!carry.on || !runs_program(pg)) {
+    if (!carry.on) {
         return;
     }
     if (pg->draw_arrays_length) {
@@ -198,7 +254,11 @@ void pgraph_fog_carry_end(NV2AState *d)
         return;
     }
     start = program_start(pg);
-    mask = fog_mask(pg, start);
+    /* the fixed function goes through the same six places; what it leaves
+     * with fog off is not known: what was there stays */
+    mask = !fixed ? fog_mask(pg, start) :
+           pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3) &
+                   NV_PGRAPH_CONTROL_3_FOGENABLE ? 0xF : 0;
     kept = MIN(n, PLACES);
     carry.next = (carry.next + n) % PLACES;
     if (!mask) {
@@ -211,8 +271,13 @@ void pgraph_fog_carry_end(NV2AState *d)
     carry.base = (carry.next + PLACES - kept) % PLACES;
     carry.start = start;
     carry.mask = mask;
+    carry.fixed = fixed;
+    carry.mode = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CSV0_D),
+                          NV_PGRAPH_CSV0_D_FOGGENMODE);
+    carry.skin = GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_CSV0_D),
+                          NV_PGRAPH_CSV0_D_SKIN);
     memcpy(carry.consts, pg->vsh_constants, sizeof(carry.consts));
-    for (i = start; i < NV2A_MAX_TRANSFORM_PROGRAM_LENGTH; i++) {
+    for (i = start; !fixed && i < NV2A_MAX_TRANSFORM_PROGRAM_LENGTH; i++) {
         memcpy(carry.program[i], pg->program_data[i],
                sizeof(carry.program[i]));
         if (carry.program[i][3] & 1) {

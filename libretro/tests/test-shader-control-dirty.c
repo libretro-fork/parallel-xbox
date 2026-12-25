@@ -21,6 +21,8 @@ typedef struct {struct{bool valid,ff_valid;}vsh_uni_src;bool uni_cache;void *sha
 static void uniform_cache_invalidate(bool *cache){*cache=false;}
 static void spec_binding_cancel(PGRAPHGLState *r){r->spec_binding=NULL;}
 unsigned pgraph_glsl_cylwrap(PGRAPHState *pg){(void)pg;return 0;} /* test-cylinder-wrap.py */
+static unsigned signed_part;
+unsigned pgraph_glsl_psh_signed_part(const PGRAPHState *pg){(void)pg;return signed_part;}
 /* PRODUCTION */
 typedef struct {ShaderState state;bool ui;uint32_t alpha_func,alpha_ref;} Projection;
 static Projection project(PGRAPHState *pg){
@@ -35,7 +37,7 @@ int main(void){
  PGRAPHGLState gl={.vsh_uni_src={true,true},.uni_cache=true,.shader_binding=(void *)1,.spec_binding=(void *)2};
  pgraph_gl_uniform_sources_invalidate(&gl);assert(!gl.vsh_uni_src.valid&&!gl.vsh_uni_src.ff_valid&&!gl.uni_cache&&!gl.shader_binding&&!gl.spec_binding);
  unsigned cases=0,ignored=0,affected=0;uint32_t random=713;
- const uint32_t fields[]={NV_PGRAPH_CONTROL_0_ALPHATESTENABLE|NV_PGRAPH_CONTROL_0_ALPHAFUNC|NV_PGRAPH_CONTROL_0_ALPHAREF|NV_PGRAPH_CONTROL_0_ZENABLE|NV_PGRAPH_CONTROL_0_Z_PERSPECTIVE_ENABLE,NV_PGRAPH_CONTROL_3_SHADEMODE|NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX|NV_PGRAPH_CONTROL_3_FOGENABLE|NV_PGRAPH_CONTROL_3_FOG_MODE};
+ const uint32_t fields[]={NV_PGRAPH_CONTROL_0_ALPHATESTENABLE|NV_PGRAPH_CONTROL_0_ALPHAFUNC|NV_PGRAPH_CONTROL_0_ALPHAREF|NV_PGRAPH_CONTROL_0_ZENABLE|NV_PGRAPH_CONTROL_0_Z_PERSPECTIVE_ENABLE|NV_PGRAPH_CONTROL_0_CSCONVERT,NV_PGRAPH_CONTROL_3_SHADEMODE|NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX|NV_PGRAPH_CONTROL_3_FOGENABLE|NV_PGRAPH_CONTROL_3_FOG_MODE};
  unsigned registers[]={NV_PGRAPH_CONTROL_0,NV_PGRAPH_CONTROL_3};
  for(unsigned trial=0;trial<4096;trial++){
   PGRAPHState pg={.primitive_mode=PRIM_TYPE_TRIANGLES,.surface_scale_factor=2};

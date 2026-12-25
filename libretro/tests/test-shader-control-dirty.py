@@ -12,7 +12,7 @@ def fn(s,name):
  while depth:depth+=(s[end]=='{')-(s[end]=='}');end+=1
  return s[m.start():end]
 sources={n:(r/('hw/xbox/nv2a/pgraph/glsl/'+n+'.c')).read_text() for n in ('vsh','geom','psh')}
-allowed=('NV_PGRAPH_CONTROL_0_ALPHATESTENABLE','NV_PGRAPH_CONTROL_0_ALPHAFUNC','NV_PGRAPH_CONTROL_0_ALPHAREF','NV_PGRAPH_CONTROL_0_ZENABLE','NV_PGRAPH_CONTROL_0_Z_PERSPECTIVE_ENABLE','NV_PGRAPH_CONTROL_3_SHADEMODE','NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX','NV_PGRAPH_CONTROL_3_FOGENABLE','NV_PGRAPH_CONTROL_3_FOG_MODE')
+allowed=('NV_PGRAPH_CONTROL_0_ALPHATESTENABLE','NV_PGRAPH_CONTROL_0_ALPHAFUNC','NV_PGRAPH_CONTROL_0_ALPHAREF','NV_PGRAPH_CONTROL_0_ZENABLE','NV_PGRAPH_CONTROL_0_Z_PERSPECTIVE_ENABLE','NV_PGRAPH_CONTROL_0_CSCONVERT','NV_PGRAPH_CONTROL_3_SHADEMODE','NV_PGRAPH_CONTROL_3_PROVOKING_VERTEX','NV_PGRAPH_CONTROL_3_FOGENABLE','NV_PGRAPH_CONTROL_3_FOG_MODE')
 for source in sources.values():
  for name in set(re.findall(r'NV_PGRAPH_CONTROL_[03]_[A-Z0-9_]+',source)):
   assert any(name==a or name.startswith(a+'_') for a in allowed),'new shader control dependency: '+name
@@ -22,6 +22,8 @@ oracle='\n'.join(assignment(sources['vsh'],'vsh',n) for n in ('z_perspective','s
 oracle+='\n{GeomState *state=&out.state.geom;'+''.join(assignment(sources['geom'],'state',n) for n in ('smooth_shading','first_vertex_is_provoking','z_perspective'))+'}\n'
 oracle+='{PshState *state=&out.state.psh;uint32_t control=pgraph_reg_r(pg,NV_PGRAPH_CONTROL_0),raster=0;'+''.join(assignment(sources['psh'],'state',n) for n in ('alpha_test','z_perspective','smooth_shading'))
 oracle+=re.search(r'bool ui_possible =.*?;',sources['psh'],re.S)[0]+'out.ui=ui_possible;}\n'
+assert 'if (!(control & NV_PGRAPH_CONTROL_0_CSCONVERT))' in sources['psh']
+oracle+='if(pgraph_reg_r(pg,NV_PGRAPH_CONTROL_0)&NV_PGRAPH_CONTROL_0_CSCONVERT)out.state.psh.depth_format|=DEPTH_FORMAT_YCC;\n'
 parts='\n'.join(fn(s,n) for n in ('pgraph_glsl_snapshot_shader_regs','shader_reg_dirty','signed_g8b8_address_dirty','pgraph_glsl_check_shader_state_dirty'))
 parts+='\n'+fn((r/'hw/xbox/nv2a/pgraph/gl/shaders.c').read_text(),'pgraph_gl_uniform_sources_invalidate')
 code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */',parts).replace('/* ORACLE */',oracle)

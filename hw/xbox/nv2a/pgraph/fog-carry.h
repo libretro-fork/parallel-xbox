@@ -9,7 +9,8 @@
  * The NV2A keeps the outputs of its last six vertices, and a vertex whose
  * program leaves oFog alone finds the one six before it. Blade II draws its
  * characters' shadows so, with fog on: they take the fog the characters'
- * own vertices left.
+ * own vertices left. The fixed function's vertices leave theirs too: V-Rally
+ * 3 draws its cars' shadow mask with such a program right after them.
  *
  * begin, before a draw, sets PGRAPHState.fog_carry_bias; end, while its
  * vertices are still there, keeps what a later one may need. Nothing is

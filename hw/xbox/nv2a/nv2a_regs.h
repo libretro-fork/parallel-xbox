@@ -447,6 +447,7 @@
 #   define NV_PGRAPH_CONTROL_0_RED_WRITE_ENABLE                 (1 << 27)
 #   define NV_PGRAPH_CONTROL_0_GREEN_WRITE_ENABLE               (1 << 28)
 #   define NV_PGRAPH_CONTROL_0_BLUE_WRITE_ENABLE                (1 << 29)
+#   define NV_PGRAPH_CONTROL_0_CSCONVERT                        0xC0000000
 #define NV_PGRAPH_CONTROL_1                              0x00001950
 #   define NV_PGRAPH_CONTROL_1_STENCIL_TEST_ENABLE              (1 << 0)
 #   define NV_PGRAPH_CONTROL_1_STENCIL_FUNC                     0x000000F0
@@ -903,6 +904,7 @@
 #       define NV097_SET_CONTROL0_STENCIL_WRITE_ENABLE            (1 << 0)
 #       define NV097_SET_CONTROL0_Z_FORMAT                        (1 << 12)
 #       define NV097_SET_CONTROL0_Z_PERSPECTIVE_ENABLE            (1 << 16)
+#       define NV097_SET_CONTROL0_COLOR_SPACE_CONVERT             0xF0000000
 #   define NV097_SET_LIGHT_CONTROL                            0x00000294
 #       define NV097_SET_LIGHT_CONTROL_SEPARATE_SPECULAR          1
 #       define NV097_SET_LIGHT_CONTROL_LOCALEYE                   (1 << 16)

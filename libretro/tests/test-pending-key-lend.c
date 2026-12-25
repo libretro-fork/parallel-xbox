@@ -43,6 +43,7 @@ static ShaderBinding *get_shader_binding_for_state(PGRAPHVkState *r,const Shader
  return expected_binding;
 }
 unsigned pgraph_glsl_cylwrap(PGRAPHState *pg){(void)pg;return 0;}
+unsigned pgraph_glsl_psh_signed_part(const PGRAPHState *pg){(void)pg;return 0;}
 /* PRODUCTION */
 static void flush_retry(PGRAPHState *pg){/* FLUSH */}
 int main(void){

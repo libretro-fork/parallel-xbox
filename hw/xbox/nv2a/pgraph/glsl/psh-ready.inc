@@ -11,6 +11,7 @@ bool pgraph_glsl_psh_ready_controls(const PshState *s, uint32_t controls[8])
         (!s->combiner_dynamic && !(s->final_inputs_0 | s->final_inputs_1)) ||
         (s->point_sprite && s->rect_tex[3]) ||
         ((s->depth_format & DEPTH_FORMAT_UI_CLAMP) && !ui) ||
+        (s->depth_format & DEPTH_FORMAT_OUTPUT) ||
         (s->other_stage_input & 0x888)) return false;
     for (unsigned i = 0; i < 4; i++) {
         unsigned mode = (s->shader_stage_program >> (i * 5)) & 31;
@@ -205,7 +206,8 @@ bool pgraph_glsl_psh_ready_vk2d_program_eligible(
 bool pgraph_glsl_psh_ready_vk2d_static_controls(const PshState *s,
                                               uint32_t controls[8])
 {
-    if ((s->depth_format & ~DEPTH_FORMAT_HELPER_LIVENESS) != DEPTH_FORMAT_D24 ||
+    if ((s->depth_format & ~(DEPTH_FORMAT_HELPER_LIVENESS |
+                             DEPTH_FORMAT_NO_BIAS)) != DEPTH_FORMAT_D24 ||
         s->surface_zeta_format != NV097_SET_SURFACE_FORMAT_ZETA_Z24S8 ||
         !s->depth_clipping || s->z_perspective || s->window_clip_exclusive ||
         s->point_sprite ||

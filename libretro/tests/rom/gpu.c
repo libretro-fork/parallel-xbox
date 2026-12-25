@@ -106,6 +106,11 @@
  *              goes green (red when it is another).
  *   frames 5640-5759: the red triangle of 5500 every frame, over 24
  *              fixed function triangles whose constants change.
+ *   frames 5800/5820: the signed blend equations over (100, 128, 192):
+ *              a triangle of (+20, -32, +100) added and, at 5820, taken
+ *              away, with a depth test it passes once.
+ *   frames 5840/5860: the colour space conversion, of a colour that is
+ *              Y, Cb and Cr and of a YUV 4:2:2 texture.
  * The larger command ring keeps this extended scenario before wraparound.
  *
  * The frame count is at GPU_FRAMES in RAM, GPU_STATUS says how far the
@@ -2043,6 +2048,59 @@ void gpu_main(void)
             method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0);
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
             method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (16u << 8));
+        }
+        if (frame == 5800 || frame == 5820 || frame == 5840) {
+            /* The factors are none that the ordinary equations would give
+             * this with. At 5820 the depth is written: a renderer that
+             * draws twice and writes it both times loses the second. */
+            u32 colour = frame == 5840 ? 0xFF7E6596u : 0x0014E064u;
+
+            clear(SURF_D, 0xFF6480C0u);
+            if (frame == 5820) {
+                method(NV097_SET_ZSTENCIL_CLEAR_VALUE, 0xffffff00u);
+                method(NV097_SET_DEPTH_MASK, 1);
+                method(NV097_CLEAR_SURFACE, 0x03);
+                method(NV097_SET_DEPTH_FUNC, 0x201); /* less */
+                method(NV097_SET_DEPTH_TEST_ENABLE, 1);
+            }
+            if (frame == 5840) {
+                method(0x0290u, 1u << 28); /* SET_CONTROL0: YCbCr to RGB */
+            } else {
+                method(0x0344u, 0); /* SET_BLEND_FUNC_SFACTOR: zero */
+                method(0x0348u, 0);
+                method(0x0350u, frame == 5800 ? 0xF006u : 0xF005u);
+                method(0x0304u, 1);
+            }
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4,
+                   0u | (4u << 4) | (20u << 8));
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (20u << 8));
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 4); /* diffuse */
+            method(NV097_SET_BEGIN_END, 5);
+            push(0x40000000u | (15u << 18) | NV097_INLINE_ARRAY);
+            for (u32 i = 0; i < 3; i++) {
+                push(i == 0 ? 0x43200000u : i == 1 ? 0x43F00000u : 0x43A00000u);
+                push(i == 2 ? 0x43C80000u : 0x42C80000u);
+                push(0);
+                push(0x3F800000u);
+                push(colour);
+            }
+            method(NV097_SET_BEGIN_END, 0);
+            method(0x0304u, 0);
+            method(0x0350u, 0x8006u); /* add */
+            method(0x0290u, 0);
+            method(NV097_SET_DEPTH_TEST_ENABLE, 0);
+            method(NV097_SET_DEPTH_MASK, 0);
+            method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, 2u);
+            method(NV097_SET_VERTEX_DATA_ARRAY_FORMAT, 2u | (4u << 4) | (16u << 8));
+        }
+        if (frame == 5860) {
+            for (u32 i = 0; i < 128 * 16; i += 4) {
+                ram32(VIDEO_DATA + i, 0x967E657Eu); /* YUY2 */
+            }
+            method(0x0290u, 1u << 28);
+            texture_alias_at(0x24u, 32, 0x3f000000u, 0, VIDEO_DATA);
+            method(0x0290u, 0);
         }
         if (frame >= 5560 && frame < 5600) {
             /* One surface cleared while it is bound linear and drawn to

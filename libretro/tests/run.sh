@@ -1491,7 +1491,7 @@ overlay_check() {
     ov_what=$1; shift
     echo "== the video overlay and flat shading, $ov_what"
     timeout 900 $h "$(path "$core")" "$(path "$work/sysg")" $gpu "$@" \
-      --guest-frames 0x30000c --frames 5770 --strict \
+      --guest-frames 0x30000c --frames 5880 --strict \
       --pixel 5410:200:150 --pixel 5410:440:350 --pixel 5430:320:200 \
       --pixel 5450:320:200 --pixel 5505:320:250 --pixel 5525:320:250 \
       --pixel 5525:20:20 --pixel 5615:320:250 --pixel 5700:320:250 \
@@ -1502,6 +1502,8 @@ overlay_check() {
       --pixel 5305:90:150 --pixel 5315:72:310 --pixel 5315:72:350 \
       --pixel 5315:140:310 --pixel 5315:60:310 --pixel 5315:90:150 \
       --pixel 5325:72:310 --pixel 5325:90:310 \
+      --pixel 5810:320:250 --pixel 5810:20:20 --pixel 5830:320:250 \
+      --pixel 5850:320:250 --pixel 5870:320:250 \
       >"$work/gpu_overlay.txt" 2>&1 || {
         tail -5 "$work/gpu_overlay.txt"; echo "FAIL: $ov_what overlay run"; exit 1; }
     for want in \
@@ -1536,6 +1538,17 @@ overlay_check() {
     # (frames 5640 to 5759).
     grep -q "^pixel_5700_320_250=0xff0000$" "$work/gpu_overlay.txt" || {
         echo "FAIL: $ov_what: the triangle drawn every frame: $(grep "^pixel_5700_320_250=" "$work/gpu_overlay.txt")"; exit 1; }
+    # The signed blend equations and the colour space conversion (frames
+    # 5800 to 5879): the colour's bytes are signed ones added to or taken
+    # from the surface's whatever the factors (Dead or Alive 2 Ultimate's
+    # palace floor), and Y, Cb and Cr come out RGB (WWF Raw's videos).
+    for want in \
+      "pixel_5810_320_250=0x7860ff" "pixel_5810_20_20=0x6480c0" \
+      "pixel_5830_320_250=0x50a05c" "pixel_5850_320_250=0xa3794a" \
+      "pixel_5870_320_250=0xa3794a"; do
+        grep -q "^$want$" "$work/gpu_overlay.txt" || {
+            echo "FAIL: $ov_what signed blend and YUV: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
+    done
     case "$ov_what" in
     Direct3D*)
         n=$(sed -n 's/.*: \([0-9]*\) surfaces read back to RAM as another took their place.*/\1/p' "$work/gpu_overlay.txt" | tail -1)

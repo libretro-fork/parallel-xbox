@@ -305,6 +305,7 @@ static bool dest_valid(unsigned r)
 { return r==0 || r==4 || r==5 || (r>=8 && r<=13); }
 bool pgraph_spv_psh_supported(const PshState *s,SpvPshOptions opts)
 {
+    if(s->depth_format&DEPTH_FORMAT_OUTPUT)return false;
     if(opts.ubo_binding>=32 || (!s->combiner_dynamic && ((s->combiner_control&255)>8 || !(s->final_inputs_0 || s->final_inputs_1))) || ((s->depth_format&DEPTH_FORMAT_UI_CLAMP) && !pgraph_glsl_ui_clamp_stage(s)))return false;
     bool dots[4]={false};
     for(unsigned j=0;j<4;j++){

@@ -33,6 +33,7 @@
 #include "swizzle.h"
 #include "nv2a_vsh_emulator.h"
 #include "fog-carry.h"
+#include "signed-blend.h"
 #include "seed.h"
 
 #define PG_GET_MASK(reg, mask) GET_MASK(pgraph_reg_r(pg, reg), mask)
@@ -1470,6 +1471,9 @@ DEF_METHOD(NV097, SET_CONTROL0)
              (parameter & NV097_SET_CONTROL0_STENCIL_WRITE_ENABLE) != 0);
     SET_MASK(next, NV_PGRAPH_CONTROL_0_Z_PERSPECTIVE_ENABLE,
              (parameter & NV097_SET_CONTROL0_Z_PERSPECTIVE_ENABLE) != 0);
+    /* CrYCb or its scaled kind to RGB */
+    SET_MASK(next, NV_PGRAPH_CONTROL_0_CSCONVERT,
+             GET_MASK(parameter, NV097_SET_CONTROL0_COLOR_SPACE_CONVERT));
     if (next != prev) {
         pgraph_reg_w(pg, NV_PGRAPH_CONTROL_0, next);
     }
@@ -2934,6 +2938,23 @@ DEF_METHOD_INC(NV097, SET_EYE_DIRECTION)
     pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_EYED] = true;
 }
 
+/* The renderer thread's alone */
+static PGRAPHSignedBlend signed_blend;
+
+/* The second pass of what was just drawn. Returns whether it has one. */
+static bool pgraph_signed_blend_second(NV2AState *d)
+{
+    PGRAPHState *pg = &d->pgraph;
+
+    if (signed_blend.pass != 1) {
+        return false;
+    }
+    pgraph_signed_blend_pass(pg, &signed_blend, 2);
+    pgraph_renderer(pg)->ops.draw_begin(d);
+    pgraph_renderer(pg)->ops.draw_end(d);
+    return true;
+}
+
 DEF_METHOD(NV097, SET_BEGIN_END)
 {
     if (parameter == NV097_SET_BEGIN_END_OP_END) {
@@ -2945,6 +2966,8 @@ DEF_METHOD(NV097, SET_BEGIN_END)
         nv2a_profile_inc_counter(NV2A_PROF_BEGIN_ENDS);
         pgraph_fog_carry_end(d);
         pgraph_renderer(&d->pgraph)->ops.draw_end(d);
+        pgraph_signed_blend_second(d);
+        pgraph_signed_blend_end(pg, &signed_blend);
         pgraph_reset_inline_buffers(pg);
         pg->primitive_mode = PRIM_TYPE_INVALID;
     } else {
@@ -2956,6 +2979,7 @@ DEF_METHOD(NV097, SET_BEGIN_END)
         pg->primitive_mode = parameter;
         pgraph_reset_inline_buffers(pg);
         pgraph_fog_carry_begin(pg);
+        pgraph_signed_blend_begin(pg, &signed_blend);
         pgraph_renderer(&d->pgraph)->ops.draw_begin(d);
     }
 }
@@ -3134,6 +3158,10 @@ static void pgraph_expand_draw_arrays(NV2AState *d)
      * BEGIN+DA+ARRAY_ELEMENT+... chain that caused this expansion. */
     if (pg->draw_arrays_length > 1) {
         pgraph_renderer(&d->pgraph)->ops.flush_draw(d);
+        if (pgraph_signed_blend_second(d)) {
+            pgraph_signed_blend_pass(pg, &signed_blend, 1);
+            pgraph_renderer(&d->pgraph)->ops.draw_begin(d);
+        }
         pgraph_reset_inline_buffers(pg);
     }
     pgraph_append_inline_elements_range(pg, start, count);
