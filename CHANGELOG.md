@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tests: a workflow translates the dictionary's shaders to AIR, compares what they compute with a software Vulkan driver, and asks a Mac's Metal to take them.
 - Shaders for Metal: the core can write its shaders in Metal's binary format, AIR, with the geometry stage Metal lacks worked into the vertex stage. Nothing uses it yet: there is no Metal renderer to choose (`docs/metal-shaders.md`).
 - Direct3D 12: the shader translator's walk over a shader is a file of its own (`d3d/spv-llvm.h`), for a second translator to share. What Direct3D 12 is given is the same to the byte.
 - macOS: the Vulkan renderer gives its inline vertex buffers' sizes in Vulkan's own type. The one they had is as wide there but another, and newer compilers refuse that.

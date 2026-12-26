@@ -1,0 +1,93 @@
+name: Metal shaders
+
+# The shaders translated to Metal's binary format, AIR (d3d/spv-air.c). On
+# Linux: the translator on its own, then what the translated functions of the
+# seed dictionary compute, against their SPIR-V on a software Vulkan driver.
+# On a Mac: whether Apple's Metal takes them, which nothing else can tell.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [libretro]
+    paths:
+      - 'hw/xbox/nv2a/pgraph/d3d/**'
+      - 'hw/xbox/nv2a/pgraph/d3d11/points.h'
+      - 'hw/xbox/nv2a/pgraph/glsl/**'
+      - 'hw/xbox/nv2a/pgraph/spv/**'
+      - 'data/shader_seeds.bin'
+      - 'libretro/tests/seedshaders.c'
+      - 'libretro/tests/*air*'
+      - 'libretro/tests/metal/**'
+      - '.github/workflows/metal.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  translate:
+    name: Translate and compute
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install a compiler, LLVM and a software Vulkan driver
+        run: |
+          sudo apt-get -qy update
+          sudo apt-get -qy install build-essential pkg-config libepoxy-dev clang-18 llvm-18 libvulkan1 mesa-vulkan-drivers
+      - name: C89, sanitizers and the recorded libraries
+        run: |
+          cc -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long -fsyntax-only -I. -Ilibretro-common/include -isystem deps/spirv-headers/include hw/xbox/nv2a/pgraph/d3d/spv-air.c
+          cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -ffunction-sections -Wl,--gc-sections -I. -isystem libretro-common/include -isystem deps/spirv-headers/include libretro/tests/test-spv-air.c hw/xbox/nv2a/pgraph/d3d/spv-air.c libretro-common/hash/lrc_hash.c libretro-common/features/features_cpu.c libretro-common/compat/compat_strl.c -o /tmp/test-spv-air
+          /tmp/test-spv-air libretro/tests/data/spv-dxbc
+      - name: Every state of the seed dictionary
+        run: |
+          make -j$(nproc) seedshaders > make.log 2>&1 || { grep -B2 -A8 "error:\|Error " make.log | head -200; exit 1; }
+          mkdir -p /tmp/corpus
+          libretro/tests/seedshaders data/shader_seeds.bin /tmp/corpus air | tail -3
+      - name: What one function in forty computes
+        # Another forty each run: all of them within some weeks of pushes.
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          python3 -u libretro/tests/test-spv-air-gpu.py . /tmp/corpus --every 40 --first ${{ github.run_number }}
+      - name: One state in thirty for the Mac
+        run: |
+          mkdir -p some
+          sort /tmp/corpus/states.txt | awk 'NR % 30 == 1' > some/states.txt
+          while read -r vertex geometry pixel points; do
+            [ "$points" = 1 ] && geometry=p
+            cp "/tmp/corpus/${vertex}_$geometry.metallib" "/tmp/corpus/$pixel.metallib" some/
+          done < some/states.txt
+          tar czf some.tar.gz some
+          ls -la some.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: air-libraries
+          path: some.tar.gz
+
+  mac:
+    name: Apple's Metal takes them
+    needs: translate
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: air-libraries
+      - name: Pipeline states of them
+        run: |
+          tar xzf some.tar.gz
+          clang -O1 -Wall libretro/tests/test-air-metal.c -framework Metal -framework CoreGraphics -lobjc -o test-air-metal
+          set +e
+          ./test-air-metal some > metal.txt 2>&1
+          rc=$?
+          tail -n 60 metal.txt
+          if [ $rc = 77 ]; then
+            echo "::warning::no Metal device on this runner: UNQUALIFIED"
+            exit 0
+          fi
+          # what went wrong, where it is read without the log
+          if [ $rc != 0 ]; then
+            echo "::error title=test-air-metal::$(tail -n 40 metal.txt | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+          fi
+          exit $rc
