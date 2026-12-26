@@ -258,6 +258,12 @@ static V op_count_bits(Ctx *c, V a)
     return dx_call(c, "dx.op.unaryBits.i32", t, OP_COUNTBITS, 1, &t, &a);
 }
 
+static V op_convert(Ctx *c, unsigned op, V a)
+{
+    return e_cast(&c->m, op, op == CAST_FPTOUI || op == CAST_FPTOSI
+                                 ? c->m.t_i32 : c->m.t_float, a);
+}
+
 static V op_mad(Ctx *c, V a, V b, V d)
 {
     uint32_t t[3];

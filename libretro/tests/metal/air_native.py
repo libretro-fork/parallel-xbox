@@ -145,6 +145,15 @@ def define_air(name, result, args):
     if name == "air.popcount.i32":
         return (head + "  %r = call i32 @llvm.ctpop.i32(i32 %a0)\n  ret i32 %r\n}\n"
                 "declare i32 @llvm.ctpop.i32(i32)\n")
+    convert = {"air.convert.f.f32.u.i32": "uitofp", "air.convert.f.f32.s.i32": "sitofp"}
+    if name in convert:
+        return head + "  %%r = %s i32 %%a0 to float\n  ret float %%r\n}\n" % convert[name]
+    convert = {"air.convert.u.i32.f.f32": "fptoui", "air.convert.s.i32.f.f32": "fptosi"}
+    if name in convert:
+        # (one that has no such whole number: the nearest, as Metal's GPUs)
+        llvm = "llvm.%s.sat.i32.f32" % convert[name]
+        return (head + "  %%r = call i32 @%s(float %%a0)\n  ret i32 %%r\n}\n" % llvm
+                + "declare i32 @%s(float)\n" % llvm)
     if m and m.group(1) in ("fmin", "fmax"):
         # (with one of them no number, the other)
         return head + (
@@ -215,6 +224,10 @@ def native(number, name, stage, bitcode, path):
             fail(path + ": LLVM 3.5 refuses it")
     if not any('"%s"' % s in text for s in SYSTEMS):
         fail(path + ": AIR for another system")
+    # Apple's compiler has air.convert.* for these
+    left = re.search(r"\b(sitofp|uitofp|fptosi|fptoui)\b", text)
+    if left:
+        fail("%s: LLVM's own %s" % (path, left.group(1)))
     nodes = dict(re.findall(r"^(!\d+) = !\{(.*)\}$", text, re.M))
     named = dict(re.findall(r"^(![\w.]+) = !\{(.*)\}$", text, re.M))
     for needed in ("!llvm.module.flags", "!air.version", "!air.language_version", "!air.compile_options"):

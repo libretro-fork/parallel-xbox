@@ -1135,6 +1135,8 @@ static V op_binary(Ctx *c, unsigned op, int is_float, V a, V b);
 static V op_mad(Ctx *c, V a, V b, V d); /* a * b + d, rounded as it likes */
 static V op_fma(Ctx *c, V a, V b, V d); /* ...rounded once, where it can */
 static V op_count_bits(Ctx *c, V a);
+/* A number of the other kind: CAST_FPTOUI, _FPTOSI, _UITOFP or _SITOFP */
+static V op_convert(Ctx *c, unsigned op, V a);
 /* The entry point's variables: where they are, into the reference */
 static void declare_input(Ctx *c, uint32_t var, Ref *r);
 static void declare_output(Ctx *c, uint32_t var, Ref *r);
@@ -1579,13 +1581,12 @@ static void cmp(Ctx *c, const uint32_t *w, unsigned pred)
     }
 }
 
-static void cast(Ctx *c, const uint32_t *w, unsigned op)
+static void convert(Ctx *c, const uint32_t *w, unsigned op)
 {
     uint32_t at = def(c, w[1], w[2]), n = nslots(c, w[2]), k;
 
     for (k = 0; k < n && !c->failed; k++) {
-        c->vals[at + k] = e_cast(&c->m, op, ltype(c, skind(c, w[1], k)),
-                                 val(c, w[3], k));
+        c->vals[at + k] = op_convert(c, op, val(c, w[3], k));
     }
 }
 
@@ -1647,7 +1648,7 @@ static void ext_inst(Ctx *c, const uint32_t *w)
             u = op_binary(c, OP_FMAX, 1, val(c, a, k), CF(0.0f));
             u = op_binary(c, OP_FMIN, 1, u, CF(1.0f));
             u = op_unary(c, OP_ROUND_NE, FMUL(u, CF(255.0f)));
-            u = e_cast(&c->m, CAST_FPTOUI, c->m.t_i32, u);
+            u = op_convert(c, CAST_FPTOUI, u);
             if (k) {
                 u = IBIN(B_SHL, u, CI(k * 8));
             }
@@ -1662,8 +1663,7 @@ static void ext_inst(Ctx *c, const uint32_t *w)
                 u = IBIN(B_LSHR, u, CI(k * 8));
             }
             u = IBIN(B_AND, u, CI(0xff));
-            c->vals[at + k] = FMUL(e_cast(&c->m, CAST_UITOFP, c->m.t_float,
-                                          u),
+            c->vals[at + k] = FMUL(op_convert(c, CAST_UITOFP, u),
                                    CF(1.0f / 255.0f));
         }
         return;
@@ -2034,10 +2034,10 @@ static void emit_insn(Ctx *c, const uint32_t *w)
     case SpvOpExtInst:
         ext_inst(c, w);
         break;
-    case SpvOpConvertFToU: cast(c, w, CAST_FPTOUI); break;
-    case SpvOpConvertFToS: cast(c, w, CAST_FPTOSI); break;
-    case SpvOpConvertSToF: cast(c, w, CAST_SITOFP); break;
-    case SpvOpConvertUToF: cast(c, w, CAST_UITOFP); break;
+    case SpvOpConvertFToU: convert(c, w, CAST_FPTOUI); break;
+    case SpvOpConvertFToS: convert(c, w, CAST_FPTOSI); break;
+    case SpvOpConvertSToF: convert(c, w, CAST_SITOFP); break;
+    case SpvOpConvertUToF: convert(c, w, CAST_UITOFP); break;
     case SpvOpBitcast:
         at = def(c, w[1], w[2]);
         n = nslots(c, w[2]);

@@ -27,15 +27,15 @@ static const struct {
     unsigned verts, prim;
     const char *digest;
 } cases[] = {
-    { "vs-vertexid", NULL, 0, 1, 3, "edeba2b1e6a3b9f31a58862cd417955d" },
-    { "vs-switch-phi", "points", 0, 6, 3, "cb5d0013f4df7e3f5005b0638a0ea289" },
-    { "vs-switch-phi", "gs-triangle", 0, 3, 3, "4d01157b34c03beb35a6123cfd6a5f19" },
-    { "vs-switch-phi", "gs-quad", 0, 6, 3, "d97d5d7534757e3a96699038bfe03bf4" },
+    { "vs-vertexid", NULL, 0, 1, 3, "588a4f0688db4e5f80266c5b9bc7900e" },
+    { "vs-switch-phi", "points", 0, 6, 3, "c22a798d8ee50315f2f9d7b17fd8e6e8" },
+    { "vs-switch-phi", "gs-triangle", 0, 3, 3, "5b932cf8ef46ce22a9cbdfe4dd3dbb5f" },
+    { "vs-switch-phi", "gs-quad", 0, 6, 3, "1b43fc2dff826767b7c81209da2cf487" },
     { "ps-plain", NULL, 1, 0, 0, "8ecfc422c90546fc0a42f53173f941d7" },
-    { "ps-loop-sample", NULL, 1, 0, 0, "1a5fd892fe8e88d2a197deabe7b24985" },
-    { "ps-calls", NULL, 1, 0, 0, "696bf179c00a631d6ce22c5b3461ec80" },
-    { "ps-face-targets-depth", NULL, 1, 0, 0, "d2dfc1ee722315c6f9dbbc3bac4088d8" },
-    { "ps-stencil-fetch", NULL, 1, 0, 0, "25dd99afac659f0c434f94de1546f935" },
+    { "ps-loop-sample", NULL, 1, 0, 0, "5e7b8c46a29f07090f91e056279286b8" },
+    { "ps-calls", NULL, 1, 0, 0, "5e4421c844959d415bf90e5eaa8c7249" },
+    { "ps-face-targets-depth", NULL, 1, 0, 0, "59a3be6f2dd2fe7f7e901f18fac38348" },
+    { "ps-stencil-fetch", NULL, 1, 0, 0, "dc7834f0181534567bd338ddcea57789" },
 };
 #define CASES (sizeof(cases) / sizeof(cases[0]))
 

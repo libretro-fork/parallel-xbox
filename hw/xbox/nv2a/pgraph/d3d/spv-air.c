@@ -336,6 +336,58 @@ static V op_count_bits(Ctx *c, V a)
     return air_call(c, "air.popcount.i32", t, 1, &t, &a, A_MATH, A_MATH);
 }
 
+/* What a constant is as a number of the other kind. A float that has none is
+ * the nearest there is, and no number 0. */
+static V convert_constant(Ctx *c, unsigned op, uint32_t bits)
+{
+    int32_t whole;
+    float f;
+
+    switch (op) {
+    case CAST_UITOFP:
+        return CF((float)bits);
+    case CAST_SITOFP:
+        memcpy(&whole, &bits, 4);
+        return CF((float)whole);
+    default:
+        break;
+    }
+    memcpy(&f, &bits, 4);
+    if (f != f) {
+        return CI(0);
+    }
+    if (op == CAST_FPTOUI) {
+        return CI(f <= 0.0f ? 0u : f >= 4294967296.0f ? 0xffffffffu
+                                                      : (uint32_t)f);
+    }
+    return CI(f <= -2147483648.0f ? 0x80000000u
+              : f >= 2147483648.0f ? 0x7fffffffu : (uint32_t)(int32_t)f);
+}
+
+/* Metal's compiler never leaves one of LLVM's own four conversions in a
+ * library: each is a call */
+static V op_convert(Ctx *c, unsigned op, V a)
+{
+    const char *name;
+    uint32_t from = c->m.t_float, to = c->m.t_i32;
+
+    if ((a & V_TAG) == V_CONST && !c->m.oom &&
+        c->m.con[a & V_IDX].kind != C_UNDEF) {
+        return convert_constant(c, op, c->m.con[a & V_IDX].bits);
+    }
+    switch (op) {
+    case CAST_FPTOUI: name = "air.convert.u.i32.f.f32"; break;
+    case CAST_FPTOSI: name = "air.convert.s.i32.f.f32"; break;
+    case CAST_UITOFP: name = "air.convert.f.f32.u.i32"; break;
+    default: name = "air.convert.f.f32.s.i32"; break;
+    }
+    if (op == CAST_UITOFP || op == CAST_SITOFP) {
+        from = c->m.t_i32;
+        to = c->m.t_float;
+    }
+    return air_call(c, name, to, 1, &from, &a, A_MATH, A_MATH);
+}
+
 static void emit_discard(Ctx *c)
 {
     air_call(c, "air.discard_fragment", c->m.t_void, 0, NULL, NULL, A_DISCARD,
@@ -663,9 +715,9 @@ static void fetch_attribute(Ctx *c, unsigned loc, const Ref *r, unsigned n,
         u = k == 0 ? e_select(m, m->t_i32, bgra, CI(16), CI(0))
           : k == 2 ? e_select(m, m->t_i32, bgra, CI(0), CI(16)) : CI(k * 8);
         u = IBIN(B_AND, IBIN(B_LSHR, words[0], u), CI(255));
-        u = FDIV(e_cast(m, CAST_UITOFP, m->t_float, u), CF(255.0f));
+        u = FDIV(op_convert(c, CAST_UITOFP, u), CF(255.0f));
         h = k & 1 ? words[k / 2] : IBIN(B_SHL, words[k / 2], CI(16));
-        s = e_cast(m, CAST_SITOFP, m->t_float, IBIN(B_ASHR, h, CI(16)));
+        s = op_convert(c, CAST_SITOFP, IBIN(B_ASHR, h, CI(16)));
         s = op_binary(c, OP_FMAX, 1, FDIV(s, CF(32767.0f)), CF(-1.0f));
         part[k] = e_select(m, m->t_float, kind_f, f,
                            e_select(m, m->t_float, kind_u, u, s));

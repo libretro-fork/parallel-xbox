@@ -19,6 +19,12 @@ passes have to agree on a vertex's place and the shaders test for NaN and
 infinity. In a pixel function the instructions that go neither into its depth
 nor into such a test carry the fast flag one by one, as on Direct3D 12.
 
+A number of the other kind, an integer from a float or a float from an integer,
+is a call of `air.convert.*`, as in what Apple's own compiler writes, and a
+constant is made the other kind by the translator. Metal takes LLVM's four
+instructions for it as well. The stand-in for Metal refuses them all the same,
+so that the translator keeps to the one form.
+
 ## No geometry stage
 
 Metal has none, and every primitive but a point goes through a geometry
