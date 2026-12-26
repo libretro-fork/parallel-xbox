@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- macOS: a Metal renderer, for RetroArch's `metal` video driver, with Core Options > Video > Graphics API on Auto or Metal. It draws on the frontend's device and queue and hands its frames over without a copy; shaders and pipeline states are made by threads of their own, never by the one that draws. Its pictures in the tests are Vulkan's. That is on a stand-in for Metal: it has not been run on a Mac yet (`docs/metal-renderer.md`).
 - Shaders for Metal: the bias of a texture's level of detail and a border of any colour, for which Metal's samplers have no place, are done in the pixel shader.
 - Direct3D 12, 11 and 9: the vertex arrays of one draw are never split by the vertex buffer starting over, once every 16 MB of vertices. The arrays put there before it did were read from where others were being written.
 - Tests: a workflow that waits for GitHub's Macs keeps one run waiting for each branch, not all of them.

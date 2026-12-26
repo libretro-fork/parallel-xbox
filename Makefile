@@ -247,6 +247,25 @@ $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM)
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-sm3.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-air.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
+# Metal's objects are sent their messages through the Objective-C runtime:
+# a Mac's, or that of the tests' stand-in for Metal
+ifeq ($(HAVE_METAL),1)
+$(filter %/pgraph/metal/back.o,$(OBJS_TARGET)): GROUP_CFLAGS += -I$(CORE_DIR)/deps/spirv-headers/include
+$(filter %/ui/libretro.o,$(OBJECTS)): GROUP_CFLAGS += -DHAVE_METAL
+ifeq ($(platform),osx)
+OS_LIBS += -lobjc
+else
+$(filter %/pgraph/metal/back.o %/ui/libretro.o,$(OBJECTS)): GROUP_CFLAGS := -I$(CORE_DIR)/libretro/tests/metal/include $(GROUP_CFLAGS)
+MTLSIM := $(CORE_DIR)/libretro/tests/metal/libmtlsim.so
+OS_LIBS += -L$(dir $(MTLSIM)) -lmtlsim -Wl,-rpath,$(abspath $(dir $(MTLSIM)))
+$(TARGET): $(MTLSIM)
+$(MTLSIM): $(CORE_DIR)/libretro/tests/metal/mtlsim.c \
+		$(CORE_DIR)/libretro/tests/metal/mtlsim.h \
+		$(CORE_DIR)/libretro/tests/metal/mtlsim_host.h
+	$(CC) -O2 -g -std=gnu99 -Wall -fPIC -shared -ffp-contract=off \
+		-I$(CORE_DIR)/libretro/tests/metal/include -o $@ $< -lpthread -lm -ldl
+endif
+endif
 $(OBJS_VSH):      GROUP_CFLAGS := $(CFLAGS_VSH)
 # MinGW's __try1/__except1 (util/oslib-win32.c) put the exception handler's
 # directives in .text, which the assembler rejects in a function's own
@@ -589,6 +608,33 @@ $(SPVAIRTEST): $(CORE_DIR)/libretro/tests/test-spv-air.c \
 		$(CORE_DIR)/libretro-common/compat/compat_strl.c $(SPVAIRTEST_GC)
 spvairtest: $(SPVAIRTEST)
 	$(SPVAIRTEST) $(CORE_DIR)/libretro/tests/data/spv-dxbc
+
+# The Metal renderer's back by itself, on the stand-in for Metal
+# (libretro/tests/test-metal-back.c): HAVE_METAL=1, on Linux
+METALBACKTEST := $(CORE_DIR)/libretro/tests/metalbacktest
+METALBACK_SRC := hw/xbox/nv2a/pgraph/d3d/spv-air.c \
+	hw/xbox/nv2a/pgraph/s3tc.c hw/xbox/nv2a/pgraph/spv/glslc.c \
+	hw/xbox/nv2a/pgraph/spv/glslc_lex.c \
+	libretro-common/hash/lrc_hash.c libretro-common/features/features_cpu.c \
+	libretro-common/compat/compat_strl.c \
+	libretro-common/encodings/encoding_xxh3.c \
+	libretro-common/queues/retro_spsc.c \
+	libretro-common/rthreads/retro_eventcount.c \
+	libretro-common/rthreads/rthreads.c
+$(METALBACKTEST): $(CORE_DIR)/libretro/tests/test-metal-back.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/back.o $(MTLSIM) \
+		$(addprefix $(CORE_DIR)/,$(METALBACK_SRC))
+	$(CC) -O2 -g -std=gnu99 -w -ffunction-sections -DHAVE_THREADS \
+		-I$(CORE_DIR)/libretro/tests/metal/include -I$(CORE_DIR) \
+		-I$(CORE_DIR)/libretro/tests -I$(CORE_DIR)/libretro-common/include \
+		-isystem $(CORE_DIR)/deps/spirv-headers/include -o $@ \
+		$(filter %.c %.o,$^) $(MTLSIM) \
+		-Wl,-rpath,$(abspath $(dir $(MTLSIM))) -Wl,--gc-sections -lm -lpthread
+metalbacktest: $(METALBACKTEST)
+	MTLSIM_NATIVE=$(CORE_DIR)/libretro/tests/metal/air_native.py $(METALBACKTEST)
+	MTLSIM_GPU=mac MTLSIM_NATIVE=$(CORE_DIR)/libretro/tests/metal/air_native.py $(METALBACKTEST)
+	MTLSIM_GPU=phone MTLSIM_NATIVE=$(CORE_DIR)/libretro/tests/metal/air_native.py $(METALBACKTEST)
+.PHONY: metalbacktest
 
 # SPIR-V to Direct3D 9 shader model 3 on shaders with known answers
 # (libretro/tests/test-spv-sm3.c): the core's compiler, the translator and

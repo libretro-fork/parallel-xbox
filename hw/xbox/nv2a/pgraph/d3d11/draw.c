@@ -72,7 +72,11 @@ static const char zeta_ps_src[] =
     "void main() {\n"
     "    uint z = uint(floor(texture(tex, uv).r * 16777215.0 + 0.25));\n"
     "    ivec2 at = ivec2(uv * vec2(textureSize(st, 0)));\n"
+#ifdef PGRAPH_METAL /* a view of the stencil has it first */
+    "    uint s = texelFetch(st, at, 0).r;\n"
+#else
     "    uint s = texelFetch(st, at, 0).g;\n"
+#endif
     "    color = vec4(float((z >> 8) & 255u), float(z & 255u),\n"
     "                 float(s & 255u), float((z >> 16) & 255u)) / 255.0;\n"
     "}\n";
@@ -576,6 +580,11 @@ static const DXGI_FORMAT af_dxgi[] = {
     DXGI_FORMAT_R32_SINT, DXGI_FORMAT_R32G32B32A32_FLOAT
 };
 
+#ifdef PGRAPH_METAL
+/* what a vertex of each has; all but the last as the guest has them */
+static const unsigned af_bytes[] = { 0, 4, 8, 12, 16, 4, 4, 4, 8, 4, 16 };
+#endif
+
 static unsigned attr_format(const VertexAttribute *attr)
 {
     switch (attr->format) {
@@ -841,7 +850,6 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
     if (r->vertex_at + most > VERTEX_BUFFER_BYTES) {
         r->vertex_at = VERTEX_BUFFER_BYTES;
     }
-
     for (i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
         const VertexAttribute *attr = &pg->vertex_attributes[i];
         unsigned offset = 0, stride = src[i].stride;
@@ -853,6 +861,23 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
             continue;
         }
         formats[i] = src[i].format;
+#ifdef PGRAPH_METAL
+        if (src[i].format != AF_FLOAT4 && (stride & 3)) {
+            unsigned bytes = af_bytes[src[i].format], v;
+
+            /* the vertex function reads whole words */
+            dst = vertex_alloc(r, (size_t)num_elements * bytes, &offset);
+            if (!dst) {
+                return false;
+            }
+            for (v = 0; v < num_elements; v++) {
+                memcpy(dst + (size_t)v * bytes,
+                       src[i].data + (size_t)v * stride, bytes);
+            }
+            vertex_done(r);
+            stride = bytes;
+        } else
+#endif
         if (src[i].format == AF_FLOAT4) {
             unsigned v;
 
@@ -872,6 +897,9 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
                     src[i].data >= copies[k].start &&
                     src[i].data + len <= copies[k].start + copies[k].len +
                                          stride &&
+#ifdef PGRAPH_METAL
+                    !((src[i].data - copies[k].start) & 3) &&
+#endif
                     (size_t)(src[i].data - copies[k].start) < stride) {
                     break;
                 }
@@ -1043,16 +1071,22 @@ static void draw_range(NV2AState *d, const uint32_t *indices, unsigned first,
     }
 }
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 /* Whether a draw may be missing from its target until the driver has
  * compiled for it: from a picture that has been drawn anew each frame. One
  * a game draws once, to sample or to show from then on, would stay without. */
 bool pgraph_d3d11_may_leave_out(PGRAPHD3D11State *r)
 {
+#ifdef PGRAPH_METAL
+    /* none is ever missing: it is kept until it can be made */
+    (void)r;
+    return false;
+#else
     const D3D11Surface *s = r->color_binding ? r->color_binding
                                              : r->zeta_binding;
 
     return g_config.perf.shader_seeding && s && s->frames_drawn > 2;
+#endif
 }
 #endif
 
@@ -1065,7 +1099,7 @@ static bool prepare_draw(NV2AState *d, const AttrSource *src,
     pgraph_d3d11_bind_textures(d);
     pgraph_d3d11_bind_shaders(pg);
     if (!r->shader_binding || r->shader_binding->failed) {
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
         if (!r->shader_binding) {
             x12_left_out();
         }
@@ -1093,7 +1127,7 @@ static bool prepare_draw(NV2AState *d, const AttrSource *src,
     if (!bind_arrays(d, src, num_elements)) {
         return false;
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     if (r->late_bound) {
         return true;
     }
@@ -1711,7 +1745,7 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
     pgraph_d3d11_compile(r, GLSLC_STAGE_FRAGMENT, overlay_ps_src,
                          &r->overlay_mod, (IUnknown **)&r->overlay_ps);
     sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     {
         ID3D11PixelShader *const ps[] = { r->blit_ps, r->blit_opaque_ps,
                                           r->clear_ps, r->overlay_ps,
@@ -1757,7 +1791,7 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
             ID3D11Device_CreateQuery(r->device, &qd, &r->queries[i]);
         }
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     if (r->overlay_ps) {
         /* the overlay pass's pipeline state now, not at a movie's first
          * frame: the pass once, a texel to a texel */

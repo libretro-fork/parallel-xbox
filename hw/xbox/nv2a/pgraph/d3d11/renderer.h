@@ -8,8 +8,12 @@
 
 #define COBJMACROS
 #include "qemu/osdep.h"
+#ifdef PGRAPH_METAL
+#include "../metal/d3d.h"
+#else
 #include <d3d11.h>
 #include <dxgi.h>
+#endif
 
 #include "qemu/queue.h"
 #include "qemu/lru.h"
@@ -35,6 +39,10 @@
 #include "../d3d9/names.h"
 #include "../d3d9/back.h"
 #define D3D_NAME "d3d9"
+#elif defined(PGRAPH_METAL)
+/* ...or Metal's */
+#include "../metal/back.h"
+#define D3D_NAME "metal"
 #else
 #define D3D_NAME "d3d11"
 #endif
@@ -87,7 +95,7 @@ typedef struct D3D11Surface {
     ID3D11ShaderResourceView *copy_srv;
     int copy_time;
     bool copy_opaque;
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     /* the surface itself with an alpha of one, for which Direct3D 11 has
      * no view and draws the copy */
     ID3D11ShaderResourceView *opaque_srv;
@@ -238,7 +246,7 @@ typedef struct PGRAPHD3D11State {
     VshUniformSource vsh_uni_src;
     unsigned uni_epoch;
     bool sibling_retry; /* drawn with a sibling: look again next draw */
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     /* draws whose shaders are being built (shaders.c) */
     struct D3D11Late *late;
     bool late_bound;    /* shader_binding is not built, the device has not
@@ -302,7 +310,7 @@ typedef struct PGRAPHD3D11State {
         unsigned width, height;
     } present[XEMU_D3D11_FRAME_SLOTS];
     unsigned present_next, present_count;
-    unsigned present_free; /* Direct3D 12: the slots that are the renderer's */
+    unsigned present_free; /* PGRAPH_KEEPS_DRAWS: the slots that are the renderer's */
     /* the video overlay (PVIDEO): its picture, and the frame under it
      * where that came from memory */
     ID3D11Texture2D *pv_tex, *pv_base;
@@ -352,7 +360,7 @@ D3D11StateObject *pgraph_d3d11_state_lookup(Lru *lru, const uint32_t key[8]);
 void pgraph_d3d11_init_shaders(PGRAPHState *pg);
 void pgraph_d3d11_finalize_shaders(PGRAPHState *pg);
 void pgraph_d3d11_bind_shaders(PGRAPHState *pg);
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 bool pgraph_d3d11_may_leave_out(PGRAPHD3D11State *r);
 #endif
 bool pgraph_d3d11_bind_sibling(PGRAPHState *pg);

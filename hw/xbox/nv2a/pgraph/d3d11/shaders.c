@@ -28,7 +28,7 @@ void pgraph_d3d11_module_free(D3D11Module *mod)
         free(mod->push.members);
         free(mod->dxbc);
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     if (mod->cb) {
         x12_constants_gone(mod->cb);
     }
@@ -358,14 +358,14 @@ static void apply_uniforms(D3D11Module *mod, const UniformInfo *info,
 static void flush_cb(PGRAPHD3D11State *r, ID3D11Buffer *cb,
                      const uint8_t *data, size_t size, bool *dirty)
 {
-#ifndef PGRAPH_D3D12
+#ifndef PGRAPH_KEEPS_DRAWS
     D3D11_MAPPED_SUBRESOURCE m;
 #endif
 
     if (!cb || !*dirty) {
         return;
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     /* a draw takes them from here to the page the GPU reads */
     (void)size;
     x12_constants(r->ctx, cb, data);
@@ -763,12 +763,12 @@ static void spec_worker_fn(void *opaque)
             binding_build(job->device, job->gen, &job->built, false);
         }
         {
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
             X12Waker wake = x12_waker(job->device);
 #endif
             /* as many slots as the ring holds numbers: always room */
             retro_spsc_write(&spec_out, &slot, sizeof(slot));
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
             x12_made(&wake);
 #endif
         }
@@ -798,7 +798,7 @@ static bool spec_start(void)
 /* a state just built: its pipeline states are made ahead */
 static void binding_ahead(PGRAPHD3D11State *r, const D3D11ShaderBinding *b)
 {
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     ShaderState s = b->state;
 
     if (!b->failed) {
@@ -939,7 +939,7 @@ static bool spec_pending(uint64_t hash)
     return false;
 }
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 static void uniform_values(PGRAPHState *pg, const VshState *vsh,
                            const int *vsh_locs, const int *psh_locs,
                            PshUniformValues *psh_out);
@@ -970,7 +970,7 @@ static void runs_any_program(D3D11ShaderBinding *ab, const VshState *vsh)
     }
 }
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 /* A draw whose shaders are not built, with nothing else to draw it by, on a
  * target that is not drawn again and again: kept by the back until the
  * worker is through (X12Front). What it draws with is all there but the
@@ -1161,7 +1161,7 @@ static D3D11ShaderBinding *binding_first_meeting(PGRAPHD3D11State *r,
             pgraph_glsl_psh_canonicalize_dynamic(&sib.psh);
             spec_queue(r, sh, &sib);
         }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
         if (pgraph_d3d11_may_leave_out(r)) {
             spec_queue(r, hash, &own);
             return NULL;
@@ -1318,7 +1318,7 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
     D3D11ShaderBinding *b = r->shader_binding;
     ID3D11Buffer *none = NULL;
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     bool late = r->late_bound;
 
     r->late_bound = false;
@@ -1351,12 +1351,12 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
         }
         if (runs_any_always && !r->motion && !b->failed) {
             b = runs_any_instead(r, b);
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
             r->late_bound = false; /* built, whatever it stands in for */
 #endif
         }
         b->drawn = true;
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
         if (r->late_bound) {
             r->shader_binding = b;
             late_bind(pg, b);
@@ -1383,7 +1383,7 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
     }
 }
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 /* The bound shaders are built but their pipeline state with the draw's
  * state is still being made (x12_pso_ready): the canonical sibling's
  * shaders for this draw, as while the shaders themselves are built. False
@@ -1537,12 +1537,12 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
     if (!g_config.perf.shader_seeding) {
         return;
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     x12_ahead(r->ctx);
 #endif
     if (!seed_read && pgraph_seed_game_tag()) {
         seed_read = true;
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
         x12_seed_load(r->device, 0);
 #endif
         seed_load(false);
@@ -1550,7 +1550,7 @@ void pgraph_d3d11_seed_service(PGRAPHState *pg)
                pgraph_seed_title_known()) {
         /* a stage the queue before it built is found, not built again */
         seed_title_read = true;
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
         x12_seed_load(r->device, 1);
 #endif
         seed_load(true);
@@ -1610,7 +1610,7 @@ void pgraph_d3d11_seed_write(PGRAPHState *pg)
                     met_through_any);
     }
     g_array_free(states, TRUE);
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     x12_seed_write(r->device);
 #endif
 }
@@ -1632,7 +1632,7 @@ void pgraph_d3d11_init_shaders(PGRAPHState *pg)
     r->shader_cache.post_node_evict = shader_entry_post_evict;
     r->shader_binding = NULL;
     r->sibling_retry = false;
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     r->late = g_malloc0_n(LATE_SLOTS, sizeof(*r->late));
     r->late_bound = false;
 #endif
@@ -1670,7 +1670,7 @@ void pgraph_d3d11_finalize_shaders(PGRAPHState *pg)
     stage_stale = true;
     stage_sweep();
     g_free(r->shader_entries);
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     g_free(r->late);
     r->late = NULL;
 #endif

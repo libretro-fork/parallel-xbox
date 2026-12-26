@@ -382,7 +382,7 @@ static void surface_destroy(NV2AState *d, D3D11Surface *s)
         }
         ID3D11ShaderResourceView_Release(s->copy_srv);
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     if (s->opaque_srv) {
         for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
             if (r->texture_srvs[i] == s->opaque_srv) {
@@ -714,7 +714,7 @@ static void surface_upload(NV2AState *d, D3D11Surface *s)
 static bool zeta_view(PGRAPHD3D11State *r, ID3D11Texture2D *tex,
                       DXGI_FORMAT format, ID3D11ShaderResourceView **srv)
 {
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     return SUCCEEDED(x12_view(r->device, X12_SRV, tex, format,
                               (void **)srv));
 #else
@@ -1268,7 +1268,7 @@ void pgraph_d3d11_bind_targets(PGRAPHD3D11State *r)
          * at the next draw that samples it */
         for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
             if (r->texture_srvs[i] == r->color_binding->srv
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
                 || (r->color_binding->opaque_srv &&
                     r->texture_srvs[i] == r->color_binding->opaque_srv)
 #endif

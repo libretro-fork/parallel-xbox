@@ -3,8 +3,8 @@
 `hw/xbox/nv2a/pgraph/d3d/spv-air.c` translates the generators' SPIR-V to
 AIR, Metal's binary shader format, in the `.metallib` container
 `-[MTLDevice newLibraryWithData:error:]` takes, in memory and without Metal
-source. **No renderer uses it yet:** the core has no Metal renderer and no
-option for one. This is the part of it that stands on its own.
+source. The Metal renderer ([metal-renderer.md](metal-renderer.md)) draws with
+it.
 
 ## What is made
 

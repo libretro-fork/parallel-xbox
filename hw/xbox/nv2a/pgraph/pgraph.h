@@ -432,6 +432,7 @@ typedef struct PGRAPHState {
         struct PGRAPHD3D11State *d3d11_renderer_state;
         struct PGRAPHD3D12State *d3d12_renderer_state;
         struct PGRAPHD3D9State *d3d9_renderer_state;
+        struct PGRAPHMetalState *metal_renderer_state;
     };
 } PGRAPHState;
 

@@ -714,13 +714,16 @@ static ID3D11ShaderResourceView *surface_view(NV2AState *d, D3D11Surface *s,
     if (!opaque && s != r->color_binding) {
         return s->srv;
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     if (s != r->color_binding) {
         if (!s->opaque_srv) {
             x12_view(r->device, X12_SRV, s->tex, X12_SRV_OPAQUE,
                      (void **)&s->opaque_srv);
         }
-        return s->opaque_srv;
+        if (s->opaque_srv) {
+            return s->opaque_srv;
+        }
+        /* a device without such a view: a copy, as on Direct3D 11 */
     }
 #endif
     if (!s->copy_tex) {

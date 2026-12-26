@@ -13,7 +13,9 @@
 #ifndef PGRAPH_D3D12_BACK_H
 #define PGRAPH_D3D12_BACK_H
 
+#ifndef PGRAPH_METAL /* the Metal back's interface too (../metal/back.h) */
 #include <d3d11.h> /* the descriptions and enumerations the front fills */
+#endif
 #include <stddef.h>
 #include <stdint.h>
 

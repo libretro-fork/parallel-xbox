@@ -14,7 +14,13 @@
 #include <stdint.h>
 #include <retro_atomic.h>
 
-#ifdef PGRAPH_D3D12
+/* Direct3D 12 and Metal: a back that keeps a draw until its pipeline state
+ * is made, and frames that change hands by an exchange of latest */
+#if defined(PGRAPH_D3D12) || defined(PGRAPH_METAL)
+#define PGRAPH_KEEPS_DRAWS 1
+#endif
+
+#ifdef PGRAPH_KEEPS_DRAWS
 /* three the frontend may have (one a sync index), one published, one being
  * taken and one being drawn */
 #define XEMU_D3D11_FRAME_SLOTS 6
@@ -80,6 +86,12 @@ typedef struct XemuLibretroD3D11 {
      * 1 and none can be made yet, 2 and one can). The front starts the
      * renderer over on a new one. */
     retro_atomic_int_t lost;
+    /* Metal: adapter is the frontend's MTLDevice and queue its
+     * MTLCommandQueue, which the renderer draws on; a frame's shared handle
+     * is its MTLTexture. A frame is published with its command buffers
+     * committed, so what the frontend commits after them reads it whole;
+     * there is no fence. */
+    void *queue;
 } XemuLibretroD3D11;
 
 extern XemuLibretroD3D11 xemu_libretro_d3d11;
@@ -88,6 +100,7 @@ extern XemuLibretroD3D11 xemu_libretro_d3d12;
  * shared handle is a Direct3D9Ex one, and there is none without Ex on
  * both devices (cpu_frames) */
 extern XemuLibretroD3D11 xemu_libretro_d3d9;
+extern XemuLibretroD3D11 xemu_libretro_metal;
 
 /* The interface ids used, here so that no import library is needed for
  * them */

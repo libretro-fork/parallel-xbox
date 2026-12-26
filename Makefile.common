@@ -703,6 +703,26 @@ SOURCES_LRCOMMON += $(CORE_DIR)/libretro-common/glsym/rglgen.c \
 	$(CORE_DIR)/libretro-common/glsym/glsym_gl.c
 endif
 
+# The Metal renderer: the Direct3D renderers' front over a back of its own,
+# and the shader translation it draws with. HAVE_METAL=0 leaves it out; on
+# Linux HAVE_METAL=1 builds it for the tests' stand-in for Metal
+# (libretro/tests/metal).
+ifeq ($(platform),osx)
+HAVE_METAL ?= 1
+endif
+ifeq ($(HAVE_METAL),1)
+SOURCES_TARGET += \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-air.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/back.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/display.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/draw.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/motion.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/renderer.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/shaders.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/surface.c \
+	$(CORE_DIR)/hw/xbox/nv2a/pgraph/metal/texture.c
+endif
+
 # The Direct3D 11 renderer and the shader translation it draws with
 ifeq ($(platform),win)
 SOURCES_TARGET += \

@@ -314,7 +314,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xemu_renderer",
         "Graphics API (Restart)",
         NULL,
-        "The renderer the emulated GPU is drawn with. Auto uses the one of RetroArch's video driver (vulkan, glcore, d3d11, d3d12 or d3d9), and Vulkan with any other driver. Takes effect after RetroArch is restarted. Android always uses Vulkan, macOS always OpenGL.",
+        "The renderer the emulated GPU is drawn with. Auto uses the one of RetroArch's video driver (vulkan, glcore, metal, d3d11, d3d12 or d3d9), and Vulkan with any other driver. Takes effect after RetroArch is restarted. Android always uses Vulkan. On macOS it is Metal or OpenGL, never Vulkan.",
         NULL,
         "video",
         {
@@ -325,6 +325,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             { "d3d11", "Direct3D 11" },
             { "d3d12", "Direct3D 12" },
             { "d3d9", "Direct3D 9" },
+#endif
+#ifdef HAVE_METAL
+            { "metal", "Metal" },
 #endif
             { NULL, NULL },
         },

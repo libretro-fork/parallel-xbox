@@ -10,12 +10,14 @@
 #include "renderer.h"
 #include "qapi/error.h"
 
+#ifndef PGRAPH_METAL
 typedef HRESULT (WINAPI *CreateDeviceFn)(IDXGIAdapter *, D3D_DRIVER_TYPE,
                                          HMODULE, UINT,
                                          const D3D_FEATURE_LEVEL *, UINT,
                                          UINT, ID3D11Device **,
                                          D3D_FEATURE_LEVEL *,
                                          ID3D11DeviceContext **);
+#endif
 
 bool pgraph_d3d11_check(HRESULT hr, const char *what)
 {
@@ -27,7 +29,7 @@ bool pgraph_d3d11_check(HRESULT hr, const char *what)
     return true;
 }
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 static void flip_wake(void *opaque)
 {
     pfifo_kick(opaque);
@@ -63,6 +65,25 @@ static void pgraph_d3d11_init(NV2AState *d, Error **errp)
 
     if (!x) {
         error_setg(errp, "No Direct3D 9 device with shader model 3");
+        return;
+    }
+    r = g_malloc0(sizeof(*r));
+    r->device = x;
+    r->ctx = x;
+#elif defined(PGRAPH_METAL)
+static void pgraph_d3d11_init(NV2AState *d, Error **errp)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHD3D11State *r;
+    /* the frontend's device and its queue: what is committed there runs in
+     * that order, so no fence is between the two */
+    void *x = xemu_libretro_d3d11.adapter && xemu_libretro_d3d11.queue
+                  ? x12_create(xemu_libretro_d3d11.adapter,
+                               &xemu_libretro_d3d11)
+                  : NULL;
+
+    if (!x) {
+        error_setg(errp, "No Metal device");
         return;
     }
     r = g_malloc0(sizeof(*r));
@@ -106,7 +127,7 @@ static void pgraph_d3d11_init(NV2AState *d, Error **errp)
     pgraph_d3d11_init_surfaces(pg);
     pgraph_d3d11_motion_init(r);
     pgraph_d3d11_init_display(d);
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     x12_flip_waker(r->ctx, flip_wake, d);
 #endif
     pg->uniform_attrs = 0;
@@ -121,7 +142,7 @@ static void pgraph_d3d11_finalize(NV2AState *d)
     if (!r) {
         return;
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     pg->host_flip_pending = false;
     x12_settle(r->ctx); /* draws that wait for what goes below */
 #endif
@@ -163,6 +184,11 @@ void pgraph_d3d11_cost_report(void)
     int i;
 
     for (i = 0; i < COST_KINDS; i++) {
+#ifdef PGRAPH_METAL
+        if (cost[i].n) {
+            info_report("nv2a: " D3D_NAME ": %s: %u", what[i], cost[i].n);
+        }
+#else
         if (cost[i].n) {
             info_report("nv2a: " D3D_NAME ": the draw thread's time: %s: "
                         "%u, %u of 2 ms or more, the longest %u.%u ms, "
@@ -171,6 +197,7 @@ void pgraph_d3d11_cost_report(void)
                         (unsigned)(cost[i].worst / 100 % 10),
                         (unsigned)(cost[i].sum / 1000));
         }
+#endif
     }
     memset(cost, 0, sizeof(cost));
 }
@@ -187,14 +214,9 @@ static struct {
 
 static void frame_flip(bool held)
 {
-    FILETIME made, ended, kernel, user;
     int64_t now = cost_now(), us = now - frame.flip_at;
-    uint64_t cpu = 0; /* tenths of a microsecond */
+    uint64_t cpu = cost_thread_time();
 
-    if (GetThreadTimes(GetCurrentThread(), &made, &ended, &kernel, &user)) {
-        cpu = (((uint64_t)kernel.dwHighDateTime + user.dwHighDateTime)
-               << 32) + kernel.dwLowDateTime + user.dwLowDateTime;
-    }
     if (frame.flip_at && us > 0 && us < 100000) {
         frame.n++;
         frame.sum += (uint64_t)us;
@@ -244,7 +266,7 @@ static void pgraph_d3d11_flip_stall(NV2AState *d)
         pgraph_d3d11_motion_frame(d->pgraph.d3d11_renderer_state);
         d->pgraph.d3d11_renderer_state->motion_flipped = true;
     }
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     x12_flip(d->pgraph.d3d11_renderer_state->ctx);
     if (!x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx)) {
         x12_flip_hold(d->pgraph.d3d11_renderer_state->ctx);
@@ -255,7 +277,7 @@ static void pgraph_d3d11_flip_stall(NV2AState *d)
     frame_flip(d->pgraph.host_flip_pending);
 }
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 static bool pgraph_d3d11_flip_stall_ready(NV2AState *d)
 {
     if (!x12_flip_ready(d->pgraph.d3d11_renderer_state->ctx)) {
@@ -269,7 +291,7 @@ static bool pgraph_d3d11_flip_stall_ready(NV2AState *d)
 }
 #endif
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 /* Draws may still wait for a pipeline state. The game goes on meanwhile, up
  * to its next flip, and the last picture stays; under the tests, whose
  * frames take no time, it waits (XEMU_D3D12_HOLD_GUEST). */
@@ -289,7 +311,7 @@ static void pgraph_d3d11_process_pending(NV2AState *d)
     PGRAPHState *pg = &d->pgraph;
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     x12_behind(r->ctx);
 #endif
     if (!retro_atomic_load_relaxed_int(&r->download_dirty_surfaces_pending) &&
@@ -308,7 +330,7 @@ static void pgraph_d3d11_process_pending(NV2AState *d)
         r->replaced_readbacks = 0;
         pgraph_d3d11_cost_report();
         frame_report();
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
         x12_report();
 #endif
         pgraph_clear_and_notify(&r->seed_writeback_complete,
@@ -379,6 +401,9 @@ static PGRAPHRenderer pgraph_d3d11_renderer = {
 #elif defined(PGRAPH_D3D9)
     .type = CONFIG_DISPLAY_RENDERER_DIRECT3D9,
     .name = "Direct3D 9",
+#elif defined(PGRAPH_METAL)
+    .type = CONFIG_DISPLAY_RENDERER_METAL,
+    .name = "Metal",
 #else
     .type = CONFIG_DISPLAY_RENDERER_DIRECT3D11,
     .name = "Direct3D 11",
@@ -391,7 +416,7 @@ static PGRAPHRenderer pgraph_d3d11_renderer = {
         .draw_begin = pgraph_d3d11_draw_begin,
         .draw_end = pgraph_d3d11_draw_end,
         .flip_stall = pgraph_d3d11_flip_stall,
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
         .flip_stall_ready = pgraph_d3d11_flip_stall_ready,
         .guest_waits = pgraph_d3d11_guest_waits,
 #endif

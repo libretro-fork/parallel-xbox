@@ -73,6 +73,11 @@
 #include <libretro_d3d9.h>
 #include "hw/xbox/nv2a/pgraph/d3d11/libretro_shared.h"
 #endif
+#ifdef HAVE_METAL
+#include <libretro_metal.h>
+#include <objc/message.h>
+#include "hw/xbox/nv2a/pgraph/d3d11/libretro_shared.h"
+#endif
 #include "hw/xbox/nv2a/pgraph/vk/libretro_shared.h"
 #include "libretro/vk-shader-object.h"
 #include "libretro_core_options.h"
@@ -151,6 +156,10 @@ static bool opt_renderer_d3d12 = false;
  * a Direct3D 9 device (pgraph/d3d9) */
 static bool use_d3d9 = false;
 static bool opt_renderer_d3d9 = false;
+/* Metal (macOS): the same front over the frontend's own device and queue
+ * (pgraph/metal) */
+static bool use_metal = false;
+static bool opt_renderer_metal = false;
 static bool opt_renderer_auto = true;
 #define use_gl (!use_vulkan && !use_d3d11)
 static struct retro_rumble_interface rumble;
@@ -271,6 +280,7 @@ static bool emu_started_vulkan = false;
 static bool emu_started_d3d11 = false;
 static bool emu_started_d3d12 = false;
 static bool emu_started_d3d9 = false;
+static bool emu_started_metal = false;
 /* and whether that machine is a Chihiro rather than an Xbox, and the
  * Chihiro's game */
 static bool emu_started_chihiro = false;
@@ -1617,8 +1627,149 @@ static bool vk_upscaler_poll(void)
     return changed;
 }
 
+#ifdef HAVE_METAL
+/* --- Metal -----------------------------------------------------------------
+ * The renderer draws on the frontend's device and command queue, where work
+ * runs in the order it is committed. A frame is the renderer's own texture;
+ * the frontend has one a sync index, and each goes back once it has
+ * committed what it does with it. */
+static struct retro_hw_render_interface_metal *metal_if;
+static struct {
+    int epoch;        /* of the renderer's start they are of */
+    int by_index[32]; /* slot + 1 */
+} metal_held;
+
+static id metal_send(id o, const char *what)
+{
+    return ((id (*)(id, SEL))(void *)objc_msgSend)(o, sel_registerName(what));
+}
+
+static void metal_give_back(int *slot)
+{
+    if (*slot) {
+        retro_atomic_fetch_or_int(&xemu_libretro_metal.returned,
+                                  1 << (*slot - 1));
+        *slot = 0;
+    }
+}
+
+static void metal_context_reset(void)
+{
+    struct retro_hw_render_interface *iface = NULL;
+    void *had = xemu_libretro_metal.queue;
+    static bool renderer_contexts_made = false;
+
+    metal_if = NULL;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &iface) ||
+        !iface || iface->interface_type != RETRO_HW_RENDER_INTERFACE_METAL) {
+        LRLOG_ERROR("[xemu] Failed to get the Metal HW render interface\n");
+        return;
+    }
+    metal_if = (struct retro_hw_render_interface_metal *)iface;
+    if (had != metal_if->command_queue ||
+        xemu_libretro_metal.adapter != metal_if->device) {
+        if (had && emu_initialized) {
+            /* the frontend's video came back on another device or queue */
+            LRLOG_INFO("[xemu] Metal: another device or queue, the renderer starts over\n");
+            lr_cmd_arg = CONFIG_DISPLAY_RENDERER_NULL;
+            if (!lr_command(LR_CMD_RENDERER)) {
+                LRLOG_ERROR("[xemu] Metal: the renderer did not let go of the old device\n");
+                metal_if = NULL;
+                return;
+            }
+        }
+        if (had) {
+            metal_send(xemu_libretro_metal.queue, "release");
+            metal_send(xemu_libretro_metal.adapter, "release");
+        }
+        xemu_libretro_metal.adapter = metal_send(metal_if->device, "retain");
+        xemu_libretro_metal.queue = metal_send(metal_if->command_queue,
+                                               "retain");
+        if (had && emu_initialized) {
+            lr_cmd_arg = CONFIG_DISPLAY_RENDERER_METAL;
+            if (!lr_command(LR_CMD_RENDERER)) {
+                LRLOG_ERROR("[xemu] Metal: the renderer did not start over\n");
+            }
+        }
+    }
+    if (!renderer_contexts_made) {
+        nv2a_context_init();
+        renderer_contexts_made = true;
+    }
+    retro_atomic_store_relaxed_int(&xemu_libretro_metal.active, 1);
+    context_ready = true;
+}
+
+static void metal_context_destroy(void)
+{
+    unsigned i;
+
+    /* it has committed all it was going to of the renderer's */
+    if (retro_atomic_load_acquire_int(&xemu_libretro_metal.epoch) ==
+        metal_held.epoch) {
+        for (i = 0; i < G_N_ELEMENTS(metal_held.by_index); i++) {
+            metal_give_back(&metal_held.by_index[i]);
+        }
+    }
+    memset(metal_held.by_index, 0, sizeof(metal_held.by_index));
+    metal_if = NULL;
+}
+
+static void metal_present_video(void)
+{
+    static bool shown;
+    static unsigned width = 640, height = 480;
+    const XemuD3D11Frame *f;
+    int latest = 0, epoch, *slot = NULL;
+
+    nv2a_trigger_display_render();
+    epoch = retro_atomic_load_acquire_int(&xemu_libretro_metal.epoch);
+    if (epoch != metal_held.epoch) {
+        /* another start's: its slots are the renderer's already */
+        memset(metal_held.by_index, 0, sizeof(metal_held.by_index));
+        metal_held.epoch = epoch;
+    }
+    if (metal_if) {
+        /* the front's own from here on */
+        latest = retro_atomic_exchange_int(&xemu_libretro_metal.latest, 0);
+    }
+    if (!latest) {
+        static unsigned waited;
+
+        if (!shown && metal_if && ++waited == 600) {
+            LRLOG_ERROR("[xemu] Metal: no frame from the renderer in 600 presents\n");
+        }
+        video_cb(NULL, width, height, 0);
+        return;
+    }
+    slot = &metal_held.by_index[
+        metal_if->get_sync_index(metal_if->handle) & 31];
+    if (*slot) {
+        metal_if->wait_sync_index(metal_if->handle);
+        metal_give_back(slot);
+    }
+    f = &xemu_libretro_metal.frames[latest & 7];
+    width = f->width;
+    height = f->height;
+    if (!shown) {
+        LRLOG_INFO("[xemu] Metal: first frame handed over, %ux%u\n", width,
+                   height);
+        shown = true;
+    }
+    metal_if->set_texture(metal_if->handle, f->shared);
+    video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
+    *slot = (latest & 7) + 1;
+}
+#endif
+
 static void context_reset(void)
 {
+#ifdef HAVE_METAL
+    if (use_metal) {
+        metal_context_reset();
+        return;
+    }
+#endif
 #ifdef _WIN32
     if (use_d3d9) {
         d3d9_context_reset();
@@ -1733,6 +1884,12 @@ static void context_destroy(void)
 {
     context_ready = false;
 
+#ifdef HAVE_METAL
+    if (use_metal) {
+        metal_context_destroy();
+        return;
+    }
+#endif
 #ifdef _WIN32
     if (use_d3d9) {
         /* the frontend's device goes, and what was opened on it */
@@ -2098,7 +2255,9 @@ static void update_variables(void)
         opt_renderer_auto = !strcmp(var.value, "auto");
         opt_renderer_d3d12 = !strcmp(var.value, "d3d12");
         opt_renderer_d3d9 = !strcmp(var.value, "d3d9");
+        opt_renderer_metal = !strcmp(var.value, "metal");
         opt_renderer_d3d11 = opt_renderer_d3d12 || opt_renderer_d3d9 ||
+                             opt_renderer_metal ||
                              !strcmp(var.value, "d3d11");
         opt_renderer_vulkan = !opt_renderer_d3d11 &&
                               strcmp(var.value, "opengl") != 0;
@@ -2429,7 +2588,9 @@ static void populate_config(const char *dvd_path)
     libretro_chihiro_mode_reset();
 
     /* Set renderer */
-    if (use_d3d9) {
+    if (use_metal) {
+        g_config.display.renderer = CONFIG_DISPLAY_RENDERER_METAL;
+    } else if (use_d3d9) {
         g_config.display.renderer = CONFIG_DISPLAY_RENDERER_DIRECT3D9;
     } else if (use_d3d12) {
         g_config.display.renderer = CONFIG_DISPLAY_RENDERER_DIRECT3D12;
@@ -3754,6 +3915,7 @@ RETRO_API void retro_deinit(void)
     use_d3d11 = false;
     use_d3d12 = false;
     use_d3d9 = false;
+    use_metal = false;
 }
 
 /* A content refused at load: the reason as a notification and in the log */
@@ -3780,11 +3942,22 @@ static void load_refused(const char *text)
     LRLOG_ERROR("[xemu] %s\n", text);
 }
 
-/* Asks the frontend for a Direct3D 9, 11 or 12 context. */
+/* The renderers of one front: Direct3D by its number, and Metal */
+#define D3D_METAL 1
+
+static const char *d3d_name(int d3d)
+{
+    return d3d == D3D_METAL ? "Metal"
+         : d3d == 9 ? "Direct3D 9"
+         : d3d == 12 ? "Direct3D 12" : "Direct3D 11";
+}
+
+/* Asks the frontend for a Direct3D 9, 11 or 12 context, or Metal's. */
 static bool request_d3d(int d3d)
 {
-    LRLOG_INFO("[xemu] Requesting Direct3D %d HW context\n", d3d);
-    hw_render.context_type = d3d == 9 ? RETRO_HW_CONTEXT_D3D9
+    LRLOG_INFO("[xemu] Requesting %s HW context\n", d3d_name(d3d));
+    hw_render.context_type = d3d == D3D_METAL ? RETRO_HW_CONTEXT_METAL
+                           : d3d == 9 ? RETRO_HW_CONTEXT_D3D9
                            : d3d == 12 ? RETRO_HW_CONTEXT_D3D12
                                        : RETRO_HW_CONTEXT_D3D11;
     hw_render.version_major = d3d;
@@ -3795,6 +3968,7 @@ static bool request_d3d(int d3d)
     use_d3d11 = true;
     use_d3d12 = d3d == 12;
     use_d3d9 = d3d == 9;
+    use_metal = d3d == D3D_METAL;
 #ifdef _WIN32
     if (use_d3d12) {
         /* asked here so that the frontend makes the context for its
@@ -3818,7 +3992,7 @@ static bool request_d3d(int d3d)
     }
 #endif
     use_vulkan = false;
-    LRLOG_INFO("[xemu] Using Direct3D %d HW rendering\n", d3d);
+    LRLOG_INFO("[xemu] Using %s HW rendering\n", d3d_name(d3d));
     return true;
 }
 
@@ -4076,12 +4250,21 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     (void)auto_d3d12;
     (void)auto_d3d9;
 #endif
+    bool want_metal = false;
+#ifdef HAVE_METAL
+    /* Metal where that is what the video driver draws with, OpenGL with
+     * any other on macOS */
+    want_metal = opt_renderer_auto
+                     ? preferred_known && preferred_hw == RETRO_HW_CONTEXT_METAL
+                     : opt_renderer_metal;
+#endif
     if (emu_started_once) {
         /* the machine was started on Vulkan or Direct3D 11 (checked above)
          * and stays on it, whatever the option says now */
         want_d3d11 = emu_started_d3d11;
         want_d3d12 = emu_started_d3d12;
         want_d3d9 = emu_started_d3d9;
+        want_metal = emu_started_metal;
         want_vulkan = !emu_started_d3d11;
     }
 
@@ -4097,10 +4280,11 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     use_d3d11 = false;
     use_d3d12 = false;
     use_d3d9 = false;
+    use_metal = false;
     /* The Direct3D the option names; where the video driver draws with
      * another and does not switch, that one: content is not refused over
      * the option. */
-    int d3d_want = want_d3d9 ? 9 : want_d3d12 ? 12 : want_d3d11 ? 11 : 0;
+    int d3d_want = want_metal ? D3D_METAL : want_d3d9 ? 9 : want_d3d12 ? 12 : want_d3d11 ? 11 : 0;
     int d3d_driver = 0;
 #ifdef _WIN32
     if (preferred_known && !emu_started_once) {
@@ -4109,13 +4293,20 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
                    : preferred_hw == RETRO_HW_CONTEXT_D3D11 ? 11 : 0;
     }
 #endif
+#ifdef HAVE_METAL
+    if (preferred_known && !emu_started_once &&
+        preferred_hw == RETRO_HW_CONTEXT_METAL) {
+        d3d_driver = D3D_METAL;
+    }
+#endif
     if (d3d_want && !request_d3d(d3d_want)) {
         if (emu_started_once) {
-            LRLOG_ERROR("[xemu] No Direct3D context for the next content; the machine was started on Direct3D\n");
+            LRLOG_ERROR("[xemu] No %s context for the next content; the machine was started on it\n",
+                        d3d_name(d3d_want));
             return false;
         }
-        LRLOG_INFO("[xemu] No Direct3D %d context from this video driver\n",
-                   d3d_want);
+        LRLOG_INFO("[xemu] No %s context from this video driver\n",
+                   d3d_name(d3d_want));
         if (d3d_driver && d3d_driver != d3d_want) {
             request_d3d(d3d_driver);
         }
@@ -4215,6 +4406,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     emu_started_d3d11 = use_d3d11;
     emu_started_d3d12 = use_d3d12;
     emu_started_d3d9 = use_d3d9;
+    emu_started_metal = use_metal;
     emu_started_chihiro = chihiro;
     snprintf(emu_started_image, sizeof(emu_started_image), "%s", content);
     game_loaded = true;
@@ -4306,6 +4498,12 @@ static void lr_present_audio(bool have_frame)
 /* The latest safely available picture, once per run, to the frontend */
 static void lr_present_video(void)
 {
+#ifdef HAVE_METAL
+    if (use_metal) {
+        metal_present_video();
+        return;
+    }
+#endif
 #ifdef _WIN32
     if (use_d3d9) {
         d3d9_present_video();

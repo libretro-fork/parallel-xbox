@@ -372,7 +372,7 @@ static bool slot_inputs(PGRAPHD3D11State *r, unsigned i, D3D11Surface *s)
     return true;
 }
 
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
 /* A slot of the renderer's to draw the next frame into: one that is of the
  * size already if there is, for there are more than are in use. With none,
  * the published frame, if the front has not taken it meanwhile; -1 when it
@@ -427,7 +427,7 @@ void pgraph_d3d11_present(NV2AState *d)
     }
 #endif
     pgraph_d3d11_seed_service(pg);
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     if (x12_behind(r->ctx)) {
         /* the picture is not whole yet: the last one stays, and this is
          * asked again when a pipeline state comes */
@@ -603,7 +603,7 @@ void pgraph_d3d11_present(NV2AState *d)
     /* submitted before the other device is told of it */
     ID3D11DeviceContext_Flush(r->ctx);
     r->present_count++;
-#ifdef PGRAPH_D3D12
+#ifdef PGRAPH_KEEPS_DRAWS
     {
         int back;
 
