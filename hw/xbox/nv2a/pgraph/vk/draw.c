@@ -5363,7 +5363,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
 
         size_t vertex_data_size = pg->inline_buffer_length * sizeof(float) * 4;
         void *data[NV2A_VERTEXSHADER_ATTRIBUTES];
-        size_t sizes[NV2A_VERTEXSHADER_ATTRIBUTES];
+        VkDeviceSize sizes[NV2A_VERTEXSHADER_ATTRIBUTES];
         size_t offset = 0;
 
         pgraph_vk_bind_vertex_attributes_inline(d);

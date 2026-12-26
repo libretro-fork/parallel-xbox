@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- macOS: the Vulkan renderer gives its inline vertex buffers' sizes in Vulkan's own type. The one they had is as wide there but another, and newer compilers refuse that.
 - Vulkan: vertices a game writes every frame no longer make the emulated CPU fault at every page of them, every frame, for the renderer to see that they changed: such pages are compared with what they held instead. In a Dead or Alive 3 fight at Unlocked FPS 120 that was 160 faults a frame, now 13, and a frame takes 17% less time on a slow machine.
 - Temporal upscaler, Vulkan and Direct3D 12: a HUD, hair and leaves have motion vectors of their own. What is blended over a scene left the scene's, so health bars were taken to move with the camera behind them, and smeared.
 - Temporal upscaler: draws a game sorts by their distance (hair, leaves) are told apart by what they draw, not only by their place in the frame. When the order changed they got one another's place in the last frame, and vectors of a hundred pixels.
