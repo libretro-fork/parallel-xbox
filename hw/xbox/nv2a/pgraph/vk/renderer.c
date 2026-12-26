@@ -169,7 +169,9 @@ static void pgraph_vk_sync(NV2AState *d)
         glo_set_current(g_gl_context);
     }
 #endif
-    pgraph_vk_render_display(pg, NULL);
+    if (!pfifo_scanout_held(d)) {
+        pgraph_vk_render_display(pg, NULL);
+    }
 
     pgraph_clear_and_notify(&d->pgraph.sync_complete, &d->pgraph.sync_pending);
 }
@@ -520,6 +522,7 @@ static PGRAPHRenderer pgraph_vk_renderer = {
         .draw_end = pgraph_vk_draw_end,
         .flip_stall = pgraph_vk_flip_stall,
         .flip_stall_ready = pgraph_vk_flip_stall_ready,
+        .ahead_latch = pgraph_vk_ahead_latch,
         .flush_draw = pgraph_vk_flush_draw,
         .get_report = pgraph_vk_get_report,
         .image_blit = pgraph_vk_image_blit,

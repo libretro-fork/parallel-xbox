@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +12,7 @@
 #define VK_FINISH_REASON_EAGER 11
 #define VK_CHECK(s) assert((s)==VK_SUCCESS)
 /* CAPABILITIES */
-typedef struct {unsigned slot,eager_draw_count;bool in_command_buffer,slot_fence_pending[2];unsigned slot_main[2],slot_sync[2],slot_fence[2],slot_submit[2],settled_submit,submit_count;int device,reuse_wait_us;struct{unsigned w,w_end[2];}frame_gpu;bool object_live;unsigned object_last_use,objects_destroyed;}PGRAPHVkState;
+typedef struct {unsigned slot,eager_draw_count;bool in_command_buffer,slot_fence_pending[2];unsigned slot_main[2],slot_sync[2],slot_fence[2],slot_submit[2],settled_submit,submit_count;int device,reuse_wait_us;struct{size_t lo,hi;}ahead;struct{unsigned w,w_end[2];}frame_gpu;bool object_live;unsigned object_last_use,objects_destroyed;}PGRAPHVkState;
 typedef struct {PGRAPHVkState*vk_renderer_state;}PGRAPHState;
 static unsigned polls,waits,retirements,resolves,submits,clock_now,drops,pool_flushes,teardowns;
 static bool track_owner;static unsigned owner_drops,owner_last_slot;

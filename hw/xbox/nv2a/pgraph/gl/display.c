@@ -599,7 +599,9 @@ static bool post_scanout(NV2AState *d, bool *fresh)
 void pgraph_gl_sync(NV2AState *d)
 {
     bool fresh;
-    post_scanout(d, &fresh);
+    if (!pfifo_scanout_held(d)) {
+        post_scanout(d, &fresh);
+    }
     pgraph_clear_and_notify(&d->pgraph.sync_complete, &d->pgraph.sync_pending);
 }
 
@@ -608,7 +610,9 @@ void pgraph_gl_sync(NV2AState *d)
 void pgraph_gl_present_scanout(NV2AState *d)
 {
     bool fresh;
-    post_scanout(d, &fresh);
+    if (!pfifo_scanout_held(d)) {
+        post_scanout(d, &fresh);
+    }
 }
 
 /* Queue this only when returning the old read slot. It covers every prior

@@ -544,6 +544,7 @@ static void nv2a_reset(NV2AState *d)
     d->vga.msr = VGA_MIS_COLOR;
 
     retro_atomic_store_relaxed_int(&d->pgraph.waiting_for_flip, 0);
+    pfifo_ahead_drop(d);
     retro_atomic_store_relaxed_int(&d->pgraph.guest_wrote_regs, 0);
 
     d->pmc.pending_interrupts = 0;
@@ -644,6 +645,10 @@ static void nv2a_vm_state_change(void *opaque, bool running, RunState state)
     if (state == RUN_STATE_SAVE_VM) {
         nv2a_lock_fifo(d);
         retro_atomic_store_relaxed_int(&d->pfifo.halt, 1);
+        /* saved as where the GPU's thread is, still waiting for the flip */
+        if (d->pfifo.ahead.on) {
+            pfifo_ahead_tell(d, true);
+        }
         pgraph_pre_savevm_trigger(d);
         nv2a_unlock_fifo(d);
         bql_unlock();
@@ -682,6 +687,7 @@ static int nv2a_pre_load(void *opaque)
     NV2AState *d = opaque;
     nv2a_lock_fifo(d);
     d->migration_parked = true;
+    pfifo_ahead_drop(d);
     /* The incoming snapshot owns the canonical array; never retain a host view. */
     d->pgraph.inline_array_external = NULL;
     d->pgraph.inline_array_external_committed = false;

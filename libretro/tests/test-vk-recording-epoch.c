@@ -29,6 +29,7 @@ enum { BUFFER_INDEX_STAGING, BUFFER_INDEX, BUFFER_VERTEX_INLINE_STAGING,
 /* ENUM */
 typedef struct {
     Lru pipeline_cache;
+    struct { size_t lo,hi; } ahead;
     PipelineBinding *pipeline_binding;
     struct XemuVkTrashEntry *trash;
     unsigned trash_n,trash_cap;
@@ -57,6 +58,7 @@ static const struct { int staging; } pgraph_vk_staged_buffers[]={{0},{2},{4}};
 static unsigned submits,waits,reclaims,reports,teardowns,sync_begins,sync_ends;
 static bool expect_staged,host_flushed,queue_locked;
 static unsigned materializations;
+static void pgraph_vk_ahead_latch(NV2AState *d) { (void)d; assert(0); }
 static void pgraph_materialize_inline_array(PGRAPHState *pg) {
     assert(pg && pg->vk_renderer_state); materializations++;
 }

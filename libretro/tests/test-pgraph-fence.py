@@ -7,7 +7,7 @@ repo = Path(sys.argv[1]).resolve()
 cc = shlex.split(sys.argv[2] if len(sys.argv) > 2 else 'cc')
 
 def function(source, name):
-    match = re.search(r'^(?:static inline )?(?:uint32_t|uint64_t|void) ' + name + r'\([^;{]*\)\s*\{', source, re.M)
+    match = re.search(r'^(?:static (?:inline )?)?(?:uint32_t|uint64_t|void) ' + name + r'\([^;{]*\)\s*\{', source, re.M)
     assert match, name
     end = source.index('{', match.start()) + 1
     depth = 1
@@ -19,7 +19,10 @@ def function(source, name):
 header = (repo / 'hw/xbox/nv2a/pgraph/pgraph.h').read_text()
 source = (repo / 'hw/xbox/nv2a/pgraph/pgraph.c').read_text()
 method = source.split('case NV044_SET_MONOCHROME_COLOR0:', 1)[1].split('break;', 1)[0]
-assert 'pgraph_fence_publish(pg, parameter);' in method
+assert 'pfifo_tell_guest(d, NULL, parameter);' in method
+# (now, or ahead of a flip once that is done: test-draw-ahead.py)
+pfifo = (repo / 'hw/xbox/nv2a/pfifo.c').read_text()
+assert 'pgraph_fence_publish(&d->pgraph, value);' in function(pfifo, 'tell_guest_now')
 production = '\n'.join(function(header, n) for n in ('pgraph_reg_r', 'pgraph_reg_w', 'pgraph_fence_publish'))
 production += '\n' + function(source, 'pgraph_read')
 fixture = Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */', production)

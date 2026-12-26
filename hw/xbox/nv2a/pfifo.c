@@ -130,11 +130,180 @@ static bool is_flip_stall_complete(NV2AState *d)
     return false;
 }
 
+/* After a flip the console's GPU waits for the vblank that shows it, and the
+ * game, which hands over its next frame meanwhile, then waits for the GPU to
+ * draw that: here, with a frame of the GPU's taking its thread as long as one
+ * of the game's takes the CPU, the two took turns. The thread goes on
+ * instead, and the guest is told nothing of it: DMA_GET stays at the flip, and
+ * what the GPU says of its progress is said once the flip is done, in order
+ * (pfifo_ahead_tell). What the guest sees is a GPU that waited and was then
+ * very quick.
+ *
+ * The buffer drawn into is the one on the screen until that vblank, so the
+ * frontend has to have it first (shown), and is given no other picture of it
+ * (pfifo_scanout_held). */
+static retro_atomic_int_t draw_ahead;
+
+void nv2a_set_draw_ahead(bool on)
+{
+    retro_atomic_store_relaxed_int(&draw_ahead, on);
+}
+
+static bool pfifo_ahead_may_start(NV2AState *d)
+{
+    return retro_atomic_load_relaxed_int(&draw_ahead) &&
+           pgraph_renderer(&d->pgraph)->ops.ahead_latch &&
+           d->pfifo.ahead.shown == d->pcrtc.start &&
+           !retro_atomic_load_relaxed_int(&d->pgraph.scanout_changed) &&
+           !retro_atomic_load_relaxed_int(&d->pgraph.sync_pending) &&
+           /* the overlay is drawn over the front buffer anew each time */
+           !(d->pvideo.regs[NV_PVIDEO_BUFFER] &
+             (NV_PVIDEO_BUFFER_0_USE | NV_PVIDEO_BUFFER_1_USE));
+}
+
+static void ahead_event(NV2AState *d, int what, uint8_t *at, uint32_t value)
+{
+    unsigned n = d->pfifo.ahead.n++;
+
+    assert(n < ARRAY_SIZE(d->pfifo.ahead.events)); /* pfifo_go_ahead */
+    d->pfifo.ahead.events[n].what = what;
+    d->pfifo.ahead.events[n].at = at;
+    d->pfifo.ahead.events[n].value = value;
+    /* (the pusher stores its place after the method) */
+    d->pfifo.ahead.events[n].get = d->pfifo.ahead.get + 4;
+}
+
+#define METHOD_HEADER_ONE (1u << 18) /* a header's count: one parameter */
+
+/* Whether a method can run ahead of the flip: not one with an effect the
+ * guest sees and that cannot be held back. word: where its parameter is. */
+static bool pfifo_go_ahead(NV2AState *d, unsigned subchannel,
+                           unsigned method, uint32_t *word)
+{
+    uint32_t parameter = ldl_le_p(word);
+    bool spare = false;
+
+    if (method < 0x100 || (!d->pfifo.ahead.on && !pfifo_ahead_may_start(d)) ||
+        d->pfifo.ahead.n == ARRAY_SIZE(d->pfifo.ahead.events)) {
+        return false;
+    }
+    switch (GET_MASK(pgraph_reg_r(&d->pgraph,
+                                  NV_PGRAPH_CTX_CACHE1 + subchannel * 4),
+                     NV_PGRAPH_CTX_SWITCH1_GRCLASS)) {
+    case NV_KELVIN_PRIMITIVE:
+        /* D3D leaves a method of no effect after each fence. To wait for the
+         * fence it looks at DMA_GET, and if the GPU is not there yet makes
+         * it one that interrupts, in the pushbuffer. */
+        spare = !parameter && (method == NV097_NO_OPERATION ||
+                               method == NV097_SET_COLOR_CLEAR_VALUE);
+        if ((method == NV097_NO_OPERATION && parameter) || /* interrupts */
+            (method >= NV097_SET_FLIP_READ && method <= NV097_FLIP_STALL) ||
+            method == NV097_SET_CONTEXT_DMA_REPORT ||
+            method == NV097_GET_REPORT) {
+            return false;
+        }
+        break;
+    case NV_CONTEXT_PATTERN: /* D3D's fence */
+    case NV_CONTEXT_SURFACES_2D:
+    case NV_BETA:
+        break;
+    default: /* a blit's result is in RAM */
+        return false;
+    }
+    if (!d->pfifo.ahead.on) {
+        d->pfifo.ahead.on = true;
+        d->pfifo.ahead.telling = false;
+        d->pfifo.ahead.n = d->pfifo.ahead.told = 0;
+        d->pfifo.ahead.get_held = d->pfifo.ahead.get =
+            pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_GET);
+        d->pfifo.ahead.scanout = d->pcrtc.start;
+        d->pfifo.ahead.scanout_held = false;
+    }
+    if (spare && d->pfifo.ahead.get >= 4 &&
+        ldl_le_p(word - 1) == (method | METHOD_HEADER_ONE)) {
+        ahead_event(d, AHEAD_SPARE, (uint8_t *)word, 0);
+    }
+    return true;
+}
+
+static void tell_guest_now(NV2AState *d, uint8_t *at, uint32_t value)
+{
+    if (at) {
+        stl_le_p((uint32_t *)at, value);
+    } else {
+        pgraph_fence_publish(&d->pgraph, value);
+    }
+}
+
+void pfifo_tell_guest(NV2AState *d, uint8_t *at, uint32_t value)
+{
+    if (d->pfifo.ahead.on) {
+        ahead_event(d, at ? AHEAD_SEMAPHORE : AHEAD_FENCE, at, value);
+    } else {
+        tell_guest_now(d, at, value);
+    }
+}
+
+static void ahead_show_get(NV2AState *d, uint32_t get)
+{
+    /* unless the guest moved it itself */
+    if (pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_GET) == d->pfifo.ahead.get_held) {
+        pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_GET, get);
+        d->pfifo.ahead.get_held = get;
+    }
+}
+
+/* The guest hears of what ran since the flip, up to a method that interrupts
+ * it: the GPU waits there until the guest is done with that, and the rest is
+ * for after. all: a state is saved, which has the GPU where its thread is.
+ * Returns whether the guest knows everything. */
+bool pfifo_ahead_tell(NV2AState *d, bool all)
+{
+    /* the draws' effects before the word of them */
+    retro_atomic_thread_fence_release();
+    while (d->pfifo.ahead.told < d->pfifo.ahead.n) {
+        unsigned i = d->pfifo.ahead.told++;
+        uint8_t *at = d->pfifo.ahead.events[i].at;
+        uint32_t value = d->pfifo.ahead.events[i].value;
+
+        if (d->pfifo.ahead.events[i].what != AHEAD_SPARE) {
+            tell_guest_now(d, at, value);
+            continue;
+        }
+        value = ldl_le_p((uint32_t *)at);
+        if (value &&
+            ldl_le_p((uint32_t *)at - 1) ==
+                (NV097_NO_OPERATION | METHOD_HEADER_ONE) &&
+            !pgraph_pending_bit(&d->pgraph, NV_PGRAPH_INTR_ERROR)) {
+            ahead_show_get(d, d->pfifo.ahead.events[i].get);
+            pgraph_method(d, 0, NV097_NO_OPERATION, value, &value, 1, 1, true);
+            if (!all) {
+                return false;
+            }
+        }
+    }
+    d->pfifo.ahead.n = d->pfifo.ahead.told = 0;
+    ahead_show_get(d, d->pfifo.ahead.get);
+    return true;
+}
+
+/* A state or a reset takes the place of all this. The front buffer it has is
+ * to be shown first. */
+void pfifo_ahead_drop(NV2AState *d)
+{
+    d->pfifo.ahead.on = false;
+    d->pfifo.ahead.n = d->pfifo.ahead.told = 0;
+    d->pfifo.ahead.shown = ~(hwaddr)0;
+}
+
 /* in the pusher's batch */
 static bool pfifo_stall_for_flip(NV2AState *d)
 {
     bool should_stall = false;
 
+    if (d->pfifo.ahead.on) {
+        return true; /* until pfifo_ahead_done */
+    }
     if (retro_atomic_load_relaxed_int(&d->pgraph.waiting_for_flip)) {
         if (!is_flip_stall_complete(d)) {
             should_stall = true;
@@ -146,9 +315,37 @@ static bool pfifo_stall_for_flip(NV2AState *d)
     return should_stall;
 }
 
-static bool pfifo_puller_should_stall(NV2AState *d)
+/* Between two methods, ahead of a flip. False: the flip is done, and the GPU
+ * waits for the guest at something that came after it. */
+static bool pfifo_ahead_done(NV2AState *d)
 {
-    return d->pgraph.host_flip_pending || pfifo_stall_for_flip(d) ||
+    if (!d->pfifo.ahead.telling) {
+        if (!is_flip_stall_complete(d)) {
+            return true;
+        }
+        /* before the guest is told, which writes over it then */
+        if (pgraph_renderer(&d->pgraph)->ops.ahead_latch) {
+            pgraph_renderer(&d->pgraph)->ops.ahead_latch(d);
+        }
+        d->pfifo.ahead.telling = true;
+        retro_atomic_store_relaxed_int(&d->pgraph.waiting_for_flip, 0);
+    }
+    if (!pfifo_ahead_tell(d, false)) {
+        return false;
+    }
+    d->pfifo.ahead.on = false;
+    if (d->pfifo.ahead.scanout_held) {
+        retro_atomic_store_relaxed_int(&d->pgraph.scanout_changed, 1);
+    }
+    return true;
+}
+
+static bool pfifo_puller_should_stall(NV2AState *d, unsigned subchannel,
+                                      unsigned method, uint32_t *word)
+{
+    return d->pgraph.host_flip_pending ||
+           (pfifo_stall_for_flip(d) &&
+            !pfifo_go_ahead(d, subchannel, method, word)) ||
            pgraph_pending_bit(&d->pgraph, NV_PGRAPH_INTR_ERROR) ||
            pgraph_pending_bit(&d->pgraph, NV_PGRAPH_INTR_CONTEXT_SWITCH) ||
            !can_fifo_access(d);
@@ -244,10 +441,14 @@ static ssize_t pfifo_run_puller(NV2AState *d, uint32_t method_entry,
                                 size_t num_words_available,
                                 size_t max_lookahead_words)
 {
-    if (pfifo_puller_should_stall(d)) {
+    uint32_t method = method_entry & 0x1FFC;
+    uint32_t subchannel =
+        GET_MASK(method_entry, NV_PFIFO_CACHE1_METHOD_SUBCHANNEL);
+    ssize_t num_proc = -1;
+
+    if (pfifo_puller_should_stall(d, subchannel, method, parameters)) {
         return -1;
     }
-    ssize_t num_proc = -1;
 
     // TODO think more about locking
 
@@ -256,9 +457,6 @@ static ssize_t pfifo_run_puller(NV2AState *d, uint32_t method_entry,
         return -1;
     }
 
-    uint32_t method = method_entry & 0x1FFC;
-    uint32_t subchannel =
-        GET_MASK(method_entry, NV_PFIFO_CACHE1_METHOD_SUBCHANNEL);
     bool inc = !GET_MASK(method_entry, NV_PFIFO_CACHE1_METHOD_TYPE);
 
     if (method == 0) {
@@ -371,6 +569,11 @@ static void pfifo_run_pusher(NV2AState *d)
     unsigned batch = 0;
     PGRAPHState *pg = &d->pgraph;
     while (!pfifo_pusher_should_stall(d)) {
+        /* (first, for the guest may be waiting for no more than what has
+         * run, with nothing after it) */
+        if (d->pfifo.ahead.on && !pfifo_ahead_done(d)) {
+            break;
+        }
         if (++batch == PFIFO_METHOD_BATCH ||
             retro_atomic_load_acquire_int(&d->pfifo.guest_waiting)) {
             batch = 0;
@@ -383,7 +586,8 @@ static void pfifo_run_pusher(NV2AState *d)
             pgraph_renderer(pg)->ops.cpu_access_service) {
             pgraph_renderer(pg)->ops.cpu_access_service(d);
         }
-        uint32_t dma_get_v = pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_GET);
+        uint32_t dma_get_v = d->pfifo.ahead.on ?
+            d->pfifo.ahead.get : pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_GET);
         /* the guest's, written without the lock (user_write) */
         uint32_t dma_put_v = (uint32_t)retro_atomic_load_acquire_int(
             &d->pfifo.regs[NV_PFIFO_CACHE1_DMA_PUT]);
@@ -531,8 +735,12 @@ static void pfifo_run_pusher(NV2AState *d)
             }
         }
 
-        /* read by the guest, no lock */
-        pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_GET, dma_get_v);
+        if (d->pfifo.ahead.on) {
+            d->pfifo.ahead.get = dma_get_v;
+        } else {
+            /* read by the guest, no lock */
+            pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_GET, dma_get_v);
+        }
 
         if (GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE), NV_PFIFO_CACHE1_DMA_STATE_ERROR)) {
             break;

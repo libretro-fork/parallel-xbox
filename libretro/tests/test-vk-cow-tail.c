@@ -28,14 +28,19 @@ typedef struct {
  VertexCowCacheEntry vertex_cow_cache[512];unsigned vertex_cow_recent[4],vertex_cow_tail[2],vertex_cow_cache_rr;uint32_t vertex_arena_epoch[2],submit_count,settled_submit;unsigned slot;
  struct{struct{uint64_t nonCoherentAtomSize;} limits;} device_props;
  uint64_t vertex_stale_bitmap[1];
+ struct{uint32_t serial;} ahead;
 } PGRAPHVkState;
 typedef struct{PGRAPHVkState *vk_renderer_state;} PGRAPHState;
 typedef struct{PGRAPHState pgraph;uint8_t *vram_ptr;void *vram;} NV2AState;
+static bool vertex_ahead_can_use(NV2AState *,const VertexCowCacheEntry *,size_t,size_t);
+static bool vertex_ahead_copied(NV2AState *,hwaddr,VkDeviceSize,VkDeviceSize,unsigned);
 static bool late_dirty;static PGRAPHVkState r;static NV2AState d={{&r},NULL,&late_dirty};static uint8_t ram[RAMSIZE],arena[2][ARENASIZE],mirror[RAMSIZE];
 static struct {const uint8_t *data;size_t size;uint8_t expected[ARENASIZE];} readers[32];static unsigned nreaders;
 static unsigned copies,finishes,settles,downloads;static size_t copied;static bool rotate_download,writeback_download,cpu_write_download;
 static uint32_t seed=0x1f09a28b;
 static uint32_t rnd(void){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;}
+static bool vertex_ahead_can_use(NV2AState *s,const VertexCowCacheEntry *e,size_t a,size_t b){(void)s;(void)e;(void)a;(void)b;return true;}
+static bool vertex_ahead_copied(NV2AState *s,hwaddr a,VkDeviceSize n,VkDeviceSize o,unsigned slot){(void)s;(void)a;(void)n;(void)o;(void)slot;return false;}
 static void check_readers(void){for(unsigned i=0;i<nreaders;i++)assert(!memcmp(readers[i].data,readers[i].expected,readers[i].size));}
 static void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *,hwaddr,VkDeviceSize);
 static void pgraph_vk_download_surfaces_in_range_if_dirty(PGRAPHState *pg,hwaddr lo,VkDeviceSize size){

@@ -26,6 +26,7 @@ def function(source, name):
 code = r'''
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +37,7 @@ enum { VK_FINISH_REASON_EAGER = 1, FLIP };
 typedef struct {
     bool in_command_buffer, slot_fence_pending[PGRAPH_VK_SLOTS];
     int slot, device;
+    struct { size_t lo, hi; } ahead;
     uint32_t slot_submit[PGRAPH_VK_SLOTS], settled_submit, submit_count;
     int slot_fence[PGRAPH_VK_SLOTS];
     unsigned eager_draw_count, eager_count, eager_interval, rt_switches;

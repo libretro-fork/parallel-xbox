@@ -143,6 +143,28 @@ typedef struct NV2AState {
          * (nv2a_libretro_frame_end), and the last one the thread did */
         retro_atomic_int_t frame_end_req;
         retro_atomic_int_t frame_end_done;
+        /* The GPU's thread past a flip the console's GPU would wait for
+         * (pfifo.c pfifo_go_ahead): the thread's own */
+        struct {
+            bool on;
+            bool telling;     /* the flip is done: the guest hears of it all */
+            uint32_t get;     /* where the pusher is: DMA_GET stays the
+                               * guest's, at the flip */
+            uint32_t get_held;
+            hwaddr shown;     /* the front buffer the frontend last got */
+            hwaddr scanout;   /* the one drawn over meanwhile */
+            bool scanout_held; /* asked for, not drawn */
+            /* what the guest is told of the GPU's progress, in order: the
+             * fence register's value, a semaphore's in RAM, or a method that
+             * did nothing then and that the guest may have changed since */
+            unsigned n, told;
+            struct {
+                enum { AHEAD_FENCE, AHEAD_SEMAPHORE, AHEAD_SPARE } what;
+                uint8_t *at;
+                uint32_t value;
+                uint32_t get; /* after it */
+            } events[256];
+        } ahead;
     } pfifo;
 
     struct {
@@ -203,6 +225,28 @@ typedef struct NV2AState {
 #include "hw/xbox/nv2a/ramin.h"
 
 void nv2a_update_irq(NV2AState *d);
+
+/* Before a renderer draws the display for the frontend. True: not now, the
+ * GPU's thread draws ahead of a flip into the buffer it would be drawn from.
+ * The picture shown stays, it is what that buffer had; the display is drawn
+ * once the flip is done. */
+static inline bool pfifo_scanout_held(NV2AState *d)
+{
+    hwaddr start = d->pcrtc.start;
+
+    if (!d->pfifo.ahead.on || start != d->pfifo.ahead.scanout) {
+        d->pfifo.ahead.shown = start;
+        return false;
+    }
+    d->pfifo.ahead.scanout_held = true;
+    return true;
+}
+
+/* The guest is told of the GPU's progress by value, at addr in RAM or, with
+ * NULL, in the fence register: now, or once the flip is done */
+void pfifo_tell_guest(NV2AState *d, uint8_t *at, uint32_t value);
+bool pfifo_ahead_tell(NV2AState *d, bool all);
+void pfifo_ahead_drop(NV2AState *d);
 
 /* Caller holds PFIFO on entry to unlock and on return from lock. Publish
  * before releasing ownership and retire only after reacquiring it. All

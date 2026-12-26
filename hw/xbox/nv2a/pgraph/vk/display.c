@@ -2138,7 +2138,7 @@ void pgraph_vk_present_scanout(NV2AState *d)
     PGRAPHVkState *r = pg->vk_renderer_state;
     PGRAPHVkDisplayState *disp = &r->display;
 
-    if (!on_frontend_device()) {
+    if (!on_frontend_device() || pfifo_scanout_held(d)) {
         return;
     }
     VGADisplayParams vga_display_params;

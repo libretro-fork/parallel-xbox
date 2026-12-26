@@ -63,6 +63,7 @@ typedef struct VertexCowCacheEntry {
     VkDeviceSize size;
     VkDeviceSize arena_offset;
     uint32_t epoch;
+    uint32_t ahead; /* ahead.serial, made ahead of a flip then; or 0 */
     uint8_t slot;
     bool valid;
 } VertexCowCacheEntry;
@@ -909,6 +910,25 @@ typedef struct PGRAPHVkState {
                                     * recorded yet */
     unsigned vertex_arena_cur;  /* the one written to */
     uint32_t vertex_arena_reader[2]; /* the last submission that binds it */
+    /* Vertices of the draws ahead of a flip (pfifo.c pfifo_go_ahead),
+     * recorded and not submitted: the guest may write them until the flip,
+     * and what they are then is what is drawn (pgraph_vk_ahead_latch). */
+    struct {
+        unsigned long *read;    /* pages they read */
+        unsigned long *changed; /* of these, written after the first one */
+        unsigned long *mirror;  /* of these, in the mirror for them alone */
+        unsigned long *late;    /* written after a draw some time: these get
+                                 * a snapshot each frame, never one that a
+                                 * submission reads already */
+        size_t lo, hi;          /* the bitmaps' pages in use */
+        unsigned n;
+        struct {
+            hwaddr addr;
+            VkDeviceSize size, offset;
+            unsigned slot;
+        } copies[2048]; /* snapshots made for them */
+        unsigned serial;        /* counts the times ahead */
+    } ahead;
     bool vertex_arena_used;    /* current recording binds arena content */
     MemorySyncRequirement vertex_attr_span[NV2A_VERTEXSHADER_ATTRIBUTES];
     bool vertex_attr_cow[NV2A_VERTEXSHADER_ATTRIBUTES];
@@ -1278,6 +1298,7 @@ void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg, hwaddr offset, void *da
                                     VkDeviceSize size);
 void pgraph_vk_vertex_hot_init(PGRAPHVkState *r);
 void pgraph_vk_vertex_hot_finalize(PGRAPHVkState *r);
+void pgraph_vk_ahead_latch(NV2AState *d);
 bool pgraph_vk_vertex_range_dirty(NV2AState *d, hwaddr addr, hwaddr size,
                                   bool again);
 void pgraph_vk_vertex_mark_stale(PGRAPHState *pg, hwaddr addr,

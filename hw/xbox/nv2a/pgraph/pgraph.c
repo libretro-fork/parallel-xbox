@@ -1098,7 +1098,7 @@ int pgraph_method(NV2AState *d, unsigned int subchannel,
     case NV_CONTEXT_PATTERN: {
         switch (method) {
         case NV044_SET_MONOCHROME_COLOR0:
-            pgraph_fence_publish(pg, parameter);
+            pfifo_tell_guest(d, NULL, parameter);
             break;
         default:
             return num_processed;
@@ -3395,7 +3395,7 @@ DEF_METHOD(NV097, BACK_END_WRITE_SEMAPHORE_RELEASE)
     assert(semaphore_offset < semaphore_dma_len);
     semaphore_data += semaphore_offset;
 
-    stl_le_p((uint32_t*)semaphore_data, parameter);
+    pfifo_tell_guest(d, semaphore_data, parameter);
 }
 
 DEF_METHOD(NV097, SET_ZMIN_MAX_CONTROL)

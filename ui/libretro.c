@@ -298,6 +298,7 @@ static bool opt_hard_fpu = true;
  * default there */
 static bool opt_cpu_boost = true;
 static bool opt_smooth_first_play = true;
+static int opt_draw_ahead = -1; /* 0, 1 or by the title */
 static bool opt_chihiro_freeplay = true;
 /* Video > Vulkan Fast Paths: which of the renderer's fast-path features the
  * shared device may get (xemu_vk_create_device) */
@@ -1944,6 +1945,9 @@ static void poll_guest_title(void)
     bool supported = title_id == 0x54430001 && xemu_doa3_fps_supported();
     retro_atomic_store_relaxed_int(&guest_title_id, (int)title_id);
     nv2a_set_title_id(title_id);
+    /* (games tested with it: Dead or Alive 3) */
+    nv2a_set_draw_ahead(opt_draw_ahead < 0 ? title_id == 0x54430001 :
+                                             opt_draw_ahead);
     retro_atomic_store_release_int(&doa3_supported, supported);
     retro_atomic_store_release_int(&ngb_supported,
                                    title_id == 0x5443000d && xemu_ngb_fps_supported());
@@ -2251,6 +2255,13 @@ static void update_variables(void)
     /* read by retro_run's rumble (libretro-chihiro.c), so it applies at once */
     g_config.chihiro.settings.force_feedback = opt_chihiro_ffb > 0;
     g_config.chihiro.settings.ffb_strength = opt_chihiro_ffb;
+
+    var.key = "xemu_draw_ahead";
+    var.value = NULL;
+    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        opt_draw_ahead = !strcmp(var.value, "enabled") ? 1 :
+                         !strcmp(var.value, "disabled") ? 0 : -1;
+    }
 
     var.key = "xemu_smooth_first_play";
     var.value = NULL;

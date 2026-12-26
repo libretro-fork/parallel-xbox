@@ -67,5 +67,7 @@ extern int xemu_gl_opt_capable;
 void nv2a_fifo_kick_safety(void);
 void nv2a_set_game_name(const char *name, const char *before);
 void nv2a_set_title_id(uint32_t title);
+/* Whether the GPU's thread may draw ahead of a flip (pfifo.c) */
+void nv2a_set_draw_ahead(bool on);
 
 #endif

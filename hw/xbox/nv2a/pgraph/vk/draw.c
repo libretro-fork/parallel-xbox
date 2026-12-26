@@ -3184,6 +3184,10 @@ void pgraph_vk_finish(PGRAPHState *pg, FinishReason finish_reason)
     assert(r->debug_depth == 0);
 
     if (r->in_command_buffer) {
+        if (r->ahead.lo < r->ahead.hi) {
+            /* out of something, ahead of a flip: with what there is now */
+            pgraph_vk_ahead_latch(container_of(pg, NV2AState, pgraph));
+        }
         nv2a_profile_inc_counter(finish_reason_to_counter_enum[finish_reason]);
 
         if (r->in_render_pass) {
@@ -4138,6 +4142,9 @@ bool pgraph_vk_next_slot_free(PGRAPHState *pg)
     PGRAPHVkState *r = pg->vk_renderer_state;
     int next = (r->slot + 1) % PGRAPH_VK_SLOTS;
 
+    if (r->ahead.lo < r->ahead.hi) {
+        return false; /* its vertices are not final (pgraph_vk_ahead_latch) */
+    }
     if (r->slot_fence_pending[next] &&
         ((int32_t)(r->slot_submit[next] - r->settled_submit) <= 0 ||
          vkGetFenceStatus(r->device, r->slot_fence[next]) == VK_SUCCESS)) {
@@ -4352,6 +4359,144 @@ static VertexCowCacheEntry *vertex_cow_extendable(PGRAPHVkState *r,
     return e;
 }
 
+/* Whether a draw ahead of a flip can read a snapshot of pages the guest is
+ * known to write after such a draw: its own time's, which is corrected before
+ * it is submitted, not one that a submission may be reading. */
+static bool vertex_ahead_can_use(NV2AState *d, const VertexCowCacheEntry *e,
+                                 size_t start, size_t end)
+{
+    PGRAPHVkState *r = d->pgraph.vk_renderer_state;
+
+    return !d->pfifo.ahead.on || e->ahead == r->ahead.serial ||
+           find_next_bit(r->ahead.late, end, start) >= end;
+}
+
+/* A snapshot was made. True: for a draw ahead of a flip */
+static bool vertex_ahead_copied(NV2AState *d, hwaddr addr, VkDeviceSize size,
+                                VkDeviceSize offset, unsigned slot)
+{
+    PGRAPHVkState *r = d->pgraph.vk_renderer_state;
+    unsigned n = r->ahead.n;
+
+    if (!d->pfifo.ahead.on || n == ARRAY_SIZE(r->ahead.copies)) {
+        return false;
+    }
+    r->ahead.copies[n].addr = addr;
+    r->ahead.copies[n].size = size;
+    r->ahead.copies[n].offset = offset;
+    r->ahead.copies[n].slot = slot;
+    r->ahead.n = n + 1;
+    return true;
+}
+
+/* A draw ahead of a flip reads these pages. consumed: a submission may, too.
+ * Returns whether it needs a snapshot of its own. */
+static bool vertex_ahead_read(PGRAPHVkState *r, size_t start, size_t end,
+                              bool dirty, bool consumed)
+{
+    size_t p;
+
+    if (dirty) {
+        /* what the draws before read of it is not the last either */
+        for (p = find_next_bit(r->ahead.read, end, start); p < end;
+             p = find_next_bit(r->ahead.read, end, p + 1)) {
+            set_bit(p, r->ahead.changed);
+        }
+    }
+    if (!consumed) {
+        bitmap_set(r->ahead.mirror, start, end - start);
+    }
+    bitmap_set(r->ahead.read, start, end - start);
+    r->ahead.lo = MIN(r->ahead.lo, start);
+    r->ahead.hi = MAX(r->ahead.hi, end);
+    return consumed && find_next_bit(r->ahead.late, end, start) < end;
+}
+
+/* What the guest wrote since a draw ahead of a flip read it, put where that
+ * draw's submission will read it. */
+void pgraph_vk_ahead_latch(NV2AState *d)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    size_t lo = r->ahead.lo, hi = r->ahead.hi, page;
+    bool any = false;
+    unsigned i;
+
+    for (page = find_next_bit(r->ahead.read, hi, lo); page < hi;
+         page = find_next_bit(r->ahead.read, hi, page + 1)) {
+        hwaddr addr = (hwaddr)page * TARGET_PAGE_SIZE;
+
+        if (!pgraph_vk_vertex_range_dirty(d, addr, TARGET_PAGE_SIZE, true) &&
+            !test_bit(page, r->ahead.changed)) {
+            continue;
+        }
+        any = true;
+        set_bit(page, r->ahead.changed);
+        set_bit(page, r->ahead.late);
+        if (test_bit(page, r->ahead.mirror)) {
+            memcpy(r->storage_buffers[BUFFER_VERTEX_RAM].mapped + addr,
+                   d->vram_ptr + addr, TARGET_PAGE_SIZE);
+            if (!r->vertex_ram_coherent) {
+                MemorySyncRequirement *m = &r->vertex_ram_dirty;
+                hwaddr end = addr + TARGET_PAGE_SIZE;
+
+                if (m->size) {
+                    end = MAX(end, m->addr + m->size);
+                    addr = MIN(addr, m->addr);
+                }
+                m->addr = addr;
+                m->size = end - addr;
+            }
+            clear_bit(page, r->vertex_stale_bitmap);
+        } else {
+            set_bit(page, r->vertex_stale_bitmap);
+        }
+    }
+    for (i = 0; any && i < r->ahead.n; i++) {
+        hwaddr from = r->ahead.copies[i].addr;
+        hwaddr to = from + r->ahead.copies[i].size;
+        size_t end = (to + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE;
+        unsigned slot = r->ahead.copies[i].slot;
+
+        for (page = find_next_bit(r->ahead.changed, end,
+                                  from / TARGET_PAGE_SIZE);
+             page < end; page = find_next_bit(r->ahead.changed, end,
+                                              page + 1)) {
+            hwaddr a = MAX(from, (hwaddr)page * TARGET_PAGE_SIZE);
+            hwaddr b = MIN(to, (hwaddr)(page + 1) * TARGET_PAGE_SIZE);
+            VkDeviceSize dst = r->ahead.copies[i].offset + (a - from);
+
+            memcpy(r->vertex_arena[slot].mapped + dst, d->vram_ptr + a, b - a);
+            if (!r->vertex_arena_coherent[slot]) {
+                r->vertex_arena_dirty_start[slot] =
+                    MIN(r->vertex_arena_dirty_start[slot], dst);
+            }
+        }
+    }
+    for (i = 0; any && i < ARRAY_SIZE(r->vertex_cow_cache); i++) {
+        VertexCowCacheEntry *e = &r->vertex_cow_cache[i];
+        size_t end = (e->addr + e->size + TARGET_PAGE_SIZE - 1) /
+                     TARGET_PAGE_SIZE;
+
+        if (e->valid && e->ahead != r->ahead.serial &&
+            find_next_bit(r->ahead.changed, end,
+                          e->addr / TARGET_PAGE_SIZE) < end) {
+            e->valid = false;
+        }
+    }
+    if (lo < hi) {
+        bitmap_clear(r->ahead.read, lo, hi - lo);
+        bitmap_clear(r->ahead.changed, lo, hi - lo);
+        bitmap_clear(r->ahead.mirror, lo, hi - lo);
+    }
+    r->ahead.lo = r->bitmap_size;
+    r->ahead.hi = 0;
+    r->ahead.n = 0;
+    if (!++r->ahead.serial) {
+        r->ahead.serial = 1;
+    }
+}
+
 /* Nothing reads an arena: neither this draw, nor the recording, nor what was
  * submitted and has not run. Asks, does not wait. */
 static bool vertex_arena_free(PGRAPHVkState *r, unsigned slot)
@@ -4396,6 +4541,10 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
      * guest RAM (a newer write invalidates it). */
     VertexCowCacheEntry *hit = dirty ? NULL :
                                vertex_cow_lookup(r, lo, addr + size);
+    if (hit && !vertex_ahead_can_use(d, hit, start_bit, end_bit)) {
+        pgraph_vk_vertex_cow_cache_invalidate(r, lo, copy_size);
+        hit = NULL;
+    }
     if (hit) {
         out->cow = true;
         out->lo = hit->addr;
@@ -4443,6 +4592,8 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         /* Downloads above may rotate the slot or invalidate the prefix:
          * select it only afterwards. Never overwrite the old allocation. */
         VkDeviceSize tail = copy_size - extend->size;
+        vertex_ahead_copied(d, lo + extend->size, tail, arena->buffer_offset,
+                            arena_slot);
         nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_1);
         if (!r->vertex_arena_coherent[arena_slot]) {
             r->vertex_arena_dirty_start[arena_slot] =
@@ -4540,6 +4691,10 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         bitmap_set(r->vertex_stale_bitmap, start_bit, end_bit - start_bit);
     }
     vertex_cow_store(r, lo, copy_size, dst, arena_slot);
+    if (vertex_ahead_copied(d, lo, copy_size, dst, arena_slot)) {
+        r->vertex_cow_cache[r->vertex_cow_tail[arena_slot] - 1].ahead =
+            r->ahead.serial;
+    }
 }
 
 /* Point this draw's attribute bindings at their COW snapshots. */
@@ -4684,6 +4839,9 @@ static void sync_vertex_ram_buffer(PGRAPHState *pg)
         bool consumed = find_next_bit(r->vertex_consumed_bitmap, end_bit,
                                       start_bit) < end_bit;
 
+        if (d->pfifo.ahead.on) {
+            stale |= vertex_ahead_read(r, start_bit, end_bit, dirty, consumed);
+        }
         if (dirty || stale) {
             if (!consumed) {
                 pgraph_vk_update_vertex_ram_buffer(pg, addr,

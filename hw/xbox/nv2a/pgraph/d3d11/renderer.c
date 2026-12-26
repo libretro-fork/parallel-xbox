@@ -321,11 +321,15 @@ static void pgraph_d3d11_process_pending(NV2AState *d)
     }
     if (retro_atomic_load_relaxed_int(&pg->sync_pending)) {
         retro_atomic_store_relaxed_int(&pg->scanout_changed, 0);
-        pgraph_d3d11_present(d);
+        if (!pfifo_scanout_held(d)) {
+            pgraph_d3d11_present(d);
+        }
         pgraph_clear_and_notify(&pg->sync_complete, &pg->sync_pending);
     } else if (retro_atomic_load_relaxed_int(&pg->scanout_changed)) {
         retro_atomic_store_relaxed_int(&pg->scanout_changed, 0);
-        pgraph_d3d11_present(d);
+        if (!pfifo_scanout_held(d)) {
+            pgraph_d3d11_present(d);
+        }
     }
     if (retro_atomic_load_relaxed_int(&pg->flush_pending)) {
         pgraph_d3d11_surface_flush(d);

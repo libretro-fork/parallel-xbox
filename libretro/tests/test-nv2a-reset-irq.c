@@ -33,6 +33,7 @@ static unsigned flushes,updates;
 static void pci_irq_assert(NV2AState *d) { (void)d;irq=true;updates++; }
 static void pci_irq_deassert(NV2AState *d) { (void)d;irq=false;updates++; }
 static void nv2a_migration_release(NV2AState *d) { (void)d;assert(bql_held&&!fifo_locked); }
+static void pfifo_ahead_drop(NV2AState *d) { (void)d;assert(!fifo_locked||bql_held); }
 static void nv2a_lock_fifo(NV2AState *d) { (void)d;assert(!fifo_locked&&bql_held);fifo_locked=true; }
 static void nv2a_unlock_fifo(NV2AState *d) { (void)d;assert(fifo_locked);fifo_locked=false; }
 static void bql_unlock(void) { assert(bql_held&&!fifo_locked);bql_held=false; }

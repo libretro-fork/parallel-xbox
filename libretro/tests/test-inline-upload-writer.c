@@ -35,6 +35,7 @@ static void pgraph_reset_draw_arrays(PGRAPHState *pg){(void)pg;}
 static void pgraph_check_within_begin_end_block(PGRAPHState *pg){(void)pg;}
 static unsigned locks,updates,copy_calls;static size_t copy_bytes;
 static void nv2a_lock_fifo(NV2AState *d){(void)d;++locks;}
+static void pfifo_ahead_drop(NV2AState *d){(void)d;}
 static void nv2a_profile_inc_counter(unsigned n){assert(n==3);++updates;}
 static void *tracked_copy(void *dst,const void *src,size_t size)
 {++copy_calls;copy_bytes+=size;return memcpy(dst,src,size);}

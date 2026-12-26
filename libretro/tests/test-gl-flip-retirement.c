@@ -54,6 +54,7 @@ static bool guest_stall,intr_error,intr_context,fifo_access;
 #define NV_PGRAPH_INTR_ERROR 1
 #define NV_PGRAPH_INTR_CONTEXT_SWITCH 2
 static bool pfifo_stall_for_flip(NV2AState*d){(void)d;return guest_stall;}
+static bool pfifo_go_ahead(NV2AState *d,unsigned subchannel,unsigned method,uint32_t *word){(void)d;(void)subchannel;(void)method;(void)word;return false;}
 static bool pgraph_pending_bit(PGRAPHState*p,unsigned flag){(void)p;return flag==1?intr_error:intr_context;}
 static bool can_fifo_access(NV2AState*d){(void)d;return fifo_access;}
 static int mock_report_wait(NV2AState*d){assert(d==active&&d->pfifo.unlocked_work==1);report_waits++;return false;}
@@ -90,7 +91,7 @@ int main(void){
   generic_flip(&d,&d.pgraph);assert(services==2&&closes==2&&created==2);
   if(!fast){
    assert(d.pgraph.host_flip_pending&&finishes==1&&predownloads==downloads);
-   assert(pfifo_puller_should_stall(&d));d.pgraph.surface_scale_factor=scale+10;
+   assert(pfifo_puller_should_stall(&d,0,0,NULL));d.pgraph.surface_scale_factor=scale+10;
    for(unsigned n=0;n<busy;n++){
     unsigned before=polls;d.pgraph.reports_pending=true;idle_report_prefix(&d);assert(!d.pfifo.unlocked_work);assert(!report_waits);
     d.pgraph.sync_pending=d.pgraph.scanout_changed=r.disp_check_pending=1;
@@ -110,7 +111,7 @@ int main(void){
   }
   assert(!d.pgraph.host_flip_pending&&finishes==2&&deadlines==2&&predownloads==downloads+1&&refreshes==2&&xemu_cost_segn==0);
   assert(r.sampled_texture_pool.completed==(cost?2:1));
-  assert(!pfifo_puller_should_stall(&d));
+  assert(!pfifo_puller_should_stall(&d,0,0,NULL));
   unsigned before=polls;for(unsigned n=0;n<20;n++)pgraph_process_pending_flip(&d);assert(polls==before&&finishes==2);
   pgraph_gl_discard_flip(&d.pgraph);assert(created==deleted);cases++;
  }
@@ -119,7 +120,7 @@ int main(void){
  for(unsigned cost=0;cost<2;cost++){
   reset(&d,&r,surfaces);generic_flip(&d,&d.pgraph);xemu_cost_segn=cost;required=cost?2:1;
   generic_flip(&d,&d.pgraph);assert(d.pgraph.host_flip_pending);
-  guest_stall=false;retro_atomic_store_relaxed_int(&d.pgraph.waiting_for_flip,0);assert(pfifo_puller_should_stall(&d));
+  guest_stall=false;retro_atomic_store_relaxed_int(&d.pgraph.waiting_for_flip,0);assert(pfifo_puller_should_stall(&d,0,0,NULL));
   pgraph_gl_discard_flip(&d.pgraph);assert(!d.pgraph.host_flip_pending&&created==deleted&&!xemu_cost_segn);
   unsigned before=polls;pgraph_process_pending_flip(&d);assert(polls==before);cases++;
  }

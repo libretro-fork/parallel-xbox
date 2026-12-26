@@ -31,9 +31,10 @@ typedef struct {
  StorageBuffer storage_buffers[1];VkDeviceSize vertex_attribute_offsets[16];
 } PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
-typedef struct {PGRAPHState pgraph;uint8_t *vram_ptr;void *vram;} NV2AState;
+typedef struct {PGRAPHState pgraph;uint8_t *vram_ptr;void *vram;struct{struct{bool on;}ahead;}pfifo;} NV2AState;
 static NV2AState d;
 static PGRAPHVkState r;
+static bool vertex_ahead_read(PGRAPHVkState *state,size_t start,size_t end,bool is_dirty,bool consumed){(void)state;(void)start;(void)end;(void)is_dirty;(void)consumed;assert(0);return false;}
 static uint8_t ram[256*4096],staging[65536],gold[65536];
 static bool dirty[256],touch[256];
 static MemorySyncRequirement expected[16];static unsigned expected_action[16],nexpected,nquery,nbind;static bool expected_dirty[16];

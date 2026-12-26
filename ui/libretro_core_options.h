@@ -595,6 +595,21 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "0"
     },
     {
+        "xemu_draw_ahead",
+        "Draw Ahead of the Flip (Vulkan)",
+        NULL,
+        "The GPU's thread draws a game's next frame while the console's GPU would wait to show the last one, so that the CPU's work and the GPU's overlap. Auto does it for games it was tested with.",
+        NULL,
+        "video",
+        {
+            { "auto",     "Auto" },
+            { "enabled",  "Enabled" },
+            { "disabled", "Disabled" },
+            { NULL, NULL },
+        },
+        "auto"
+    },
+    {
         "xemu_smooth_first_play",
         "Smooth First Play (Restart)",
         NULL,

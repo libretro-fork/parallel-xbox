@@ -152,6 +152,11 @@ typedef struct PGRAPHRenderer {
         void (*flip_stall)(NV2AState *d);
         /* Optional, owner dispatch only: poll a deferred host flip once. */
         bool (*flip_stall_ready)(NV2AState *d);
+        /* Optional, owner thread only: what was drawn ahead of a flip
+         * (pfifo.c pfifo_go_ahead) is about to be the GPU's. The guest may
+         * have written what it reads since, up to now, and it reads that.
+         * Nothing goes ahead on a renderer without. */
+        void (*ahead_latch)(NV2AState *d);
         void (*flush_draw)(NV2AState *d);
         void (*get_report)(NV2AState *d, uint32_t parameter);
         void (*image_blit)(NV2AState *d);
