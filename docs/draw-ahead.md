@@ -29,11 +29,17 @@ A game may write what a draw reads after it handed the draw over, since the
 GPU cannot get to it before the vblank: Dead or Alive 3 does with the sea, hair
 and a shadow. So the renderer records ahead and submits nothing, and when the
 flip is done puts what the vertices are by then where the submission reads them
-(`ahead_latch`; on Vulkan `pgraph_vk_ahead_latch`). A page written like that
-for the first time can be a frame old, once. Textures written after their draw
-are not looked at.
+(`ahead_latch`). Textures written after their draw are not looked at.
 
-Only Vulkan has `ahead_latch`; on the other renderers the thread waits as
-before. **Draw Ahead of the Flip** switches it. Auto is on for the games it was
-tested with: Dead or Alive 3 (USA).
-`test-draw-ahead` and `test-vk-ahead-latch` check both halves.
+- Vulkan (`pgraph_vk_ahead_latch`) reads most vertices from a mirror of RAM and
+  sees by page what was written. A page written like that for the first time
+  can be a frame old, once.
+- Direct3D 12 (`d3d11/draw.c`, `ahead_copies_again`) copies every draw's
+  vertices anyway. It notes the copies with a hash of each, and makes those
+  again whose hash is another at the flip. The recorder thread makes the
+  command lists meanwhile; only handing them over is held back (`x12_hold`).
+
+The other renderers have no `ahead_latch`, and the thread waits as before.
+**Draw Ahead of the Flip** switches it. Auto is on for the games it was tested
+with: Dead or Alive 3 (USA). `test-draw-ahead`, `test-vk-ahead-latch` and
+`test-d3d12-ahead-latch` check both halves.

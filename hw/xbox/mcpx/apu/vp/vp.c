@@ -243,8 +243,13 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 
     //assert((apu_reg_r(d, NV_PAPU_FECTL) & NV_PAPU_FECTL_FEMETHMODE) == 0);
 
-    apu_reg_w(d, NV_PAPU_FEDECMETH, method);
-    apu_reg_w(d, NV_PAPU_FEDECPARAM, argument);
+    /* While it is trapped these say what for, until the guest has read it:
+     * another voice of the same frame that ended traps in the next one. */
+    if ((apu_reg_r(d, NV_PAPU_FECTL) & NV_PAPU_FECTL_FEMETHMODE) !=
+        NV_PAPU_FECTL_FEMETHMODE_TRAPPED) {
+        apu_reg_w(d, NV_PAPU_FEDECMETH, method);
+        apu_reg_w(d, NV_PAPU_FEDECPARAM, argument);
+    }
     unsigned int selected_handle, list;
     switch (method) {
     case NV1BA0_PIO_VOICE_LOCK:

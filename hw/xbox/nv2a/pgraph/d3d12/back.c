@@ -97,7 +97,8 @@ enum { X12_DEVICE = 0, X12_TEX = 1, X12_BUFFER = 2 };
 #define X12_ALLOCATORS 32
 #define X12_LISTS_AHEAD 4 /* made with the device */
 /* the commands for the recorder: words, a power of two; the room any entry
- * of the front's may take; and after how many it is told */
+ * of the front's may take; and after how many it is told, four times as many
+ * while the GPU is given nothing (x12_hold) */
 #define X12_RING (1u << 20)
 #define X12_RING_ROOM 8192
 #define X12_RING_TELL 4096
@@ -438,6 +439,8 @@ struct X12 {
     unsigned n_recipes;
     unsigned flip_fence[X12_FLIPS_AHEAD + 1], flips;
     HANDLE flip_event, flip_wait;
+    void (*final)(void *); /* x12_hold() */
+    void *final_arg;
     void (*flip_wake)(void *);
     void *flip_wake_arg;
 
@@ -606,7 +609,7 @@ static void put(X12 *x, unsigned op, const void *data, size_t bytes)
 /* before a command, or a few that belong together */
 static void record(X12 *x)
 {
-    if (x->cw - x->cw_told >= X12_RING_TELL) {
+    if (x->cw - x->cw_told >= (x->final ? 4 : 1) * X12_RING_TELL) {
         rec_tell(x);
     }
     if (x->cw - x->cw_done > X12_RING - X12_RING_ROOM) {
@@ -806,6 +809,12 @@ static void submit(X12 *x)
 {
     unsigned i;
 
+    if (x->final) {
+        void (*final)(void *) = x->final;
+
+        x->final = NULL;
+        final(x->final_arg);
+    }
     st_submits++;
     list_close(x, true);
     if (x->shared) {
@@ -831,8 +840,8 @@ static void submit(X12 *x)
 /* a list to a GPU that is through with all but the last it was given */
 static void submit_early(X12 *x, unsigned draws)
 {
-    if (x->draws >= draws && !x->q_open && x->late_ok == x->late_w &&
-        x->submitted - completed(x) <= 1) {
+    if (x->draws >= draws && !x->final && !x->q_open &&
+        x->late_ok == x->late_w && x->submitted - completed(x) <= 1) {
         st_early++;
         submit(x);
     }
@@ -844,6 +853,23 @@ void x12_flush(void *xv)
 
     x->flushes++;
     submit(x);
+}
+
+void x12_hold(void *xv, void (*final)(void *), void *arg)
+{
+    X12 *x = xv;
+
+    x->final = final;
+    x->final_arg = arg;
+}
+
+void x12_give(void *xv)
+{
+    X12 *x = xv;
+
+    if (x->final || x->draws) {
+        submit(x);
+    }
 }
 
 /* The draw thread keeps to the GPU at the flip, where the guest waits
@@ -929,6 +955,8 @@ void x12_flip(void *xv)
 {
     X12 *x = xv;
 
+    /* the last of the frame, which nothing may present for a while */
+    x12_give(x);
     x->flip_fence[x->flips++ % ARRAY_SIZE(x->flip_fence)] = x->submitted;
     x->flip_at = cost_now();
     times_read(x);

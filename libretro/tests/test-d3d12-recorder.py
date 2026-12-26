@@ -73,6 +73,7 @@ typedef struct X12 {
     retro_atomic_int_t late_ready, late_done, rec_in, rec_out, rec_quit;
     uint32_t *ring;
     unsigned cw, cw_told, cw_done;
+    void (*final)(void *);
     retro_eventcount_t rec_ec;
     sthread_t *rec_thread;
     struct { ID3D12GraphicsCommandList *l; unsigned fence; } list[1];

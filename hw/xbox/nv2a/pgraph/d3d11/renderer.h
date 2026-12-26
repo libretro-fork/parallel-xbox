@@ -279,6 +279,13 @@ typedef struct PGRAPHD3D11State {
     unsigned vertex_at, index_at;
     uint32_t *index_scratch;
     size_t index_scratch_size;
+#ifdef PGRAPH_D3D12
+    /* The vertices in the buffer that were taken ahead of a flip (pfifo.c
+     * pfifo_go_ahead), for draws the GPU has not been given (draw.c) */
+    struct D3D12AheadCopy *ahead;
+    unsigned n_ahead;
+    unsigned vertex_page; /* counts the times vertex_at was restarted */
+#endif
 
     /* own passes: a triangle over the target, sampling one texture */
     ID3D11VertexShader *blit_vs;
@@ -420,6 +427,9 @@ void pgraph_d3d11_clear_depth_rect(PGRAPHD3D11State *r, D3D11Surface *s,
 void pgraph_d3d11_query_begin(PGRAPHD3D11State *r);
 void pgraph_d3d11_query_end(PGRAPHD3D11State *r);
 void pgraph_d3d11_image_blit(NV2AState *d);
+#ifdef PGRAPH_D3D12
+void pgraph_d3d12_ahead_latch(NV2AState *d);
+#endif
 
 /* display.c */
 void pgraph_d3d11_init_display(NV2AState *d);

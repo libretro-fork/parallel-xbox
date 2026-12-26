@@ -34,6 +34,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #define PGRAPH_D3D12
+#define PGRAPH_KEEPS_DRAWS
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define CHECK(x, ...) do { if (!(x)) { printf("FAIL: " __VA_ARGS__); \
     putchar('\n'); return 1; } } while (0)
@@ -50,6 +51,7 @@ typedef struct { struct { PGRAPHD3D11State *d3d11_renderer_state;
 static unsigned gpu;
 static unsigned completed(X12 *x) { (void)x; return gpu; }
 static void ahead_step(X12 *x) { (void)x; }
+static void x12_give(X12 *x) { (void)x; }
 static int x12_behind(X12 *x) { (void)x; return 0; }
 static void times_read(X12 *x) { (void)x; }
 static unsigned armed;

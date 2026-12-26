@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Direct3D 12, Dead or Alive 3: the CPU's work and the GPU's overlap, as on Vulkan: the next frame is drawn while the console's GPU would wait to show the last one (`docs/draw-ahead.md`). Where the GPU is not what a frame waits for it takes about a fifth less time. The pictures are the same to the pixel.
+- Direct3D 12: the last draws of a frame go to the GPU at its end. They could stay behind until the next picture was handed to the frontend.
+- Sound: when two voices ended in the same 32 samples the game was told of the second alone at first, and a command it wrote just then could take the place of what it was to be told.
 - Tests: on GitHub's Mac the core itself draws the GPU test ROM with Metal, with and without Metal's validation. Every library, pipeline state and call Metal refuses is written into the run's annotations with Metal's own words, and a core that took another renderer fails the run.
 - Shaders for Metal: integers become floats and the other way round by Metal's own functions (`air.convert.*`), as Apple's compiler writes it, no longer by LLVM's instructions. Metal takes either.
 - Tests: a stand-in for Metal on Linux, which runs the shaders' own AIR and refuses what Metal would, for the Metal renderer: `make HAVE_METAL=1`, then `libretro/tests/run.sh` and `make HAVE_METAL=1 metalbacktest`.

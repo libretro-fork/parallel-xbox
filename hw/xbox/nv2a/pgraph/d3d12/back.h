@@ -68,6 +68,12 @@ void x12_query_begin(void *x, void *q);
 void x12_query_end(void *x, void *q);
 HRESULT x12_query_data(void *x, void *q, void *data);
 void x12_flush(void *x);
+/* What the GPU will read for the draws made so far may still change: it is
+ * given nothing until something needs that, and final(arg) is called before,
+ * once. NULL: nothing does. */
+void x12_hold(void *x, void (*final)(void *), void *arg);
+/* the draws made so far, to the GPU */
+void x12_give(void *x);
 /* The next draws' shaders are not built: build() is asked for them until it
  * returns 1, or -1 for draws that are not to be. Until x12_set() has others.
  * refs: the draws that need it; the back's. */

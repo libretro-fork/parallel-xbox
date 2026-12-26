@@ -662,6 +662,9 @@ static void *vertex_alloc(PGRAPHD3D11State *r, size_t size, unsigned *offset)
     }
     if (r->vertex_at + size > VERTEX_BUFFER_BYTES) {
         r->vertex_at = 0;
+#ifdef PGRAPH_D3D12
+        r->vertex_page++;
+#endif
         how = D3D11_MAP_WRITE_DISCARD;
     }
     if (FAILED(ID3D11DeviceContext_Map(r->ctx,
@@ -672,6 +675,18 @@ static void *vertex_alloc(PGRAPHD3D11State *r, size_t size, unsigned *offset)
     *offset = r->vertex_at;
     r->vertex_at += (unsigned)size;
     return (uint8_t *)m.pData + *offset;
+}
+
+/* The next size bytes come from one filling of the buffer: from the next one
+ * if this has not the room, and then no copy in this is read again either. */
+static void vertex_room(PGRAPHD3D11State *r, size_t size)
+{
+    if (r->vertex_at + size > VERTEX_BUFFER_BYTES) {
+        r->vertex_at = VERTEX_BUFFER_BYTES;
+#ifdef PGRAPH_D3D12
+        r->vertex_page++;
+#endif
+    }
 }
 
 static void vertex_done(PGRAPHD3D11State *r)
@@ -820,6 +835,155 @@ static ID3D11InputLayout *layout_for(PGRAPHD3D11State *r,
     return layout;
 }
 
+static void vertices_copy(uint8_t *to, const uint8_t *from, size_t bytes,
+                          const VertexAttribute *attr, unsigned stride)
+{
+    size_t v;
+
+    if (!attr) {
+        memcpy(to, from, bytes);
+        return;
+    }
+    for (v = 0; v < bytes / stride; v++) {
+        attr_to_float4(attr, from + v * stride,
+                       (float *)(void *)(to + v * 16));
+    }
+}
+
+#ifdef PGRAPH_D3D12
+/* --- Vertices of a draw ahead of a flip ------------------------------------
+ *
+ * The guest may write them after it handed the draw over, until the flip is
+ * done. Their copies are noted, with a hash of what was copied. The GPU is
+ * given nothing meanwhile, and before it is, those that are not what the
+ * guest has by then are made again, in place. So one copy does for all the
+ * draws of the time that read the same. */
+#define D3D12_AHEAD_COPIES 4096
+#define D3D12_AHEAD_PLACES 1024 /* a power of two */
+
+typedef struct D3D12AheadCopy {
+    uint64_t hash;
+    const uint8_t *from;
+    uint8_t *to;
+    unsigned bytes;
+    unsigned stride;          /* attr_to_float4()'s, or 0: as they are */
+    unsigned format, count;
+    unsigned page, offset;    /* in the vertex buffer */
+} D3D12AheadCopy;
+
+/* the last copy of what is at an address, by a hash of it */
+static uint16_t ahead_places[D3D12_AHEAD_PLACES];
+
+static uint16_t *ahead_place(const uint8_t *from)
+{
+    uintptr_t at = (uintptr_t)from;
+
+    return &ahead_places[(at >> 4 ^ at >> 13) & (D3D12_AHEAD_PLACES - 1)];
+}
+
+/* A copy that a draw ahead can read again: where it is */
+static bool ahead_find(NV2AState *d, const uint8_t *from, size_t bytes,
+                       const VertexAttribute *attr, unsigned stride,
+                       unsigned *offset)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+    unsigned i = *ahead_place(from);
+    const D3D12AheadCopy *c = &r->ahead[i];
+
+    if (!d->pfifo.ahead.on || i >= r->n_ahead || c->from != from ||
+        c->bytes < bytes || c->page != r->vertex_page ||
+        c->stride != (attr ? stride : 0) ||
+        (attr && (c->format != attr->format || c->count != attr->count))) {
+        return false;
+    }
+    *offset = c->offset;
+    return true;
+}
+
+/* before the GPU gets the draws */
+static void ahead_copies_again(void *opaque)
+{
+    PGRAPHD3D11State *r = opaque;
+    VertexAttribute attr = { 0 };
+    unsigned i;
+
+    for (i = 0; i < r->n_ahead; i++) {
+        const D3D12AheadCopy *c = &r->ahead[i];
+
+        if (xxh3_64(c->from, c->bytes, 0) == c->hash) {
+            continue;
+        }
+        attr.format = c->format;
+        attr.count = c->count;
+        vertices_copy(c->to, c->from, c->bytes, c->stride ? &attr : NULL,
+                      c->stride);
+    }
+    r->n_ahead = 0;
+}
+
+/* Vertices are about to be copied: what the guest writes from here on is
+ * another hash later. attr: converted, NULL: as they are */
+static void ahead_note(NV2AState *d, const uint8_t *from, uint8_t *to,
+                       size_t bytes, const VertexAttribute *attr,
+                       unsigned stride, unsigned offset)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+    D3D12AheadCopy *c;
+
+    if (!d->pfifo.ahead.on || from < d->vram_ptr ||
+        from >= d->vram_ptr + memory_region_size(d->vram)) {
+        return;
+    }
+    if (r->n_ahead == D3D12_AHEAD_COPIES) {
+        x12_give(r->ctx); /* with what there is now */
+    }
+    *ahead_place(from) = (uint16_t)r->n_ahead;
+    c = &r->ahead[r->n_ahead++];
+    c->hash = xxh3_64(from, bytes, 0);
+    c->from = from;
+    c->to = to;
+    c->bytes = (unsigned)bytes;
+    c->stride = attr ? stride : 0;
+    c->format = attr ? attr->format : 0;
+    c->count = attr ? attr->count : 0;
+    c->page = r->vertex_page;
+    c->offset = offset;
+    x12_hold(r->ctx, ahead_copies_again, r);
+}
+
+/* The flip is done: the draws made since are the GPU's */
+void pgraph_d3d12_ahead_latch(NV2AState *d)
+{
+    x12_give(d->pgraph.d3d11_renderer_state->ctx);
+}
+#endif
+
+/* Vertices of a draw into the vertex buffer, as they are or, with attr, as
+ * four floats each. *offset: where they are there */
+static bool vertices_put(NV2AState *d, const uint8_t *from, size_t bytes,
+                         const VertexAttribute *attr, unsigned stride,
+                         unsigned *offset)
+{
+    PGRAPHD3D11State *r = d->pgraph.d3d11_renderer_state;
+    uint8_t *to;
+
+#ifdef PGRAPH_D3D12
+    if (ahead_find(d, from, bytes, attr, stride, offset)) {
+        return true;
+    }
+#endif
+    to = vertex_alloc(r, attr ? bytes / stride * 16 : bytes + stride, offset);
+    if (!to) {
+        return false;
+    }
+#ifdef PGRAPH_D3D12
+    ahead_note(d, from, to, bytes, attr, stride, *offset);
+#endif
+    vertices_copy(to, from, bytes, attr, stride);
+    vertex_done(r);
+    return true;
+}
+
 /* The arrays of the draw into the vertex buffer and onto their slots.
  * Interleaved attributes share one copy. */
 static bool bind_arrays(NV2AState *d, const AttrSource *src,
@@ -847,14 +1011,12 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
                             2 * (size_t)src[i].stride) + 16;
         }
     }
-    if (r->vertex_at + most > VERTEX_BUFFER_BYTES) {
-        r->vertex_at = VERTEX_BUFFER_BYTES;
-    }
+    vertex_room(r, most);
+
     for (i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
         const VertexAttribute *attr = &pg->vertex_attributes[i];
         unsigned offset = 0, stride = src[i].stride;
         size_t len = (size_t)num_elements * src[i].stride;
-        uint8_t *dst;
 
         formats[i] = AF_NONE;
         if (!src[i].array || !(b->vsh.input_mask & (1u << i))) {
@@ -864,6 +1026,7 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
 #ifdef PGRAPH_METAL
         if (src[i].format != AF_FLOAT4 && (stride & 3)) {
             unsigned bytes = af_bytes[src[i].format], v;
+            uint8_t *dst;
 
             /* the vertex function reads whole words */
             dst = vertex_alloc(r, (size_t)num_elements * bytes, &offset);
@@ -879,17 +1042,9 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
         } else
 #endif
         if (src[i].format == AF_FLOAT4) {
-            unsigned v;
-
-            dst = vertex_alloc(r, (size_t)num_elements * 16, &offset);
-            if (!dst) {
+            if (!vertices_put(d, src[i].data, len, attr, stride, &offset)) {
                 return false;
             }
-            for (v = 0; v < num_elements; v++) {
-                attr_to_float4(attr, src[i].data + (size_t)v * stride,
-                               (float *)(void *)(dst + (size_t)v * 16));
-            }
-            vertex_done(r);
             stride = 16;
         } else {
             for (k = 0; k < n_copies; k++) {
@@ -919,12 +1074,10 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
                 } else if (src[i].data < d->vram_ptr || src[i].data >= end) {
                     take = len; /* the inline array: its own length */
                 }
-                dst = vertex_alloc(r, take + stride, &offset);
-                if (!dst) {
+                if (!vertices_put(d, src[i].data, take, NULL, stride,
+                                  &offset)) {
                     return false;
                 }
-                memcpy(dst, src[i].data, take);
-                vertex_done(r);
                 copies[n_copies].start = src[i].data;
                 copies[n_copies].stride = stride;
                 copies[n_copies].offset = offset;
@@ -1693,6 +1846,10 @@ void pgraph_d3d11_init_draw(PGRAPHState *pg)
     pgraph_d3d11_state_cache_init(&r->raster_cache, &r->raster_entries,
                                   STATE_CACHE_ENTRIES);
 
+#ifdef PGRAPH_D3D12
+    r->ahead = g_new(D3D12AheadCopy, D3D12_AHEAD_COPIES);
+    r->n_ahead = 0;
+#endif
     memset(&bd, 0, sizeof(bd));
     bd.ByteWidth = VERTEX_BUFFER_BYTES;
     bd.Usage = D3D11_USAGE_DYNAMIC;
@@ -1861,6 +2018,12 @@ void pgraph_d3d11_finalize_draw(PGRAPHState *pg)
     RELEASE(r->blit_raster);
     RELEASE(r->blit_depth);
     RELEASE(r->blit_blend);
+#ifdef PGRAPH_D3D12
+    x12_hold(r->ctx, NULL, NULL);
+    g_free(r->ahead);
+    r->ahead = NULL;
+    r->n_ahead = 0;
+#endif
     g_free(r->index_scratch);
     r->index_scratch = NULL;
     r->index_scratch_size = 0;

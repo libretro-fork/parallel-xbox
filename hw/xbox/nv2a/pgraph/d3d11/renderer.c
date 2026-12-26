@@ -420,6 +420,9 @@ static PGRAPHRenderer pgraph_d3d11_renderer = {
         .flip_stall_ready = pgraph_d3d11_flip_stall_ready,
         .guest_waits = pgraph_d3d11_guest_waits,
 #endif
+#ifdef PGRAPH_D3D12
+        .ahead_latch = pgraph_d3d12_ahead_latch,
+#endif
         .flush_draw = pgraph_d3d11_flush_draw,
         .get_report = pgraph_d3d11_get_report,
         .image_blit = pgraph_d3d11_image_blit,
