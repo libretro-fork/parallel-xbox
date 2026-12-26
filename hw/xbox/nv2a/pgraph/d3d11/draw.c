@@ -827,6 +827,20 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
     } copies[NV2A_VERTEXSHADER_ATTRIBUTES];
     unsigned n_copies = 0, i, k;
     ID3D11InputLayout *layout;
+    size_t most = 0;
+
+    /* All of them from one filling of the buffer: starting it over between
+     * two would take the first from under the draw */
+    for (i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        if (src[i].array && (b->vsh.input_mask & (1u << i))) {
+            most += MAX((size_t)num_elements * MAX(src[i].stride, 16),
+                        (size_t)num_elements * src[i].stride +
+                            2 * (size_t)src[i].stride) + 16;
+        }
+    }
+    if (r->vertex_at + most > VERTEX_BUFFER_BYTES) {
+        r->vertex_at = VERTEX_BUFFER_BYTES;
+    }
 
     for (i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
         const VertexAttribute *attr = &pg->vertex_attributes[i];

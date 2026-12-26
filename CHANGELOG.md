@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Direct3D 12, 11 and 9: the vertex arrays of one draw are never split by the vertex buffer starting over, once every 16 MB of vertices. The arrays put there before it did were read from where others were being written.
 - Tests: a workflow that waits for GitHub's Macs keeps one run waiting for each branch, not all of them.
 - Vulkan, Dead or Alive 3: the CPU's work and the GPU's overlap, and a frame of a fight takes a fifth to a quarter less time. The console's GPU waits at a flip for the picture to be shown, and the game then waits for it to draw the next one, so the two took turns. The GPU's thread now draws the next frame during that wait, unseen by the game: what it would be told is told when the flip is done, and what it writes until then is still what is drawn. The pictures are the same to the pixel. **Draw Ahead of the Flip** in the video options switches it for other games (Auto: games it was tested with).
 - Sound: small holes of 0.7 ms, a click each, that no counter of the frontend's shows. When the sound chip's next 32 samples came due while the game was changing a voice, that voice was left out of them; when they came due before the game had answered that a sound had ended, all of them were silence. They wait for the game now, a few microseconds and never more than 0.7 ms, which what is queued covers: nothing is heard later. The more often a game goes over its voices, as at Unlocked FPS 120, the likelier it was. Found reading the code; not confirmed in a game yet.
