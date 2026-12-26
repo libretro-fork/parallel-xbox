@@ -3,7 +3,8 @@ name: Metal shaders
 # The shaders translated to Metal's binary format, AIR (d3d/spv-air.c). On
 # Linux: the translator on its own, then what the translated functions of the
 # seed dictionary compute, against their SPIR-V on a software Vulkan driver.
-# On a Mac: whether Apple's Metal takes them, which nothing else can tell.
+# On a Mac: whether Apple's Metal takes them, and whether the core draws the
+# test ROM's pictures with it, which nothing else can tell.
 
 on:
   workflow_dispatch:
@@ -20,6 +21,7 @@ on:
       - 'libretro/tests/*air*'
       - 'libretro/tests/test-metal-back.c'
       - 'libretro/tests/metal/**'
+      - 'libretro/tests/harness.c'
       - '.github/workflows/metal.yml'
 
 permissions:
@@ -35,7 +37,7 @@ jobs:
       - name: Install a compiler, LLVM and a software Vulkan driver
         run: |
           sudo apt-get -qy update
-          sudo apt-get -qy install build-essential pkg-config libepoxy-dev clang-18 llvm-18 libvulkan1 mesa-vulkan-drivers
+          sudo apt-get -qy install build-essential pkg-config libepoxy-dev clang-18 llvm-18 libvulkan1 mesa-vulkan-drivers nasm
       - name: C89, sanitizers and the recorded libraries
         run: |
           cc -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long -fsyntax-only -I. -Ilibretro-common/include -isystem deps/spirv-headers/include hw/xbox/nv2a/pgraph/d3d/spv-air.c
@@ -63,7 +65,11 @@ jobs:
             [ "$points" = 1 ] && geometry=p
             cp "/tmp/corpus/${vertex}_$geometry.metallib" "/tmp/corpus/$pixel.metallib" some/
           done < some/states.txt
-          tar czf some.tar.gz some
+          # and the GPU test ROM, as run.sh makes it
+          mkdir -p sys/parallel-xbox
+          nasm -f bin -o sys/parallel-xbox/mcpx_1.0.bin libretro/tests/rom/bootrom.asm
+          nasm -f bin -DGPU -Ilibretro/tests/rom/ -o sys/parallel-xbox/Complex_4627v1.03.bin libretro/tests/rom/flash.asm
+          tar czf some.tar.gz some sys
           ls -la some.tar.gz
       - uses: actions/upload-artifact@v4
         with:
@@ -71,10 +77,10 @@ jobs:
           path: some.tar.gz
 
   mac:
-    name: Apple's Metal takes them
+    name: Apple's Metal takes them and draws
     needs: translate
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 90
     # One waits for a Mac at a time for each branch: a newer run takes the
     # place of one that has not begun. One that has is let finish.
     concurrency:
@@ -97,8 +103,37 @@ jobs:
             echo "::warning::no Metal device on this runner: UNQUALIFIED"
             exit 0
           fi
-          # what went wrong, where it is read without the log
+          # what went wrong, all of it, where it is read without the log
           if [ $rc != 0 ]; then
-            echo "::error title=test-air-metal::$(tail -n 40 metal.txt | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+            python3 libretro/tests/metal/annotate.py test-air-metal metal.txt
+            echo "::error title=test-air-metal::exit $rc, $(tail -n 1 metal.txt | cut -c1-300 | sed 's/%/%25/g')"
           fi
+          exit $rc
+      - name: The core
+        if: success() || failure()
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install coreutils pkgconf
+          python3 -m venv ../venv
+          . ../venv/bin/activate
+          pip install pyyaml requests tomli
+          python3 ./scripts/download-macos-libs.py arm64
+          export PKG_CONFIG_LIBDIR=$PWD/macos-libs/arm64/opt/local/lib/pkgconfig
+          make -j$(sysctl -n hw.ncpu) ARCH=arm64 > make.log 2>&1 || {
+            grep -E -B2 -A8 "error:|Error " make.log | head -200
+            echo "::error title=The core::$(grep -E "error:|Error " make.log | head -n 20 | cut -c1-300 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+            exit 1
+          }
+      - name: The test ROM with the Metal renderer
+        if: success() || failure()
+        run: |
+          libs=$PWD/macos-libs/arm64/opt/local
+          clang -O1 -Wall -dynamiclib libretro/tests/metal/mtlhost.c -framework Metal -framework CoreGraphics -lobjc -o libmtlhost.dylib
+          clang -O2 -Wall -Ilibretro-common/include -Ideps/vulkan-headers -I$libs/include libretro/tests/harness.c -L$libs/lib -lepoxy -o harness
+          export HARNESS_LIBS=$libs/lib HARNESS_METAL=$PWD/libmtlhost.dylib
+          set +e
+          sh libretro/tests/metal/mac.sh "$PWD/parallel_xbox_libretro.dylib" "$PWD/harness" "$PWD/sys" "$PWD/pictures"
+          rc=$?
+          [ $rc = 77 ] && exit 0
           exit $rc

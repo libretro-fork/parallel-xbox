@@ -83,6 +83,9 @@ left open, objects not let go of. It needs LLVM 14 to 18.
 - `make HAVE_METAL=1 metalbacktest`: the back alone, for what no ROM comes to
 - `libretro/tests/metal/compare-pictures.py`: whole pictures against another
   renderer's
+- `libretro/tests/metal/mac.sh`: the test ROM on a Mac's own Metal, with
+  `mtlhost.c` in the stand-in's place. The workflow `metal.yml` runs it and
+  writes what Metal refused as annotations, which are read without signing in
 
 What only a Mac can tell: whether its Metal takes the shaders and the calls,
 how fast it is, and what its GPU makes of precision.

@@ -116,11 +116,18 @@
 #include <dlfcn.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef __APPLE__
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #endif
+#endif
+#ifdef __APPLE__
+/* Metal alone is tested there: GL's types and entry points are libepoxy's */
+#include <epoxy/gl.h>
+#else
 #include <GL/gl.h>
 #include <GL/glext.h>
+#endif
 #ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
@@ -151,8 +158,10 @@ static HWND hwnd;
 static HDC hdc;
 static HGLRC hglrc;
 #else
+#ifndef __APPLE__
 static EGLDisplay dpy;
 static EGLContext ctx;
+#endif
 #endif
 static GLuint fbo, fbo_color, fbo_depth;
 static struct retro_hw_render_callback hw;
@@ -725,8 +734,9 @@ static int use_d3d12; /* with use_d3d11: the frame paths are shared */
 static int use_metal; /* likewise */
 #ifndef _WIN32
 /* --metal: the stand-in for Metal (metal/mtlsim.c), which the core has to be
- * built with (HAVE_METAL=1), and the render interface as RetroArch has it
- * with threaded video, with three sync indices; --metal-one-index: without.
+ * built with (HAVE_METAL=1), or on a Mac Metal itself (metal/mtlhost.c), and
+ * the render interface as RetroArch has it with threaded video, with three
+ * sync indices; --metal-one-index: without.
  * A frame's texture stays the frontend's until the core has waited for its
  * index: each is read again then and compared. */
 #include "../../libretro-common/include/libretro_metal.h"
@@ -817,6 +827,8 @@ static int mt_setup(void)
    mt_iface.interface_type = RETRO_HW_RENDER_INTERFACE_METAL;
    mt_iface.interface_version = RETRO_HW_RENDER_INTERFACE_METAL_VERSION;
    mt_iface.device = mt_new_device();
+   if (!mt_iface.device)
+      return 0;
    mt_iface.set_texture = mt_set_texture;
    mt_iface.get_sync_index = mt_get_sync_index;
    mt_iface.get_sync_index_mask = mt_get_sync_index_mask;
@@ -1005,7 +1017,12 @@ static retro_proc_address_t get_proc(const char *sym)
       p = GetProcAddress(GetModuleHandleA("opengl32.dll"), sym);
    return (retro_proc_address_t)p;
 #else
+#ifdef __APPLE__
+   (void)sym;
+   return NULL;
+#else
    return (retro_proc_address_t)eglGetProcAddress(sym);
+#endif
 #endif
 }
 
@@ -2613,6 +2630,11 @@ static int gl_setup(void)
    wglMakeCurrent(NULL, NULL);
    wglDeleteContext(tmp);
    return hglrc && wglMakeCurrent(hdc, hglrc);
+}
+#elif defined(__APPLE__)
+static int gl_setup(void)
+{
+   return 0;
 }
 #else
 static int gl_setup(void)

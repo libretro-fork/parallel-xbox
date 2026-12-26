@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tests: on GitHub's Mac the core itself draws the GPU test ROM with Metal, with and without Metal's validation. Every library, pipeline state and call Metal refuses is written into the run's annotations with Metal's own words, and a core that took another renderer fails the run.
 - Shaders for Metal: integers become floats and the other way round by Metal's own functions (`air.convert.*`), as Apple's compiler writes it, no longer by LLVM's instructions. Metal takes either.
 - Tests: a stand-in for Metal on Linux, which runs the shaders' own AIR and refuses what Metal would, for the Metal renderer: `make HAVE_METAL=1`, then `libretro/tests/run.sh` and `make HAVE_METAL=1 metalbacktest`.
 - macOS: a Metal renderer, for RetroArch's `metal` video driver, with Core Options > Video > Graphics API on Auto or Metal. It draws on the frontend's device and queue and hands its frames over without a copy; shaders and pipeline states are made by threads of their own, never by the one that draws. Its pictures in the tests are Vulkan's. That is on a stand-in for Metal: it has not been run on a Mac yet (`docs/metal-renderer.md`).
