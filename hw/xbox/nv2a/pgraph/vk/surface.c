@@ -2357,7 +2357,8 @@ static void eager_submit_at_switch(PGRAPHState *pg)
     if (!interval) {
         return;
     }
-    if (++r->eager_count >= interval) {
+    /* (with the GPU busy yet, at a later switch: never wait) */
+    if (++r->eager_count >= interval && pgraph_vk_next_slot_free(pg)) {
         r->eager_count = 0;
         pgraph_vk_finish(pg, VK_FINISH_REASON_EAGER);
     }

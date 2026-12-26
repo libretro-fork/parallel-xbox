@@ -23,7 +23,7 @@ typedef uint64_t hwaddr,VkDeviceSize;
 typedef struct {uint8_t *mapped;VkDeviceSize buffer_offset,buffer_size;} StorageBuffer;
 typedef struct {hwaddr addr,size;} Span;
 typedef struct {
- StorageBuffer vertex_arena[2];bool vertex_arena_coherent[2],vertex_arena_pending,vertex_arena_used;VkDeviceSize vertex_arena_dirty_start[2];
+ StorageBuffer vertex_arena[2];bool vertex_arena_coherent[2],vertex_arena_used;unsigned vertex_arena_pending,vertex_arena_cur;uint32_t vertex_arena_reader[2];VkDeviceSize vertex_arena_dirty_start[2];
  Span vertex_attr_span[16];int vertex_attribute_to_description_location[16];hwaddr vertex_attribute_offsets[16];
  VertexCowCacheEntry vertex_cow_cache[512];unsigned vertex_cow_recent[4],vertex_cow_tail[2],vertex_cow_cache_rr;uint32_t vertex_arena_epoch[2],submit_count,settled_submit;unsigned slot;
  struct{struct{uint64_t nonCoherentAtomSize;} limits;} device_props;
@@ -50,6 +50,7 @@ static void pgraph_vk_settle_all_slots(PGRAPHState *pg){assert(pg==&d.pgraph);ch
 static void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg,hwaddr addr,void *data,VkDeviceSize size){assert(pg==&d.pgraph&&data==ram+addr&&addr+size<=RAMSIZE);memcpy(mirror+addr,data,size);}
 static void bitmap_set(uint64_t *bits,size_t start,size_t count){assert(start+count<=RAMSIZE/4096);for(size_t i=start;i<start+count;i++)*bits|=UINT64_C(1)<<i;}
 static void nv2a_profile_inc_counter(unsigned n){assert(n==0);}
+static unsigned polls;static uint32_t poll_to;static void poll_completed_draw_submissions(PGRAPHVkState *s){assert(s==&r);polls++;if((int32_t)(poll_to-s->settled_submit)>0)s->settled_submit=poll_to;}
 static void *counted_copy(void *out,const void *in,size_t len){copies++;copied+=len;return memcpy(out,in,len);}
 #define memcpy counted_copy
 /* PRODUCTION */
@@ -59,7 +60,7 @@ static void reset(void){
  r.device_props.limits.nonCoherentAtomSize=256;for(unsigned s=0;s<2;s++){r.vertex_arena[s]=(StorageBuffer){arena[s],0,ARENASIZE};r.vertex_arena_coherent[s]=true;r.vertex_arena_dirty_start[s]=UINT64_MAX;}
  for(unsigned a=0;a<16;a++)r.vertex_attribute_to_description_location[a]=-1;
  for(size_t i=0;i<RAMSIZE;i++)ram[i]=(uint8_t)rnd();
- d.vram_ptr=ram;copies=copied=finishes=settles=downloads=0;rotate_download=writeback_download=cpu_write_download=late_dirty=false;
+ poll_to=0;d.vram_ptr=ram;copies=copied=finishes=settles=downloads=0;rotate_download=writeback_download=cpu_write_download=late_dirty=false;
 }
 static VertexCowDispatch snapshot(hwaddr addr,VkDeviceSize size,hwaddr lo,bool dirty){
  r.vertex_attr_span[0]=(Span){addr,size};r.vertex_attribute_to_description_location[0]=0;r.vertex_attribute_offsets[0]=lo;
@@ -70,7 +71,7 @@ static VertexCowDispatch snapshot(hwaddr addr,VkDeviceSize size,hwaddr lo,bool d
 }
 static void hold(VertexCowDispatch out,hwaddr end){
  if(!out.cow)return;
- assert(nreaders<ARRAY_SIZE(readers));size_t size=end-out.lo;readers[nreaders].data=r.vertex_arena[out.slot].mapped+out.arena_offset;readers[nreaders].size=size;memcpy(readers[nreaders].expected,readers[nreaders].data,size);nreaders++;r.vertex_arena_pending=false;r.vertex_arena_used=true;
+ assert(nreaders<ARRAY_SIZE(readers));size_t size=end-out.lo;readers[nreaders].data=r.vertex_arena[out.slot].mapped+out.arena_offset;readers[nreaders].size=size;memcpy(readers[nreaders].expected,readers[nreaders].data,size);nreaders++;r.vertex_arena_pending=0;r.vertex_arena_used=true;r.vertex_arena_reader[out.slot]=r.submit_count+1;
 }
 int main(void){
  reset();r.vertex_arena_coherent[0]=false;VertexCowDispatch a=snapshot(4096,4096,0,true);assert(r.vertex_arena_dirty_start[0]==0);hold(a,8192);r.vertex_arena_dirty_start[0]=UINT64_MAX;size_t before=copied;uint64_t stale=*r.vertex_stale_bitmap;
@@ -98,12 +99,12 @@ int main(void){
  a=snapshot(0,4096,0,true);b=snapshot(8192,4096,8192,true);assert(r.vertex_arena_pending);
  c=snapshot(16384,4096,16384,true);VertexCowDispatch e=snapshot(24576,4096,24576,true);
  assert(c.cow&&c.slot==1&&e.cow&&e.slot==1&&!finishes&&!settles);
- VertexCowDispatch fallback=snapshot(40960,4096,40960,true);assert(!fallback.cow&&r.vertex_arena[0].buffer_offset==8192&&!r.vertex_arena_epoch[0]);
+ VertexCowDispatch fallback=snapshot(40960,4096,40960,true);assert(!fallback.cow&&r.vertex_arena[0].buffer_offset==8192&&r.vertex_arena_epoch[0]==1);
  assert(!memcmp(arena[0]+a.arena_offset,ram,4096)&&!memcmp(arena[0]+b.arena_offset,ram+8192,4096));
  hold(a,4096);hold(b,12288);hold(c,20480);hold(e,28672);pgraph_vk_finish(&d.pgraph,0);pgraph_vk_settle_all_slots(&d.pgraph);
- (void)snapshot(32768,4096,32768,true);assert(r.vertex_arena_epoch[0]==1&&r.vertex_cow_tail[0]);
+ (void)snapshot(32768,4096,32768,true);assert(r.vertex_arena_epoch[0]==2);
  reset();r.vertex_arena[0].buffer_size=r.vertex_arena[1].buffer_size=4096;fallback=snapshot(4096,8192,0,true);assert(!fallback.cow&&finishes&&settles);
- reset();r.vertex_cow_tail[0]=513;assert(!vertex_cow_extendable(&r,0,4096,r.slot&1));r.vertex_cow_tail[0]=0;assert(!vertex_cow_extendable(&r,0,4096,r.slot&1));
+ reset();r.vertex_cow_tail[0]=513;assert(!vertex_cow_extendable(&r,0,4096,r.vertex_arena_cur));r.vertex_cow_tail[0]=0;assert(!vertex_cow_extendable(&r,0,4096,r.vertex_arena_cur));
  /* Crossing the recycle threshold must not submit or wait for readers.
   * Known completion permits epoch reset; unproved readers keep their bytes
   * and use the remaining capacity. Current draw references always forbid reset. */
@@ -111,7 +112,7 @@ int main(void){
  for(unsigned slot=0;slot<2;slot++)for(unsigned wrap=0;wrap<2;wrap++)
  for(int delta=-2;delta<=2;delta++)for(unsigned pending=0;pending<2;pending++)
  for(unsigned used=0;used<2;used++)for(unsigned coherent=0;coherent<2;coherent++){
-  reset();r.slot=slot;r.vertex_arena_coherent[slot]=coherent;
+  reset();r.vertex_arena_cur=slot;r.vertex_arena_coherent[slot]=coherent;
   uint32_t serial=wrap?0:100;r.submit_count=serial;r.settled_submit=serial+(uint32_t)delta;
   r.vertex_arena[slot].buffer_offset=49152;r.vertex_arena_pending=pending;r.vertex_arena_used=used;
   memset(arena[slot],0x57,49152);
@@ -124,7 +125,7 @@ int main(void){
  }
  printf("PASS: %u opportunistic recycle schedules, rollover, current-draw guards, live-prefix preservation and zero threshold waits\n",pressure_cases);
  /* Actual exhaustion with unproved readers retains the existing fallback. */
- reset();r.submit_count=7;r.settled_submit=6;r.vertex_arena[0].buffer_size=r.vertex_arena[1].buffer_size=8192;r.vertex_arena[0].buffer_offset=r.vertex_arena[1].buffer_offset=4096;
+ reset();r.submit_count=7;r.settled_submit=6;r.vertex_arena_reader[0]=r.vertex_arena_reader[1]=7;r.vertex_arena[0].buffer_size=r.vertex_arena[1].buffer_size=8192;r.vertex_arena[0].buffer_offset=r.vertex_arena[1].buffer_offset=4096;
  memset(arena[0],0x57,4096);fallback=snapshot(16384,8192,16384,true);
  assert(!fallback.cow&&finishes==1&&settles==1&&!r.vertex_arena_epoch[0]);
  for(unsigned i=0;i<4096;i++)assert(arena[0][i]==0x57);
@@ -134,10 +135,10 @@ int main(void){
  unsigned spill_cases=0;
  for(unsigned slot=0;slot<2;slot++)for(unsigned coherent=0;coherent<2;coherent++)
  for(unsigned atom=256;atom<=8192;atom*=2)for(unsigned pending=0;pending<2;pending++){
-  reset();r.slot=slot;r.submit_count=2;r.settled_submit=1;
+  reset();r.vertex_arena_cur=slot;r.submit_count=2;r.settled_submit=1;r.vertex_arena_reader[slot^1]=2;
   r.vertex_arena[slot].buffer_offset=ARENASIZE;r.vertex_arena[slot^1].buffer_offset=513;
   r.vertex_arena_coherent[slot^1]=coherent;r.device_props.limits.nonCoherentAtomSize=atom;
-  r.vertex_arena_pending=pending;r.vertex_arena_used=!pending;
+  r.vertex_arena_pending=pending?1u<<slot:0;r.vertex_arena_used=!pending;
   r.vertex_arena_epoch[slot]=7;r.vertex_arena_epoch[slot^1]=11;
   memset(arena[slot],0x57,ARENASIZE);memset(arena[slot^1],0x63,513);
   VertexCowDispatch out=snapshot(65536,4096,65536,true);
@@ -159,11 +160,30 @@ int main(void){
   assert(!memcmp(arena[slot^1]+out.arena_offset,ram+65536,8192));check_readers();
   assert(r.vertex_arena_epoch[slot]==7&&r.vertex_arena_epoch[slot^1]==11);spill_cases++;
  }
+ /* Frame after frame of vertices that change, the GPU two submissions behind:
+  * the arenas take turns, and nothing waits. What a submission that has not
+  * run reads stays as it was, and an arena is not taken from under it. */
+ for(unsigned lag=1;lag<=2;lag++){
+  static struct{const uint8_t *data;uint8_t expected[4096];uint32_t serial;} held[64];unsigned nheld=0,turns=0,last=0;
+  reset();
+  for(unsigned n=0;n<4000;n++){
+   hwaddr addr=(n%24)*4096;ram[addr+n%4096]^=0x35;
+   VertexCowDispatch out=snapshot(addr,4096,addr,true);assert(out.cow&&!finishes&&!settles);
+   const uint8_t *at=arena[out.slot]+out.arena_offset;turns+=out.slot!=last;last=out.slot;
+   r.vertex_arena_pending=0;r.vertex_arena_used=true;r.vertex_arena_reader[out.slot]=r.submit_count+1;
+   assert(nheld<ARRAY_SIZE(held));held[nheld].data=at;memcpy(held[nheld].expected,at,4096);held[nheld++].serial=r.submit_count+1;
+   for(unsigned i=0;i<nheld;i++)assert(!memcmp(held[i].data,held[i].expected,4096));
+   if(n%5==4){r.submit_count++;r.vertex_arena_used=false;poll_to=r.submit_count-lag;
+    unsigned kept=0;for(unsigned i=0;i<nheld;i++)if((int32_t)(held[i].serial-poll_to)>0){if(kept!=i)held[kept]=held[i];kept++;}nheld=kept;}
+  }
+  assert(turns>200);
+ }
+ puts("PASS: the arenas take turns behind a GPU two submissions late, without a wait");
  printf("PASS: %u cross-arena spill schedules, live prefixes, mixed coherence/atom alignment, cache reuse, suffix-only growth and zero exhaustion waits when spare space fits\n",spill_cases);
  /* A prefix in the other arena must still be invalidated by a writeback
   * or a CPU write observed during download before any suffix reuse. */
  for(unsigned cpu_write=0;cpu_write<2;cpu_write++){
-  reset();r.submit_count=2;r.settled_submit=1;r.vertex_arena[0].buffer_offset=ARENASIZE;r.vertex_arena_used=true;
+  reset();r.submit_count=2;r.settled_submit=1;r.vertex_arena[0].buffer_offset=ARENASIZE;r.vertex_arena_used=true;r.vertex_arena_cur=0;
   a=snapshot(4096,4096,0,true);assert(a.cow&&a.slot==1);hold(a,8192);
   cpu_write_download=cpu_write;writeback_download=!cpu_write;before=copied;
   b=snapshot(4096,8192,0,false);assert(b.cow&&b.slot==1&&b.arena_offset!=a.arena_offset&&copied-before==12288);
@@ -182,7 +202,7 @@ int main(void){
  reset();
  for(unsigned n=0;n<10000;n++){
   if(nreaders==ARRAY_SIZE(readers)){check_readers();nreaders=0;r.vertex_arena_used=false;}
-  if(n%97==0)r.slot^=1;
+  if(n%97==0)r.vertex_arena_cur^=1;
   hwaddr addr=(1+rnd()%12)*4096;VkDeviceSize size=(1+rnd()%4)*4096;hwaddr lo=addr-(rnd()%2?0:4096);
   bool dirty=(rnd()&3)==0;if(dirty)ram[addr+rnd()%size]^=0x5d;
   VertexCowDispatch out=snapshot(addr,size,lo,dirty);hold(out,addr+size);

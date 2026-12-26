@@ -905,7 +905,10 @@ typedef struct PGRAPHVkState {
     bool vertex_arena_coherent[2];
     /* First unflushed non-coherent write; UINT64_MAX means clean. */
     VkDeviceSize vertex_arena_dirty_start[2];
-    bool vertex_arena_pending; /* cow staged, bind not recorded yet */
+    unsigned vertex_arena_pending; /* a bit each: cow staged, bind not
+                                    * recorded yet */
+    unsigned vertex_arena_cur;  /* the one written to */
+    uint32_t vertex_arena_reader[2]; /* the last submission that binds it */
     bool vertex_arena_used;    /* current recording binds arena content */
     MemorySyncRequirement vertex_attr_span[NV2A_VERTEXSHADER_ATTRIBUTES];
     bool vertex_attr_cow[NV2A_VERTEXSHADER_ATTRIBUTES];
@@ -1489,6 +1492,7 @@ void pgraph_vk_slot_retired(PGRAPHState *pg, int slot);
 /* Slots whose fences have signalled, retired without waiting, and the
  * global teardown when none is left in flight */
 void pgraph_vk_settle_poll(PGRAPHState *pg);
+bool pgraph_vk_next_slot_free(PGRAPHState *pg);
 void pgraph_vk_flush_draw(NV2AState *d);
 void pgraph_vk_begin_command_buffer(PGRAPHState *pg);
 void pgraph_vk_ensure_command_buffer(PGRAPHState *pg);

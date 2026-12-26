@@ -12,7 +12,7 @@ def function(name):
  a=m.start();b=source.index('{',a)+1;depth=1
  while depth:depth+=(source[b]=='{')-(source[b]=='}');b+=1
  return source[a:b]
-code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */','\n'.join(function(n) for n in ['poll_completed_draw_submissions','pgraph_vk_reclaim_retired_images','pgraph_vk_slot_retired','pgraph_vk_settle_poll','pgraph_vk_reclaim_command_buffer','pgraph_vk_wait_all_slots','eager_submit_after_draw']))
+code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */','\n'.join(function(n) for n in ['poll_completed_draw_submissions','pgraph_vk_reclaim_retired_images','pgraph_vk_slot_retired','pgraph_vk_settle_poll','pgraph_vk_reclaim_command_buffer','pgraph_vk_wait_all_slots','pgraph_vk_next_slot_free','eager_submit_after_draw']))
 has_objects='pgraph_vk_shader_objects_retire(r);' in source
 if (root/'hw/xbox/nv2a/pgraph/vk/shader-object.inc').exists():assert has_objects,'current SO owners lost their retirement consumer'
 code=code.replace('/* CAPABILITIES */',f'#define HAVE_SHADER_OBJECT_RETIRE {int(has_objects)}')

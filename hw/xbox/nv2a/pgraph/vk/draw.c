@@ -4130,6 +4130,25 @@ static void end_draw(PGRAPHState *pg)
     r->in_draw = false;
 }
 
+/* Whether the slot recorded after this one is free: handing the recording to
+ * the GPU early is worth no wait for it, which the next draw's begin would
+ * do. Asks, does not wait. */
+bool pgraph_vk_next_slot_free(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    int next = (r->slot + 1) % PGRAPH_VK_SLOTS;
+
+    if (r->slot_fence_pending[next] &&
+        ((int32_t)(r->slot_submit[next] - r->settled_submit) <= 0 ||
+         vkGetFenceStatus(r->device, r->slot_fence[next]) == VK_SUCCESS)) {
+        /* Completion is proved by a serial or fence. The next
+         * draw must not wait again for the already completed slot. */
+        r->slot_fence_pending[next] = false;
+        pgraph_vk_slot_retired(pg, next);
+    }
+    return !r->slot_fence_pending[next];
+}
+
 static void eager_submit_after_draw(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -4140,18 +4159,7 @@ static void eager_submit_after_draw(PGRAPHState *pg)
     const unsigned eager_draws = 128;
     if (r->in_command_buffer &&
         ++r->eager_draw_count >= eager_draws) {
-        int next = (r->slot + 1) % PGRAPH_VK_SLOTS;
-        bool slot_free = !r->slot_fence_pending[next];
-        if (!slot_free &&
-            ((int32_t)(r->slot_submit[next] - r->settled_submit) <= 0 ||
-             vkGetFenceStatus(r->device, r->slot_fence[next]) == VK_SUCCESS)) {
-            /* Completion is proved by a serial or fence. The next
-             * draw must not wait again for the already completed slot. */
-            r->slot_fence_pending[next] = false;
-            pgraph_vk_slot_retired(pg, next);
-            slot_free = true;
-        }
-        if (slot_free) {
+        if (pgraph_vk_next_slot_free(pg)) {
             r->eager_draw_count = 0;
             pgraph_vk_finish(pg, VK_FINISH_REASON_EAGER);
         } else {
@@ -4344,6 +4352,19 @@ static VertexCowCacheEntry *vertex_cow_extendable(PGRAPHVkState *r,
     return e;
 }
 
+/* Nothing reads an arena: neither this draw, nor the recording, nor what was
+ * submitted and has not run. Asks, does not wait. */
+static bool vertex_arena_free(PGRAPHVkState *r, unsigned slot)
+{
+    if (r->vertex_arena_pending & (1u << slot)) {
+        return false;
+    }
+    if ((int32_t)(r->vertex_arena_reader[slot] - r->settled_submit) > 0) {
+        poll_completed_draw_submissions(r);
+    }
+    return (int32_t)(r->vertex_arena_reader[slot] - r->settled_submit) <= 0;
+}
+
 /* A range that unsettled work reads: this draw reads a snapshot of it in an
  * arena (out), or, the arena exhausted, the mirror updated once everything
  * has settled. */
@@ -4380,7 +4401,7 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         out->lo = hit->addr;
         out->slot = hit->slot;
         out->arena_offset = hit->arena_offset;
-        r->vertex_arena_pending = true;
+        r->vertex_arena_pending |= 1u << hit->slot;
         /* No stale marking: reuse implies !dirty, so the set of
          * mirror-behind pages is unchanged. */
         return;
@@ -4398,7 +4419,7 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
     /* Snapshots persist across frames: the arena is append-only, so
      * appending needs no fence wait. Above 3/4 full, recycle only when all
      * submitted readers are already proved complete and this draw holds none. */
-    unsigned arena_slot = r->slot & 1;
+    unsigned arena_slot = r->vertex_arena_cur;
     StorageBuffer *arena = &r->vertex_arena[arena_slot];
     VertexCowCacheEntry *extend = NULL;
     if (!dirty) {
@@ -4438,7 +4459,7 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
             .slot = extend->slot,
             .arena_offset = extend->arena_offset,
         };
-        r->vertex_arena_pending = true;
+        r->vertex_arena_pending |= 1u << arena_slot;
         return;
     }
     /* A new non-coherent snapshot starts in its own flush atom, so making
@@ -4457,6 +4478,23 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
             r->vertex_arena_epoch[s]++;
             r->vertex_cow_tail[s] = 0;
         }
+        dst = 0;
+    }
+    if (dst + copy_size > arena->buffer_size &&
+        copy_size <= r->vertex_arena[arena_slot ^ 1].buffer_size &&
+        vertex_arena_free(r, arena_slot ^ 1)) {
+        /* Full: on in the other one, from its start. No draw finds what is
+         * in this one any more, so that it is free once the last that did
+         * has run, long before the other is full. */
+        r->vertex_arena_epoch[arena_slot]++;
+        r->vertex_cow_tail[arena_slot] = 0;
+        arena_slot ^= 1;
+        arena = &r->vertex_arena[arena_slot];
+        arena->buffer_offset = 0;
+        r->vertex_arena_dirty_start[arena_slot] = UINT64_MAX;
+        r->vertex_arena_epoch[arena_slot]++;
+        r->vertex_cow_tail[arena_slot] = 0;
+        r->vertex_arena_cur = arena_slot;
         dst = 0;
     }
     if (dst + copy_size > arena->buffer_size) {
@@ -4495,7 +4533,7 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
     out->lo = lo;
     out->slot = arena_slot;
     out->arena_offset = dst;
-    r->vertex_arena_pending = true;
+    r->vertex_arena_pending |= 1u << arena_slot;
     /* The mirror falls behind only where the guest wrote: a COW driven by
      * stale alone must not re-mark pages, or the stale set feeds itself. */
     if (dirty) {
@@ -4849,7 +4887,7 @@ static void bind_vertex_buffer(PGRAPHState *pg, uint16_t inline_map,
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    r->vertex_arena_pending = false;
+    r->vertex_arena_pending = 0;
 
     if (r->num_active_vertex_binding_descriptions == 0) {
         return;
@@ -4868,6 +4906,8 @@ static void bind_vertex_buffer(PGRAPHState *pg, uint16_t inline_map,
                 r->vertex_arena[r->vertex_attr_cow_slot[attr_idx]].buffer;
             offsets[i] = r->vertex_attr_cow_offset[attr_idx];
             r->vertex_arena_used = true;
+            r->vertex_arena_reader[r->vertex_attr_cow_slot[attr_idx]] =
+                r->submit_count + 1;
         } else {
             buffers[i] = r->storage_buffers[BUFFER_VERTEX_RAM].buffer;
             offsets[i] = offset + r->vertex_attribute_offsets[attr_idx];

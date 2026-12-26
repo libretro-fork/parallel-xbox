@@ -9,7 +9,7 @@ def function(source,name):
  while depth:depth+=(source[b]=='{')-(source[b]=='}');b+=1
  return source[m.start():b]
 structs=re.search(r'typedef struct VertexCowCacheEntry \{.*?\} VertexCowCacheEntry;',h,re.S)[0]+'\n'+re.search(r'typedef struct VertexCowDispatch \{.*?\} VertexCowDispatch;',s,re.S)[0]
-code=Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',structs).replace('/* PRODUCTION */',function(v,'pgraph_vk_vertex_cow_cache_invalidate')+'\n'+'\n'.join(function(s,n) for n in ['vertex_cow_remember','vertex_cow_contains','vertex_cow_lookup','vertex_cow_store','vertex_cow_extendable','vertex_cow_snapshot']))
+code=Path(__file__).with_suffix('.c').read_text().replace('/* TYPES */',structs).replace('/* PRODUCTION */',function(v,'pgraph_vk_vertex_cow_cache_invalidate')+'\n'+'\n'.join(function(s,n) for n in ['vertex_cow_remember','vertex_cow_contains','vertex_cow_lookup','vertex_cow_store','vertex_cow_extendable','vertex_arena_free','vertex_cow_snapshot']))
 env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')
 with tempfile.TemporaryDirectory(prefix='vk-cow-tail-',dir=r.parent) as directory:
  p=Path(directory);(p/'test.c').write_text(code);exe=Path(os.environ.get('VK_COW_BINARY',str(p/('test.exe' if os.name=='nt' else 'test'))))

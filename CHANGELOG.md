@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Vulkan: the thread that draws no longer waits for the GPU in the middle of a frame. Twice a frame it handed work over early while the GPU still had the work before it, and then stood still until that was done. The busier the GPU, by a high internal resolution or the frontend's upscaler, the longer: with a simulated GPU that takes 16 ms a frame, one of Dead or Alive 3 took 24 ms on a slow machine and now 17.
+- Vulkan: vertices a game changes while the GPU still reads the old ones no longer empty the whole pipeline when the 64 MB for their copies are full, every 14 frames in Dead or Alive 3, which is eight times a second at 120 fps. The two halves of it now take turns.
 - Tests: a workflow translates the dictionary's shaders to AIR, compares what they compute with a software Vulkan driver, and asks a Mac's Metal to take them.
 - Shaders for Metal: the core can write its shaders in Metal's binary format, AIR, with the geometry stage Metal lacks worked into the vertex stage. Nothing uses it yet: there is no Metal renderer to choose (`docs/metal-shaders.md`).
 - Direct3D 12: the shader translator's walk over a shader is a file of its own (`d3d/spv-llvm.h`), for a second translator to share. What Direct3D 12 is given is the same to the byte.
