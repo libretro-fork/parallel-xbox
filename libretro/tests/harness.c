@@ -511,18 +511,45 @@ static unsigned d12_kept_checked, d12_kept_changed;
  * wait is for what was submitted when the index was last used */
 static int bench;
 static UINT64 d12_index_value[3];
-static HANDLE d12_index_event;
+static ID3D12Fence *d12_nudge;
+static unsigned d12_nudges, d12_longest, d12_stuck;
+
+/* Until the harness's queue is through with what was signalled as value.
+ *
+ * vkd3d can leave a queue asleep that waits for another's fence: it sees that
+ * the fence is not there yet, and if it is signalled right then, before the
+ * queue is noted down as waiting, nobody wakes it. It is looked at again when
+ * any fence is signalled, so one is, where this takes long; to Direct3D that
+ * is nothing. What takes ten seconds all the same is the core's doing.
+ * Returns 0 then: the GPU may still be at it. */
+static int d12_wait(UINT64 value)
+{
+   static HANDLE ev;
+   static UINT64 n;
+   unsigned tries;
+   if (!ev)
+      ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+   for (tries = 0; tries < 100; tries++)
+   {
+      if (ID3D12Fence_GetCompletedValue(d12_fence) >= value)
+         return 1;
+      ID3D12Fence_SetEventOnCompletion(d12_fence, value, ev);
+      if (WaitForSingleObject(ev, 100) == WAIT_TIMEOUT)
+      {
+         d12_nudges++;
+         if (tries >= d12_longest)
+            d12_longest = tries + 1;
+         ID3D12Fence_Signal(d12_nudge, ++n);
+      }
+   }
+   if (!d12_stuck++)
+      printf("FAIL: a frame handed over was not drawn in ten seconds\n");
+   return 0;
+}
 
 static void d12_index_wait(unsigned i)
 {
-   if (!d12_index_event)
-      d12_index_event = CreateEventA(NULL, FALSE, FALSE, NULL);
-   if (ID3D12Fence_GetCompletedValue(d12_fence) < d12_index_value[i])
-   {
-      ID3D12Fence_SetEventOnCompletion(d12_fence, d12_index_value[i],
-            d12_index_event);
-      WaitForSingleObject(d12_index_event, INFINITE);
-   }
+   d12_wait(d12_index_value[i]);
 }
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n);
@@ -610,7 +637,9 @@ static int d12_setup(void)
                D3D12_COMMAND_LIST_TYPE_DIRECT, d12_alloc, NULL,
                &d12_IID_List, (void **)&d12_list))
        || FAILED(ID3D12Device_CreateFence(d12_dev, 0, D3D12_FENCE_FLAG_NONE,
-               &d12_IID_Fence, (void **)&d12_fence)))
+               &d12_IID_Fence, (void **)&d12_fence))
+       || FAILED(ID3D12Device_CreateFence(d12_dev, 0, D3D12_FENCE_FLAG_NONE,
+               &d12_IID_Fence, (void **)&d12_nudge)))
       return 0;
    ID3D12GraphicsCommandList_Close(d12_list);
    d12_iface.interface_type = RETRO_HW_RENDER_INTERFACE_D3D12;
@@ -678,8 +707,9 @@ static void d12_read(ID3D12Resource *d12_texture, unsigned w, unsigned h,
    UINT64 total = 0;
    unsigned char *p = NULL;
    unsigned y;
-   HANDLE ev;
    memset(px, 0, need);
+   if (d12_stuck)
+      return;
    /* the method returns its structure through a pointer */
    ((void (STDMETHODCALLTYPE *)(ID3D12Resource *, D3D12_RESOURCE_DESC *))
       (void *)d12_texture->lpVtbl->GetDesc)(d12_texture, &desc);
@@ -714,11 +744,8 @@ static void d12_read(ID3D12Resource *d12_texture, unsigned w, unsigned h,
    lists[0] = (ID3D12CommandList *)d12_list;
    ID3D12CommandQueue_ExecuteCommandLists(d12_queue, 1, lists);
    ID3D12CommandQueue_Signal(d12_queue, d12_fence, ++d12_fence_value);
-   ev = CreateEventA(NULL, FALSE, FALSE, NULL);
-   if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(d12_fence, d12_fence_value,
-               ev)))
-      WaitForSingleObject(ev, 10000);
-   CloseHandle(ev);
+   if (!d12_wait(d12_fence_value))
+      return; /* the buffer stays: the GPU may write to it yet */
    if (SUCCEEDED(ID3D12Resource_Map(buf, 0, NULL, (void **)&p)))
    {
       for (y = 0; y < h && y < desc.Height; y++)
@@ -3646,7 +3673,9 @@ int main(int argc, char **argv)
    {
       printf("d3d12_interface=%u frames_kept=%u changed=%u\n",
             d12_iface.interface_version, d12_kept_checked, d12_kept_changed);
-      if (d12_kept_changed)
+      if (d12_nudges)
+         printf("d3d12_nudges=%u longest=%u\n", d12_nudges, d12_longest);
+      if (d12_kept_changed || d12_stuck)
          fail = 1;
    }
 #endif

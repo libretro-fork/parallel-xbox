@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Tests: the texture quality scenarios count the guest's frames, not the frontend's. On a busy machine with a software GPU the guest is behind at 4x, and the test looked before the picture was there.
+- Tests: the harness for Direct3D 12 no longer crashes in one run of thirty. vkd3d can leave a queue asleep that waits for another's fence; after ten seconds the harness let go of memory that was still to be written. It wakes the queue now, and a frame of the core's that does not come fails the run.
 - Direct3D 12, Dead or Alive 3: the CPU's work and the GPU's overlap, as on Vulkan: the next frame is drawn while the console's GPU would wait to show the last one (`docs/draw-ahead.md`). Where the GPU is not what a frame waits for it takes about a fifth less time. The pictures are the same to the pixel.
 - Direct3D 12: the last draws of a frame go to the GPU at its end. They could stay behind until the next picture was handed to the frontend.
 - Sound: when two voices ended in the same 32 samples the game was told of the second alone at first, and a command it wrote just then could take the place of what it was to be told.
