@@ -2477,6 +2477,9 @@ fi
 
 # Force LOD0 preserves a sub-native edge in a mixed GPU/RAM cube. The two
 # coordinates address the same native texel; only the scaled path separates them.
+# The frames here and below are the ROM's own count (0x30000c), as for the
+# overlay: at four times the size a busy host's software Vulkan leaves the guest
+# some tens of them behind the frontend's.
 for quality_api in vk gl; do
   quality_args="--vulkan --opt xemu_renderer=vulkan"
   quality_scales="1 2 4"
@@ -2491,7 +2494,8 @@ for quality_api in vk gl; do
       timeout 300 $h "$core" "$work/sysg" $gpu $quality_args \
         --opt xemu_memory=64 --opt xemu_surface_scale=$quality_scale \
         --opt xemu_force_texture_lod0=$quality_option \
-        --opt xemu_force_quality_filtering=$quality_option --frames 4440 --strict \
+        --opt xemu_force_quality_filtering=$quality_option \
+        --guest-frames 0x30000c --frames 4440 --strict \
         --pixel 2730 --pixel 2750 --pixel 2770 \
         --pixel 3820 --pixel 3860 --pixel 3900 --pixel 3940 \
         --pixel 4040 --pixel 4080 --pixel 4120 \
@@ -2542,7 +2546,8 @@ for independent_api in vk gl; do
     independent_log="$work/gpu-quality-independent-$independent_api-$independent_lod.txt"
     set +e
     timeout 300 $h "$core" "$work/sysg" $gpu $independent_args \
-      --opt xemu_memory=64 --opt xemu_surface_scale=2 --frames 4160 --strict \
+      --opt xemu_memory=64 --opt xemu_surface_scale=2 \
+      --guest-frames 0x30000c --frames 4160 --strict \
       --opt xemu_force_texture_lod0=$independent_lod \
       --opt xemu_force_quality_filtering=$independent_af \
       --pixel 3450 --pixel 3510 --pixel 3570 --pixel 3820 --pixel 4040 --pixel 4080 \
