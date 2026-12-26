@@ -13,12 +13,20 @@
  * objects (Makefile: seedshaders), so it reads the states with the core's
  * own generators.
  *
- *   seedshaders <shader_seeds.bin> [out dir [sm3]]
+ *   seedshaders <shader_seeds.bin> [out dir [sm3 | air]]
  *
  * With an out dir, each distinct module is written there as NNNNN_<stage>.spv
  * with its .glsl, for spirv-val or a comparison with another compiler, and
  * each shader model 3 one as sm3_NNNNN_<stage>.sm3 (the tokens). A third
- * argument sm3 does that pass alone.
+ * argument sm3 does that pass alone. With air the pass is Metal's alone:
+ * each state's stages as the Direct3D front has them for that renderer, and
+ * what it draws with until they are built (the pixel stage that works the
+ * combiners out as it runs, the vertex stage that runs any program), as
+ * NNNNN.spv, each to AIR (d3d/spv-air.c), vertex and geometry stage as the
+ * one function they become; and states.txt, a line for each state: vertex,
+ * geometry (or -) and pixel module, and whether its vertices are points;
+ * and programs.bin, the vertex programs met, for the stage that runs any.
+ * test-spv-air-gpu.py runs both.
  * Exit 1 on any failure. Plain C11 (the core's headers want it).
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -27,8 +35,11 @@
 #include "hw/xbox/nv2a/pgraph/glsl/motion.h"
 #include "hw/xbox/nv2a/pgraph/spv/glslc.h"
 #include "hw/xbox/nv2a/pgraph/d3d/spv-sm3.h"
+#include "hw/xbox/nv2a/pgraph/d3d/spv-air.h"
+#include "hw/xbox/nv2a/pgraph/d3d11/points.h"
 #include "sm3-run.h"
 #include <encodings/deflate.h>
+#include <encodings/xxh3.h>
 #include <stdio.h>
 
 /* The dictionary and seed file layouts (hw/xbox/nv2a/pgraph/seed.c) */
@@ -41,7 +52,7 @@ typedef struct { uint32_t id, itemsize, count, reserved; } SeedSection;
 #define SECTION_VK_STATES 3
 
 static int fails, total, unique;
-static bool sm3, sm3_only;
+static bool sm3, sm3_only, air_only;
 static const char *out_dir;
 static GHashTable *seen;
 
@@ -345,6 +356,207 @@ static void compile_state_sm3(const char *game, const ShaderState *st)
                 "psh-sm3");
 }
 
+/* --- The Metal renderer's --------------------------------------------------- */
+
+typedef struct AirModule {
+    unsigned number;
+    uint32_t *words;
+    size_t num_words;
+} AirModule;
+
+static GHashTable *air_modules, *air_states;
+static size_t air_bytes, air_largest;
+static FILE *air_programs;
+
+static AirModule *air_module(const char *game, GlslcStage stage, MString *src)
+{
+    GlslcOptions opts = { .emit_layout = true };
+    char *key = g_compute_checksum_for_string(G_CHECKSUM_SHA1,
+                                              mstring_get_str(src), -1);
+    AirModule *m = g_hash_table_lookup(air_modules, key);
+    GlslcResult r;
+
+    if (m) {
+        mstring_unref(src);
+        g_free(key);
+        return m;
+    }
+    m = g_malloc0(sizeof(*m));
+    m->number = ++unique;
+    if (glslc_compile(stage, mstring_get_str(src), &opts, &r)) {
+        m->num_words = r.num_words;
+        m->words = g_malloc(r.num_words * 4);
+        memcpy(m->words, r.words, r.num_words * 4);
+        glslc_result_free_words(&r);
+        free(r.uniforms.members);
+        free(r.push_constants.members);
+    } else {
+        fails++;
+        printf("FAIL %s air %05u line %d: %s\n", game, m->number,
+               r.error_line, r.error);
+    }
+    if (out_dir) {
+        char *name = g_strdup_printf("%s/%05u.%s", out_dir, m->number,
+                                     m->words ? "spv" : "glsl");
+        FILE *f = fopen(name, "wb");
+
+        if (f) {
+            if (m->words) {
+                fwrite(m->words, 4, m->num_words, f);
+            } else {
+                fputs(mstring_get_str(src), f);
+            }
+            fclose(f);
+        }
+        g_free(name);
+    }
+    g_hash_table_insert(air_modules, key, m);
+    mstring_unref(src);
+    return m;
+}
+
+static void air_library(const char *game, const char *name, int ok,
+                        SpvAirResult *r)
+{
+    total++;
+    if (!ok) {
+        fails++;
+        printf("FAIL %s %s: %s\n", game, name, r->error);
+        return;
+    }
+    air_bytes += r->size;
+    air_largest = MAX(air_largest, r->size);
+    if (out_dir) {
+        char *path = g_strdup_printf("%s/%s.metallib", out_dir, name);
+        FILE *f = fopen(path, "wb");
+
+        if (f) {
+            fwrite(r->bytes, 1, r->size, f);
+            fclose(f);
+        }
+        g_free(path);
+    }
+    free(r->bytes);
+}
+
+/* as binding_build has them (hw/xbox/nv2a/pgraph/d3d11/shaders.c); any:
+ * the vertex stage that runs any program */
+static void compile_state_air(const char *game, const ShaderState *st,
+                              bool any)
+{
+    bool need_gs = pgraph_glsl_need_geom(&st->geom);
+    bool points = st->geom.primitive_mode == PRIM_TYPE_POINTS;
+    GenVshGlslOptions v = { .vulkan = true, .prefix_outputs = need_gs,
+                            .ubo_binding = 0 };
+    GenPshGlslOptions p = { .vulkan = true, .ubo_binding = 0,
+                            .tex_binding = 0, .depth24_float = true };
+    GenGeomGlslOptions g = { .vulkan = true };
+    AirModule *vs, *gs = NULL, *ps;
+    MString *src;
+    SpvAirResult r;
+    char *line, *name;
+
+    if (need_gs) {
+        gs = air_module(game, GLSLC_STAGE_GEOMETRY,
+                        pgraph_glsl_gen_geom(&st->geom, g));
+    }
+    src = any ? pgraph_glsl_gen_vsh_interpreter_dynamic(&st->vsh, v)
+              : pgraph_glsl_gen_vsh(&st->vsh, v);
+    vs = air_module(game, GLSLC_STAGE_VERTEX,
+                    points ? points_as_quads(src, true, st->psh.point_sprite)
+                           : src);
+    src = source_replace(pgraph_glsl_gen_psh(&st->psh, p),
+                         "ivec2 surfaceScale", "vec2 surfaceScale");
+    ps = air_module(game, GLSLC_STAGE_FRAGMENT,
+                    points ? points_as_quads(src, false, false) : src);
+    if (!vs->words || !ps->words || (gs && !gs->words)) {
+        return;
+    }
+    line = gs ? g_strdup_printf("%05u %05u %05u 0", vs->number, gs->number,
+                                ps->number)
+              : g_strdup_printf("%05u - %05u %d", vs->number, ps->number,
+                                points);
+    if (g_hash_table_contains(air_states, line)) {
+        g_free(line);
+        return;
+    }
+    g_hash_table_add(air_states, line);
+    name = gs ? g_strdup_printf("%05u_%05u", vs->number, gs->number)
+              : g_strdup_printf("%05u_%s", vs->number, points ? "p" : "-");
+    if (!g_hash_table_contains(seen, name)) {
+        g_hash_table_add(seen, name);
+        air_library(game, name,
+                    spv_to_air_vertex(vs->words, vs->num_words,
+                                      gs ? gs->words : NULL,
+                                      gs ? gs->num_words : 0,
+                                      points ? SPV_AIR_POINTS : 0, &r), &r);
+    } else {
+        g_free(name);
+    }
+    name = g_strdup_printf("%05u", ps->number);
+    if (!g_hash_table_contains(seen, name)) {
+        g_hash_table_add(seen, name);
+        air_library(game, name,
+                    spv_to_air_fragment(ps->words, ps->num_words, 0, &r), &r);
+    } else {
+        g_free(name);
+    }
+}
+
+/* A program as that stage's uniform block has it: its flags, its code */
+static void air_program(const VshState *vsh)
+{
+    uint8_t row[4 + VSH_INTERPRETER_FLAGS_OFFSET];
+    uint32_t flags = pgraph_glsl_vsh_interpreter_flags(vsh);
+    char *key;
+
+    memcpy(row, &flags, 4);
+    memcpy(row + 4, vsh->programmable.program_data,
+           VSH_INTERPRETER_FLAGS_OFFSET);
+    key = g_strdup_printf("program %016" PRIx64,
+                          (uint64_t)xxh3_64(row, sizeof(row), 0));
+    if (g_hash_table_contains(seen, key)) {
+        g_free(key);
+        return;
+    }
+    g_hash_table_add(seen, key);
+    if (air_programs) {
+        fwrite(row, 1, sizeof(row), air_programs);
+    }
+}
+
+static void compile_states_air(const char *game, const ShaderState *st)
+{
+    ShaderState s = *st;
+
+    pgraph_glsl_psh_migrate_seed(&s.psh);
+    compile_state_air(game, &s, false);
+    if (!s.vsh.is_fixed_function) {
+        air_program(&s.vsh);
+        compile_state_air(game, &s, true);
+    }
+    if (pgraph_glsl_psh_canonicalize_dynamic(&s.psh)) {
+        compile_state_air(game, &s, false);
+    }
+}
+
+static void air_write_states(void)
+{
+    char *path = g_strdup_printf("%s/states.txt", out_dir);
+    FILE *f = fopen(path, "w");
+    GHashTableIter it;
+    gpointer key;
+
+    g_hash_table_iter_init(&it, air_states);
+    while (f && g_hash_table_iter_next(&it, &key, NULL)) {
+        fprintf(f, "%s\n", (const char *)key);
+    }
+    if (f) {
+        fclose(f);
+    }
+    g_free(path);
+}
+
 static void compile_state_variant(const char *game, const ShaderState *st)
 {
     bool need_gs = pgraph_glsl_need_geom(&st->geom);
@@ -387,6 +599,10 @@ static void compile_state(const char *game, const ShaderState *st)
 {
     /* (the Direct3D 9 renderer has none of the OpenGL one's tuning) */
     boost_gl = false;
+    if (air_only) {
+        compile_states_air(game, st);
+        return;
+    }
     sm3 = true;
     compile_state_variant(game, st);
     boost_gl = true;
@@ -445,6 +661,15 @@ int main(int argc, char **argv)
     }
     out_dir = argc > 2 ? argv[2] : NULL;
     sm3_only = argc > 3 && !strcmp(argv[3], "sm3");
+    air_only = argc > 3 && !strcmp(argv[3], "air");
+    air_modules = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    air_states = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    if (air_only && out_dir) {
+        char *path = g_strdup_printf("%s/programs.bin", out_dir);
+
+        air_programs = fopen(path, "wb");
+        g_free(path);
+    }
     seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     gchar *dict;
     gsize len;
@@ -492,6 +717,16 @@ int main(int argc, char **argv)
         printf("shader model 3: %u compared with their plain translation, "
                "the longest %u instructions, %u registers at most\n",
                sm3_compared, sm3_most, sm3_temps);
+    }
+    if (air_only) {
+        if (out_dir) {
+            air_write_states();
+        }
+        if (air_programs) {
+            fclose(air_programs);
+        }
+        printf("AIR: %u states, %d libraries, %zu bytes, the largest %zu\n",
+               g_hash_table_size(air_states), total, air_bytes, air_largest);
     }
     printf("%d shaders, %d distinct, %d failed\n", total, unique, fails);
     return fails != 0 || total == 0;

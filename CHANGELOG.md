@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Shaders for Metal: the core can write its shaders in Metal's binary format, AIR, with the geometry stage Metal lacks worked into the vertex stage. Nothing uses it yet: there is no Metal renderer to choose (`docs/metal-shaders.md`).
 - Direct3D 12: the shader translator's walk over a shader is a file of its own (`d3d/spv-llvm.h`), for a second translator to share. What Direct3D 12 is given is the same to the byte.
 - macOS: the Vulkan renderer gives its inline vertex buffers' sizes in Vulkan's own type. The one they had is as wide there but another, and newer compilers refuse that.
 - Vulkan: vertices a game writes every frame no longer make the emulated CPU fault at every page of them, every frame, for the renderer to see that they changed: such pages are compared with what they held instead. In a Dead or Alive 3 fight at Unlocked FPS 120 that was 160 faults a frame, now 13, and a frame takes 17% less time on a slow machine.

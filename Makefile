@@ -246,6 +246,7 @@ $(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/vsh.o $(CORE_DIR)/hw/xbox/nv2a/pgraph/spv/ps
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-sm3.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
+$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-air.o: GROUP_CFLAGS := $(CFLAGS_SYSTEM) -I$(CORE_DIR)/deps/spirv-headers/include
 $(OBJS_VSH):      GROUP_CFLAGS := $(CFLAGS_VSH)
 # MinGW's __try1/__except1 (util/oslib-win32.c) put the exception handler's
 # directives in .text, which the assembler rejects in a function's own
@@ -523,7 +524,7 @@ SEEDSHADERS := $(CORE_DIR)/libretro/tests/seedshaders$(if $(filter win,$(platfor
 SEEDSHADERS_OBJS := $(call obj,$(addprefix $(CORE_DIR)/hw/xbox/nv2a/pgraph/, \
 		glsl/common.c glsl/geom.c glsl/motion.c glsl/psh.c glsl/shaders.c glsl/vsh.c \
 		glsl/vsh-ff.c glsl/vsh-prog.c glsl/uniform-cache.c texture.c swizzle.c \
-		d3d/spv-sm3.c)) \
+		d3d/spv-sm3.c d3d/spv-air.c)) \
 	$(OBJS_GLSLC) $(OBJS_VSH) $(OBJS_GLIB) $(OBJS_LRCOMMON)
 $(SEEDSHADERS): $(CORE_DIR)/libretro/tests/seedshaders.c $(SEEDSHADERS_OBJS) \
 		$(LIBQEMUUTIL) $(filter %.a,$(DEPS_LIBS))
@@ -567,6 +568,27 @@ $(SPVDXILTEST): $(CORE_DIR)/libretro/tests/test-spv-dxil.c \
 		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c
 spvdxiltest: $(SPVDXILTEST)
 	$(SPVDXILTEST) $(CORE_DIR)/libretro/tests/data/spv-dxbc
+
+# SPIR-V to AIR, Metal's, against the same modules (libretro/tests/test-spv-air.c)
+SPVAIRTEST := $(CORE_DIR)/libretro/tests/spvairtest$(if $(filter win,$(platform)),.exe,)
+SPVAIRTEST_GC := -Wl,--gc-sections
+ifeq ($(platform),osx)
+SPVAIRTEST_GC := -Wl,-dead_strip
+endif
+$(SPVAIRTEST): $(CORE_DIR)/libretro/tests/test-spv-air.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-air.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-air.h \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-llvm.h
+	$(CC) -O2 $(ARCH_CFLAGS) $(OSX_ARCH_FLAGS) -ffunction-sections -I$(CORE_DIR) \
+		-I$(CORE_DIR)/libretro-common/include \
+		-isystem $(CORE_DIR)/deps/spirv-headers/include -o $@ \
+		$(CORE_DIR)/libretro/tests/test-spv-air.c \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-air.c \
+		$(CORE_DIR)/libretro-common/hash/lrc_hash.c \
+		$(CORE_DIR)/libretro-common/features/features_cpu.c \
+		$(CORE_DIR)/libretro-common/compat/compat_strl.c $(SPVAIRTEST_GC)
+spvairtest: $(SPVAIRTEST)
+	$(SPVAIRTEST) $(CORE_DIR)/libretro/tests/data/spv-dxbc
 
 # SPIR-V to Direct3D 9 shader model 3 on shaders with known answers
 # (libretro/tests/test-spv-sm3.c): the core's compiler, the translator and
@@ -612,7 +634,7 @@ $(QCOWINPUTTEST): $(CORE_DIR)/libretro/tests/test-qcow2-input-view.c \
 qcowinputtest: $(QCOWINPUTTEST)
 .PHONY: qcowinputtest
 
-.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest spvsm3test fileiotest FORCE spvdxbctest spvdxiltest
+.PHONY: all clean dspdiff dspnative dsprelative dsploops dspprogram dspregisterloops dspcompare dspstartup dsptcc dsplogical dspstatus dspbudget seedshaders s3tctest spvsm3test fileiotest FORCE spvdxbctest spvdxiltest spvairtest
 
 -include $(ALL_OBJECTS:.o=.d)
 
