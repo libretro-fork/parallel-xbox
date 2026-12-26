@@ -20,6 +20,12 @@
  *                       run time; exit 3 when there is no Vulkan device)
  *     --vulkan-v1       the same, as a frontend that knows only version 1
  *                       of the context negotiation interface
+ *     --metal           (Linux) Metal, by the stand-in the core was built
+ *                       with (HAVE_METAL=1; HARNESS_METAL names it)
+ *     --metal-one-index the same, without threaded video
+ *     --metal-new-queue N
+ *                       before run N the context goes and comes back with
+ *                       another command queue
  *     --wav FILE        write the audio
  *     --hash-video      read back every frame and hash it
  *     --opt key=value   a core option
@@ -38,6 +44,8 @@
  *     --stick F:X:Y[:LEN]  hold the left stick at X,Y (the right at -X,-Y)
  *                       for LEN runs from run F, on --pad-port's port
  *     --lstick F:X:Y[:LEN]  as --stick, the right stick left centred
+ *     --shots-shown     a shot is what is shown at its run's end, a frame
+ *                       shown again too
  *     --shot N FILE     write run N's frame to FILE as a PPM (the next
  *                       new frame, when run N repeats one)
  *     --pixel F[:X:Y]   sample the shown picture at X,Y (default centre)
@@ -714,6 +722,143 @@ static void d12_read(ID3D12Resource *d12_texture, unsigned w, unsigned h,
 }
 #endif
 static int use_d3d12; /* with use_d3d11: the frame paths are shared */
+static int use_metal; /* likewise */
+#ifndef _WIN32
+/* --metal: the stand-in for Metal (metal/mtlsim.c), which the core has to be
+ * built with (HAVE_METAL=1), and the render interface as RetroArch has it
+ * with threaded video, with three sync indices; --metal-one-index: without.
+ * A frame's texture stays the frontend's until the core has waited for its
+ * index: each is read again then and compared. */
+#include "../../libretro-common/include/libretro_metal.h"
+#include "metal/mtlsim_host.h"
+static struct retro_hw_render_interface_metal mt_iface;
+static unsigned mt_index, mt_indices = 3;
+static void *mt_texture;
+static struct
+{
+   void *tex;
+   unsigned w, h;
+   uint64_t hash;
+} mt_kept[3];
+static unsigned mt_kept_checked, mt_kept_changed;
+static id (*mt_new_device)(void);
+static int (*mt_size)(id, unsigned *, unsigned *);
+static void (*mt_read)(id, id, unsigned, unsigned, unsigned char *);
+static void (*mt_counts)(MtlsimCounts *);
+static id (*mt_send)(id, SEL);
+static SEL (*mt_sel)(const char *);
+static uint64_t fnv(uint64_t h, const void *p, size_t n);
+static int mt_queue_at = -1; /* --metal-new-queue */
+
+static void mt_kept_check(unsigned i)
+{
+   unsigned char *px;
+   size_t need = (size_t)mt_kept[i].w * mt_kept[i].h * 4;
+   if (!mt_kept[i].tex)
+      return;
+   px = (unsigned char *)malloc(need);
+   mt_read((id)mt_iface.command_queue, (id)mt_kept[i].tex, mt_kept[i].w,
+         mt_kept[i].h, px);
+   mt_kept_checked++;
+   if (fnv(0, px, need) != mt_kept[i].hash)
+      mt_kept_changed++;
+   free(px);
+   mt_send((id)mt_kept[i].tex, mt_sel("release"));
+   mt_kept[i].tex = NULL;
+}
+
+static void mt_set_texture(void *handle, void *texture)
+{
+   (void)handle;
+   mt_texture = texture;
+}
+
+static unsigned mt_get_sync_index(void *handle)
+{
+   (void)handle;
+   return mt_index;
+}
+
+static unsigned mt_get_sync_index_mask(void *handle)
+{
+   (void)handle;
+   return (1u << mt_indices) - 1;
+}
+
+static void mt_wait_sync_index(void *handle)
+{
+   (void)handle;
+   mt_kept_check(mt_index);
+}
+
+static void mt_new_queue(void)
+{
+   mt_iface.command_queue = mt_send((id)mt_iface.device,
+         mt_sel("newCommandQueue"));
+}
+
+static int mt_setup(void)
+{
+   const char *name = getenv("HARNESS_METAL");
+   void *lib = dlopen(name ? name : "libmtlsim.so", RTLD_NOW | RTLD_GLOBAL);
+   if (!lib)
+   {
+      fprintf(stderr, "harness: %s\n", dlerror());
+      return 0;
+   }
+   mt_new_device = (id (*)(void))dlsym(lib, "mtlsim_device");
+   mt_size = (int (*)(id, unsigned *, unsigned *))dlsym(lib,
+         "mtlsim_texture_size");
+   mt_read = (void (*)(id, id, unsigned, unsigned, unsigned char *))dlsym(
+         lib, "mtlsim_texture_read");
+   mt_counts = (void (*)(MtlsimCounts *))dlsym(lib, "mtlsim_counts");
+   mt_send = (id (*)(id, SEL))dlsym(lib, "objc_msgSend");
+   mt_sel = (SEL (*)(const char *))dlsym(lib, "sel_registerName");
+   mt_iface.interface_type = RETRO_HW_RENDER_INTERFACE_METAL;
+   mt_iface.interface_version = RETRO_HW_RENDER_INTERFACE_METAL_VERSION;
+   mt_iface.device = mt_new_device();
+   mt_iface.set_texture = mt_set_texture;
+   mt_iface.get_sync_index = mt_get_sync_index;
+   mt_iface.get_sync_index_mask = mt_get_sync_index_mask;
+   mt_iface.wait_sync_index = mt_wait_sync_index;
+   mt_new_queue();
+   return 1;
+}
+
+static void mt_frame(unsigned w, unsigned h, unsigned char **out)
+{
+   static unsigned char *px;
+   static size_t cap;
+   size_t need = (size_t)w * h * 4;
+   unsigned x, tw, th;
+   *out = NULL;
+   if (!mt_texture || !mt_size((id)mt_texture, &tw, &th) || tw < w || th < h)
+   {
+      fprintf(stderr, "harness: no Metal texture of %ux%u\n", w, h);
+      return;
+   }
+   if (need > cap)
+   {
+      px = (unsigned char *)realloc(px, need);
+      cap = need;
+   }
+   mt_read((id)mt_iface.command_queue, (id)mt_texture, w, h, px);
+   mt_kept_check(mt_index); /* a core that waited has none here */
+   mt_kept[mt_index].tex  = mt_send((id)mt_texture, mt_sel("retain"));
+   mt_kept[mt_index].w    = w;
+   mt_kept[mt_index].h    = h;
+   mt_kept[mt_index].hash = fnv(0, px, need);
+   mt_index = (mt_index + 1) % mt_indices;
+   for (x = 0; x < w * h; x++)
+   {
+      unsigned char *p = px + (size_t)x * 4, t = p[0];
+      p[0] = p[2];
+      p[2] = t;
+      p[3] = 255;
+   }
+   *out = px;
+}
+#endif
 static int use_d3d9;  /* likewise */
 static int vulkan_v1; /* --vulkan-v1: negotiation interface version 1 */
 static int vulkan_refuse_negotiation;
@@ -732,10 +877,49 @@ static int hash_video;
 static long guest_clock_addr = -1;
 static int guest_target;
 static unsigned char pixel_done[64];
-#define MAX_SHOTS 32
+#define MAX_SHOTS 1024
 static int shot_at[MAX_SHOTS], nshots;
 static char shot_done[MAX_SHOTS];
 static const char *shot_path[MAX_SHOTS];
+/* --shots-shown: a shot is of what is shown at the end of its run, were the
+ * frame a new one or not */
+static int shots_shown;
+static unsigned char *shown_pic;
+static unsigned shown_w, shown_h;
+
+static void shown_keep(const unsigned char *px, unsigned w, unsigned h,
+      int bottom_up)
+{
+   unsigned x, y;
+   if (!shots_shown)
+      return;
+   shown_pic = (unsigned char *)realloc(shown_pic, (size_t)w * h * 3);
+   shown_w = w;
+   shown_h = h;
+   for (y = 0; y < h; y++)
+      for (x = 0; x < w; x++)
+         memcpy(shown_pic + ((size_t)y * w + x) * 3,
+               px + ((size_t)(bottom_up ? h - 1 - y : y) * w + x) * 4, 3);
+}
+
+static void shown_write(int run)
+{
+   int k;
+   for (k = 0; shots_shown && shown_pic && k < nshots; k++)
+   {
+      FILE *f;
+      if (shot_done[k] || run < shot_at[k])
+         continue;
+      shot_done[k] = 1;
+      f = fopen(shot_path[k], "wb");
+      if (f)
+      {
+         fprintf(f, "P6\n%u %u\n255\n", shown_w, shown_h);
+         fwrite(shown_pic, 3, (size_t)shown_w * shown_h, f);
+         fclose(f);
+      }
+   }
+}
 /* --pixel: the centre of the picture shown, and its value after given runs */
 #define MAX_PIXELS 64
 static int pixel_at[MAX_PIXELS], npixels;
@@ -1893,7 +2077,8 @@ static bool env_cb(unsigned cmd, void *data)
          *(unsigned *)data = 2;
          return true;
       case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-         *(unsigned *)data = use_d3d9 ? RETRO_HW_CONTEXT_D3D9
+         *(unsigned *)data = use_metal ? RETRO_HW_CONTEXT_METAL
+                           : use_d3d9 ? RETRO_HW_CONTEXT_D3D9
                            : use_d3d12 ? RETRO_HW_CONTEXT_D3D12
                            : use_d3d11 ? RETRO_HW_CONTEXT_D3D11
                            : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
@@ -1906,7 +2091,8 @@ static bool env_cb(unsigned cmd, void *data)
       {
          struct retro_hw_render_callback *cb =
             (struct retro_hw_render_callback *)data;
-         if (cb->context_type != (use_d3d9 ? RETRO_HW_CONTEXT_D3D9
+         if (cb->context_type != (use_metal ? RETRO_HW_CONTEXT_METAL
+                                : use_d3d9 ? RETRO_HW_CONTEXT_D3D9
                                 : use_d3d12 ? RETRO_HW_CONTEXT_D3D12
                                 : use_d3d11 ? RETRO_HW_CONTEXT_D3D11
                                 : use_vulkan ? RETRO_HW_CONTEXT_VULKAN
@@ -2002,6 +2188,14 @@ static bool env_cb(unsigned cmd, void *data)
          {
             *(const struct retro_hw_render_interface **)data =
                (const struct retro_hw_render_interface *)&d11_iface;
+            return true;
+         }
+#endif
+#ifndef _WIN32
+         if (use_metal)
+         {
+            *(const struct retro_hw_render_interface **)data =
+               (const struct retro_hw_render_interface *)&mt_iface;
             return true;
          }
 #endif
@@ -2126,6 +2320,10 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
       else if (use_d3d11)
          d11_frame(data, w, h, pitch, &vpx);
       else
+#else
+      if (use_metal)
+         mt_frame(w, h, &vpx);
+      else
 #endif
       {
          vk_frame(w, h, hash_video ? &vpx : NULL);
@@ -2140,6 +2338,7 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
          return;
       video_hash = fnv(video_hash, vpx, (size_t)w * h * 4);
       sample_pixels(vpx, w, h, 0);
+      shown_keep(vpx, w, h, 0);
       {
          const unsigned char *c = vpx + ((size_t)(h / 2) * w + w / 2) * 4;
          shown_px = ((long)c[0] << 16) | (c[1] << 8) | c[2];
@@ -2150,7 +2349,7 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
          FILE *f;
          /* a run that shows the frame before again has none to write:
           * the next new one is taken */
-         if (run_no_cb < shot_at[k] || shot_done[k])
+         if (run_no_cb < shot_at[k] || shot_done[k] || shots_shown)
             continue;
          shot_done[k] = 1;
          f = fopen(shot_path[k], "wb");
@@ -2183,6 +2382,7 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
       p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
       video_hash = fnv(video_hash, px, need);
       sample_pixels(px, w, h, 1);
+      shown_keep(px, w, h, 1);
       {
          const unsigned char *c = px + ((size_t)(h - 1 - h / 2) * w + w / 2) * 4;
          shown_px = ((long)c[0] << 16) | (c[1] << 8) | c[2];
@@ -2193,7 +2393,7 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
          FILE *f;
          /* a run that shows the frame before again has none to write:
           * the next new one is taken */
-         if (run_no_cb < shot_at[k] || shot_done[k])
+         if (run_no_cb < shot_at[k] || shot_done[k] || shots_shown)
             continue;
          shot_done[k] = 1;
          f = fopen(shot_path[k], "wb");
@@ -2777,6 +2977,14 @@ int main(int argc, char **argv)
 #endif
       else if (!strcmp(argv[i], "--d3d9"))
          use_d3d11 = use_d3d9 = 1;
+      else if (!strcmp(argv[i], "--metal"))
+         use_d3d11 = use_metal = 1;
+#ifndef _WIN32
+      else if (!strcmp(argv[i], "--metal-one-index"))
+         use_d3d11 = use_metal = mt_indices = 1;
+      else if (!strcmp(argv[i], "--metal-new-queue") && i + 1 < argc)
+         mt_queue_at = atoi(argv[++i]);
+#endif
       else if (!strcmp(argv[i], "--upscaler"))
          use_upscaler = 1;
       else if (!strcmp(argv[i], "--upscaler-from") && i + 1 < argc)
@@ -2850,6 +3058,8 @@ int main(int argc, char **argv)
          verify_load = 1;
       else if (!strcmp(argv[i], "--min-speed") && i + 1 < argc)
          min_speed = atof(argv[++i]);
+      else if (!strcmp(argv[i], "--shots-shown"))
+         shots_shown = 1;
       else if (!strcmp(argv[i], "--shot") && i + 2 < argc && nshots < MAX_SHOTS)
       {
          shot_at[nshots] = atoi(argv[++i]);
@@ -2938,6 +3148,10 @@ int main(int argc, char **argv)
       fbo_setup();
    }
 
+#ifndef _WIN32
+   if (use_metal && !mt_setup())
+      return 3;
+#endif
 #ifdef _WIN32
    /* before the core is there: a software Vulkan under vkd3d wants the
     * address space as a fresh process has it */
@@ -3053,6 +3267,18 @@ int main(int argc, char **argv)
    }
    for (run_no = 0; run_no < frames; run_no++)
    {
+#ifndef _WIN32
+      if (use_metal && run_no == mt_queue_at)
+      {
+         unsigned k;
+         for (k = 0; k < 3; k++)
+            mt_kept_check(k);
+         hw.context_destroy();
+         mt_texture = NULL;
+         mt_new_queue();
+         hw.context_reset();
+      }
+#endif
       int64_t a, d;
       /* the frame the oracles count in: the run, or the guest's own */
       int clock = run_no;
@@ -3179,6 +3405,7 @@ int main(int argc, char **argv)
       run_video_dupe = 0;
       batches_this_run = 0;
       p_run();
+      shown_write(clock);
       if (run_no == die_after)
          _exit(9);
       d = now_us() - a;
@@ -3402,6 +3629,17 @@ int main(int argc, char **argv)
    }
 #endif
 #ifndef _WIN32
+   if (use_metal)
+   {
+      MtlsimCounts c;
+      mt_counts(&c);
+      printf("metal: frames_kept=%u changed=%u errors=%u passes=%u draws=%u "
+            "pipelines=%u at_draw=%u waits=%u\n", mt_kept_checked,
+            mt_kept_changed, c.errors, c.passes, c.draws, c.pipelines,
+            c.at_draw, c.waits);
+      if (mt_kept_changed || c.errors)
+         fail = 1;
+   }
    if (getenv("HARNESS_THREADS"))
    {
       char cmd[64];

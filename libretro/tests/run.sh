@@ -54,7 +54,7 @@ case $core in
 *)
     cc=${CC:-cc}
     ${cc} -O2 -std=gnu99 -Wall -I"$here/../../deps/vulkan-headers" -I"$here/../../libretro-common/include" \
-        -o "$work/bin/harness" "$here/harness.c" -ldl -lEGL -lGL -lpthread
+        -I"$here/metal/include" -o "$work/bin/harness" "$here/harness.c" -ldl -lEGL -lGL -lpthread
     h="$work/bin/harness"
     ;;
 esac
@@ -1552,7 +1552,7 @@ overlay_check() {
             echo "FAIL: $ov_what signed blend and YUV: $want expected, $(grep "^${want%%=*}=" "$work/gpu_overlay.txt")"; exit 1; }
     done
     case "$ov_what" in
-    Direct3D*)
+    Direct3D*|Metal)
         n=$(sed -n 's/.*: \([0-9]*\) surfaces read back to RAM as another took their place.*/\1/p' "$work/gpu_overlay.txt" | tail -1)
         [ -n "$n" ] && [ "$n" -lt 20 ] || {
             echo "FAIL: $ov_what: ${n:-no count of} surfaces read back to RAM as another took their place, fewer than 20 expected"; exit 1; }
@@ -1701,7 +1701,7 @@ d11_want() {
             want="${want%??}00" ;;
         esac
         grep -q "^$want$" "$d11_log" || {
-            echo "FAIL: Direct3D $dn $d11_what: $want expected, $(grep "^${want%%=*}=" "$d11_log")"; exit 1; }
+            echo "FAIL: $dname $d11_what: $want expected, $(grep "^${want%%=*}=" "$d11_log")"; exit 1; }
     done
 }
 # Neither a shader nor a pipeline state is made on Direct3D 12's draw thread
@@ -1711,12 +1711,13 @@ d12_none_at_a_draw() { # <log>
     echo "FAIL: Direct3D 12 compiled at a draw: $(grep -E 'shader seed: |made at a draw' "$1")"; exit 1; }
 }
 d3d_run() {
-  dn=$1
-  d11="--d3d$dn --opt xemu_renderer=d3d$dn"
+  dn=$1; dapi=d3d$dn; dname="Direct3D $dn"
+  [ "$dn" = metal ] && { dapi=metal; dname=Metal; }
+  d11="--$dapi --opt xemu_renderer=$dapi"
   # The game goes on while draws wait for a pipeline state; the harness's
   # frames take no time, so those checked by number have it wait
   export XEMU_D3D12_HOLD_GUEST=1
-  echo "== the display, Direct3D $dn"
+  echo "== the display, $dname"
   set +e
   timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
     --frames 485 --strict \
@@ -1732,15 +1733,15 @@ d3d_run() {
   0) grep -E "pixel_|peek_" "$work/gpu_d${dn}.txt"; nost=
      # Direct3D 9 reads a depth buffer's depth back, never its stencil
      [ "$dn" = 9 ] && nost=nostencil
-     gpu_check "$work/gpu_d${dn}.txt" "Direct3D $dn" $nost
+     gpu_check "$work/gpu_d${dn}.txt" "$dname" $nost
      # Graphics API on Auto, its default: the renderer of the frontend's driver
-     echo "== Graphics API Auto on a Direct3D $dn frontend"
-     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --d3d$dn \
+     echo "== Graphics API Auto on a $dname frontend"
+     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu --$dapi \
        --frames 60 --strict --pixel 25 >"$work/gpu_d${dn}_auto.txt" 2>&1
-     grep -q "Using Direct3D $dn HW rendering" "$work/gpu_d${dn}_auto.txt" || {
-       echo "FAIL: Auto did not pick Direct3D $dn on a Direct3D $dn frontend"; exit 1; }
+     grep -q "Using $dname HW rendering" "$work/gpu_d${dn}_auto.txt" || {
+       echo "FAIL: Auto did not pick $dname on a $dname frontend"; exit 1; }
      d11_want "$work/gpu_d${dn}_auto.txt" "Auto" "pixel_25=0xff0000"
-     echo "== the display at 2x, Direct3D $dn"
+     echo "== the display at 2x, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_surface_scale=2 --frames 485 --strict \
        --pixel 130:8:40 --pixel 130:640:200 --pixel 130:640:700 \
@@ -1757,7 +1758,7 @@ d3d_run() {
      # Surfaces as textures in matching and other byte layouts, palettes the
      # GPU drew, a source sampled after it was a target again
      for scale in 1 2; do
-       echo "== texture views of surfaces at ${scale}x, Direct3D $dn"
+       echo "== texture views of surfaces at ${scale}x, $dname"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
          --opt xemu_memory=64 --opt xemu_surface_scale=$scale --frames 1480 --strict \
          --pixel 690 --pixel 710 --pixel 730 --pixel 750 \
@@ -1788,7 +1789,7 @@ d3d_run() {
          "pixel_1430=0x0000ff" "pixel_1470=0x0000ff" \
          "peek_0x300014=0xff0000ff" "peek_0x300008=0x00000000"
      done
-     echo "== copied, cube and depth sources, Direct3D $dn"
+     echo "== copied, cube and depth sources, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --opt xemu_surface_scale=2 --frames 2900 --strict \
        --pixel 1670 --pixel 1710 --pixel 1770 --peek 0x300044 \
@@ -1828,7 +1829,7 @@ d3d_run() {
        "peek_0x300084=0xff0000ff" \
        "peek_0x300088=0x00000000" "peek_0x30008c=0xffff00ff" \
        "peek_0x300090=0xffff00ff" "peek_0x300094=0xff0000ff"
-     echo "== partial clears, Direct3D $dn"
+     echo "== partial clears, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --opt xemu_surface_scale=1 --frames 3080 --strict \
        --pixel 2990 --pixel 3070 --peek 0x300098 --peek 0x30009c --peek 0x3000a0 \
@@ -1839,13 +1840,13 @@ d3d_run() {
        "peek_0x3000a0=0xff0000ff" "peek_0x3000a4=0x00000000" \
        "peek_0x3000a8=0xffff00ff" "peek_0x3000ac=0xff0000ff"
      # Palette indices in Morton order: read as rows the centre is red
-     echo "== swizzled palettized texture, Direct3D $dn"
+     echo "== swizzled palettized texture, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --frames 4830 --strict --pixel 4820 \
        >"$work/gpu_d${dn}_p8.txt"
      d11_want "$work/gpu_d${dn}_p8.txt" "swizzled palette" "pixel_4820=0x00ff00"
      # A 32-pixel point, then the same as a sprite of the texture
-     echo "== wide points and point sprites, Direct3D $dn"
+     echo "== wide points and point sprites, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --frames 5030 --strict \
        --pixel 4920:328:240 --pixel 4920:345:240 --pixel 5020:320:240 \
@@ -1860,28 +1861,28 @@ d3d_run() {
      # at Auto: RetroArch with driver switching disabled writes its
      # driver's context for GET_PREFERRED_HW_RENDER and returns false, as
      # the harness does, and the core took that for no answer.
-     echo "== an option for another API than the driver's, Direct3D $dn"
+     echo "== an option for another API than the driver's, $dname"
      for other in auto d3d9 d3d11 d3d12 vulkan opengl; do
-       [ "$other" = "d3d$dn" ] && continue
+       [ "$other" = "$dapi" ] && continue
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu \
-         --d3d$dn --opt xemu_renderer=$other --frames 140 --strict \
+         --$dapi --opt xemu_renderer=$other --frames 140 --strict \
          --pixel 130:320:100 >"$work/gpu_d${dn}_other.txt" 2>&1 || {
            tail -5 "$work/gpu_d${dn}_other.txt"
-           echo "FAIL: Direct3D $dn: the content did not start with the option at $other"; exit 1; }
-       grep -q "Using Direct3D $dn HW rendering" "$work/gpu_d${dn}_other.txt" || {
-         echo "FAIL: Direct3D $dn: not the driver's API with the option at $other"; exit 1; }
+           echo "FAIL: $dname: the content did not start with the option at $other"; exit 1; }
+       grep -q "Using $dname HW rendering" "$work/gpu_d${dn}_other.txt" || {
+         echo "FAIL: $dname: not the driver's API with the option at $other"; exit 1; }
        d11_want "$work/gpu_d${dn}_other.txt" "option at $other" \
          "pixel_130_320_100=0xff0000"
      done
      noflat=; [ "$dn" = 9 ] && noflat=all
      case "$dn:${HARNESS_D3D12:-}" in 12:*vkd3d*) noflat=quad ;; esac
-     overlay_check "Direct3D $dn" $d11
+     overlay_check "$dname" $d11
      noflat=
      if [ "$dn" != 9 ]; then
        # A vertex program met for the first time is drawn through the stage
        # that runs any program while its own is built (XEMU_D3D_VSH_ANY=1:
        # every draw with a program is): the same pixels.
-       echo "== vertex programs through the stage that runs any, Direct3D $dn"
+       echo "== vertex programs through the stage that runs any, $dname"
        XEMU_D3D_VSH_ANY=1 timeout 900 $h "$(path "$core")" \
          "$(path "$work/sysg")" $gpu $d11 \
          --guest-frames 0x30000c --frames 5540 --strict \
@@ -1892,7 +1893,7 @@ d3d_run() {
          "pixel_5525_20_20=0x0000ff"
        grep -Eq "[1-9][0-9]* first drawn through the stage for any program" \
          "$work/gpu_d${dn}_any.txt" || {
-         echo "FAIL: Direct3D $dn: no draw went through the stage that runs any program: $(grep 'shader seed' "$work/gpu_d${dn}_any.txt")"; exit 1; }
+         echo "FAIL: $dname: no draw went through the stage that runs any program: $(grep 'shader seed' "$work/gpu_d${dn}_any.txt")"; exit 1; }
      fi
      if [ "$dn" = 12 ]; then
      # Constants live in pages the renderer starts over once the GPU has
@@ -1901,7 +1902,7 @@ d3d_run() {
      # Alive 3's character select was drawn at another size and place.
      # XEMU_D3D12_CB_PAGE makes the pages small enough to come round within
      # the ROM's frames 5640 to 5759.
-     echo "== constants kept across the pages they are put in, Direct3D $dn"
+     echo "== constants kept across the pages they are put in, $dname"
      XEMU_D3D12_CB_PAGE=65536 timeout 900 $h "$(path "$core")" \
        "$(path "$work/sysg")" $gpu $d11 \
        --guest-frames 0x30000c --frames 5770 --strict \
@@ -1915,13 +1916,13 @@ d3d_run() {
      # test-d3d12-draw-thread.py's.
      grep -q "waits for the GPU (retired 0, recorder 0, upload pages 0, " \
        "$work/gpu_d${dn}_cb.txt" || {
-       echo "FAIL: Direct3D $dn: a draw waited for a ring: $(grep 'waits for the GPU (' "$work/gpu_d${dn}_cb.txt")"; exit 1; }
+       echo "FAIL: $dname: a draw waited for a ring: $(grep 'waits for the GPU (' "$work/gpu_d${dn}_cb.txt")"; exit 1; }
      # On a driver that takes long to compile (XEMU_D3D12_SLOW_PSO, ms) a
      # draw goes with another pipeline state or is left out until its own
      # is there: from pictures drawn anew each frame, never for good.
      # Those of any other are kept until it is, and nothing is made at a
      # draw: not in the first run either, of a ROM nothing knows.
-     echo "== a driver that compiles slowly, Direct3D $dn"
+     echo "== a driver that compiles slowly, $dname"
      XEMU_D3D12_SLOW_PSO=100 XEMU_D3D12_PSO_WORKERS=2 timeout 600 $h \
        "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --frames 1480 --strict \
@@ -1939,12 +1940,12 @@ d3d_run() {
        d12_none_at_a_draw "$work/gpu_d${dn}$log.txt"
      done
      grep -Eq "d3d12: [1-9][0-9]* draws kept until" "$work/gpu_d${dn}_slow.txt" || {
-       echo "FAIL: Direct3D $dn: no draw waited for a slow driver's pipeline state"; exit 1; }
+       echo "FAIL: $dname: no draw waited for a slow driver's pipeline state"; exit 1; }
      # The lists are the recorder thread's. Without it (the host gave no
      # thread) the draw thread makes them, to the same pictures.
      grep -Eq "recorder thread made the lists: [1-9][0-9]* ms" "$work/gpu_d${dn}_cb.txt" || {
-       echo "FAIL: Direct3D $dn: no thread but the draw thread made command lists"; exit 1; }
-     echo "== without the recorder thread, Direct3D $dn"
+       echo "FAIL: $dname: no thread but the draw thread made command lists"; exit 1; }
+     echo "== without the recorder thread, $dname"
      XEMU_D3D12_RECORDER=0 XEMU_D3D12_SLOW_PSO=20 timeout 600 $h \
        "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --opt xemu_memory=64 --frames 1480 --strict \
@@ -1957,12 +1958,12 @@ d3d_run() {
        "pixel_1250=0x828282" "pixel_1470=0x0000ff" \
        "peek_0x300014=0xff0000ff"
      grep -q "recorder thread made the lists: 0 ms" "$work/gpu_d${dn}_alone.txt" || {
-       echo "FAIL: Direct3D $dn: the recorder thread ran though it was turned off"; exit 1; }
+       echo "FAIL: $dname: the recorder thread ran though it was turned off"; exit 1; }
      # A frame is handed over as the renderer's own texture: one the
      # frontend still has must not be drawn into. The harness reads each
      # again when it is done with it, and fails the run when it changed.
      # Three sync indices (threaded video) is what every other run has.
-     echo "== frames left alone while the frontend has them, Direct3D $dn"
+     echo "== frames left alone while the frontend has them, $dname"
      for mode in "" -one-index -v1; do
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu \
          --d3d12$mode --opt xemu_renderer=d3d12 --frames 485 --strict \
@@ -2011,7 +2012,7 @@ d3d_run() {
      # The states a game drew with are kept in its seed file and built
      # on the worker when it is played again: a disc gives the test ROM a
      # name, and its second run builds nothing at a draw.
-     echo "== shader states built ahead from the game's seed, Direct3D $dn"
+     echo "== shader states built ahead from the game's seed, $dname"
      { head -c 65536 /dev/zero; printf 'MICROSOFT*XBOX*MEDIA'
        head -c 2008 /dev/zero; printf 'MICROSOFT*XBOX*MEDIA'
        head -c 2048 /dev/zero; } >"$work/seedtest.iso"
@@ -2023,14 +2024,15 @@ d3d_run() {
        d11_want "$work/gpu_d${dn}_seed_$pass.txt" "seed, $pass run" \
          "pixel_460_320_120=0xff0000"
      done
-     # (Direct3D 12 builds none at a draw)
-     atdraw='[1-9][0-9]*'; [ "$dn" = 12 ] && atdraw=0
+     # (Direct3D 12 and Metal build none at a draw)
+     atdraw='[1-9][0-9]*'
+     case $dn in 12|metal) atdraw=0 ;; esac
      grep -Eq "shader seed: [1-9][0-9]* states \([1-9][0-9]* new\), 0 built ahead, $atdraw built at a draw" \
        "$work/gpu_d${dn}_seed_first.txt" || {
-       echo "FAIL: Direct3D $dn: the first run wrote no shader seed"; exit 1; }
+       echo "FAIL: $dname: the first run wrote no shader seed"; exit 1; }
      grep -Eq "shader seed: .* [1-9][0-9]* built ahead, 0 built at a draw" \
        "$work/gpu_d${dn}_seed_second.txt" || {
-       echo "FAIL: Direct3D $dn: seeded states were built at a draw: $(grep 'shader seed' "$work/gpu_d${dn}_seed_second.txt")"; exit 1; }
+       echo "FAIL: $dname: seeded states were built at a draw: $(grep 'shader seed' "$work/gpu_d${dn}_seed_second.txt")"; exit 1; }
      if [ "$dn" = 12 ]; then
        # ...and so are its pipeline states
        d12_none_at_a_draw "$work/gpu_d12_seed_first.txt"
@@ -2047,7 +2049,7 @@ d3d_run() {
      # as the generators have them whichever renderer met them: the test
      # ROM played for the first time under one of their names has them
      # built ahead, and none is refused.
-     echo "== shader states built ahead from the dictionary, Direct3D $dn"
+     echo "== shader states built ahead from the dictionary, $dname"
      cp "$work/seedtest.iso" "$work/gundamos"
      rm -f "$work/sysg/parallel-xbox/shader_seeds/gundamos.seed"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" \
@@ -2057,14 +2059,14 @@ d3d_run() {
        "pixel_460_320_120=0xff0000"
      grep -Eq "shader seed: .* [1-9][0-9]* built ahead" \
        "$work/gpu_d${dn}_dict.txt" || {
-       echo "FAIL: Direct3D $dn: nothing was built ahead from the dictionary: $(grep 'shader seed' "$work/gpu_d${dn}_dict.txt")"; exit 1; }
+       echo "FAIL: $dname: nothing was built ahead from the dictionary: $(grep 'shader seed' "$work/gpu_d${dn}_dict.txt")"; exit 1; }
      # ...and a stage two of them have in common is compiled once
      grep -Eq "[1-9][0-9]* stages compiled, [1-9][0-9]* shared" \
        "$work/gpu_d${dn}_dict.txt" || {
-       echo "FAIL: Direct3D $dn: no stage was shared between states: $(grep 'shader seed' "$work/gpu_d${dn}_dict.txt")"; exit 1; }
+       echo "FAIL: $dname: no stage was shared between states: $(grep 'shader seed' "$work/gpu_d${dn}_dict.txt")"; exit 1; }
      if grep -Eq "shader not translated|shader source refused" \
           "$work/gpu_d${dn}_dict.txt"; then
-       echo "FAIL: Direct3D $dn: a dictionary state was refused: $(grep -Em1 'shader not translated|shader source refused' "$work/gpu_d${dn}_dict.txt")"; exit 1
+       echo "FAIL: $dname: a dictionary state was refused: $(grep -Em1 'shader not translated|shader source refused' "$work/gpu_d${dn}_dict.txt")"; exit 1
      fi
      if [ "$dn" = 9 ]; then
        # A lost device: the renderer starts over on a new one, and the
@@ -2084,16 +2086,96 @@ d3d_run() {
          "pixel_270_320_100=0xff0000" "pixel_345_320_100=0xff0000" \
          "pixel_460_320_120=0xff0000"
      fi
-     echo "== a state saved and loaded, Direct3D $dn"
+     echo "== a state saved and loaded, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
        --frames 820 --strict --save 705 --load 785 --verify-load \
        --pixel 710 --pixel 770 --pixel 790 --pixel 810 >"$work/gpu_d${dn}_state.txt"
      d11_want "$work/gpu_d${dn}_state.txt" "state" \
        "pixel_710=0x000000" "pixel_770=0x001cff" \
        "pixel_790=0x000000" "pixel_810=0xffffff" ;;
-  3) echo "no Direct3D $dn device: skipped" ;;
-  *) echo "FAIL: the Direct3D $dn run exited $r"; exit 1 ;;
+  3) echo "no $dname device: skipped" ;;
+  *) echo "FAIL: the $dname run exited $r"; exit 1 ;;
   esac
+}
+# What only the Metal renderer has to be asked
+metal_more() {
+  mt="--metal --opt xemu_renderer=metal"
+  # Constants live in pages started over once the GPU has read them: small
+  # ones come round within the ROM's frames 5640 to 5759
+  echo "== constants kept across the pages they are put in, Metal"
+  XEMU_METAL_CB_PAGE=65536 timeout 900 $h "$core" "$work/sysg" $gpu $mt \
+    --guest-frames 0x30000c --frames 5770 --strict \
+    --pixel 5660:320:250 --pixel 5700:320:250 --pixel 5750:320:250 \
+    --pixel 5750:20:20 >"$work/gpu_mt_cb.txt" 2>&1
+  d11_want "$work/gpu_mt_cb.txt" "constants" \
+    "pixel_5660_320_250=0xff0000" "pixel_5700_320_250=0xff0000" \
+    "pixel_5750_320_250=0xff0000" "pixel_5750_20_20=0x0000ff"
+  # A compiler that takes long (XEMU_METAL_SLOW_PSO, ms), a GPU that does
+  # (MTLSIM_LAG): every draw is kept until it can be made, and none is made
+  # with another state or left out
+  echo "== a driver that compiles slowly, a slow GPU, Metal"
+  XEMU_METAL_SLOW_PSO=100 XEMU_METAL_PSO_WORKERS=2 MTLSIM_LAG=3 \
+    timeout 600 $h "$core" "$work/sysg" $gpu $mt \
+    --opt xemu_memory=64 --frames 1480 --strict \
+    --pixel 25 --pixel 130:320:100 --pixel 130:320:350 \
+    --pixel 345:320:100 --pixel 460:320:120 --pixel 690 --pixel 770 \
+    --pixel 1090 --pixel 1250 --pixel 1410 --pixel 1470 \
+    --peek 0x300014 >"$work/gpu_mt_slow.txt" 2>&1
+  d11_want "$work/gpu_mt_slow.txt" "slow driver" \
+    "pixel_25=0xff0000" "pixel_130_320_100=0xff0000" \
+    "pixel_130_320_350=0x00ff00" "pixel_345_320_100=0xff0000" \
+    "pixel_460_320_120=0xff0000" "pixel_690=0xff0000" \
+    "pixel_770=0x001cff" "pixel_1090=0x000000" "pixel_1250=0x828282" \
+    "pixel_1410=0x0000ff" "pixel_1470=0x0000ff" "peek_0x300014=0xff0000ff"
+  grep -Eq "metal: [1-9][0-9]* draws kept until their pipeline state came" \
+    "$work/gpu_mt_slow.txt" || {
+    echo "FAIL: Metal: no draw waited for a slow driver's pipeline state"; exit 1; }
+  # Other GPUs: an older Mac's, which says nothing of itself; and one with
+  # neither the compressed formats nor a filter for 32 bit floats. A
+  # frontend without threaded video; and one whose video comes back with
+  # another command queue, on which the renderer starts over.
+  for how in mac phone one-index new-queue; do
+    echo "== Metal, $how"
+    gpu_kind=; flags=$mt
+    case $how in
+    mac|phone) gpu_kind=$how ;;
+    one-index) flags="--metal-one-index --opt xemu_renderer=metal" ;;
+    new-queue) flags="$mt --metal-new-queue 400" ;;
+    esac
+    MTLSIM_GPU=$gpu_kind timeout 300 $h "$core" "$work/sysg" $gpu $flags \
+      --opt xemu_memory=64 --frames 800 --strict --pixel 345:320:100 \
+      --pixel 460:320:120 --pixel 690 --pixel 770 --pixel 790 \
+      >"$work/gpu_mt_$how.txt" 2>&1 || {
+        tail -5 "$work/gpu_mt_$how.txt"; echo "FAIL: Metal, $how"; exit 1; }
+    d11_want "$work/gpu_mt_$how.txt" "$how" \
+      "pixel_345_320_100=0xff0000" "pixel_460_320_120=0xff0000" \
+      "pixel_690=0xff0000" "pixel_770=0x001cff" "pixel_790=0xffe300"
+  done
+  grep -q "the renderer starts over" "$work/gpu_mt_new-queue.txt" || {
+    echo "FAIL: Metal: another queue and the renderer did not start over"; exit 1; }
+  # Run-Ahead saves and loads a state every frame; a reset starts the ROM
+  # over: its frames are the first ones again
+  echo "== run-ahead and a reset, Metal"
+  timeout 600 $h "$core" "$work/sysg" $gpu $mt --runahead 1 --frames 485 \
+    --strict --pixel 130:320:100 --pixel 345:320:100 --pixel 460:320:120 \
+    >"$work/gpu_mt_ahead.txt" 2>&1
+  timeout 600 $h "$core" "$work/sysg" $gpu --vulkan \
+    --opt xemu_renderer=vulkan --runahead 1 --frames 485 --strict \
+    --pixel 130:320:100 --pixel 345:320:100 --pixel 460:320:120 \
+    >"$work/gpu_vk_ahead.txt" 2>&1 && {
+    [ "$(grep ^pixel_ "$work/gpu_mt_ahead.txt")" = \
+      "$(grep ^pixel_ "$work/gpu_vk_ahead.txt")" ] || {
+      echo "FAIL: Metal with run-ahead: $(grep ^pixel_ "$work/gpu_mt_ahead.txt"), Vulkan $(grep ^pixel_ "$work/gpu_vk_ahead.txt")"; exit 1; }; }
+  timeout 300 $h "$core" "$work/sysg" $gpu $mt --reset 300 --frames 480 \
+    --strict --pixel 270:320:100 --pixel 430:320:100 \
+    >"$work/gpu_mt_reset.txt" 2>&1
+  d11_want "$work/gpu_mt_reset.txt" "after a reset" \
+    "pixel_270_320_100=0xff0000" "pixel_430_320_100=0xff0000"
+  # not one pipeline state by the thread that draws, in all of these
+  if grep -h "^metal: frames_kept" "$work"/gpu_mt_*.txt \
+       "$work"/gpu_dmetal*.txt | grep -v " at_draw=0 "; then
+    echo "FAIL: Metal: pipeline states made at a draw"; exit 1
+  fi
 }
 case $core in
 *.dll)
@@ -2103,6 +2185,19 @@ case $core in
   # Direct3D 12 where HARNESS_D3D12 names the DLL with D3D12CreateDevice:
   # d3d12.dll on Windows, libvkd3d-utils-1.dll for vkd3d under Wine
   if [ -n "${HARNESS_D3D12:-}" ]; then d3d_run 12; fi ;;
+*)
+  # Metal, the same front again, where the core is built for the stand-in
+  # for it (HAVE_METAL=1; metal/mtlsim.c), which holds the renderer to
+  # Metal's rules: an error of its own fails a run
+  if nm -D "$core" | grep -q " U objc_msgSend"; then
+    export HARNESS_METAL="$here/metal/libmtlsim.so"
+    export MTLSIM_NATIVE="$here/metal/air_native.py"
+    export MTLSIM_CACHE="${MTLSIM_CACHE:-$work/mtlsim-cache}"
+    d3d_run metal
+    metal_more
+  else
+    echo "a core without the Metal renderer (HAVE_METAL=1): not tested"
+  fi ;;
 esac
 
 # The display test's read-backs at twice the internal resolution, where

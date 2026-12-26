@@ -11,12 +11,14 @@ on:
     branches: [libretro]
     paths:
       - 'hw/xbox/nv2a/pgraph/d3d/**'
-      - 'hw/xbox/nv2a/pgraph/d3d11/points.h'
+      - 'hw/xbox/nv2a/pgraph/d3d11/**'
+      - 'hw/xbox/nv2a/pgraph/metal/**'
       - 'hw/xbox/nv2a/pgraph/glsl/**'
       - 'hw/xbox/nv2a/pgraph/spv/**'
       - 'data/shader_seeds.bin'
       - 'libretro/tests/seedshaders.c'
       - 'libretro/tests/*air*'
+      - 'libretro/tests/test-metal-back.c'
       - 'libretro/tests/metal/**'
       - '.github/workflows/metal.yml'
 
@@ -49,6 +51,10 @@ jobs:
         run: |
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           python3 -u libretro/tests/test-spv-air-gpu.py . /tmp/corpus --every 40 --first ${{ github.run_number }}
+      - name: The Metal renderer's back on the stand-in for Metal
+        run: |
+          MTLSIM_CACHE=/tmp/mtlsim make -j$(nproc) HAVE_METAL=1 metalbacktest > back.log 2>&1 || { grep -v "^cc" back.log | tail -60; exit 1; }
+          grep "Metal back" back.log
       - name: One state in thirty for the Mac
         run: |
           mkdir -p some
