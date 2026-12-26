@@ -121,6 +121,7 @@ static void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
             mcpx_aci_service(d->aci, d->tick_running ? d->tick_deadline_ns : now);
         }
         apu_reg_w(d, addr, val);
+        mcpx_apu_tick_release(d);
         break;
     }
     case NV_PAPU_FEMEMDATA:
@@ -165,11 +166,16 @@ static void se_frame(MCPXAPUState *d)
  * QEMU_CLOCK_VIRTUAL: they run on the emulator thread as the guest's time
  * passes, so each video frame of guest time gets exactly its samples
  * whatever the host's speed (ui/libretro.c hands them to the frontend). A
- * frame with the engine stopped is silence. A frame always falls on its
- * tick: a voice the guest holds locked (it is in the middle of changing
- * it) sits that frame out (vp.c), the engine does not wait for it, since a
- * tick put off past the end of the video frame is a frame short of samples
- * and the next one over, a stutter.
+ * frame with the engine stopped is silence.
+ *
+ * A tick that comes due while the guest holds a voice locked (it is in the
+ * middle of changing it), or before it has answered the trap of a voice that
+ * ended, waits for the guest: it runs as soon as the guest is done, which is
+ * microseconds. Run on time it was 32 samples without that voice, or 32
+ * samples of silence for all of them: a click. It waits a tick at most, so
+ * one is owed at any time and no more, and that one is within the queue's
+ * preroll (monitor.h): no video frame comes short of samples. After that it
+ * runs as things are.
  */
 #define APU_TICK_NS_NUM 2000000 /* 32 samples = 2000000/3 ns */
 #define APU_TICK_NS_DEN 3
@@ -217,13 +223,33 @@ static void apu_step(MCPXAPUState *d, int64_t deadline_ns)
     }
 }
 
+/* Whether the tick that is due is to wait for the guest */
+static bool apu_tick_hold(MCPXAPUState *d, int64_t now)
+{
+    uint32_t sectl = apu_reg_r(d, NV_PAPU_SECTL);
+
+    if (now >= d->next_tick_ns + APU_TICK_NS_NUM / APU_TICK_NS_DEN ||
+        GET_MASK(sectl, NV_PAPU_SECTL_XCNTMODE) ==
+            NV_PAPU_SECTL_XCNTMODE_OFF) {
+        return false;
+    }
+    return !apu_controls_running(sectl, apu_reg_r(d, NV_PAPU_FECTL)) ||
+           (d->vp.voice_locked[0] | d->vp.voice_locked[1] |
+            d->vp.voice_locked[2] | d->vp.voice_locked[3]);
+}
+
 static void apu_catch_up(MCPXAPUState *d, int64_t now)
 {
     if (d->tick_running) {
         return;
     }
     d->tick_running = true;
+    d->tick_held = false;
     while (d->next_tick_ns <= now) {
+        if (apu_tick_hold(d, now)) {
+            d->tick_held = true;
+            break;
+        }
         /* Timer expiry rounds down the 1/3 ns source grid. Round source
          * accounting up so an exact 48 kHz frame earns all 32 samples. */
         d->tick_deadline_ns = d->next_tick_ns + (d->tick_rem != 0);
@@ -231,7 +257,18 @@ static void apu_catch_up(MCPXAPUState *d, int64_t now)
         apu_step(d, d->tick_deadline_ns);
     }
     d->tick_running = false;
-    timer_mod_ns(d->tick_timer, d->next_tick_ns);
+    timer_mod_ns(d->tick_timer, d->tick_held ?
+                 d->next_tick_ns + APU_TICK_NS_NUM / APU_TICK_NS_DEN :
+                 d->next_tick_ns);
+}
+
+/* The guest is done with what a tick may have waited for */
+void mcpx_apu_tick_release(MCPXAPUState *d)
+{
+    if (d->tick_held) {
+        lr_dsp_ownership_quiesce();
+        apu_catch_up(d, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    }
 }
 
 static void apu_tick_cb(void *opaque)

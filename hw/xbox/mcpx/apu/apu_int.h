@@ -92,6 +92,7 @@ typedef struct MCPXAPUState {
     int tick_rem;
     bool tick_running; /* Re-entrant device writes cannot dispatch a frame twice. */
     int64_t tick_deadline_ns;
+    bool tick_held; /* The tick due waits for the guest (apu.c apu_tick_hold). */
 
     PCIDevice *aci; /* Board link, cleared on either device exit. */
     MemoryRegion *ram;
@@ -172,6 +173,7 @@ int16_t *mcpx_apu_monitor_begin(size_t frames);
 int16_t *mcpx_apu_monitor_begin_ahead(size_t frames);
 void mcpx_apu_monitor_end_ahead(int16_t *out, size_t frames);
 void mcpx_apu_monitor_end_stream(int16_t *out, size_t frames);
+void mcpx_apu_tick_release(MCPXAPUState *d);
 int32_t mcpx_apu_monitor_gain_q16(void);
 void mcpx_apu_monitor_end(size_t frames);
 void mcpx_apu_monitor_push_mix(const int64_t (*samples)[2], size_t frames);

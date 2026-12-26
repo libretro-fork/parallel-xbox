@@ -249,6 +249,9 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
     switch (method) {
     case NV1BA0_PIO_VOICE_LOCK:
         voice_lock(d, apu_reg_r(d, NV_PAPU_FECV), argument & 1);
+        if (!(argument & 1)) {
+            mcpx_apu_tick_release(d);
+        }
         break;
     case NV1BA0_PIO_SET_ANTECEDENT_VOICE:
         apu_reg_w(d, NV_PAPU_FEAV, argument);
@@ -2328,8 +2331,8 @@ unsigned mcpx_apu_vp_frame(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAM
             } else if (!(state & NV_PAVS_VOICE_PAR_STATE_PAUSED) &&
                        !is_voice_locked(d, v)) {
                 mixed_voices++;
-                /* a locked voice is being changed by the guest: it sits
-                 * this frame out rather than the frame waiting (apu.c) */
+                /* a locked voice is being changed by the guest: the frame
+                 * waited for it as long as it can (apu.c) */
                 if (!serial_overflow &&
                     vwd->queue_len == ARRAY_SIZE(vwd->queue)) {
                     /* More visits than distinct hardware voices necessarily
