@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Shaders for Metal: the bias of a texture's level of detail and a border of any colour, for which Metal's samplers have no place, are done in the pixel shader.
 - Direct3D 12, 11 and 9: the vertex arrays of one draw are never split by the vertex buffer starting over, once every 16 MB of vertices. The arrays put there before it did were read from where others were being written.
 - Tests: a workflow that waits for GitHub's Macs keeps one run waiting for each branch, not all of them.
 - Vulkan, Dead or Alive 3: the CPU's work and the GPU's overlap, and a frame of a fight takes a fifth to a quarter less time. The console's GPU waits at a flip for the picture to be shown, and the game then waits for it to draw the next one, so the two took turns. The GPU's thread now draws the next frame during that wait, unseen by the game: what it would be told is told when the flip is done, and what it writes until then is still what is drawn. The pictures are the same to the pixel. **Draw Ahead of the Flip** in the video options switches it for other games (Auto: games it was tested with).

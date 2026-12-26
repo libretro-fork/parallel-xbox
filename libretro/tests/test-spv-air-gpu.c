@@ -1349,6 +1349,19 @@ static void compare_pixels(const char *fn, Spv fs, const mtlsim_function_t *f)
                     memcpy(args[nin++], &yes, 4);
                     break;
                 case MTLSIM_BUFFER:
+                    if (arg->index == SPV_AIR_BUF_SAMPLING) {
+                        /* a border of a colour there is none of: the two
+                         * samplers are one here, and give what one does */
+                        static SpvAirSampling both[SPV_AIR_MAX_TEX];
+                        unsigned t;
+
+                        for (t = 0; t < SPV_AIR_MAX_TEX; t++) {
+                            both[t].border = 1;
+                            both[t].colour[t & 3] = 0.75f;
+                        }
+                        res[nres++] = both;
+                        break;
+                    }
                     assert(arg->index == SPV_AIR_BUF_UNIFORMS);
                     res[nres++] = ubo.p;
                     break;

@@ -40,6 +40,16 @@ to begin at a multiple of four bytes and be that far apart.
 
 A game's points are squares of two triangles, as in the Direct3D renderers.
 
+## What Metal's samplers lack
+
+A sampler of Metal's has no bias for the level of detail, and a border of three
+colours only. A pixel function reads both from `SpvAirSampling`: the bias is
+added to the level the derivatives give. For a border of another colour it
+samples once more, with a second sampler whose border is white where the
+first's is black and clear. What the two differ by is the border's part of the
+sample, whatever the filter, and that much of the colour is added. A sampler
+with one of Metal's own borders costs one sample, as before.
+
 ## Checks
 
 - `make spvairtest`: the translator on recorded modules, each byte for byte the

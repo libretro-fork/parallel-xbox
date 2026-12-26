@@ -58,9 +58,10 @@ typedef struct AirSlot {
     unsigned n_outs; \
     char names[AIR_NAMES][20]; \
     unsigned n_names; \
-    V ubo, push, draw, words, indices; \
+    V ubo, push, draw, words, indices, sampling; \
     int ubo_binding; \
-    V tex[SPV_AIR_MAX_TEX], smp[SPV_AIR_MAX_TEX]; \
+    V tex[SPV_AIR_MAX_TEX], smp[SPV_AIR_MAX_TEX], \
+      white[SPV_AIR_MAX_TEX]; \
     uint8_t tex_kind[SPV_AIR_MAX_TEX], tex_int[SPV_AIR_MAX_TEX]; \
     /* vertex: what the vertex shader gave, by location (position and size \
      * behind them), for every vertex of the primitive; what is given back */ \
@@ -415,6 +416,7 @@ static void declare_uniform(Ctx *c, uint32_t var, Ref *r, int push)
         c->out->tex_mask |= 1u << b;
         c->tex_kind[b] = (uint8_t)kind;
         c->tex_int[b] = of->tkind != Y_FLOAT;
+        c->out->tex_kind[b] = (uint8_t)(c->tex_int[b] ? 3 : kind);
         c->tex[b] = arg_add(c, ARG_TEXTURE, b, kind | (c->tex_int[b] ? 4u : 0u),
                             0, ty_as(m, ty_list(m, T_OPAQUE, textures[kind],
                                                 0, 0, NULL), 1));
@@ -423,6 +425,15 @@ static void declare_uniform(Ctx *c, uint32_t var, Ref *r, int push)
                                 ty_as(m, ty_list(m, T_OPAQUE,
                                                  "struct._sampler_t", 0, 0,
                                                  NULL), 2));
+            if (kind != 2 && b < SPV_AIR_WHITE) {
+                c->white[b] = arg_add(c, ARG_SAMPLER, b + SPV_AIR_WHITE, 0, 0,
+                                      c->args[c->smp[b] & ~V_ARG].type);
+            }
+            if (!(c->out->cb_mask & (1u << 2))) {
+                c->out->cb_mask |= 1u << 2;
+                c->sampling = arg_add(c, ARG_CONSTANT, SPV_AIR_BUF_SAMPLING,
+                                      0, 0, c->ptr_f4c);
+            }
         }
     } else if (c->tex_kind[b] != kind ||
                c->tex_int[b] != (of->tkind != Y_FLOAT)) {
@@ -460,7 +471,8 @@ static void image_op(Ctx *c, const uint32_t *w, unsigned opc)
     Id *s = id(c, w[3]);
     Mod *m = &c->m;
     uint32_t at, n, k, ret, lt, t[8];
-    V v[8], p[3], r, f1 = m->t_float;
+    uint32_t f1 = m->t_float;
+    V v[8], p[3], r, row;
 
     if (s->kind != K_TEX || s->binding < 0 ||
         s->binding >= SPV_AIR_MAX_TEX) {
@@ -518,7 +530,50 @@ static void image_op(Ctx *c, const uint32_t *w, unsigned opc)
         t[na++] = m->t_i1;
         v[na] = mask ? val(c, w[6], 0) : CF(0.0f);
         t[na++] = f1;
+        row = e_load(c, m->t_f4,
+                     e_nth(c, c->ptr_f4c, c->sampling, CI(bind * 2)));
+        if (!(mask & SpvImageOperandsLodMask)) {
+            /* the sampler's own, which Metal's has no place for */
+            V own = e_part(c, f1, row, 0);
+
+            v[na - 1] = mask ? FADD(v[na - 1], own) : own;
+        }
         r = air_call(c, sample_fn[kind], ret, na, t, v, A_SAMPLE, A_READS);
+        if (kind != 2 && bind < SPV_AIR_WHITE) {
+            /* A border of a colour Metal has none of. The sampler has a
+             * black one, all zeros; once more with a white one, all ones,
+             * and what the two differ by is the border's part. */
+            uint32_t more = bb_new(m), on = bb_new(m);
+            V kept = stack_new(c, m->t_float, 4), colour, white;
+
+            for (k = 0; k < 4; k++) {
+                p[0] = e_part(c, f1, r, k);
+                stack_put(c, f1, 4, kept, CI(k), p[0]);
+            }
+            e_cbr(m, e_cmp(m, IC_NE,
+                             e_part(c, m->t_i32,
+                                    e_cast(m, CAST_BITCAST, m->t_i4, row),
+                                    1), CI(0)), more, on);
+            start_block(c, more);
+            colour = e_load(c, m->t_f4, e_nth(c, c->ptr_f4c, c->sampling,
+                                              CI(bind * 2 + 1)));
+            v[1] = c->white[bind];
+            white = air_call(c, sample_fn[kind], ret, na, t, v, A_SAMPLE,
+                             A_READS);
+            for (k = 0; k < 4; k++) {
+                V had = e_part(c, f1, r, k);
+                V part = FSUB(e_part(c, f1, white, k), had);
+
+                stack_put(c, f1, 4, kept, CI(k),
+                          FADD(had, FMUL(part, e_part(c, f1, colour, k))));
+            }
+            e_br(m, on);
+            start_block(c, on);
+            for (k = 0; k < n && k < 4; k++) {
+                c->vals[at + k] = stack_get(c, f1, 4, kept, CI(k));
+            }
+            return;
+        }
         break;
     }
     case SpvOpImageFetch:
@@ -1551,6 +1606,68 @@ int spv_to_air_fragment(const uint32_t *words, size_t num_words,
         fail(c, "not a fragment shader");
     }
     return finish(c);
+}
+
+int spv_air_inputs(const uint32_t *words, size_t num_words, uint32_t *mask,
+                   uint32_t *int_mask)
+{
+    enum { INPUTS = 32 };
+    uint32_t var[INPUTS], type[INPUTS], pointed[INPUTS], where[INPUTS];
+    const uint32_t *w, *end = words + num_words;
+    unsigned n = 0, i;
+    int vertex = 0;
+
+    *mask = *int_mask = 0;
+    if (num_words < 5 || words[0] != SpvMagicNumber) {
+        return 0;
+    }
+#define EACH_WORD \
+    for (w = words + 5; w < end && w[0] >> 16 && \
+                        w + (w[0] >> 16) <= end; w += w[0] >> 16)
+    EACH_WORD {
+        unsigned opc = w[0] & 0xffff, wc = w[0] >> 16;
+
+        if (opc == SpvOpEntryPoint && wc > 2) {
+            vertex = w[1] == SpvExecutionModelVertex;
+        } else if (opc == SpvOpVariable && wc > 3 && n < INPUTS &&
+                   w[3] == SpvStorageClassInput) {
+            type[n] = w[1];
+            var[n] = w[2];
+            pointed[n] = 0;
+            where[n++] = ~0u;
+        }
+    }
+    EACH_WORD {
+        unsigned opc = w[0] & 0xffff, wc = w[0] >> 16;
+
+        for (i = 0; i < n; i++) {
+            if (opc == SpvOpDecorate && wc > 3 && w[1] == var[i] &&
+                w[2] == SpvDecorationLocation) {
+                where[i] = w[3];
+            } else if (opc == SpvOpTypePointer && wc > 3 && w[1] == type[i]) {
+                pointed[i] = w[3];
+            }
+        }
+    }
+    EACH_WORD {
+        unsigned opc = w[0] & 0xffff, wc = w[0] >> 16;
+
+        for (i = 0; i < n; i++) {
+            if (where[i] >= SPV_AIR_MAX_ATTRS) {
+                continue;
+            }
+            if ((opc == SpvOpLoad || opc == SpvOpAccessChain ||
+                 opc == SpvOpInBoundsAccessChain) && wc > 3 &&
+                w[3] == var[i]) {
+                *mask |= 1u << where[i];
+            } else if (opc == SpvOpTypeInt && wc > 1 && w[1] == pointed[i]) {
+                *int_mask |= 1u << where[i];
+            }
+        }
+    }
+#undef EACH_WORD
+    *int_mask &= *mask;
+    return vertex;
 }
 
 int spv_air_geometry(const uint32_t *words, size_t num_words, unsigned *in,

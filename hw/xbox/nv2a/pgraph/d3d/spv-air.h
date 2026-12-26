@@ -34,10 +34,16 @@
  * which a texture of integers has none of. */
 #define SPV_AIR_BUF_UNIFORMS 0 /* the uniform block; 16 byte rows */
 #define SPV_AIR_BUF_PUSH     1 /* a fragment function's push constants */
+#define SPV_AIR_BUF_SAMPLING 2 /* a fragment function's SpvAirSampling */
 #define SPV_AIR_BUF_DRAW     1 /* a vertex function's SpvAirDraw */
 #define SPV_AIR_BUF_VERTICES 2
 #define SPV_AIR_BUF_INDICES  3 /* 32 bits each */
 #define SPV_AIR_BUF_VERTEX_PUSH 4
+
+/* The second sampler of texture n < SPV_AIR_WHITE is n + SPV_AIR_WHITE, for
+ * a 2D and a 3D one: the first with its border white where that has it
+ * black. Read only where SpvAirSampling.border is set. */
+#define SPV_AIR_WHITE 8
 
 #define SPV_AIR_MAX_TEX   16
 #define SPV_AIR_MAX_ATTRS 16
@@ -66,6 +72,15 @@ typedef struct SpvAirDraw {
 #define SPV_AIR_FMT_BGRA    16u /* with UNORM8: blue in the lowest byte */
 /* (an attribute the shader has as an integer is one word, whatever this) */
 
+/* What Metal's samplers have no place for, for each texture: what is added
+ * to the level, and a border of any colour but three. border: 1, and the
+ * two samplers have the transparent black and the opaque white one. */
+typedef struct SpvAirSampling {
+    float lod_bias;
+    uint32_t border, pad[2];
+    float colour[4];
+} SpvAirSampling;
+
 typedef struct SpvAirResult {
     uint8_t *bytes;   /* the library; free(). NULL on error */
     size_t size;
@@ -74,7 +89,10 @@ typedef struct SpvAirResult {
     uint32_t input_mask;      /* vertex: attributes read */
     uint32_t input_int_mask;  /* of those, the integer ones */
     uint32_t tex_mask;        /* textures and samplers declared */
-    uint32_t cb_mask;         /* bit 0 the uniform block, 1 push constants */
+    uint8_t tex_kind[SPV_AIR_MAX_TEX]; /* 0 2D, 1 3D, 2 a cube, 3 a 2D one
+                                        * of unsigned integers */
+    uint32_t cb_mask;         /* bit 0 the uniform block, 1 push constants,
+                               * 2 SpvAirSampling */
     uint32_t cb_bytes[2];
     uint32_t target_mask;     /* fragment: colours written */
     /* vertex: the vertices each primitive becomes, and what they make up:
@@ -100,6 +118,8 @@ int spv_to_air_fragment(const uint32_t *words, size_t num_words,
 /* What the words are, without translating them: a geometry shader's
  * vertices for each primitive that goes in and comes out, and a vertex
  * shader's attributes */
+int spv_air_inputs(const uint32_t *words, size_t num_words, uint32_t *mask,
+                   uint32_t *int_mask);
 int spv_air_geometry(const uint32_t *words, size_t num_words, unsigned *in,
                      unsigned *out_verts, unsigned *out_prim);
 

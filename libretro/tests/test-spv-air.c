@@ -32,10 +32,10 @@ static const struct {
     { "vs-switch-phi", "gs-triangle", 0, 3, 3, "4d01157b34c03beb35a6123cfd6a5f19" },
     { "vs-switch-phi", "gs-quad", 0, 6, 3, "d97d5d7534757e3a96699038bfe03bf4" },
     { "ps-plain", NULL, 1, 0, 0, "8ecfc422c90546fc0a42f53173f941d7" },
-    { "ps-loop-sample", NULL, 1, 0, 0, "4128d0f9382b49bbdaa544d7f89ba956" },
-    { "ps-calls", NULL, 1, 0, 0, "75c87e5d5d81b60b941a03e8155241d9" },
-    { "ps-face-targets-depth", NULL, 1, 0, 0, "a4415e6423c20799d16c6286b73b3e6f" },
-    { "ps-stencil-fetch", NULL, 1, 0, 0, "c8828fb0e2b4d4c7b93e235be8bcff1e" },
+    { "ps-loop-sample", NULL, 1, 0, 0, "1a5fd892fe8e88d2a197deabe7b24985" },
+    { "ps-calls", NULL, 1, 0, 0, "696bf179c00a631d6ce22c5b3461ec80" },
+    { "ps-face-targets-depth", NULL, 1, 0, 0, "d2dfc1ee722315c6f9dbbc3bac4088d8" },
+    { "ps-stencil-fetch", NULL, 1, 0, 0, "25dd99afac659f0c434f94de1546f935" },
 };
 #define CASES (sizeof(cases) / sizeof(cases[0]))
 
