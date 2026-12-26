@@ -69,6 +69,11 @@ jobs:
     needs: translate
     runs-on: macos-15
     timeout-minutes: 30
+    # One waits for a Mac at a time for each branch: a newer run takes the
+    # place of one that has not begun. One that has is let finish.
+    concurrency:
+      group: ${{ github.workflow }}-mac-${{ github.head_ref || github.ref }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
