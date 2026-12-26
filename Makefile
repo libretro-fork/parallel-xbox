@@ -558,6 +558,7 @@ SPVDXILTEST := $(CORE_DIR)/libretro/tests/spvdxiltest$(if $(filter win,$(platfor
 $(SPVDXILTEST): $(CORE_DIR)/libretro/tests/test-spv-dxil.c \
 		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.c \
 		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxil.h \
+		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-llvm.h \
 		$(CORE_DIR)/hw/xbox/nv2a/pgraph/d3d/spv-dxbc.c
 	$(CC) -O2 $(ARCH_CFLAGS) -I$(CORE_DIR) \
 		-isystem $(CORE_DIR)/deps/spirv-headers/include -o $@ \

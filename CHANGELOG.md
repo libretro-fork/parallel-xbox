@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Direct3D 12: the shader translator's walk over a shader is a file of its own (`d3d/spv-llvm.h`), for a second translator to share. What Direct3D 12 is given is the same to the byte.
 - macOS: the Vulkan renderer gives its inline vertex buffers' sizes in Vulkan's own type. The one they had is as wide there but another, and newer compilers refuse that.
 - Vulkan: vertices a game writes every frame no longer make the emulated CPU fault at every page of them, every frame, for the renderer to see that they changed: such pages are compared with what they held instead. In a Dead or Alive 3 fight at Unlocked FPS 120 that was 160 faults a frame, now 13, and a frame takes 17% less time on a slow machine.
 - Temporal upscaler, Vulkan and Direct3D 12: a HUD, hair and leaves have motion vectors of their own. What is blended over a scene left the scene's, so health bars were taken to move with the camera behind them, and smeared.

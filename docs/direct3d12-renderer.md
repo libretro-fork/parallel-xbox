@@ -29,7 +29,8 @@ The back:
 ## Shaders
 
 DXIL, written in the core from the generators' SPIR-V
-(`pgraph/d3d/spv-dxil.c`), with the bindings of the DXBC translator. The
+(`pgraph/d3d/spv-dxil.c`, over the walk of the SPIR-V module in
+`spv-llvm.h` that Metal's AIR shares), with the bindings of the DXBC translator. The
 root signature is written as its container here too: no HLSL, no compiler
 or serializer DLL.
 
