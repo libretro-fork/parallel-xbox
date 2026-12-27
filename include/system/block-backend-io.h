@@ -24,9 +24,6 @@
 
 const char *blk_name(const BlockBackend *blk);
 
-BlockDriverState *blk_bs(BlockBackend *blk);
-
-
 /*
  * Return the qdev ID, or if no ID is assigned the QOM path,
  * of the block device attached to the BlockBackend.
@@ -51,7 +48,7 @@ void blk_inc_in_flight(BlockBackend *blk);
 void blk_dec_in_flight(BlockBackend *blk);
 
 bool blk_is_inserted(BlockBackend *blk);
-
+bool blk_dev_is_tray_open(BlockBackend *blk);
 
 void blk_lock_medium(BlockBackend *blk, bool locked);
 
@@ -61,28 +58,19 @@ int64_t blk_getlength(BlockBackend *blk);
 
 void blk_get_geometry(BlockBackend *blk, uint64_t *nb_sectors_ptr);
 
-
 void *blk_blockalign(BlockBackend *blk, size_t size);
 bool blk_is_writable(BlockBackend *blk);
 bool blk_enable_write_cache(BlockBackend *blk);
-BlockdevOnError blk_get_on_error(BlockBackend *blk, bool is_read);
-BlockErrorAction blk_get_error_action(BlockBackend *blk, bool is_read,
-                                      int error);
-void blk_error_action(BlockBackend *blk, BlockErrorAction action,
-                      bool is_read, int error);
-int blk_get_max_hw_iov(BlockBackend *blk);
+/* logs a disk's first error */
+void blk_report_error(BlockBackend *blk, bool is_read, int error);
 
 void blk_note_guest_write(BlockBackend *blk);
 uint64_t blk_get_guest_write_generation(BlockBackend *blk);
-AioContext *blk_get_aio_context(BlockBackend *blk);
 void *blk_aio_get(const AIOCBInfo *aiocb_info, BlockBackend *blk,
                   BlockCompletionFunc *cb, void *opaque);
 BlockAIOCB *blk_abort_aio_request(BlockBackend *blk,
                                   BlockCompletionFunc *cb,
                                   void *opaque, int ret);
-
-uint64_t blk_get_max_hw_transfer(BlockBackend *blk);
-
 
 /*
  * "I/O or GS" API functions. These functions can run without
@@ -95,24 +83,5 @@ uint64_t blk_get_max_hw_transfer(BlockBackend *blk);
 int blk_pread(BlockBackend *blk, int64_t offset,
                                int64_t bytes, void *buf,
                                BdrvRequestFlags flags);
-
-
-
-int blk_pwrite(BlockBackend *blk, int64_t offset,
-                                int64_t bytes, const void *buf,
-                                BdrvRequestFlags flags);
-
-
-
-
-int blk_pwrite_zeroes(BlockBackend *blk, int64_t offset,
-                                       int64_t bytes,
-                                       BdrvRequestFlags flags);
-
-
-
-int blk_flush(BlockBackend *blk);
-
-
 
 #endif /* BLOCK_BACKEND_IO_H */

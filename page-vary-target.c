@@ -23,7 +23,6 @@
 #include "exec/page-vary.h"
 #include "exec/target_page.h"
 
-
 /*
  * For system mode, the minimum comes from the number of bits
  * required for maximum alignment (6) and the number of bits
@@ -45,26 +44,6 @@ QEMU_BUILD_BUG_ON(TARGET_PAGE_BITS < TARGET_PAGE_BITS_MIN);
 #include "exec/tlb-flags.h"
 
 QEMU_BUILD_BUG_ON(TLB_FLAGS_MASK & ((1u < TARGET_PAGE_BITS_MIN) - 1));
-
-int migration_legacy_page_bits(void)
-{
-#ifdef TARGET_PAGE_BITS_VARY
-    QEMU_BUILD_BUG_ON(TARGET_PAGE_BITS_LEGACY < TARGET_PAGE_BITS_MIN);
-    return TARGET_PAGE_BITS_LEGACY;
-#else
-    return TARGET_PAGE_BITS;
-#endif
-}
-
-bool set_preferred_target_page_bits(int bits)
-{
-    assert(bits >= TARGET_PAGE_BITS_MIN);
-#ifdef TARGET_PAGE_BITS_VARY
-    return set_preferred_target_page_bits_common(bits);
-#else
-    return true;
-#endif
-}
 
 void finalize_target_page_bits(void)
 {

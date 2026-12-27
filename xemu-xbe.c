@@ -24,9 +24,8 @@
 #include "qemu/main-loop.h"
 #include <math.h>
 #include "hw/hw.h"
-#include "hw/i386/pc.h"
+#include "hw/i386/x86.h"
 #include "hw/pci/pci.h"
-#include "system/hw_accel.h"
 #include "cpu.h"
 #include "exec/target_page.h"
 #include "libretro/dsp-ownership.h"
@@ -42,7 +41,6 @@ static int virt_to_phys(vaddr vaddr, hwaddr *phys_addr)
         return 1; // No cpu
     }
 
-    cpu_synchronize_state(cs);
 
     gpa = cpu_get_phys_page_attrs_debug(cs, vaddr & TARGET_PAGE_MASK, &attrs);
     if (gpa == -1) {
@@ -399,7 +397,7 @@ static bool doa3_wave_reserve(Doa3WaveMemory *memory, const Doa3WaveClock *clock
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < n) return false;
+            length < n) return false;
         Doa3WavePage *page = &memory->page[memory->pages++];
         page->host = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
         page->region = region;
@@ -524,8 +522,7 @@ bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay)
         bool mapped = !virt_to_phys(memory.address[i], &physical);
         MemoryRegion *region = mapped ? address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED) : NULL;
-        bool valid = mapped && memory_region_is_ram(region) && !memory_region_is_rom(region) &&
-                     !memory_region_is_ram_device(region) && length >= memory.size[i];
+        bool valid = mapped && memory_region_is_ram(region) && !memory_region_is_rom(region) && length >= memory.size[i];
         if (valid) {
             memory.physical[i] = physical;
             memory.region[i] = region;
@@ -630,7 +627,7 @@ static bool doa3_read_ram(void *opaque, uint32_t address, void *data, unsigned s
         return false;
     MemoryRegion *mr = address_space_translate(&address_space_memory, pa,
         &offset, &len, false, MEMTXATTRS_UNSPECIFIED);
-    if (!memory_region_is_ram(mr) || memory_region_is_ram_device(mr) || len < size)
+    if (!memory_region_is_ram(mr) || len < size)
         return false;
     lr_dsp_ownership_callback(NULL, mr, offset, size, false);
     memcpy(data, (uint8_t *)memory_region_get_ram_ptr(mr) + offset, size);
@@ -670,7 +667,6 @@ bool xemu_doa3_checkpoint_valid(void)
     if (!bql_locked()) return false;
     CPUState *cs = qemu_get_cpu(0);
     if (!cs) return false;
-    cpu_synchronize_state(cs);
     CPUX86State *env = cpu_env(cs);
     Doa3CheckpointCpu state = {
         .pc = env->eip, .esp = env->regs[R_ESP],
@@ -748,7 +744,7 @@ bool xemu_doa3_set_follow_rate(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory, physical,
             &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < size)
+            length < size)
             return false;
         uint8_t *ram = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
         unsigned n = memory.count;
@@ -793,7 +789,7 @@ bool xemu_doa3_set_select_rate(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < plan.size[i])
+            length < plan.size[i])
             return false;
         uint8_t *ram = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
         for (unsigned j = 0; j < i; j++) {
@@ -838,7 +834,7 @@ static bool doa3_cloth_guest_read(void *opaque, uint32_t address, void *data,
             address_space_translate(&address_space_memory, physical, &offset,
                                     &length, false, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || !length) {
+            !length) {
             return false;
         }
         n = MIN(n, length);
@@ -887,7 +883,7 @@ bool xemu_doa3_normalize_snow(unsigned fps)
     MemoryRegion *region = address_space_translate(&address_space_memory,
         physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
     if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-        memory_region_is_ram_device(region) || length < 12) return false;
+        length < 12) return false;
     uint8_t *parameters = (uint8_t *)memory_region_get_ram_ptr(region) + offset;
     Doa3WaveMemory memory = {0};
     if (!doa3_wave_reserve(&memory, &clock, target)) return false;
@@ -931,7 +927,7 @@ bool xemu_doa3_normalize_reticles(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < memory.size[i]) return false;
+            length < memory.size[i]) return false;
         memory.physical[i] = physical;
         memory.region[i] = region;
         memory.offset[i] = offset;
@@ -976,7 +972,7 @@ bool xemu_doa3_normalize_crowd(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < memory.size[i]) return false;
+            length < memory.size[i]) return false;
         memory.physical[i] = physical;
         memory.region[i] = region;
         memory.offset[i] = offset;
@@ -1023,7 +1019,7 @@ bool xemu_doa3_normalize_wind(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < memory.size[i]) return false;
+            length < memory.size[i]) return false;
         memory.physical[i] = physical;
         memory.region[i] = region;
         memory.offset[i] = offset;
@@ -1064,7 +1060,7 @@ bool xemu_doa3_normalize_wind_scene(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < memory.size[i]) return false;
+            length < memory.size[i]) return false;
         memory.physical[i] = physical;
         memory.region[i] = region;
         memory.offset[i] = offset;
@@ -1104,7 +1100,7 @@ bool xemu_doa3_normalize_snow_ambient(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < memory.size[i]) return false;
+            length < memory.size[i]) return false;
         memory.physical[i] = physical;
         memory.region[i] = region;
         memory.offset[i] = offset;
@@ -1144,7 +1140,7 @@ bool xemu_doa3_normalize_wind_wisps(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < memory.size[i]) return false;
+            length < memory.size[i]) return false;
         memory.physical[i] = physical;
         memory.region[i] = region;
         memory.offset[i] = offset;
@@ -1187,7 +1183,6 @@ bool xemu_doa3_normalize_cloth(unsigned fps)
             address_space_translate(&address_space_memory, physical, &offset,
                                     &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) ||
             length < DOA3_CLOTH_PARAMETER_BYTES)
             return false;
         maps[i].region = region;
@@ -1263,7 +1258,7 @@ void xemu_doa3_set_ambient_rate(unsigned fps)
         MemoryRegion *mr = address_space_translate(&address_space_memory, pa,
             &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
-            memory_region_is_ram_device(mr) || length < site->size)
+            length < site->size)
             return;
         unsigned n = memory.count;
         for (unsigned j = 0; j < n; j++) {
@@ -1314,7 +1309,7 @@ bool xemu_doa3_set_hair_rate(unsigned fps)
         MemoryRegion *region = address_space_translate(&address_space_memory,
             physical, &offset, &length, true, MEMTXATTRS_UNSPECIFIED);
         if (!memory_region_is_ram(region) || memory_region_is_rom(region) ||
-            memory_region_is_ram_device(region) || length < size)
+            length < size)
             return false;
         unsigned index = memory.count;
         for (unsigned j = 0; j < index; j++)

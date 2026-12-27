@@ -20,8 +20,6 @@
 #include "qemu/osdep.h"
 #include "cpu.h"
 #include "helper-tcg.h"
-#include "qemu/accel.h"
-#include "accel/accel-cpu-target.h"
 #include "exec/translation-block.h"
 #include "exec/target_page.h"
 #include "accel/tcg/cpu-ops.h"
@@ -117,7 +115,6 @@ static void x86_cpu_exec_reset(CPUState *cs)
 {
     CPUArchState *env = cpu_env(cs);
 
-    cpu_svm_check_intercept_param(env, SVM_EXIT_INIT, 0, 0);
     do_cpu_init(env_archcpu(env));
     cs->exception_index = EXCP_HALTED;
 }
@@ -151,64 +148,3 @@ const TCGCPUOps x86_tcg_ops = {
     .debug_excp_handler = breakpoint_handler,
     .debug_check_breakpoint = x86_debug_check_breakpoint,
 };
-
-static void x86_tcg_cpu_xsave_init(void)
-{
-#define XO(bit, field) \
-    x86_ext_save_areas[bit].offset = offsetof(X86XSaveArea, field);
-
-    XO(XSTATE_FP_BIT, legacy);
-    XO(XSTATE_SSE_BIT, legacy);
-    XO(XSTATE_YMM_BIT, avx_state);
-    XO(XSTATE_BNDREGS_BIT, bndreg_state);
-    XO(XSTATE_BNDCSR_BIT, bndcsr_state);
-    XO(XSTATE_OPMASK_BIT, opmask_state);
-    XO(XSTATE_ZMM_Hi256_BIT, zmm_hi256_state);
-    XO(XSTATE_Hi16_ZMM_BIT, hi16_zmm_state);
-    XO(XSTATE_PKRU_BIT, pkru_state);
-
-#undef XO
-}
-
-/*
- * TCG-specific defaults that override cpudef models when using TCG.
- * Only for builtin_x86_defs models initialized with x86_register_cpudef_types.
- */
-static PropValue x86_tcg_default_props[] = {
-    { "vme", "off" },
-    { NULL, NULL },
-};
-
-static void x86_tcg_cpu_instance_init(CPUState *cs)
-{
-    X86CPU *cpu = X86_CPU(cs);
-    X86CPUClass *xcc = X86_CPU_GET_CLASS(cpu);
-
-    if (xcc->model) {
-        /* Special cases not set in the X86CPUDefinition structs: */
-        x86_cpu_apply_props(cpu, x86_tcg_default_props);
-    }
-
-    x86_tcg_cpu_xsave_init();
-}
-
-static void x86_tcg_cpu_accel_class_init(ObjectClass *oc, const void *data)
-{
-    AccelCPUClass *acc = ACCEL_CPU_CLASS(oc);
-
-    acc->cpu_target_realize = tcg_cpu_realizefn;
-
-    acc->cpu_instance_init = x86_tcg_cpu_instance_init;
-}
-static const TypeInfo x86_tcg_cpu_accel_type_info = {
-    .name = ACCEL_CPU_NAME("tcg"),
-
-    .parent = TYPE_ACCEL_CPU,
-    .class_init = x86_tcg_cpu_accel_class_init,
-    .abstract = true,
-};
-static void x86_tcg_cpu_accel_register_types(void)
-{
-    type_register_static(&x86_tcg_cpu_accel_type_info);
-}
-type_init(x86_tcg_cpu_accel_register_types);

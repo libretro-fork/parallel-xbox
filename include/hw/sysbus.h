@@ -14,7 +14,6 @@
 DECLARE_INSTANCE_CHECKER(BusState, SYSTEM_BUS,
                          TYPE_SYSTEM_BUS)
 
-
 #define TYPE_SYS_BUS_DEVICE "sys-bus-device"
 OBJECT_DECLARE_TYPE(SysBusDevice, SysBusDeviceClass,
                     SYS_BUS_DEVICE)
@@ -69,9 +68,7 @@ struct SysBusDevice {
 
 typedef void FindSysbusDeviceFunc(SysBusDevice *sbdev, void *opaque);
 
-void sysbus_init_mmio(SysBusDevice *dev, MemoryRegion *memory);
 void sysbus_init_ioports(SysBusDevice *dev, uint32_t ioport, uint32_t size);
-
 
 void sysbus_connect_irq(SysBusDevice *dev, int n, qemu_irq irq);
 void sysbus_mmio_map(SysBusDevice *dev, int n, hwaddr addr);
@@ -81,12 +78,5 @@ bool sysbus_realize_and_unref(SysBusDevice *dev, Error **errp);
 /* Legacy helper function for creating devices.  */
 DeviceState *sysbus_create_varargs(const char *name,
                                  hwaddr addr, ...);
-
-static inline DeviceState *sysbus_create_simple(const char *name,
-                                              hwaddr addr,
-                                              qemu_irq irq)
-{
-    return sysbus_create_varargs(name, addr, irq, NULL);
-}
 
 #endif /* HW_SYSBUS_H */

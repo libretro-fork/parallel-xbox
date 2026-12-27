@@ -14,9 +14,6 @@
 #ifndef JSON_WRITER_H
 #define JSON_WRITER_H
 
-JSONWriter *json_writer_new(bool pretty);
-const char *json_writer_get(JSONWriter *);
-GString *json_writer_get_and_free(JSONWriter *);
 void json_writer_free(JSONWriter *);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(JSONWriter, json_writer_free)

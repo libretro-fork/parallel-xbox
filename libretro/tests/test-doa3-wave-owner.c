@@ -36,9 +36,9 @@ static MemoryRegion *address_space_translate(int *space, hwaddr physical,
     assert(*offset + *length <= sizeof(ram));
     return &region;
 }
-static bool memory_region_is_ram(MemoryRegion *r) { (void)r; return true; }
+static bool memory_region_is_ram(MemoryRegion *r) { (void)r; return reject_kind != 2; }
 static bool memory_region_is_rom(MemoryRegion *r) { (void)r; return reject_kind == 1; }
-static bool memory_region_is_ram_device(MemoryRegion *r) { (void)r; return reject_kind == 2; }
+
 static void *memory_region_get_ram_ptr(MemoryRegion *r) { (void)r; return ram; }
 static void lr_dsp_ownership_callback(void *opaque,MemoryRegion *region,hwaddr address,
                                        hwaddr length,bool write)

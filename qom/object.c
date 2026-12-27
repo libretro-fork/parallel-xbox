@@ -14,16 +14,12 @@
 #include "hw/qdev-core.h"
 #include "qapi/error.h"
 #include "qom/object.h"
-#include "qom/object_interfaces.h"
 #include "qemu/cutils.h"
 #include "qemu/memalign.h"
 #include "qapi/visitor.h"
-#include "qapi/string-input-visitor.h"
-#include "qapi/string-output-visitor.h"
 #include "qapi/qobject-input-visitor.h"
 #include "qapi/forward-visitor.h"
 #include "qapi/qapi-builtin-visit.h"
-#include "qobject/qjson.h"
 #include "trace.h"
 
 /* TODO: replace QObject with a simpler visitor to avoid a dependency
@@ -199,7 +195,7 @@ static TypeImpl *type_get_by_name_noload(const char *name)
     return type_table_lookup(name);
 }
 
-static TypeImpl *type_get_or_load_by_name(const char *name, Error **errp)
+static TypeImpl *type_get_by_name(const char *name, Error **errp)
 {
     TypeImpl *type = type_get_by_name_noload(name);
 
@@ -429,106 +425,6 @@ static void object_post_init_with_type(Object *obj, TypeImpl *ti)
     }
 }
 
-bool object_apply_global_props(Object *obj, const GPtrArray *props,
-                               Error **errp)
-{
-    int i;
-
-    if (!props) {
-        return true;
-    }
-
-    for (i = 0; i < props->len; i++) {
-        GlobalProperty *p = g_ptr_array_index(props, i);
-        Error *err = NULL;
-
-        if (object_dynamic_cast(obj, p->driver) == NULL) {
-            continue;
-        }
-        if (p->optional && !object_property_find(obj, p->property)) {
-            continue;
-        }
-        p->used = true;
-        if (!object_property_parse(obj, p->property, p->value, &err)) {
-            error_prepend(&err, "can't apply global %s.%s=%s: ",
-                          p->driver, p->property, p->value);
-            /*
-             * If errp != NULL, propagate error and return.
-             * If errp == NULL, report a warning, but keep going
-             * with the remaining globals.
-             */
-            if (errp) {
-                error_propagate(errp, err);
-                return false;
-            } else {
-                warn_report_err(err);
-            }
-        }
-    }
-
-    return true;
-}
-
-/*
- * Global property defaults
- * Slot 0: accelerator's global property defaults
- * Slot 1: machine's global property defaults
- * Slot 2: global properties from legacy command line option
- * Each is a GPtrArray of GlobalProperty.
- * Applied in order, later entries override earlier ones.
- */
-static GPtrArray *object_compat_props[3];
-
-/*
- * Retrieve @GPtrArray for global property defined with options
- * other than "-global".  These are generally used for syntactic
- * sugar and legacy command line options.
- */
-void object_register_sugar_prop(const char *driver, const char *prop,
-                                const char *value, bool optional)
-{
-    GlobalProperty *g;
-    if (!object_compat_props[2]) {
-        object_compat_props[2] = g_ptr_array_new();
-    }
-    g = g_new0(GlobalProperty, 1);
-    g->driver = g_strdup(driver);
-    g->property = g_strdup(prop);
-    g->value = g_strdup(value);
-    g->optional = optional;
-    g_ptr_array_add(object_compat_props[2], g);
-}
-
-/*
- * Set machine's global property defaults to @compat_props.
- * May be called at most once.
- */
-void object_set_machine_compat_props(GPtrArray *compat_props)
-{
-    assert(!object_compat_props[1]);
-    object_compat_props[1] = compat_props;
-}
-
-/*
- * Set accelerator's global property defaults to @compat_props.
- * May be called at most once.
- */
-void object_set_accelerator_compat_props(GPtrArray *compat_props)
-{
-    assert(!object_compat_props[0]);
-    object_compat_props[0] = compat_props;
-}
-
-void object_apply_compat_props(Object *obj)
-{
-    int i;
-
-    for (i = 0; i < ARRAY_SIZE(object_compat_props); i++) {
-        object_apply_global_props(obj, object_compat_props[i],
-                                  i == 2 ? &error_fatal : &error_abort);
-    }
-}
-
 static void object_class_property_init_all(Object *obj)
 {
     ObjectPropertyIterator iter;
@@ -562,68 +458,9 @@ static void object_initialize_with_type(Object *obj, size_t size, TypeImpl *type
 
 void object_initialize(void *data, size_t size, const char *typename)
 {
-    TypeImpl *type = type_get_or_load_by_name(typename, &error_fatal);
+    TypeImpl *type = type_get_by_name(typename, &error_fatal);
 
     object_initialize_with_type(data, size, type);
-}
-
-bool object_initialize_child_with_props(Object *parentobj,
-                                        const char *propname,
-                                        void *childobj, size_t size,
-                                        const char *type,
-                                        Error **errp, ...)
-{
-    va_list vargs;
-    bool ok;
-
-    va_start(vargs, errp);
-    ok = object_initialize_child_with_propsv(parentobj, propname,
-                                             childobj, size, type, errp,
-                                             vargs);
-    va_end(vargs);
-    return ok;
-}
-
-bool object_initialize_child_with_propsv(Object *parentobj,
-                                         const char *propname,
-                                         void *childobj, size_t size,
-                                         const char *type,
-                                         Error **errp, va_list vargs)
-{
-    bool ok = false;
-    Object *obj;
-    UserCreatable *uc;
-
-    object_initialize(childobj, size, type);
-    obj = OBJECT(childobj);
-
-    if (!object_set_propv(obj, errp, vargs)) {
-        goto out;
-    }
-
-    object_property_add_child(parentobj, propname, obj);
-
-    uc = (UserCreatable *)object_dynamic_cast(obj, TYPE_USER_CREATABLE);
-    if (uc) {
-        if (!user_creatable_complete(uc, errp)) {
-            object_unparent(obj);
-            goto out;
-        }
-    }
-
-    ok = true;
-
-out:
-    /*
-     * We want @obj's reference to be 1 on success, 0 on failure.
-     * On success, it's 2: one taken by object_initialize(), and one
-     * by object_property_add_child().
-     * On failure in object_initialize() or earlier, it's 1.
-     * On failure afterwards, it's also 1: object_unparent() releases
-     * the reference taken by object_property_add_child().
-     */
-    object_unref(obj);
-    return ok;
 }
 
 void object_initialize_child_internal(Object *parent,
@@ -631,8 +468,10 @@ void object_initialize_child_internal(Object *parent,
                                       void *child, size_t size,
                                       const char *type)
 {
-    object_initialize_child_with_props(parent, propname, child, size, type,
-                                       &error_abort, NULL);
+    object_initialize(child, size, type);
+    object_property_add_child(parent, propname, OBJECT(child));
+    /* @parent holds the one reference now */
+    object_unref(OBJECT(child));
 }
 
 static inline bool object_property_is_child(ObjectProperty *prop)
@@ -773,35 +612,10 @@ Object *object_new_with_class(ObjectClass *klass)
 
 Object *object_new(const char *typename)
 {
-    TypeImpl *ti = type_get_or_load_by_name(typename, &error_fatal);
+    TypeImpl *ti = type_get_by_name(typename, &error_fatal);
 
     return object_new_with_type(ti);
 }
-
-
-
-
-
-bool object_set_propv(Object *obj,
-                     Error **errp,
-                     va_list vargs)
-{
-    const char *propname;
-
-    propname = va_arg(vargs, char *);
-    while (propname != NULL) {
-        const char *value = va_arg(vargs, char *);
-
-        g_assert(value != NULL);
-        if (!object_property_parse(obj, propname, value, errp)) {
-            return false;
-        }
-        propname = va_arg(vargs, char *);
-    }
-
-    return true;
-}
-
 
 Object *object_dynamic_cast(Object *obj, const char *typename)
 {
@@ -901,32 +715,9 @@ ObjectClass *object_get_class(Object *obj)
     return obj->class;
 }
 
-bool object_class_is_abstract(ObjectClass *klass)
-{
-    return klass->type->abstract;
-}
-
-const char *object_class_get_name(ObjectClass *klass)
-{
-    return klass->type->name;
-}
-
 ObjectClass *object_class_by_name(const char *typename)
 {
     TypeImpl *type = type_get_by_name_noload(typename);
-
-    if (!type) {
-        return NULL;
-    }
-
-    type_initialize(type);
-
-    return type->class;
-}
-
-ObjectClass *module_object_class_by_name(const char *typename)
-{
-    TypeImpl *type = type_get_or_load_by_name(typename, NULL);
 
     if (!type) {
         return NULL;
@@ -958,39 +749,6 @@ typedef struct OCFData
     void *opaque;
 } OCFData;
 
-static void object_class_foreach_tramp(gpointer key, gpointer value,
-                                       gpointer opaque)
-{
-    OCFData *data = opaque;
-    TypeImpl *type = value;
-    ObjectClass *k;
-
-    type_initialize(type);
-    k = type->class;
-
-    if (!data->include_abstract && type->abstract) {
-        return;
-    }
-
-    if (data->implements_type && 
-        !object_class_dynamic_cast(k, data->implements_type)) {
-        return;
-    }
-
-    data->fn(k, data->opaque);
-}
-
-void object_class_foreach(void (*fn)(ObjectClass *klass, void *opaque),
-                          const char *implements_type, bool include_abstract,
-                          void *opaque)
-{
-    OCFData data = { fn, implements_type, include_abstract, opaque };
-
-    enumerating_types = true;
-    g_hash_table_foreach(type_table_get(), object_class_foreach_tramp, &data);
-    enumerating_types = false;
-}
-
 static int do_object_child_foreach(Object *obj,
                                    int (*fn)(Object *child, void *opaque),
                                    void *opaque, bool recurse)
@@ -1019,48 +777,11 @@ static int do_object_child_foreach(Object *obj,
     return ret;
 }
 
-int object_child_foreach(Object *obj, int (*fn)(Object *child, void *opaque),
-                         void *opaque)
-{
-    return do_object_child_foreach(obj, fn, opaque, false);
-}
-
 int object_child_foreach_recursive(Object *obj,
                                    int (*fn)(Object *child, void *opaque),
                                    void *opaque)
 {
     return do_object_child_foreach(obj, fn, opaque, true);
-}
-
-static void object_class_get_list_tramp(ObjectClass *klass, void *opaque)
-{
-    GSList **list = opaque;
-
-    *list = g_slist_prepend(*list, klass);
-}
-
-GSList *object_class_get_list(const char *implements_type,
-                              bool include_abstract)
-{
-    GSList *list = NULL;
-
-    object_class_foreach(object_class_get_list_tramp,
-                         implements_type, include_abstract, &list);
-    return list;
-}
-
-static gint object_class_cmp(gconstpointer a, gconstpointer b, gpointer d)
-{
-    return strcasecmp(object_class_get_name((ObjectClass *)a),
-                      object_class_get_name((ObjectClass *)b));
-}
-
-GSList *object_class_get_list_sorted(const char *implements_type,
-                                     bool include_abstract)
-{
-    return g_slist_sort_with_data(
-        object_class_get_list(implements_type, include_abstract),
-        object_class_cmp, NULL);
 }
 
 Object *object_ref(void *objptr)
@@ -1248,7 +969,6 @@ ObjectProperty *object_class_property_find(ObjectClass *klass, const char *name)
     return g_hash_table_lookup(klass->properties, name);
 }
 
-
 void object_property_del(Object *obj, const char *name)
 {
     ObjectProperty *prop = g_hash_table_lookup(obj->properties, name);
@@ -1403,28 +1123,6 @@ bool object_property_set_int(Object *obj, const char *name,
     return ok;
 }
 
-int64_t object_property_get_int(Object *obj, const char *name,
-                                Error **errp)
-{
-    QObject *ret = object_property_get_qobject(obj, name, errp);
-    QNum *qnum;
-    int64_t retval;
-
-    if (!ret) {
-        return -1;
-    }
-
-    qnum = qobject_to(QNum, ret);
-    if (!qnum || !qnum_get_try_int(qnum, &retval)) {
-        error_setg(errp, "Invalid parameter type for '%s', expected: int",
-                   name);
-        retval = -1;
-    }
-
-    qobject_unref(ret);
-    return retval;
-}
-
 static void object_property_init_defval(Object *obj, ObjectProperty *prop)
 {
     Visitor *v = qobject_input_visitor_new(prop->defval);
@@ -1449,16 +1147,6 @@ void object_property_set_default_bool(ObjectProperty *prop, bool value)
     object_property_set_default(prop, QOBJECT(qbool_from_bool(value)));
 }
 
-void object_property_set_default_str(ObjectProperty *prop, const char *value)
-{
-    object_property_set_default(prop, QOBJECT(qstring_from_str(value)));
-}
-
-void object_property_set_default_list(ObjectProperty *prop)
-{
-    object_property_set_default(prop, QOBJECT(qlist_new()));
-}
-
 void object_property_set_default_int(ObjectProperty *prop, int64_t value)
 {
     object_property_set_default(prop, QOBJECT(qnum_from_int(value)));
@@ -1479,42 +1167,11 @@ bool object_property_set_uint(Object *obj, const char *name,
     return ok;
 }
 
-uint64_t object_property_get_uint(Object *obj, const char *name,
-                                  Error **errp)
-{
-    QObject *ret = object_property_get_qobject(obj, name, errp);
-    QNum *qnum;
-    uint64_t retval;
-
-    if (!ret) {
-        return 0;
-    }
-    qnum = qobject_to(QNum, ret);
-    if (!qnum || !qnum_get_try_uint(qnum, &retval)) {
-        error_setg(errp, "Invalid parameter type for '%s', expected: uint",
-                   name);
-        retval = 0;
-    }
-
-    qobject_unref(ret);
-    return retval;
-}
-
 typedef struct EnumProperty {
     const QEnumLookup *lookup;
     int (*get)(Object *, Error **);
     void (*set)(Object *, int, Error **);
 } EnumProperty;
-
-bool object_property_parse(Object *obj, const char *name,
-                           const char *string, Error **errp)
-{
-    Visitor *v = string_input_visitor_new(string);
-    bool ok = object_property_set(obj, name, v, errp);
-
-    visit_free(v);
-    return ok;
-}
 
 const char *object_property_get_type(Object *obj, const char *name, Error **errp)
 {
@@ -1548,16 +1205,6 @@ static Object *object_root_initialize(void)
     return root;
 }
 
-Object *object_get_container(const char *name)
-{
-    Object *container;
-
-    container = object_resolve_path_component(object_get_root(), name);
-    assert(object_dynamic_cast(container, TYPE_CONTAINER));
-
-    return container;
-}
-
 Object *object_get_root(void)
 {
     static Object *root;
@@ -1567,11 +1214,6 @@ Object *object_get_root(void)
     }
 
     return root;
-}
-
-Object *object_get_objects_root(void)
-{
-    return object_get_container("objects");
 }
 
 static void object_get_child_property(Object *obj, Visitor *v,
@@ -2142,54 +1784,6 @@ object_class_property_add_bool(ObjectClass *klass, const char *name,
                                      prop);
 }
 
-static void property_get_enum(Object *obj, Visitor *v, const char *name,
-                              void *opaque, Error **errp)
-{
-    EnumProperty *prop = opaque;
-    int value;
-    Error *err = NULL;
-
-    value = prop->get(obj, &err);
-    if (err) {
-        error_propagate(errp, err);
-        return;
-    }
-
-    visit_type_enum(v, name, &value, prop->lookup, errp);
-}
-
-static void property_set_enum(Object *obj, Visitor *v, const char *name,
-                              void *opaque, Error **errp)
-{
-    EnumProperty *prop = opaque;
-    int value;
-
-    if (!visit_type_enum(v, name, &value, prop->lookup, errp)) {
-        return;
-    }
-    prop->set(obj, value, errp);
-}
-
-ObjectProperty *
-object_class_property_add_enum(ObjectClass *klass, const char *name,
-                                    const char *typename,
-                                    const QEnumLookup *lookup,
-                                    int (*get)(Object *, Error **),
-                                    void (*set)(Object *, int, Error **))
-{
-    EnumProperty *prop = g_malloc(sizeof(*prop));
-
-    prop->lookup = lookup;
-    prop->get = get;
-    prop->set = set;
-
-    return object_class_property_add(klass, name, typename,
-                                     get ? property_get_enum : NULL,
-                                     set ? property_set_enum : NULL,
-                                     NULL,
-                                     prop);
-}
-
 typedef struct TMProperty {
     void (*get)(Object *, struct tm *, Error **);
 } TMProperty;
@@ -2296,90 +1890,6 @@ typedef struct {
     Object *target_obj;
     char *target_name;
 } AliasProperty;
-
-static void property_get_alias(Object *obj, Visitor *v, const char *name,
-                               void *opaque, Error **errp)
-{
-    AliasProperty *prop = opaque;
-    Visitor *alias_v = visitor_forward_field(v, prop->target_name, name);
-
-    object_property_get(prop->target_obj, prop->target_name, alias_v, errp);
-    visit_free(alias_v);
-}
-
-static void property_set_alias(Object *obj, Visitor *v, const char *name,
-                               void *opaque, Error **errp)
-{
-    AliasProperty *prop = opaque;
-    Visitor *alias_v = visitor_forward_field(v, prop->target_name, name);
-
-    object_property_set(prop->target_obj, prop->target_name, alias_v, errp);
-    visit_free(alias_v);
-}
-
-static Object *property_resolve_alias(Object *obj, void *opaque,
-                                      const char *part)
-{
-    AliasProperty *prop = opaque;
-
-    return object_resolve_path_component(prop->target_obj, prop->target_name);
-}
-
-static void property_release_alias(Object *obj, const char *name, void *opaque)
-{
-    AliasProperty *prop = opaque;
-
-    g_free(prop->target_name);
-    g_free(prop);
-}
-
-ObjectProperty *
-object_property_add_alias(Object *obj, const char *name,
-                          Object *target_obj, const char *target_name)
-{
-    AliasProperty *prop;
-    ObjectProperty *op;
-    ObjectProperty *target_prop;
-    g_autofree char *prop_type = NULL;
-
-    target_prop = object_property_find_err(target_obj, target_name,
-                                           &error_abort);
-
-    if (object_property_is_child(target_prop)) {
-        prop_type = g_strdup_printf("link%s",
-                                    target_prop->type + strlen("child"));
-    } else {
-        prop_type = g_strdup(target_prop->type);
-    }
-
-    prop = g_malloc(sizeof(*prop));
-    prop->target_obj = target_obj;
-    prop->target_name = g_strdup(target_name);
-
-    op = object_property_add(obj, name, prop_type,
-                             property_get_alias,
-                             property_set_alias,
-                             property_release_alias,
-                             prop);
-    op->resolve = property_resolve_alias;
-    if (target_prop->defval) {
-        op->defval = qobject_ref(target_prop->defval);
-    }
-
-    object_property_set_description(obj, op->name,
-                                    target_prop->description);
-    return op;
-}
-
-void object_property_set_description(Object *obj, const char *name,
-                                     const char *description)
-{
-    ObjectProperty *op;
-
-    op = object_property_find_err(obj, name, &error_abort);
-    g_free(op->description);
-    op->description = g_strdup(description);
-}
 
 void object_class_property_set_description(ObjectClass *klass,
                                            const char *name,

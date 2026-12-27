@@ -229,7 +229,6 @@ void warn_report_err(Error *err)
     error_free(err);
 }
 
-
 void warn_reportf_err(Error *err, const char *fmt, ...)
 {
     va_list ap;
@@ -264,17 +263,4 @@ void error_propagate(Error **dst_errp, Error *local_err)
         return;
     }
     error_handle(dst_errp, local_err);
-}
-
-void error_propagate_prepend(Error **dst_errp, Error *err,
-                             const char *fmt, ...)
-{
-    va_list ap;
-
-    if (dst_errp && !*dst_errp) {
-        va_start(ap, fmt);
-        error_vprepend(&err, fmt, ap);
-        va_end(ap);
-    } /* else error is being ignored, don't bother with prepending */
-    error_propagate(dst_errp, err);
 }

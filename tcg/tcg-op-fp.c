@@ -3,7 +3,6 @@
 #include "tcg/tcg-temp-internal.h"
 #include "tcg/tcg-op-common.h"
 #include "exec/translation-block.h"
-#include "exec/plugin-gen.h"
 #include "tcg-internal.h"
 
 static void tcg_gen_op1_i32(TCGOpcode opc, TCGv_i32 a1)

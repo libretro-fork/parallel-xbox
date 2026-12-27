@@ -6,8 +6,6 @@
 #include "qemu/rcu.h"
 #include "qemu/rcu_queue.h"
 
-typedef struct RAMBlockNotifier RAMBlockNotifier;
-
 #define DIRTY_MEMORY_VGA       0
 #define DIRTY_MEMORY_CODE      1
 #define DIRTY_MEMORY_MIGRATION 2
@@ -55,7 +53,6 @@ typedef struct RAMList {
     retro_atomic_ptr_t dirty_memory[DIRTY_MEMORY_NUM]; /* DirtyMemoryBlocks * */
     unsigned int num_dirty_blocks;
     retro_atomic_int_t version;
-    QLIST_HEAD(, RAMBlockNotifier) ramblock_notifiers;
 } RAMList;
 extern RAMList ram_list;
 
@@ -67,21 +64,5 @@ extern RAMList ram_list;
 
 void qemu_mutex_lock_ramlist(void);
 void qemu_mutex_unlock_ramlist(void);
-
-struct RAMBlockNotifier {
-    void (*ram_block_added)(RAMBlockNotifier *n, void *host, size_t size,
-                            size_t max_size);
-    void (*ram_block_removed)(RAMBlockNotifier *n, void *host, size_t size,
-                              size_t max_size);
-    void (*ram_block_resized)(RAMBlockNotifier *n, void *host, size_t old_size,
-                              size_t new_size);
-    QLIST_ENTRY(RAMBlockNotifier) next;
-};
-
-void ram_block_notifier_add(RAMBlockNotifier *n);
-void ram_block_notifier_remove(RAMBlockNotifier *n);
-void ram_block_notify_add(void *host, size_t size, size_t max_size);
-void ram_block_notify_remove(void *host, size_t size, size_t max_size);
-void ram_block_notify_resize(void *host, size_t old_size, size_t new_size);
 
 #endif /* RAMLIST_H */

@@ -69,7 +69,7 @@ static void gen_lea_modrm(DisasContext *s, X86DecodedInsn *decode)
     AddressParts *mem = &decode->mem;
     TCGv ea;
 
-    ea = gen_lea_modrm_1(s, *mem, decode->e.vex_class == 12);
+    ea = gen_lea_modrm_1(s, *mem);
     if (decode->e.special == X86_SPECIAL_BitTest) {
         MemOp ot = decode->op[1].ot;
         int poslen = 8 << ot;
@@ -116,8 +116,6 @@ static inline int xmm_offset(MemOp ot)
         return offsetof(ZMMReg, ZMM_Q(0));
     case MO_128:
         return offsetof(ZMMReg, ZMM_X(0));
-    case MO_256:
-        return offsetof(ZMMReg, ZMM_Y(0));
     default:
         g_assert_not_reached();
     }
@@ -165,9 +163,6 @@ static int vector_elem_offset(X86DecodedOp *op, MemOp ot, int n)
     case MO_128:
         assert(op->unit == X86_OP_SSE);
         return base_ofs + offsetof(ZMMReg, ZMM_X(n));
-    case MO_256:
-        assert(op->unit == X86_OP_SSE);
-        return base_ofs + offsetof(ZMMReg, ZMM_Y(n));
     default:
         g_assert_not_reached();
     }
@@ -212,9 +207,6 @@ static void gen_load_sse(DisasContext *s, TCGv temp, MemOp ot, int dest_ofs, boo
     case MO_128:
         gen_ldo_env_A0(s, dest_ofs, aligned);
         break;
-    case MO_256:
-        gen_ldy_env_A0(s, dest_ofs, aligned);
-        break;
     default:
         g_assert_not_reached();
     }
@@ -225,8 +217,7 @@ static bool sse_needs_alignment(DisasContext *s, X86DecodedInsn *decode, MemOp o
     switch (decode->e.vex_class) {
     case 2:
     case 4:
-        if ((s->prefix & PREFIX_VEX) ||
-            decode->e.vex_special == X86_VEX_SSEUnaligned) {
+        if (decode->e.vex_special == X86_VEX_SSEUnaligned) {
             /* MOST legacy SSE instructions require aligned memory operands, but not all.  */
             return false;
         }
@@ -251,12 +242,7 @@ static void gen_load(DisasContext *s, X86DecodedInsn *decode, int opn, TCGv v)
                          offsetof(CPUX86State,segs[op->n].selector));
         break;
     case X86_OP_CR:
-        if (op->n == 8) {
-            translator_io_start(&s->base);
-            gen_helper_read_cr8(v, tcg_env);
-        } else {
-            tcg_gen_ld_tl(v, tcg_env, offsetof(CPUX86State, cr[op->n]));
-        }
+        tcg_gen_ld_tl(v, tcg_env, offsetof(CPUX86State, cr[op->n]));
         break;
     case X86_OP_DR:
         /* CR4.DE tested in the helper.  */
@@ -350,13 +336,7 @@ static void gen_writeback(DisasContext *s, X86DecodedInsn *decode, int opn, TCGv
         }
         break;
     case X86_OP_MMX:
-        break;
     case X86_OP_SSE:
-        if (!op->has_ea && (s->prefix & PREFIX_VEX) && op->ot <= MO_128) {
-            tcg_gen_gvec_dup_imm(MO_64,
-                                 offsetof(CPUX86State, xmm_regs[op->n].ZMM_X(1)),
-                                 16, 16, 0);
-        }
         break;
     case X86_OP_CR:
         if (op->n == 8) {
@@ -382,7 +362,7 @@ static inline int vector_len(DisasContext *s, X86DecodedInsn *decode)
         !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
         return 8;
     }
-    return s->vex_l ? 32 : 16;
+    return 16;
 }
 
 static void prepare_update1_cc(X86DecodedInsn *decode, DisasContext *s, CCOp op)
@@ -456,71 +436,8 @@ static void gen_store_sse(DisasContext *s, X86DecodedInsn *decode, int src_ofs)
     case MO_128:
         gen_sto_env_A0(s, src_ofs, aligned);
         break;
-    case MO_256:
-        gen_sty_env_A0(s, src_ofs, aligned);
-        break;
     default:
         g_assert_not_reached();
-    }
-}
-
-static void gen_helper_pavgusb(TCGv_ptr env, TCGv_ptr reg_a, TCGv_ptr reg_b)
-{
-    gen_helper_pavgb_mmx(env, reg_a, reg_a, reg_b);
-}
-
-#define FN_3DNOW_MOVE ((SSEFunc_0_epp) (uintptr_t) 1)
-static const SSEFunc_0_epp fns_3dnow[] = {
-    [0x0c] = gen_helper_pi2fw,
-    [0x0d] = gen_helper_pi2fd,
-    [0x1c] = gen_helper_pf2iw,
-    [0x1d] = gen_helper_pf2id,
-    [0x8a] = gen_helper_pfnacc,
-    [0x8e] = gen_helper_pfpnacc,
-    [0x90] = gen_helper_pfcmpge,
-    [0x94] = gen_helper_pfmin,
-    [0x96] = gen_helper_pfrcp,
-    [0x97] = gen_helper_pfrsqrt,
-    [0x9a] = gen_helper_pfsub,
-    [0x9e] = gen_helper_pfadd,
-    [0xa0] = gen_helper_pfcmpgt,
-    [0xa4] = gen_helper_pfmax,
-    [0xa6] = FN_3DNOW_MOVE, /* PFRCPIT1; no need to actually increase precision */
-    [0xa7] = FN_3DNOW_MOVE, /* PFRSQIT1 */
-    [0xb6] = FN_3DNOW_MOVE, /* PFRCPIT2 */
-    [0xaa] = gen_helper_pfsubr,
-    [0xae] = gen_helper_pfacc,
-    [0xb0] = gen_helper_pfcmpeq,
-    [0xb4] = gen_helper_pfmul,
-    [0xb7] = gen_helper_pmulhrw_mmx,
-    [0xbb] = gen_helper_pswapd,
-    [0xbf] = gen_helper_pavgusb,
-};
-
-static void gen_3dnow(DisasContext *s, X86DecodedInsn *decode)
-{
-    uint8_t b = decode->immediate;
-    SSEFunc_0_epp fn = b < ARRAY_SIZE(fns_3dnow) ? fns_3dnow[b] : NULL;
-
-    if (!fn) {
-        gen_illegal_opcode(s);
-        return;
-    }
-    if (s->flags & HF_TS_MASK) {
-        gen_NM_exception(s);
-        return;
-    }
-    if (s->flags & HF_EM_MASK) {
-        gen_illegal_opcode(s);
-        return;
-    }
-
-    gen_enter_mmx(s);
-    if (fn == FN_3DNOW_MOVE) {
-       tcg_gen_ld_i64(s->tmp1_i64, tcg_env, decode->op[1].offset);
-       tcg_gen_st_i64(s->tmp1_i64, tcg_env, decode->op[0].offset);
-    } else {
-       fn(tcg_env, OP_PTR0, OP_PTR1);
     }
 }
 
@@ -532,7 +449,6 @@ static void gen_3dnow(DisasContext *s, X86DecodedInsn *decode)
  */
 static inline void gen_unary_fp_sse(DisasContext *s, X86DecodedInsn *decode,
                               SSEFunc_0_epp pd_xmm, SSEFunc_0_epp ps_xmm,
-                              SSEFunc_0_epp pd_ymm, SSEFunc_0_epp ps_ymm,
                               SSEFunc_0_eppp sd, SSEFunc_0_eppp ss)
 {
     if ((s->prefix & (PREFIX_REPZ | PREFIX_REPNZ)) != 0) {
@@ -543,10 +459,7 @@ static inline void gen_unary_fp_sse(DisasContext *s, X86DecodedInsn *decode,
         }
         fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
     } else {
-        SSEFunc_0_epp ps, pd, fn;
-        ps = s->vex_l ? ps_ymm : ps_xmm;
-        pd = s->vex_l ? pd_ymm : pd_xmm;
-        fn = s->prefix & PREFIX_DATA ? pd : ps;
+        SSEFunc_0_epp fn = s->prefix & PREFIX_DATA ? pd_xmm : ps_xmm;
         if (!fn) {
             gen_illegal_opcode(s);
             return;
@@ -560,8 +473,6 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
     gen_unary_fp_sse(s, decode,                                                    \
                      gen_helper_##lname##pd_xmm,                                   \
                      gen_helper_##lname##ps_xmm,                                   \
-                     gen_helper_##lname##pd_ymm,                                   \
-                     gen_helper_##lname##ps_ymm,                                   \
                      gen_helper_##lname##sd,                                       \
                      gen_helper_##lname##ss);                                      \
 }
@@ -575,16 +486,13 @@ UNARY_FP_SSE(VSQRT, sqrt)
  */
 static inline void gen_fp_sse(DisasContext *s, X86DecodedInsn *decode,
                               SSEFunc_0_eppp pd_xmm, SSEFunc_0_eppp ps_xmm,
-                              SSEFunc_0_eppp pd_ymm, SSEFunc_0_eppp ps_ymm,
                               SSEFunc_0_eppp sd, SSEFunc_0_eppp ss)
 {
-    SSEFunc_0_eppp ps, pd, fn;
+    SSEFunc_0_eppp fn;
     if ((s->prefix & (PREFIX_REPZ | PREFIX_REPNZ)) != 0) {
         fn = s->prefix & PREFIX_REPZ ? ss : sd;
     } else {
-        ps = s->vex_l ? ps_ymm : ps_xmm;
-        pd = s->vex_l ? pd_ymm : pd_xmm;
-        fn = s->prefix & PREFIX_DATA ? pd : ps;
+        fn = s->prefix & PREFIX_DATA ? pd_xmm : ps_xmm;
     }
     if (fn) {
         fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
@@ -599,8 +507,6 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
     gen_fp_sse(s, decode,                                                          \
                gen_helper_##lname##pd_xmm,                                         \
                gen_helper_##lname##ps_xmm,                                         \
-               gen_helper_##lname##pd_ymm,                                         \
-               gen_helper_##lname##ps_ymm,                                         \
                gen_helper_##lname##sd,                                             \
                gen_helper_##lname##ss);                                            \
 }
@@ -611,52 +517,6 @@ FP_SSE(VMIN, min)
 FP_SSE(VDIV, div)
 FP_SSE(VMAX, max)
 
-#define FMA_SSE_PACKED(uname, ptr0, ptr1, ptr2, even, odd)                         \
-static void gen_##uname##Px(DisasContext *s, X86DecodedInsn *decode)               \
-{                                                                                  \
-    SSEFunc_0_eppppii xmm = s->vex_w ? gen_helper_fma4pd_xmm : gen_helper_fma4ps_xmm; \
-    SSEFunc_0_eppppii ymm = s->vex_w ? gen_helper_fma4pd_ymm : gen_helper_fma4ps_ymm; \
-    SSEFunc_0_eppppii fn = s->vex_l ? ymm : xmm;                                   \
-                                                                                   \
-    fn(tcg_env, OP_PTR0, ptr0, ptr1, ptr2,                                         \
-       tcg_constant_i32(even),                                                     \
-       tcg_constant_i32((even) ^ (odd)));                                          \
-}
-
-#define FMA_SSE(uname, ptr0, ptr1, ptr2, flags)                                    \
-FMA_SSE_PACKED(uname, ptr0, ptr1, ptr2, flags, flags)                              \
-static void gen_##uname##Sx(DisasContext *s, X86DecodedInsn *decode)               \
-{                                                                                  \
-    SSEFunc_0_eppppi fn = s->vex_w ? gen_helper_fma4sd : gen_helper_fma4ss;        \
-                                                                                   \
-    fn(tcg_env, OP_PTR0, ptr0, ptr1, ptr2,                                         \
-       tcg_constant_i32(flags));                                                   \
-}                                                                                  \
-
-FMA_SSE(VFMADD231,  OP_PTR1, OP_PTR2, OP_PTR0, 0)
-FMA_SSE(VFMADD213,  OP_PTR1, OP_PTR0, OP_PTR2, 0)
-FMA_SSE(VFMADD132,  OP_PTR0, OP_PTR2, OP_PTR1, 0)
-
-FMA_SSE(VFNMADD231, OP_PTR1, OP_PTR2, OP_PTR0, float_muladd_negate_product)
-FMA_SSE(VFNMADD213, OP_PTR1, OP_PTR0, OP_PTR2, float_muladd_negate_product)
-FMA_SSE(VFNMADD132, OP_PTR0, OP_PTR2, OP_PTR1, float_muladd_negate_product)
-
-FMA_SSE(VFMSUB231,  OP_PTR1, OP_PTR2, OP_PTR0, float_muladd_negate_c)
-FMA_SSE(VFMSUB213,  OP_PTR1, OP_PTR0, OP_PTR2, float_muladd_negate_c)
-FMA_SSE(VFMSUB132,  OP_PTR0, OP_PTR2, OP_PTR1, float_muladd_negate_c)
-
-FMA_SSE(VFNMSUB231, OP_PTR1, OP_PTR2, OP_PTR0, float_muladd_negate_c|float_muladd_negate_product)
-FMA_SSE(VFNMSUB213, OP_PTR1, OP_PTR0, OP_PTR2, float_muladd_negate_c|float_muladd_negate_product)
-FMA_SSE(VFNMSUB132, OP_PTR0, OP_PTR2, OP_PTR1, float_muladd_negate_c|float_muladd_negate_product)
-
-FMA_SSE_PACKED(VFMADDSUB231, OP_PTR1, OP_PTR2, OP_PTR0, float_muladd_negate_c, 0)
-FMA_SSE_PACKED(VFMADDSUB213, OP_PTR1, OP_PTR0, OP_PTR2, float_muladd_negate_c, 0)
-FMA_SSE_PACKED(VFMADDSUB132, OP_PTR0, OP_PTR2, OP_PTR1, float_muladd_negate_c, 0)
-
-FMA_SSE_PACKED(VFMSUBADD231, OP_PTR1, OP_PTR2, OP_PTR0, 0, float_muladd_negate_c)
-FMA_SSE_PACKED(VFMSUBADD213, OP_PTR1, OP_PTR0, OP_PTR2, 0, float_muladd_negate_c)
-FMA_SSE_PACKED(VFMSUBADD132, OP_PTR0, OP_PTR2, OP_PTR1, 0, float_muladd_negate_c)
-
 #define FP_UNPACK_SSE(uname, lname)                                                \
 static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
 {                                                                                  \
@@ -664,8 +524,6 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
     gen_fp_sse(s, decode,                                                          \
                gen_helper_##lname##qdq_xmm,                                        \
                gen_helper_##lname##dq_xmm,                                         \
-               gen_helper_##lname##qdq_ymm,                                        \
-               gen_helper_##lname##dq_ymm,                                         \
                NULL, NULL);                                                        \
 }
 FP_UNPACK_SSE(VUNPCKLPx, punpckl)
@@ -677,7 +535,6 @@ FP_UNPACK_SSE(VUNPCKHPx, punpckh)
  */
 static inline void gen_unary_fp32_sse(DisasContext *s, X86DecodedInsn *decode,
                                       SSEFunc_0_epp ps_xmm,
-                                      SSEFunc_0_epp ps_ymm,
                                       SSEFunc_0_eppp ss)
 {
     if ((s->prefix & (PREFIX_DATA | PREFIX_REPNZ)) != 0) {
@@ -688,7 +545,7 @@ static inline void gen_unary_fp32_sse(DisasContext *s, X86DecodedInsn *decode,
         }
         ss(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
     } else {
-        SSEFunc_0_epp fn = s->vex_l ? ps_ymm : ps_xmm;
+        SSEFunc_0_epp fn = ps_xmm;
         if (!fn) {
             goto illegal_op;
         }
@@ -704,133 +561,10 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
 {                                                                                  \
     gen_unary_fp32_sse(s, decode,                                                  \
                        gen_helper_##lname##ps_xmm,                                 \
-                       gen_helper_##lname##ps_ymm,                                 \
                        gen_helper_##lname##ss);                                    \
 }
 UNARY_FP32_SSE(VRSQRT, rsqrt)
 UNARY_FP32_SSE(VRCP, rcp)
-
-/*
- * 66 = v*pd Vpd, Hpd, Wpd
- * f2 = v*ps Vps, Hps, Wps
- */
-static inline void gen_horizontal_fp_sse(DisasContext *s, X86DecodedInsn *decode,
-                                         SSEFunc_0_eppp pd_xmm, SSEFunc_0_eppp ps_xmm,
-                                         SSEFunc_0_eppp pd_ymm, SSEFunc_0_eppp ps_ymm)
-{
-    SSEFunc_0_eppp ps, pd, fn;
-    ps = s->vex_l ? ps_ymm : ps_xmm;
-    pd = s->vex_l ? pd_ymm : pd_xmm;
-    fn = s->prefix & PREFIX_DATA ? pd : ps;
-    fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
-}
-#define HORIZONTAL_FP_SSE(uname, lname)                                            \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    gen_horizontal_fp_sse(s, decode,                                               \
-                          gen_helper_##lname##pd_xmm, gen_helper_##lname##ps_xmm,  \
-                          gen_helper_##lname##pd_ymm, gen_helper_##lname##ps_ymm); \
-}
-HORIZONTAL_FP_SSE(VHADD, hadd)
-HORIZONTAL_FP_SSE(VHSUB, hsub)
-HORIZONTAL_FP_SSE(VADDSUB, addsub)
-
-static inline void gen_ternary_sse(DisasContext *s, X86DecodedInsn *decode,
-                                   int op3, SSEFunc_0_epppp xmm, SSEFunc_0_epppp ymm)
-{
-    SSEFunc_0_epppp fn = s->vex_l ? ymm : xmm;
-    TCGv_ptr ptr3 = tcg_temp_new_ptr();
-
-    /* The format of the fourth input is Lx */
-    tcg_gen_addi_ptr(ptr3, tcg_env, ZMM_OFFSET(op3));
-    fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, ptr3);
-}
-#define TERNARY_SSE(uname, uvname, lname)                                          \
-static void gen_##uvname(DisasContext *s, X86DecodedInsn *decode)                  \
-{                                                                                  \
-    gen_ternary_sse(s, decode, (uint8_t)decode->immediate >> 4,                    \
-                    gen_helper_##lname##_xmm, gen_helper_##lname##_ymm);           \
-}                                                                                  \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    gen_ternary_sse(s, decode, 0,                                                  \
-                  gen_helper_##lname##_xmm, gen_helper_##lname##_ymm);             \
-}
-TERNARY_SSE(BLENDVPS, VBLENDVPS, blendvps)
-TERNARY_SSE(BLENDVPD, VBLENDVPD, blendvpd)
-TERNARY_SSE(PBLENDVB, VPBLENDVB, pblendvb)
-
-static inline void gen_binary_imm_sse(DisasContext *s, X86DecodedInsn *decode,
-                                      SSEFunc_0_epppi xmm, SSEFunc_0_epppi ymm)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    if (!s->vex_l) {
-        xmm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, imm);
-    } else {
-        ymm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, imm);
-    }
-}
-
-#define BINARY_IMM_SSE(uname, lname)                                               \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    gen_binary_imm_sse(s, decode,                                                  \
-                       gen_helper_##lname##_xmm,                                   \
-                       gen_helper_##lname##_ymm);                                  \
-}
-
-BINARY_IMM_SSE(VBLENDPD,   blendpd)
-BINARY_IMM_SSE(VBLENDPS,   blendps)
-BINARY_IMM_SSE(VPBLENDW,   pblendw)
-BINARY_IMM_SSE(VDDPS,      dpps)
-#define gen_helper_dppd_ymm NULL
-BINARY_IMM_SSE(VDDPD,      dppd)
-BINARY_IMM_SSE(VMPSADBW,   mpsadbw)
-/* The fixed Xbox Pentium III lacks crypto, BMI and ADX extensions. Keep
- * decoder metadata and feature checks (including fetch ordering), while
- * sharing the existing illegal-opcode generator. */
-#define gen_ADCX gen_UD
-#define gen_ADOX gen_UD
-#define gen_ANDN gen_UD
-#define gen_BEXTR gen_UD
-#define gen_BLSI gen_UD
-#define gen_BLSMSK gen_UD
-#define gen_BLSR gen_UD
-#define gen_BZHI gen_UD
-#define gen_MULX gen_UD
-#define gen_PDEP gen_UD
-#define gen_PEXT gen_UD
-#define gen_RORX gen_UD
-#define gen_SARX gen_UD
-#define gen_SHLX gen_UD
-#define gen_SHRX gen_UD
-
-#define gen_PCLMULQDQ gen_UD
-#define gen_VAESDEC gen_UD
-#define gen_VAESDECLAST gen_UD
-#define gen_VAESENC gen_UD
-#define gen_VAESENCLAST gen_UD
-#define gen_VAESIMC gen_UD
-#define gen_VAESKEYGEN gen_UD
-
-
-#define UNARY_INT_GVEC(uname, func, ...)                                           \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    int vec_len = vector_len(s, decode);                                          \
-                                                                                   \
-    func(__VA_ARGS__, decode->op[0].offset,                                        \
-         decode->op[2].offset, vec_len, vec_len);                                  \
-}
-UNARY_INT_GVEC(PABSB,          tcg_gen_gvec_abs, MO_8)
-UNARY_INT_GVEC(PABSW,          tcg_gen_gvec_abs, MO_16)
-UNARY_INT_GVEC(PABSD,          tcg_gen_gvec_abs, MO_32)
-UNARY_INT_GVEC(VBROADCASTx128, tcg_gen_gvec_dup_mem, MO_128)
-UNARY_INT_GVEC(VPBROADCASTB,   tcg_gen_gvec_dup_mem, MO_8)
-UNARY_INT_GVEC(VPBROADCASTW,   tcg_gen_gvec_dup_mem, MO_16)
-UNARY_INT_GVEC(VPBROADCASTD,   tcg_gen_gvec_dup_mem, MO_32)
-UNARY_INT_GVEC(VPBROADCASTQ,   tcg_gen_gvec_dup_mem, MO_64)
-
 
 #define BINARY_INT_GVEC(uname, func, ...)                                          \
 static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
@@ -854,25 +588,14 @@ BINARY_INT_GVEC(PAND,    tcg_gen_gvec_and, MO_64)
 BINARY_INT_GVEC(PCMPEQB, tcg_gen_gvec_cmp, TCG_COND_EQ, MO_8)
 BINARY_INT_GVEC(PCMPEQD, tcg_gen_gvec_cmp, TCG_COND_EQ, MO_32)
 BINARY_INT_GVEC(PCMPEQW, tcg_gen_gvec_cmp, TCG_COND_EQ, MO_16)
-BINARY_INT_GVEC(PCMPEQQ, tcg_gen_gvec_cmp, TCG_COND_EQ, MO_64)
 BINARY_INT_GVEC(PCMPGTB, tcg_gen_gvec_cmp, TCG_COND_GT, MO_8)
 BINARY_INT_GVEC(PCMPGTW, tcg_gen_gvec_cmp, TCG_COND_GT, MO_16)
 BINARY_INT_GVEC(PCMPGTD, tcg_gen_gvec_cmp, TCG_COND_GT, MO_32)
-BINARY_INT_GVEC(PCMPGTQ, tcg_gen_gvec_cmp, TCG_COND_GT, MO_64)
-BINARY_INT_GVEC(PMAXSB,  tcg_gen_gvec_smax, MO_8)
 BINARY_INT_GVEC(PMAXSW,  tcg_gen_gvec_smax, MO_16)
-BINARY_INT_GVEC(PMAXSD,  tcg_gen_gvec_smax, MO_32)
 BINARY_INT_GVEC(PMAXUB,  tcg_gen_gvec_umax, MO_8)
-BINARY_INT_GVEC(PMAXUW,  tcg_gen_gvec_umax, MO_16)
-BINARY_INT_GVEC(PMAXUD,  tcg_gen_gvec_umax, MO_32)
-BINARY_INT_GVEC(PMINSB,  tcg_gen_gvec_smin, MO_8)
 BINARY_INT_GVEC(PMINSW,  tcg_gen_gvec_smin, MO_16)
-BINARY_INT_GVEC(PMINSD,  tcg_gen_gvec_smin, MO_32)
 BINARY_INT_GVEC(PMINUB,  tcg_gen_gvec_umin, MO_8)
-BINARY_INT_GVEC(PMINUW,  tcg_gen_gvec_umin, MO_16)
-BINARY_INT_GVEC(PMINUD,  tcg_gen_gvec_umin, MO_32)
 BINARY_INT_GVEC(PMULLW,  tcg_gen_gvec_mul, MO_16)
-BINARY_INT_GVEC(PMULLD,  tcg_gen_gvec_mul, MO_32)
 BINARY_INT_GVEC(POR,     tcg_gen_gvec_or, MO_64)
 BINARY_INT_GVEC(PSUBB,   tcg_gen_gvec_sub, MO_8)
 BINARY_INT_GVEC(PSUBW,   tcg_gen_gvec_sub, MO_16)
@@ -884,7 +607,6 @@ BINARY_INT_GVEC(PSUBUSB, tcg_gen_gvec_ussub, MO_8)
 BINARY_INT_GVEC(PSUBUSW, tcg_gen_gvec_ussub, MO_16)
 BINARY_INT_GVEC(PXOR,    tcg_gen_gvec_xor, MO_64)
 
-
 /*
  * 00 = p*  Pq, Qq (if mmx not NULL; no VEX)
  * 66 = vp* Vx, Hx, Wx
@@ -893,24 +615,16 @@ BINARY_INT_GVEC(PXOR,    tcg_gen_gvec_xor, MO_64)
  * is not present 2) P and Q are the same as H and W apart from MM/XMM
  */
 static inline void gen_binary_int_sse(DisasContext *s, X86DecodedInsn *decode,
-                                      SSEFunc_0_eppp mmx, SSEFunc_0_eppp xmm, SSEFunc_0_eppp ymm)
+                                      SSEFunc_0_eppp mmx, SSEFunc_0_eppp xmm)
 {
     assert(!!mmx == !!(decode->e.special == X86_SPECIAL_MMX));
 
-    if (mmx && (s->prefix & PREFIX_VEX) && !(s->prefix & PREFIX_DATA)) {
-        /* VEX encoding is not applicable to MMX instructions.  */
-        gen_illegal_opcode(s);
-        return;
-    }
     if (!(s->prefix & PREFIX_DATA)) {
         mmx(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
-    } else if (!s->vex_l) {
-        xmm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
     } else {
-        ymm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
+        xmm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
     }
 }
-
 
 typedef void (*GenMMX)(TCGv_i64 r, TCGv_i64 a, TCGv_i64 b);
 
@@ -926,7 +640,7 @@ static bool gen_mmx_inline(DisasContext *s, X86DecodedInsn *decode,
 {
     TCGv_i64 a, b, r;
 
-    if (s->prefix & (PREFIX_DATA | PREFIX_VEX)) {
+    if (s->prefix & PREFIX_DATA) {
         return false;
     }
     a = tcg_temp_new_i64();
@@ -998,8 +712,7 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
 {                                                                                  \
     gen_binary_int_sse(s, decode,                                                  \
                           gen_helper_##lname##_mmx,                                \
-                          gen_helper_##lname##_xmm,                                \
-                          gen_helper_##lname##_ymm);                               \
+                          gen_helper_##lname##_xmm);                               \
 }
 /* As BINARY_INT_MMX, with the MMX form inline (gen_mmx_inline). */
 #define BINARY_INT_MMX_I64(uname, lname)                                           \
@@ -1010,8 +723,7 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
     }                                                                              \
     gen_binary_int_sse(s, decode,                                                  \
                           gen_helper_##lname##_mmx,                                \
-                          gen_helper_##lname##_xmm,                                \
-                          gen_helper_##lname##_ymm);                               \
+                          gen_helper_##lname##_xmm);                               \
 }
 BINARY_INT_MMX_I64(PUNPCKLBW,  punpcklbw)
 BINARY_INT_MMX_I64(PUNPCKLWD,  punpcklwd)
@@ -1040,90 +752,31 @@ BINARY_INT_MMX(PSRLQ_r, psrlq)
 BINARY_INT_MMX(PSRAW_r, psraw)
 BINARY_INT_MMX(PSRAD_r, psrad)
 
-BINARY_INT_MMX(PHADDW,    phaddw)
-BINARY_INT_MMX(PHADDSW,   phaddsw)
-BINARY_INT_MMX(PHADDD,    phaddd)
-BINARY_INT_MMX(PHSUBW,    phsubw)
-BINARY_INT_MMX(PHSUBSW,   phsubsw)
-BINARY_INT_MMX(PHSUBD,    phsubd)
-BINARY_INT_MMX(PMADDUBSW, pmaddubsw)
-BINARY_INT_MMX(PSHUFB,    pshufb)
-BINARY_INT_MMX(PSIGNB,    psignb)
-BINARY_INT_MMX(PSIGNW,    psignw)
-BINARY_INT_MMX(PSIGND,    psignd)
-BINARY_INT_MMX(PMULHRSW,  pmulhrsw)
-
 /* Instructions with no MMX equivalent.  */
 #define BINARY_INT_SSE(uname, lname)                                               \
 static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
 {                                                                                  \
     gen_binary_int_sse(s, decode,                                                  \
                           NULL,                                                    \
-                          gen_helper_##lname##_xmm,                                \
-                          gen_helper_##lname##_ymm);                               \
+                          gen_helper_##lname##_xmm);                               \
 }
 
 /* Instructions with no MMX equivalent.  */
 BINARY_INT_SSE(PUNPCKLQDQ, punpcklqdq)
 BINARY_INT_SSE(PUNPCKHQDQ, punpckhqdq)
-BINARY_INT_SSE(VPACKUSDW,  packusdw)
-BINARY_INT_SSE(VPERMILPS,  vpermilps)
-BINARY_INT_SSE(VPERMILPD,  vpermilpd)
-BINARY_INT_SSE(VMASKMOVPS, vpmaskmovd)
-BINARY_INT_SSE(VMASKMOVPD, vpmaskmovq)
-
-BINARY_INT_SSE(PMULDQ,    pmuldq)
-
-
-#define UNARY_CMP_SSE(uname, lname)                                                \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    if (!s->vex_l) {                                                               \
-        gen_helper_##lname##_xmm(tcg_env, OP_PTR1, OP_PTR2);                       \
-    } else {                                                                       \
-        gen_helper_##lname##_ymm(tcg_env, OP_PTR1, OP_PTR2);                       \
-    }                                                                              \
-    assume_cc_op(s, CC_OP_EFLAGS);                                                  \
-}
-UNARY_CMP_SSE(VPTEST,     ptest)
-UNARY_CMP_SSE(VTESTPS,    vtestps)
-UNARY_CMP_SSE(VTESTPD,    vtestpd)
 
 static inline void gen_unary_int_sse(DisasContext *s, X86DecodedInsn *decode,
-                                     SSEFunc_0_epp xmm, SSEFunc_0_epp ymm)
+                                     SSEFunc_0_epp xmm)
 {
-    if (!s->vex_l) {
-        xmm(tcg_env, OP_PTR0, OP_PTR2);
-    } else {
-        ymm(tcg_env, OP_PTR0, OP_PTR2);
-    }
+    xmm(tcg_env, OP_PTR0, OP_PTR2);
 }
 
 #define UNARY_INT_SSE(uname, lname)                                                \
 static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
 {                                                                                  \
     gen_unary_int_sse(s, decode,                                                   \
-                      gen_helper_##lname##_xmm,                                    \
-                      gen_helper_##lname##_ymm);                                   \
+                      gen_helper_##lname##_xmm);                                   \
 }
-
-UNARY_INT_SSE(VPMOVSXBW,    pmovsxbw)
-UNARY_INT_SSE(VPMOVSXBD,    pmovsxbd)
-UNARY_INT_SSE(VPMOVSXBQ,    pmovsxbq)
-UNARY_INT_SSE(VPMOVSXWD,    pmovsxwd)
-UNARY_INT_SSE(VPMOVSXWQ,    pmovsxwq)
-UNARY_INT_SSE(VPMOVSXDQ,    pmovsxdq)
-
-UNARY_INT_SSE(VPMOVZXBW,    pmovzxbw)
-UNARY_INT_SSE(VPMOVZXBD,    pmovzxbd)
-UNARY_INT_SSE(VPMOVZXBQ,    pmovzxbq)
-UNARY_INT_SSE(VPMOVZXWD,    pmovzxwd)
-UNARY_INT_SSE(VPMOVZXWQ,    pmovzxwq)
-UNARY_INT_SSE(VPMOVZXDQ,    pmovzxdq)
-
-UNARY_INT_SSE(VMOVSLDUP,    pmovsldup)
-UNARY_INT_SSE(VMOVSHDUP,    pmovshdup)
-UNARY_INT_SSE(VMOVDDUP,     pmovdldup)
 
 UNARY_INT_SSE(VCVTDQ2PD, cvtdq2pd)
 UNARY_INT_SSE(VCVTPD2DQ, cvtpd2dq)
@@ -1131,114 +784,24 @@ UNARY_INT_SSE(VCVTTPD2DQ, cvttpd2dq)
 UNARY_INT_SSE(VCVTDQ2PS, cvtdq2ps)
 UNARY_INT_SSE(VCVTPS2DQ, cvtps2dq)
 UNARY_INT_SSE(VCVTTPS2DQ, cvttps2dq)
-UNARY_INT_SSE(VCVTPH2PS, cvtph2ps)
-
 
 static inline void gen_unary_imm_sse(DisasContext *s, X86DecodedInsn *decode,
-                                     SSEFunc_0_ppi xmm, SSEFunc_0_ppi ymm)
+                                     SSEFunc_0_ppi xmm)
 {
     TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    if (!s->vex_l) {
-        xmm(OP_PTR0, OP_PTR1, imm);
-    } else {
-        ymm(OP_PTR0, OP_PTR1, imm);
-    }
+    xmm(OP_PTR0, OP_PTR1, imm);
 }
 
 #define UNARY_IMM_SSE(uname, lname)                                                \
 static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
 {                                                                                  \
     gen_unary_imm_sse(s, decode,                                                   \
-                      gen_helper_##lname##_xmm,                                    \
-                      gen_helper_##lname##_ymm);                                   \
+                      gen_helper_##lname##_xmm);                                   \
 }
 
 UNARY_IMM_SSE(PSHUFD,     pshufd)
 UNARY_IMM_SSE(PSHUFHW,    pshufhw)
 UNARY_IMM_SSE(PSHUFLW,    pshuflw)
-#define gen_helper_vpermq_xmm NULL
-UNARY_IMM_SSE(VPERMQ,      vpermq)
-UNARY_IMM_SSE(VPERMILPS_i, vpermilps_imm)
-UNARY_IMM_SSE(VPERMILPD_i, vpermilpd_imm)
-
-static inline void gen_unary_imm_fp_sse(DisasContext *s, X86DecodedInsn *decode,
-                                        SSEFunc_0_eppi xmm, SSEFunc_0_eppi ymm)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    if (!s->vex_l) {
-        xmm(tcg_env, OP_PTR0, OP_PTR1, imm);
-    } else {
-        ymm(tcg_env, OP_PTR0, OP_PTR1, imm);
-    }
-}
-
-#define UNARY_IMM_FP_SSE(uname, lname)                                             \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    gen_unary_imm_fp_sse(s, decode,                                                \
-                      gen_helper_##lname##_xmm,                                    \
-                      gen_helper_##lname##_ymm);                                   \
-}
-
-UNARY_IMM_FP_SSE(VROUNDPS,    roundps)
-UNARY_IMM_FP_SSE(VROUNDPD,    roundpd)
-
-static inline void gen_vexw_avx(DisasContext *s, X86DecodedInsn *decode,
-                                SSEFunc_0_eppp d_xmm, SSEFunc_0_eppp q_xmm,
-                                SSEFunc_0_eppp d_ymm, SSEFunc_0_eppp q_ymm)
-{
-    SSEFunc_0_eppp d = s->vex_l ? d_ymm : d_xmm;
-    SSEFunc_0_eppp q = s->vex_l ? q_ymm : q_xmm;
-    SSEFunc_0_eppp fn = s->vex_w ? q : d;
-    fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
-}
-
-/* VEX.W affects whether to operate on 32- or 64-bit elements.  */
-#define VEXW_AVX(uname, lname)                                                     \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    gen_vexw_avx(s, decode,                                                        \
-                 gen_helper_##lname##d_xmm, gen_helper_##lname##q_xmm,             \
-                 gen_helper_##lname##d_ymm, gen_helper_##lname##q_ymm);            \
-}
-VEXW_AVX(VPSLLV,    vpsllv)
-VEXW_AVX(VPSRLV,    vpsrlv)
-VEXW_AVX(VPSRAV,    vpsrav)
-VEXW_AVX(VPMASKMOV, vpmaskmov)
-
-/* Same as above, but with extra arguments to the helper.  */
-static inline void gen_vsib_avx(DisasContext *s, X86DecodedInsn *decode,
-                                SSEFunc_0_epppti d_xmm, SSEFunc_0_epppti q_xmm,
-                                SSEFunc_0_epppti d_ymm, SSEFunc_0_epppti q_ymm)
-{
-    SSEFunc_0_epppti d = s->vex_l ? d_ymm : d_xmm;
-    SSEFunc_0_epppti q = s->vex_l ? q_ymm : q_xmm;
-    SSEFunc_0_epppti fn = s->vex_w ? q : d;
-    TCGv_i32 scale = tcg_constant_i32(decode->mem.scale);
-    TCGv_ptr index = tcg_temp_new_ptr();
-
-    /* Pass third input as (index, base, scale) */
-    tcg_gen_addi_ptr(index, tcg_env, ZMM_OFFSET(decode->mem.index));
-    fn(tcg_env, OP_PTR0, OP_PTR1, index, s->A0, scale);
-
-    /*
-     * There are two output operands, so zero OP1's high 128 bits
-     * in the VEX.128 case.
-     */
-    if (!s->vex_l) {
-        int ymmh_ofs = vector_elem_offset(&decode->op[1], MO_128, 1);
-        tcg_gen_gvec_dup_imm(MO_64, ymmh_ofs, 16, 16, 0);
-    }
-}
-#define VSIB_AVX(uname, lname)                                                     \
-static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
-{                                                                                  \
-    gen_vsib_avx(s, decode,                                                        \
-                 gen_helper_##lname##d_xmm, gen_helper_##lname##q_xmm,             \
-                 gen_helper_##lname##d_ymm, gen_helper_##lname##q_ymm);            \
-}
-VSIB_AVX(VPGATHERD, vpgatherd)
-VSIB_AVX(VPGATHERQ, vpgatherq)
 
 static void gen_AAA(DisasContext *s, X86DecodedInsn *decode)
 {
@@ -1304,8 +867,6 @@ static void gen_ADC(DisasContext *s, X86DecodedInsn *decode)
     prepare_update3_cc(decode, s, CC_OP_ADCB + ot, c_in);
 }
 
-
-
 static void gen_ADD(DisasContext *s, X86DecodedInsn *decode)
 {
     MemOp ot = decode->op[1].ot;
@@ -1328,7 +889,6 @@ static void gen_ADD(DisasContext *s, X86DecodedInsn *decode)
     prepare_update2_cc(decode, s, CC_OP_ADDB + ot);
 }
 
-
 static void gen_AND(DisasContext *s, X86DecodedInsn *decode)
 {
     MemOp ot = decode->op[1].ot;
@@ -1341,7 +901,6 @@ static void gen_AND(DisasContext *s, X86DecodedInsn *decode)
     }
     prepare_update1_cc(decode, s, CC_OP_LOGICB + ot);
 }
-
 
 static void gen_ARPL(DisasContext *s, X86DecodedInsn *decode)
 {
@@ -1363,10 +922,6 @@ static void gen_ARPL(DisasContext *s, X86DecodedInsn *decode)
     decode->cc_src = flags;
     decode->cc_op = CC_OP_EFLAGS;
 }
-
-
-
-
 
 static void gen_BOUND(DisasContext *s, X86DecodedInsn *decode)
 {
@@ -1422,12 +977,6 @@ static void gen_BSR(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_BSWAP(DisasContext *s, X86DecodedInsn *decode)
 {
-#ifdef TARGET_X86_64
-    if (s->dflag == MO_64) {
-        tcg_gen_bswap64_i64(s->T0, s->T0);
-        return;
-    }
-#endif
     tcg_gen_bswap32_tl(s->T0, s->T0, TCG_BSWAP_OZ);
 }
 
@@ -1546,7 +1095,6 @@ static void gen_BTS(DisasContext *s, X86DecodedInsn *decode)
     gen_bt_flags(s, decode, old, s->T1, mask);
 }
 
-
 static void gen_CALL(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_push_v(s, eip_next_tl(s));
@@ -1615,109 +1163,6 @@ static void gen_CMOVcc(DisasContext *s, X86DecodedInsn *decode)
     gen_cmovcc(s, decode->b & 0xf, s->T0, s->T1);
 }
 
-static void gen_CMPccXADD(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGLabel *label_top = gen_new_label();
-    TCGLabel *label_bottom = gen_new_label();
-    TCGv oldv = tcg_temp_new();
-    TCGv newv = tcg_temp_new();
-    TCGv cmpv = tcg_temp_new();
-    TCGCond cond;
-
-    TCGv cmp_lhs, cmp_rhs;
-    MemOp ot, ot_full;
-
-    int jcc_op = (decode->b >> 1) & 7;
-    static const TCGCond cond_table[8] = {
-        [JCC_O] = TCG_COND_LT,  /* test sign bit by comparing against 0 */
-        [JCC_B] = TCG_COND_LTU,
-        [JCC_Z] = TCG_COND_EQ,
-        [JCC_BE] = TCG_COND_LEU,
-        [JCC_S] = TCG_COND_LT,  /* test sign bit by comparing against 0 */
-        [JCC_P] = TCG_COND_TSTEQ,  /* even parity - tests low bit of popcount */
-        [JCC_L] = TCG_COND_LT,
-        [JCC_LE] = TCG_COND_LE,
-    };
-
-    cond = cond_table[jcc_op];
-    if (decode->b & 1) {
-        cond = tcg_invert_cond(cond);
-    }
-
-    ot = decode->op[0].ot;
-    ot_full = ot | MO_LE;
-    if (jcc_op >= JCC_S) {
-        /*
-         * Sign-extend values before subtracting for S, P (zero/sign extension
-         * does not matter there) L, LE and their inverses.
-         */
-        ot_full |= MO_SIGN;
-    }
-
-    /*
-     * cmpv will be moved to cc_src *after* cpu_regs[] is written back, so use
-     * tcg_gen_ext_tl instead of gen_ext_tl.
-     */
-    tcg_gen_ext_tl(cmpv, cpu_regs[decode->op[1].n], ot_full);
-
-    /*
-     * Cmpxchg loop starts here.
-     * - s->T1: addition operand (from decoder)
-     * - s->A0: dest address (from decoder)
-     * - s->cc_srcT: memory operand (lhs for comparison)
-     * - cmpv: rhs for comparison
-     */
-    gen_set_label(label_top);
-    gen_op_ld_v(s, ot_full, s->cc_srcT, s->A0);
-    tcg_gen_sub_tl(s->T0, s->cc_srcT, cmpv);
-
-    /* Compute the comparison result by hand, to avoid clobbering cc_*.  */
-    switch (jcc_op) {
-    case JCC_O:
-        /* (src1 ^ src2) & (src1 ^ dst). newv is only used here for a moment */
-        cmp_lhs = tcg_temp_new(), cmp_rhs = tcg_constant_tl(0);
-        tcg_gen_xor_tl(newv, s->cc_srcT, s->T0);
-        tcg_gen_xor_tl(cmp_lhs, s->cc_srcT, cmpv);
-        tcg_gen_and_tl(cmp_lhs, cmp_lhs, newv);
-        tcg_gen_sextract_tl(cmp_lhs, cmp_lhs, 0, 8 << ot);
-        break;
-
-    case JCC_P:
-        cmp_lhs = tcg_temp_new(), cmp_rhs = tcg_constant_tl(1);
-        tcg_gen_ext8u_tl(cmp_lhs, s->T0);
-        tcg_gen_ctpop_tl(cmp_lhs, cmp_lhs);
-        break;
-
-    case JCC_S:
-        cmp_lhs = tcg_temp_new(), cmp_rhs = tcg_constant_tl(0);
-        tcg_gen_sextract_tl(cmp_lhs, s->T0, 0, 8 << ot);
-        break;
-
-    default:
-        cmp_lhs = s->cc_srcT, cmp_rhs = cmpv;
-        break;
-    }
-
-    /* Compute new value: if condition does not hold, just store back s->cc_srcT */
-    tcg_gen_add_tl(newv, s->cc_srcT, s->T1);
-    tcg_gen_movcond_tl(cond, newv, cmp_lhs, cmp_rhs, newv, s->cc_srcT);
-    tcg_gen_atomic_cmpxchg_tl(oldv, s->A0, s->cc_srcT, newv, s->mem_index, ot_full);
-
-    /* Exit unconditionally if cmpxchg succeeded.  */
-    tcg_gen_brcond_tl(TCG_COND_EQ, oldv, s->cc_srcT, label_bottom);
-
-    /* Try again if there was actually a store to make.  */
-    tcg_gen_brcond_tl(cond, cmp_lhs, cmp_rhs, label_top);
-    gen_set_label(label_bottom);
-
-    /* Store old value to registers only after a successful store.  */
-    gen_writeback(s, decode, 1, s->cc_srcT);
-
-    decode->cc_dst = s->T0;
-    decode->cc_src = cmpv;
-    decode->cc_op = CC_OP_SUBB + ot;
-}
-
 static void gen_CMPS(DisasContext *s, X86DecodedInsn *decode)
 {
     MemOp ot = decode->op[2].ot;
@@ -1773,51 +1218,6 @@ static void gen_CMPXCHG(DisasContext *s, X86DecodedInsn *decode)
     decode->cc_dst = cmpv;
     decode->cc_src = oldv;
     decode->cc_op = CC_OP_SUBB + ot;
-}
-
-static void gen_CMPXCHG16B(DisasContext *s, X86DecodedInsn *decode)
-{
-#ifdef TARGET_X86_64
-    MemOp mop = MO_LE | MO_128 | MO_ALIGN;
-    TCGv_i64 t0, t1;
-    TCGv_i128 cmp, val;
-
-    cmp = tcg_temp_new_i128();
-    val = tcg_temp_new_i128();
-    tcg_gen_concat_i64_i128(cmp, cpu_regs[R_EAX], cpu_regs[R_EDX]);
-    tcg_gen_concat_i64_i128(val, cpu_regs[R_EBX], cpu_regs[R_ECX]);
-
-    /* Only require atomic with LOCK; non-parallel handled in generator. */
-    if (s->prefix & PREFIX_LOCK) {
-        tcg_gen_atomic_cmpxchg_i128(val, s->A0, cmp, val, s->mem_index, mop);
-    } else {
-        tcg_gen_nonatomic_cmpxchg_i128(val, s->A0, cmp, val, s->mem_index, mop);
-    }
-
-    tcg_gen_extr_i128_i64(s->T0, s->T1, val);
-
-    /* Determine success after the fact. */
-    t0 = tcg_temp_new_i64();
-    t1 = tcg_temp_new_i64();
-    tcg_gen_xor_i64(t0, s->T0, cpu_regs[R_EAX]);
-    tcg_gen_xor_i64(t1, s->T1, cpu_regs[R_EDX]);
-    tcg_gen_or_i64(t0, t0, t1);
-
-    /* Update Z. */
-    gen_compute_eflags(s);
-    tcg_gen_setcondi_i64(TCG_COND_EQ, t0, t0, 0);
-    tcg_gen_deposit_tl(cpu_cc_src, cpu_cc_src, t0, ctz32(CC_Z), 1);
-
-    /*
-     * Extract the result values for the register pair.  We may do this
-     * unconditionally, because on success (Z=1), the old value matches
-     * the previous value in RDX:RAX.
-     */
-    tcg_gen_mov_i64(cpu_regs[R_EAX], s->T0);
-    tcg_gen_mov_i64(cpu_regs[R_EDX], s->T1);
-#else
-    abort();
-#endif
 }
 
 static void gen_CMPXCHG8B(DisasContext *s, X86DecodedInsn *decode)
@@ -1876,15 +1276,6 @@ static void gen_CPUID(DisasContext *s, X86DecodedInsn *decode)
     gen_update_cc_op(s);
     gen_update_eip_cur(s);
     gen_helper_cpuid(tcg_env);
-}
-
-static void gen_CRC32(DisasContext *s, X86DecodedInsn *decode)
-{
-    MemOp ot = decode->op[2].ot;
-    TCGv_i32 tmp = tcg_temp_new_i32();
-
-    tcg_gen_trunc_tl_i32(tmp, s->T0);
-    gen_helper_crc32(s->T0, tmp, s->T1, tcg_constant_i32(8 << ot));
 }
 
 static void gen_CVTPI2Px(DisasContext *s, X86DecodedInsn *decode)
@@ -1967,11 +1358,6 @@ static void gen_DIV(DisasContext *s, X86DecodedInsn *decode)
     case MO_32:
         gen_helper_divl_EAX(tcg_env, s->T0);
         break;
-#ifdef TARGET_X86_64
-    case MO_64:
-        gen_helper_divq_EAX(tcg_env, s->T0);
-        break;
-#endif
     }
 }
 
@@ -1994,19 +1380,6 @@ static void gen_EMMS(DisasContext *s, X86DecodedInsn *decode)
 static void gen_ENTER(DisasContext *s, X86DecodedInsn *decode)
 {
    gen_enter(s, decode->op[1].imm, decode->op[2].imm);
-}
-
-static void gen_EXTRQ_i(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 length = tcg_constant_i32(decode->immediate & 63);
-    TCGv_i32 index = tcg_constant_i32((decode->immediate >> 8) & 63);
-
-    gen_helper_extrq_i(tcg_env, OP_PTR0, index, length);
-}
-
-static void gen_EXTRQ_r(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_extrq_r(tcg_env, OP_PTR0, OP_PTR2);
 }
 
 static void gen_FXRSTOR(DisasContext *s, X86DecodedInsn *decode)
@@ -2053,11 +1426,6 @@ static void gen_IDIV(DisasContext *s, X86DecodedInsn *decode)
     case MO_32:
         gen_helper_idivl_EAX(tcg_env, s->T0);
         break;
-#ifdef TARGET_X86_64
-    case MO_64:
-        gen_helper_idivq_EAX(tcg_env, s->T0);
-        break;
-#endif
     }
 }
 
@@ -2077,39 +1445,6 @@ static void gen_IMUL3(DisasContext *s, X86DecodedInsn *decode)
         break;
 
     case MO_32:
-#ifdef TARGET_X86_64
-        if (TCG_TARGET_REG_BITS == 64) {
-            /*
-             * This produces fewer TCG ops, and better code if flags are needed,
-             * but it requires a 64-bit multiply even if they are not.  Use it
-             * only if the target has 64-bits registers.
-             *
-             * s->T0 is already sign-extended.
-             */
-            tcg_gen_ext32s_tl(s->T1, s->T1);
-            tcg_gen_mul_tl(s->T0, s->T0, s->T1);
-            /* Compare the full result to the extension of the truncated result.  */
-            tcg_gen_ext32s_tl(s->T1, s->T0);
-            cc_src_rhs = s->T0;
-        } else {
-            /* Variant that only needs a 32-bit widening multiply.  */
-            TCGv_i32 hi = tcg_temp_new_i32();
-            TCGv_i32 lo = tcg_temp_new_i32();
-            tcg_gen_trunc_tl_i32(lo, s->T0);
-            tcg_gen_trunc_tl_i32(hi, s->T1);
-            tcg_gen_muls2_i32(lo, hi, lo, hi);
-            tcg_gen_extu_i32_tl(s->T0, lo);
-
-            cc_src_rhs = tcg_temp_new();
-            tcg_gen_extu_i32_tl(cc_src_rhs, hi);
-            /* Compare the high part to the sign bit of the truncated result */
-            tcg_gen_sari_i32(lo, lo, 31);
-            tcg_gen_extu_i32_tl(s->T1, lo);
-        }
-        break;
-
-    case MO_64:
-#endif
         cc_src_rhs = tcg_temp_new();
         tcg_gen_muls2_tl(s->T0, cc_src_rhs, s->T0, s->T1);
         /* Compare the high part to the sign bit of the truncated result */
@@ -2153,19 +1488,6 @@ static void gen_IMUL(DisasContext *s, X86DecodedInsn *decode)
         break;
 
     case MO_32:
-#ifdef TARGET_X86_64
-        /* s->T0 already sign-extended */
-        tcg_gen_ext32s_tl(s->T1, s->T1);
-        tcg_gen_mul_tl(s->T0, s->T0, s->T1);
-        tcg_gen_ext32u_tl(cpu_regs[R_EAX], s->T0);
-        tcg_gen_shri_tl(cpu_regs[R_EDX], s->T0, 32);
-        /* Compare the full result to the extension of the truncated result.  */
-        tcg_gen_ext32s_tl(s->T1, s->T0);
-        cc_src_rhs = s->T0;
-        break;
-
-    case MO_64:
-#endif
         tcg_gen_muls2_tl(s->T0, cpu_regs[R_EDX], s->T0, s->T1);
         tcg_gen_mov_tl(cpu_regs[R_EAX], s->T0);
 
@@ -2189,7 +1511,7 @@ static void gen_IN(DisasContext *s, X86DecodedInsn *decode)
 
     tcg_gen_trunc_tl_i32(port, s->T0);
     tcg_gen_ext16u_i32(port, port);
-    if (!gen_check_io(s, ot, port, SVM_IOIO_TYPE_MASK)) {
+    if (!gen_check_io(s, ot, port)) {
         return;
     }
     translator_io_start(&s->base);
@@ -2219,26 +1541,12 @@ static void gen_INS(DisasContext *s, X86DecodedInsn *decode)
 
     tcg_gen_trunc_tl_i32(port, s->T1);
     tcg_gen_ext16u_i32(port, port);
-    if (!gen_check_io(s, ot, port,
-                      SVM_IOIO_TYPE_MASK | SVM_IOIO_STR_MASK)) {
+    if (!gen_check_io(s, ot, port)) {
         return;
     }
 
     translator_io_start(&s->base);
     gen_repz(s, ot, gen_ins);
-}
-
-static void gen_INSERTQ_i(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 length = tcg_constant_i32(decode->immediate & 63);
-    TCGv_i32 index = tcg_constant_i32((decode->immediate >> 8) & 63);
-
-    gen_helper_insertq_i(tcg_env, OP_PTR0, OP_PTR1, index, length);
-}
-
-static void gen_INSERTQ_r(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_insertq_r(tcg_env, OP_PTR0, OP_PTR2);
 }
 
 static void gen_INT(DisasContext *s, X86DecodedInsn *decode)
@@ -2282,7 +1590,6 @@ static void gen_Jcc(DisasContext *s, X86DecodedInsn *decode)
 {
     TCGLabel *taken = gen_new_label();
 
-    gen_bnd_jmp(s);
     gen_jcc(s, decode->b & 0xf, taken);
     gen_conditional_jump_labels(s, decode->immediate, NULL, taken);
 }
@@ -2305,7 +1612,6 @@ static void gen_JMP(DisasContext *s, X86DecodedInsn *decode)
 static void gen_JMP_m(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_op_jmp_v(s, s->T0);
-    gen_bnd_jmp(s);
     s->base.is_jmp = DISAS_JUMP;
 }
 
@@ -2326,9 +1632,6 @@ static void gen_JMPF_m(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_LAHF(DisasContext *s, X86DecodedInsn *decode)
 {
-    if (CODE64(s) && !(s->cpuid_ext3_features & CPUID_EXT3_LAHF_LM)) {
-        return gen_illegal_opcode(s);
-    }
     gen_compute_eflags(s);
     /* Note: gen_compute_eflags() only gives the condition codes */
     tcg_gen_ori_tl(s->T0, cpu_cc_src, 0x02);
@@ -2379,7 +1682,7 @@ static void gen_LDS(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_LEA(DisasContext *s, X86DecodedInsn *decode)
 {
-    TCGv ea = gen_lea_modrm_1(s, decode->mem, false);
+    TCGv ea = gen_lea_modrm_1(s, decode->mem);
     gen_lea_v_seg_dest(s, s->aflag, s->T0, ea, -1, -1);
 }
 
@@ -2470,29 +1773,6 @@ static void gen_LSS(DisasContext *s, X86DecodedInsn *decode)
     gen_lxx_seg(s, decode, R_SS);
 }
 
-static void gen_LZCNT(DisasContext *s, X86DecodedInsn *decode)
-{
-    MemOp ot = decode->op[0].ot;
-
-    /* C bit (cc_src) is defined related to the input.  */
-    decode->cc_src = tcg_temp_new();
-    decode->cc_dst = s->T0;
-    decode->cc_op = CC_OP_BMILGB + ot;
-    tcg_gen_mov_tl(decode->cc_src, s->T0);
-
-    /*
-     * Reduce the target_ulong result by the number of zeros that
-     * we expect to find at the top.
-     */
-    tcg_gen_clzi_tl(s->T0, s->T0, TARGET_LONG_BITS);
-    tcg_gen_subi_tl(s->T0, s->T0, TARGET_LONG_BITS - (8 << ot));
-}
-
-static void gen_MFENCE(DisasContext *s, X86DecodedInsn *decode)
-{
-    tcg_gen_mb(TCG_MO_ALL | TCG_BAR_SC);
-}
-
 static void gen_MOV(DisasContext *s, X86DecodedInsn *decode)
 {
     /* nothing to do! */
@@ -2510,29 +1790,12 @@ static void gen_MASKMOV(DisasContext *s, X86DecodedInsn *decode)
     }
 }
 
-static void gen_MOVBE(DisasContext *s, X86DecodedInsn *decode)
-{
-    MemOp ot = decode->op[0].ot;
-
-    /* M operand type does not load/store */
-    if (decode->e.op0 == X86_TYPE_M) {
-        tcg_gen_qemu_st_tl(s->T0, s->A0, s->mem_index, ot | MO_BE);
-    } else {
-        tcg_gen_qemu_ld_tl(s->T0, s->A0, s->mem_index, ot | MO_BE);
-    }
-}
-
 static void gen_MOVD_from(DisasContext *s, X86DecodedInsn *decode)
 {
     MemOp ot = decode->op[2].ot;
 
     switch (ot) {
     case MO_32:
-#ifdef TARGET_X86_64
-        tcg_gen_ld32u_tl(s->T0, tcg_env, decode->op[2].offset);
-        break;
-    case MO_64:
-#endif
         tcg_gen_ld_tl(s->T0, tcg_env, decode->op[2].offset);
         break;
     default:
@@ -2561,11 +1824,6 @@ static void gen_MOVD_to(DisasContext *s, X86DecodedInsn *decode)
 
     switch (ot) {
     case MO_32:
-#ifdef TARGET_X86_64
-        tcg_gen_st32_tl(s->T1, tcg_env, lo_ofs);
-        break;
-    case MO_64:
-#endif
         tcg_gen_st_tl(s->T1, tcg_env, lo_ofs);
         break;
     default:
@@ -2580,13 +1838,13 @@ static void gen_MOVDQ(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_MOVMSK(DisasContext *s, X86DecodedInsn *decode)
 {
-    typeof(gen_helper_movmskps_ymm) *ps, *pd, *fn;
     TCGv_i32 tmp = tcg_temp_new_i32();
 
-    ps = s->vex_l ? gen_helper_movmskps_ymm : gen_helper_movmskps_xmm;
-    pd = s->vex_l ? gen_helper_movmskpd_ymm : gen_helper_movmskpd_xmm;
-    fn = s->prefix & PREFIX_DATA ? pd : ps;
-    fn(tmp, tcg_env, OP_PTR2);
+    if (s->prefix & PREFIX_DATA) {
+        gen_helper_movmskpd_xmm(tmp, tcg_env, OP_PTR2);
+    } else {
+        gen_helper_movmskps_xmm(tmp, tcg_env, OP_PTR2);
+    }
     tcg_gen_extu_i32_tl(s->T0, tmp);
 }
 
@@ -2652,18 +1910,6 @@ static void gen_MUL(DisasContext *s, X86DecodedInsn *decode)
         break;
 
     case MO_32:
-#ifdef TARGET_X86_64
-        /* s->T0 already zero-extended */
-        tcg_gen_ext32u_tl(s->T1, s->T1);
-        tcg_gen_mul_tl(s->T0, s->T0, s->T1);
-        tcg_gen_ext32u_tl(cpu_regs[R_EAX], s->T0);
-        tcg_gen_shri_tl(cpu_regs[R_EDX], s->T0, 32);
-        decode->cc_dst = cpu_regs[R_EAX];
-        decode->cc_src = cpu_regs[R_EDX];
-        break;
-
-    case MO_64:
-#endif
         tcg_gen_mulu2_tl(cpu_regs[R_EAX], cpu_regs[R_EDX], s->T0, s->T1);
         decode->cc_dst = cpu_regs[R_EAX];
         decode->cc_src = cpu_regs[R_EDX];
@@ -2675,7 +1921,6 @@ static void gen_MUL(DisasContext *s, X86DecodedInsn *decode)
 
     decode->cc_op = CC_OP_MULB + ot;
 }
-
 
 static void gen_NEG(DisasContext *s, X86DecodedInsn *decode)
 {
@@ -2738,7 +1983,7 @@ static void gen_OUT(DisasContext *s, X86DecodedInsn *decode)
 
     tcg_gen_trunc_tl_i32(port, s->T1);
     tcg_gen_ext16u_i32(port, port);
-    if (!gen_check_io(s, ot, port, 0)) {
+    if (!gen_check_io(s, ot, port)) {
         return;
     }
     tcg_gen_trunc_tl_i32(value, s->T0);
@@ -2754,24 +1999,12 @@ static void gen_OUTS(DisasContext *s, X86DecodedInsn *decode)
 
     tcg_gen_trunc_tl_i32(port, s->T1);
     tcg_gen_ext16u_i32(port, port);
-    if (!gen_check_io(s, ot, port, SVM_IOIO_STR_MASK)) {
+    if (!gen_check_io(s, ot, port)) {
         return;
     }
 
     translator_io_start(&s->base);
     gen_repz(s, ot, gen_outs);
-}
-
-static void gen_PALIGNR(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    if (!(s->prefix & PREFIX_DATA)) {
-        gen_helper_palignr_mmx(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, imm);
-    } else if (!s->vex_l) {
-        gen_helper_palignr_xmm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, imm);
-    } else {
-        gen_helper_palignr_ymm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, imm);
-    }
 }
 
 static void gen_PANDN(DisasContext *s, X86DecodedInsn *decode)
@@ -2792,44 +2025,6 @@ static void gen_PAUSE(DisasContext *s, X86DecodedInsn *decode)
     s->base.is_jmp = DISAS_NORETURN;
 }
 
-static void gen_PCMPESTRI(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    gen_helper_pcmpestri_xmm(tcg_env, OP_PTR1, OP_PTR2, imm);
-    assume_cc_op(s, CC_OP_EFLAGS);
-}
-
-static void gen_PCMPESTRM(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    gen_helper_pcmpestrm_xmm(tcg_env, OP_PTR1, OP_PTR2, imm);
-    assume_cc_op(s, CC_OP_EFLAGS);
-    if ((s->prefix & PREFIX_VEX) && !s->vex_l) {
-        tcg_gen_gvec_dup_imm(MO_64, offsetof(CPUX86State, xmm_regs[0].ZMM_X(1)),
-                             16, 16, 0);
-    }
-}
-
-static void gen_PCMPISTRI(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    gen_helper_pcmpistri_xmm(tcg_env, OP_PTR1, OP_PTR2, imm);
-    assume_cc_op(s, CC_OP_EFLAGS);
-}
-
-static void gen_PCMPISTRM(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    gen_helper_pcmpistrm_xmm(tcg_env, OP_PTR1, OP_PTR2, imm);
-    assume_cc_op(s, CC_OP_EFLAGS);
-    if ((s->prefix & PREFIX_VEX) && !s->vex_l) {
-        tcg_gen_gvec_dup_imm(MO_64, offsetof(CPUX86State, xmm_regs[0].ZMM_X(1)),
-                             16, 16, 0);
-    }
-}
-
-
-
 static inline void gen_pextr(DisasContext *s, X86DecodedInsn *decode, MemOp ot)
 {
     int vec_len = vector_len(s, decode);
@@ -2844,11 +2039,6 @@ static inline void gen_pextr(DisasContext *s, X86DecodedInsn *decode, MemOp ot)
         tcg_gen_ld16u_tl(s->T0, tcg_env, vector_elem_offset(&decode->op[1], ot, val));
         break;
     case MO_32:
-#ifdef TARGET_X86_64
-        tcg_gen_ld32u_tl(s->T0, tcg_env, vector_elem_offset(&decode->op[1], ot, val));
-        break;
-    case MO_64:
-#endif
         tcg_gen_ld_tl(s->T0, tcg_env, vector_elem_offset(&decode->op[1], ot, val));
         break;
     default:
@@ -2856,20 +2046,9 @@ static inline void gen_pextr(DisasContext *s, X86DecodedInsn *decode, MemOp ot)
     }
 }
 
-static void gen_PEXTRB(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_pextr(s, decode, MO_8);
-}
-
 static void gen_PEXTRW(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_pextr(s, decode, MO_16);
-}
-
-static void gen_PEXTR(DisasContext *s, X86DecodedInsn *decode)
-{
-    MemOp ot = decode->op[0].ot;
-    gen_pextr(s, decode, ot);
 }
 
 static inline void gen_pinsr(DisasContext *s, X86DecodedInsn *decode, MemOp ot)
@@ -2891,11 +2070,6 @@ static inline void gen_pinsr(DisasContext *s, X86DecodedInsn *decode, MemOp ot)
         tcg_gen_st16_tl(s->T1, tcg_env, vector_elem_offset(&decode->op[0], ot, val));
         break;
     case MO_32:
-#ifdef TARGET_X86_64
-        tcg_gen_st32_tl(s->T1, tcg_env, vector_elem_offset(&decode->op[0], ot, val));
-        break;
-    case MO_64:
-#endif
         tcg_gen_st_tl(s->T1, tcg_env, vector_elem_offset(&decode->op[0], ot, val));
         break;
     default:
@@ -2903,19 +2077,9 @@ static inline void gen_pinsr(DisasContext *s, X86DecodedInsn *decode, MemOp ot)
     }
 }
 
-static void gen_PINSRB(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_pinsr(s, decode, MO_8);
-}
-
 static void gen_PINSRW(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_pinsr(s, decode, MO_16);
-}
-
-static void gen_PINSR(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_pinsr(s, decode, decode->op[2].ot);
 }
 
 static void gen_pmovmskb_i64(TCGv_i64 d, TCGv_i64 s)
@@ -2980,11 +2144,7 @@ static void gen_PMOVMSKB(DisasContext *s, X86DecodedInsn *decode)
              * TCG does a similar expansion of deposit to shl+extract2; by
              * loading the whole word, the shift left is avoided.
              */
-#ifdef TARGET_X86_64
-            tcg_gen_ld_tl(t, tcg_env, offsetof(CPUX86State, xmm_t0.ZMM_Q((vec_len - 1) / 8)));
-#else
             tcg_gen_ld_tl(t, tcg_env, offsetof(CPUX86State, xmm_t0.ZMM_L((vec_len - 1) / 4)));
-#endif
 
             tcg_gen_extract2_tl(s->T0, t, s->T0, TARGET_LONG_BITS - 8);
         } else {
@@ -3017,15 +2177,6 @@ static void gen_POP(DisasContext *s, X86DecodedInsn *decode)
 static void gen_POPA(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_popa(s);
-}
-
-static void gen_POPCNT(DisasContext *s, X86DecodedInsn *decode)
-{
-    decode->cc_dst = tcg_temp_new();
-    decode->cc_op = CC_OP_POPCNT;
-
-    tcg_gen_mov_tl(decode->cc_dst, s->T0);
-    tcg_gen_ctpop_tl(s->T0, s->T0);
 }
 
 static void gen_POPF(DisasContext *s, X86DecodedInsn *decode)
@@ -3158,14 +2309,13 @@ static void gen_PSLLQ_i(DisasContext *s, X86DecodedInsn *decode)
     }
 }
 
-static TCGv_ptr make_imm8u_xmm_vec(uint8_t imm, int vec_len)
+static TCGv_ptr make_imm8u_xmm_vec(uint8_t imm)
 {
-    MemOp ot = vec_len == 16 ? MO_128 : MO_256;
     TCGv_i32 imm_v = tcg_constant8u_i32(imm);
     TCGv_ptr ptr = tcg_temp_new_ptr();
 
-    tcg_gen_gvec_dup_imm(MO_64, offsetof(CPUX86State, xmm_t0) + xmm_offset(ot),
-                         vec_len, vec_len, 0);
+    tcg_gen_gvec_dup_imm(MO_64, offsetof(CPUX86State, xmm_t0) + xmm_offset(MO_128),
+                         16, 16, 0);
 
     tcg_gen_addi_ptr(ptr, tcg_env, offsetof(CPUX86State, xmm_t0));
     tcg_gen_st_i32(imm_v, tcg_env, offsetof(CPUX86State, xmm_t0.ZMM_L(0)));
@@ -3174,26 +2324,16 @@ static TCGv_ptr make_imm8u_xmm_vec(uint8_t imm, int vec_len)
 
 static void gen_PSRLDQ_i(DisasContext *s, X86DecodedInsn *decode)
 {
-    int vec_len = vector_len(s, decode);
-    TCGv_ptr imm_vec = make_imm8u_xmm_vec(decode->immediate, vec_len);
+    TCGv_ptr imm_vec = make_imm8u_xmm_vec(decode->immediate);
 
-    if (s->vex_l) {
-        gen_helper_psrldq_ymm(tcg_env, OP_PTR0, OP_PTR1, imm_vec);
-    } else {
-        gen_helper_psrldq_xmm(tcg_env, OP_PTR0, OP_PTR1, imm_vec);
-    }
+    gen_helper_psrldq_xmm(tcg_env, OP_PTR0, OP_PTR1, imm_vec);
 }
 
 static void gen_PSLLDQ_i(DisasContext *s, X86DecodedInsn *decode)
 {
-    int vec_len = vector_len(s, decode);
-    TCGv_ptr imm_vec = make_imm8u_xmm_vec(decode->immediate, vec_len);
+    TCGv_ptr imm_vec = make_imm8u_xmm_vec(decode->immediate);
 
-    if (s->vex_l) {
-        gen_helper_pslldq_ymm(tcg_env, OP_PTR0, OP_PTR1, imm_vec);
-    } else {
-        gen_helper_pslldq_xmm(tcg_env, OP_PTR0, OP_PTR1, imm_vec);
-    }
+    gen_helper_pslldq_xmm(tcg_env, OP_PTR0, OP_PTR1, imm_vec);
 }
 
 static void gen_PUSH(DisasContext *s, X86DecodedInsn *decode)
@@ -3509,7 +2649,6 @@ static void gen_RCR(DisasContext *s, X86DecodedInsn *decode)
     }
 }
 
-
 static void gen_RDMSR(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_update_cc_op(s);
@@ -3533,15 +2672,6 @@ static void gen_RDTSC(DisasContext *s, X86DecodedInsn *decode)
     gen_helper_rdtsc(tcg_env);
 }
 
-static void gen_RDxxBASE(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv base = cpu_seg_base[s->modrm & 8 ? R_GS : R_FS];
-
-    /* Preserve hflags bits by testing CR4 at runtime.  */
-    gen_helper_cr4_testbit(tcg_env, tcg_constant_i32(CR4_FSGSBASE_MASK));
-    tcg_gen_mov_tl(s->T0, base);
-}
-
 static void gen_RET(DisasContext *s, X86DecodedInsn *decode)
 {
     int16_t adjust = decode->e.op1 == X86_TYPE_I ? decode->immediate : 0;
@@ -3549,7 +2679,6 @@ static void gen_RET(DisasContext *s, X86DecodedInsn *decode)
     MemOp ot = gen_pop_T0(s);
     gen_stack_update(s, adjust + (1 << ot));
     gen_op_jmp_v(s, s->T0);
-    gen_bnd_jmp(s);
     s->base.is_jmp = DISAS_JUMP;
 }
 
@@ -3598,13 +2727,6 @@ static TCGv_i32 gen_rot_replicate(MemOp ot, TCGv in)
         tcg_gen_trunc_tl_i32(temp, in);
         tcg_gen_deposit_i32(temp, temp, temp, 16, 16);
         return temp;
-
-#ifdef TARGET_X86_64
-    case MO_32:
-        temp = tcg_temp_new_i32();
-        tcg_gen_trunc_tl_i32(temp, in);
-        return temp;
-#endif
 
     default:
         return NULL;
@@ -3681,7 +2803,6 @@ static void gen_ROR(DisasContext *s, X86DecodedInsn *decode)
     gen_rot_overflow(decode, s->T0, old, can_be_zero, count);
 }
 
-
 static void gen_RSM(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_helper_rsm(tcg_env);
@@ -3691,9 +2812,6 @@ static void gen_RSM(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_SAHF(DisasContext *s, X86DecodedInsn *decode)
 {
-    if (CODE64(s) && !(s->cpuid_ext3_features & CPUID_EXT3_LAHF_LM)) {
-        return gen_illegal_opcode(s);
-    }
     tcg_gen_shri_tl(s->T0, cpu_regs[R_EAX], 8);
     bool entry_of_zero = s->cc_op == CC_OP_DYNAMIC && s->cc_op_entry &&
                          s->cf_entry_class == TB_CF_ZERO;
@@ -3785,7 +2903,6 @@ static void gen_SAR(DisasContext *s, X86DecodedInsn *decode)
     }
 }
 
-
 static void gen_SUB(DisasContext *s, X86DecodedInsn *decode);
 static void gen_SBB(DisasContext *s, X86DecodedInsn *decode)
 {
@@ -3866,60 +2983,6 @@ static void gen_SFENCE(DisasContext *s, X86DecodedInsn *decode)
     tcg_gen_mb(TCG_MO_ST_ST | TCG_BAR_SC);
 }
 
-static void gen_SHA1NEXTE(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_sha1nexte(OP_PTR0, OP_PTR1, OP_PTR2);
-}
-
-static void gen_SHA1MSG1(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_sha1msg1(OP_PTR0, OP_PTR1, OP_PTR2);
-}
-
-static void gen_SHA1MSG2(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_sha1msg2(OP_PTR0, OP_PTR1, OP_PTR2);
-}
-
-static void gen_SHA1RNDS4(DisasContext *s, X86DecodedInsn *decode)
-{
-    switch(decode->immediate & 3) {
-    case 0:
-        gen_helper_sha1rnds4_f0(OP_PTR0, OP_PTR0, OP_PTR1);
-        break;
-    case 1:
-        gen_helper_sha1rnds4_f1(OP_PTR0, OP_PTR0, OP_PTR1);
-        break;
-    case 2:
-        gen_helper_sha1rnds4_f2(OP_PTR0, OP_PTR0, OP_PTR1);
-        break;
-    case 3:
-        gen_helper_sha1rnds4_f3(OP_PTR0, OP_PTR0, OP_PTR1);
-        break;
-    }
-}
-
-static void gen_SHA256MSG1(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_sha256msg1(OP_PTR0, OP_PTR1, OP_PTR2);
-}
-
-static void gen_SHA256MSG2(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_sha256msg2(OP_PTR0, OP_PTR1, OP_PTR2);
-}
-
-static void gen_SHA256RNDS2(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 wk0 = tcg_temp_new_i32();
-    TCGv_i32 wk1 = tcg_temp_new_i32();
-
-    tcg_gen_ld_i32(wk0, tcg_env, ZMM_OFFSET(0) + offsetof(ZMMReg, ZMM_L(0)));
-    tcg_gen_ld_i32(wk1, tcg_env, ZMM_OFFSET(0) + offsetof(ZMMReg, ZMM_L(1)));
-
-    gen_helper_sha256rnds2(OP_PTR0, OP_PTR1, OP_PTR2, wk0, wk1);
-}
-
 static void gen_SHL(DisasContext *s, X86DecodedInsn *decode)
 {
     bool can_be_zero;
@@ -3961,7 +3024,6 @@ static void gen_SHLD(DisasContext *s, X86DecodedInsn *decode)
         decode->cc_op = CC_OP_SHLB + ot;
     }
 }
-
 
 static void gen_SHR(DisasContext *s, X86DecodedInsn *decode)
 {
@@ -4005,7 +3067,6 @@ static void gen_SHRD(DisasContext *s, X86DecodedInsn *decode)
     }
 }
 
-
 static void gen_STC(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_compute_eflags(s);
@@ -4022,7 +3083,6 @@ static void gen_STI(DisasContext *s, X86DecodedInsn *decode)
     gen_set_eflags(s, IF_MASK);
     s->base.is_jmp = DISAS_EOB_STI;
 }
-
 
 static void gen_STMXCSR(DisasContext *s, X86DecodedInsn *decode)
 {
@@ -4074,23 +3134,6 @@ static void gen_SUB(DisasContext *s, X86DecodedInsn *decode)
     prepare_update2_cc(decode, s, CC_OP_SUBB + ot);
 }
 
-static void gen_SYSCALL(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_update_cc_op(s);
-    gen_update_eip_cur(s);
-    gen_helper_syscall(tcg_env, cur_insn_len_i32(s));
-    if (LMA(s)) {
-        assume_cc_op(s, CC_OP_EFLAGS);
-    }
-
-    /*
-     * TF handling for the syscall insn is different. The TF bit is checked
-     * after the syscall insn completes. This allows #DB to not be
-     * generated after one has entered CPL0 if TF is set in FMASK.
-     */
-    s->base.is_jmp = DISAS_EOB_RECHECK_TF;
-}
-
 static void gen_SYSENTER(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_helper_sysenter(tcg_env);
@@ -4103,41 +3146,10 @@ static void gen_SYSEXIT(DisasContext *s, X86DecodedInsn *decode)
     s->base.is_jmp = DISAS_EOB_ONLY;
 }
 
-static void gen_SYSRET(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_helper_sysret(tcg_env, tcg_constant_i32(s->dflag - 1));
-    if (LMA(s)) {
-        assume_cc_op(s, CC_OP_EFLAGS);
-    }
-
-    /*
-     * TF handling for the sysret insn is different. The TF bit is checked
-     * after the sysret insn completes. This allows #DB to be
-     * generated "as if" the syscall insn in userspace has just
-     * completed.
-     */
-    s->base.is_jmp = DISAS_EOB_RECHECK_TF;
-}
-
-static void gen_TZCNT(DisasContext *s, X86DecodedInsn *decode)
-{
-    MemOp ot = decode->op[0].ot;
-
-    /* C bit (cc_src) is defined related to the input.  */
-    decode->cc_src = tcg_temp_new();
-    decode->cc_dst = s->T0;
-    decode->cc_op = CC_OP_BMILGB + ot;
-    tcg_gen_mov_tl(decode->cc_src, s->T0);
-
-    /* A zero input returns the operand size.  */
-    tcg_gen_ctzi_tl(s->T0, s->T0, 8 << ot);
-}
-
 static void gen_UD(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_illegal_opcode(s);
 }
-
 
 /*
  * 00 = v*ps Vps, Hps, Wpd
@@ -4147,9 +3159,8 @@ static void gen_UD(DisasContext *s, X86DecodedInsn *decode)
  */
 #define SSE_CMP(x) { \
     gen_helper_ ## x ## ps ## _xmm, gen_helper_ ## x ## pd ## _xmm, \
-    gen_helper_ ## x ## ss, gen_helper_ ## x ## sd, \
-    gen_helper_ ## x ## ps ## _ymm, gen_helper_ ## x ## pd ## _ymm}
-static const SSEFunc_0_eppp gen_helper_cmp_funcs[32][6] = {
+    gen_helper_ ## x ## ss, gen_helper_ ## x ## sd}
+static const SSEFunc_0_eppp gen_helper_cmp_funcs[8][4] = {
     SSE_CMP(cmpeq),
     SSE_CMP(cmplt),
     SSE_CMP(cmple),
@@ -4158,43 +3169,16 @@ static const SSEFunc_0_eppp gen_helper_cmp_funcs[32][6] = {
     SSE_CMP(cmpnlt),
     SSE_CMP(cmpnle),
     SSE_CMP(cmpord),
-
-    SSE_CMP(cmpequ),
-    SSE_CMP(cmpnge),
-    SSE_CMP(cmpngt),
-    SSE_CMP(cmpfalse),
-    SSE_CMP(cmpnequ),
-    SSE_CMP(cmpge),
-    SSE_CMP(cmpgt),
-    SSE_CMP(cmptrue),
-
-    SSE_CMP(cmpeqs),
-    SSE_CMP(cmpltq),
-    SSE_CMP(cmpleq),
-    SSE_CMP(cmpunords),
-    SSE_CMP(cmpneqq),
-    SSE_CMP(cmpnltq),
-    SSE_CMP(cmpnleq),
-    SSE_CMP(cmpords),
-
-    SSE_CMP(cmpequs),
-    SSE_CMP(cmpngeq),
-    SSE_CMP(cmpngtq),
-    SSE_CMP(cmpfalses),
-    SSE_CMP(cmpnequs),
-    SSE_CMP(cmpgeq),
-    SSE_CMP(cmpgtq),
-    SSE_CMP(cmptrues),
 };
 #undef SSE_CMP
 
 static void gen_VCMP(DisasContext *s, X86DecodedInsn *decode)
 {
-    int index = decode->immediate & (s->prefix & PREFIX_VEX ? 31 : 7);
+    int index = decode->immediate & 7;
     int b =
         s->prefix & PREFIX_REPZ  ? 2 /* ss */ :
         s->prefix & PREFIX_REPNZ ? 3 /* sd */ :
-        !!(s->prefix & PREFIX_DATA) /* pd */ + (s->vex_l << 2);
+        !!(s->prefix & PREFIX_DATA) /* pd */;
 
     gen_helper_cmp_funcs[index][b](tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
 }
@@ -4209,34 +3193,12 @@ static void gen_VCOMI(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_VCVTPD2PS(DisasContext *s, X86DecodedInsn *decode)
 {
-    if (s->vex_l) {
-        gen_helper_cvtpd2ps_ymm(tcg_env, OP_PTR0, OP_PTR2);
-    } else {
-        gen_helper_cvtpd2ps_xmm(tcg_env, OP_PTR0, OP_PTR2);
-    }
+    gen_helper_cvtpd2ps_xmm(tcg_env, OP_PTR0, OP_PTR2);
 }
 
 static void gen_VCVTPS2PD(DisasContext *s, X86DecodedInsn *decode)
 {
-    if (s->vex_l) {
-        gen_helper_cvtps2pd_ymm(tcg_env, OP_PTR0, OP_PTR2);
-    } else {
-        gen_helper_cvtps2pd_xmm(tcg_env, OP_PTR0, OP_PTR2);
-    }
-}
-
-static void gen_VCVTPS2PH(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_unary_imm_fp_sse(s, decode,
-                      gen_helper_cvtps2ph_xmm,
-                      gen_helper_cvtps2ph_ymm);
-    /*
-     * VCVTPS2PH is the only instruction that performs an operation on a
-     * register source and then *stores* into memory.
-     */
-    if (decode->op[0].has_ea) {
-        gen_store_sse(s, decode, decode->op[0].offset);
-    }
+    gen_helper_cvtps2pd_xmm(tcg_env, OP_PTR0, OP_PTR2);
 }
 
 static void gen_VCVTSD2SS(DisasContext *s, X86DecodedInsn *decode)
@@ -4256,21 +3218,7 @@ static void gen_VCVTSI2Sx(DisasContext *s, X86DecodedInsn *decode)
 
     tcg_gen_gvec_mov(MO_64, decode->op[0].offset, decode->op[1].offset, vec_len, vec_len);
 
-#ifdef TARGET_X86_64
-    MemOp ot = decode->op[2].ot;
-    if (ot == MO_64) {
-        if (s->prefix & PREFIX_REPNZ) {
-            gen_helper_cvtsq2sd(tcg_env, OP_PTR0, s->T1);
-        } else {
-            gen_helper_cvtsq2ss(tcg_env, OP_PTR0, s->T1);
-        }
-        return;
-    }
-    in = tcg_temp_new_i32();
-    tcg_gen_trunc_tl_i32(in, s->T1);
-#else
     in = s->T1;
-#endif
 
     if (s->prefix & PREFIX_REPNZ) {
         gen_helper_cvtsi2sd(tcg_env, OP_PTR0, in);
@@ -4280,154 +3228,28 @@ static void gen_VCVTSI2Sx(DisasContext *s, X86DecodedInsn *decode)
 }
 
 static inline void gen_VCVTtSx2SI(DisasContext *s, X86DecodedInsn *decode,
-                                  SSEFunc_i_ep ss2si, SSEFunc_l_ep ss2sq,
-                                  SSEFunc_i_ep sd2si, SSEFunc_l_ep sd2sq)
+                                  SSEFunc_i_ep ss2si, SSEFunc_i_ep sd2si)
 {
     TCGv_i32 out;
 
-#ifdef TARGET_X86_64
-    MemOp ot = decode->op[0].ot;
-    if (ot == MO_64) {
-        if (s->prefix & PREFIX_REPNZ) {
-            sd2sq(s->T0, tcg_env, OP_PTR2);
-        } else {
-            ss2sq(s->T0, tcg_env, OP_PTR2);
-        }
-        return;
-    }
-
-    out = tcg_temp_new_i32();
-#else
     out = s->T0;
-#endif
     if (s->prefix & PREFIX_REPNZ) {
         sd2si(out, tcg_env, OP_PTR2);
     } else {
         ss2si(out, tcg_env, OP_PTR2);
     }
-#ifdef TARGET_X86_64
-    tcg_gen_extu_i32_tl(s->T0, out);
-#endif
 }
-
-#ifndef TARGET_X86_64
-#define gen_helper_cvtss2sq NULL
-#define gen_helper_cvtsd2sq NULL
-#define gen_helper_cvttss2sq NULL
-#define gen_helper_cvttsd2sq NULL
-#endif
 
 static void gen_VCVTSx2SI(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_VCVTtSx2SI(s, decode,
-                   gen_helper_cvtss2si, gen_helper_cvtss2sq,
-                   gen_helper_cvtsd2si, gen_helper_cvtsd2sq);
+                   gen_helper_cvtss2si, gen_helper_cvtsd2si);
 }
 
 static void gen_VCVTTSx2SI(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_VCVTtSx2SI(s, decode,
-                   gen_helper_cvttss2si, gen_helper_cvttss2sq,
-                   gen_helper_cvttsd2si, gen_helper_cvttsd2sq);
-}
-
-static void gen_VEXTRACTx128(DisasContext *s, X86DecodedInsn *decode)
-{
-    int mask = decode->immediate & 1;
-    int src_ofs = vector_elem_offset(&decode->op[1], MO_128, mask);
-    if (decode->op[0].has_ea) {
-        /* VEX-only instruction, no alignment requirements.  */
-        gen_sto_env_A0(s, src_ofs, false);
-    } else {
-        tcg_gen_gvec_mov(MO_64, decode->op[0].offset, src_ofs, 16, 16);
-    }
-}
-
-static void gen_VEXTRACTPS(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_pextr(s, decode, MO_32);
-}
-
-static void gen_vinsertps(DisasContext *s, X86DecodedInsn *decode, TCGv_i32 tmp)
-{
-    int val = decode->immediate;
-    int dest_word = (val >> 4) & 3;
-    int new_mask = (val & 15) | (1 << dest_word);
-    int vec_len = 16;
-
-    assert(!s->vex_l);
-
-    if (new_mask == 15) {
-        /* All zeroes except possibly for the inserted element */
-        tcg_gen_gvec_dup_imm(MO_64, decode->op[0].offset, vec_len, vec_len, 0);
-    } else if (decode->op[1].offset != decode->op[0].offset) {
-        gen_store_sse(s, decode, decode->op[1].offset);
-    }
-
-    if (new_mask != (val & 15)) {
-        tcg_gen_st_i32(tmp, tcg_env,
-                       vector_elem_offset(&decode->op[0], MO_32, dest_word));
-    }
-
-    if (new_mask != 15) {
-        TCGv_i32 zero = tcg_constant_i32(0); /* float32_zero */
-        int i;
-        for (i = 0; i < 4; i++) {
-            if ((val >> i) & 1) {
-                tcg_gen_st_i32(zero, tcg_env,
-                               vector_elem_offset(&decode->op[0], MO_32, i));
-            }
-        }
-    }
-}
-
-static void gen_VINSERTPS_r(DisasContext *s, X86DecodedInsn *decode)
-{
-    int val = decode->immediate;
-    TCGv_i32 tmp = tcg_temp_new_i32();
-
-    tcg_gen_ld_i32(tmp, tcg_env,
-                   vector_elem_offset(&decode->op[2], MO_32, (val >> 6) & 3));
-    gen_vinsertps(s, decode, tmp);
-}
-
-static void gen_VINSERTPS_m(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 tmp = tcg_temp_new_i32();
-
-    tcg_gen_qemu_ld_i32(tmp, s->A0, s->mem_index, MO_LEUL);
-    gen_vinsertps(s, decode, tmp);
-}
-
-static void gen_VINSERTx128(DisasContext *s, X86DecodedInsn *decode)
-{
-    int mask = decode->immediate & 1;
-    tcg_gen_gvec_mov(MO_64,
-                     decode->op[0].offset + offsetof(YMMReg, YMM_X(mask)),
-                     decode->op[2].offset + offsetof(YMMReg, YMM_X(0)), 16, 16);
-    tcg_gen_gvec_mov(MO_64,
-                     decode->op[0].offset + offsetof(YMMReg, YMM_X(!mask)),
-                     decode->op[1].offset + offsetof(YMMReg, YMM_X(!mask)), 16, 16);
-}
-
-static inline void gen_maskmov(DisasContext *s, X86DecodedInsn *decode,
-                               SSEFunc_0_eppt xmm, SSEFunc_0_eppt ymm)
-{
-    if (!s->vex_l) {
-        xmm(tcg_env, OP_PTR2, OP_PTR1, s->A0);
-    } else {
-        ymm(tcg_env, OP_PTR2, OP_PTR1, s->A0);
-    }
-}
-
-static void gen_VMASKMOVPD_st(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_maskmov(s, decode, gen_helper_vpmaskmovq_st_xmm, gen_helper_vpmaskmovq_st_ymm);
-}
-
-static void gen_VMASKMOVPS_st(DisasContext *s, X86DecodedInsn *decode)
-{
-    gen_maskmov(s, decode, gen_helper_vpmaskmovd_st_xmm, gen_helper_vpmaskmovd_st_ymm);
+                   gen_helper_cvttss2si, gen_helper_cvttsd2si);
 }
 
 static void gen_VMOVHPx_ld(DisasContext *s, X86DecodedInsn *decode)
@@ -4542,48 +3364,6 @@ static void gen_VMOVSS_st(DisasContext *s, X86DecodedInsn *decode)
     tcg_gen_qemu_st_i32(tmp, s->A0, s->mem_index, MO_LEUL);
 }
 
-static void gen_VPMASKMOV_st(DisasContext *s, X86DecodedInsn *decode)
-{
-    if (s->vex_w) {
-        gen_VMASKMOVPD_st(s, decode);
-    } else {
-        gen_VMASKMOVPS_st(s, decode);
-    }
-}
-
-static void gen_VPERMD(DisasContext *s, X86DecodedInsn *decode)
-{
-    assert(s->vex_l);
-    gen_helper_vpermd_ymm(OP_PTR0, OP_PTR1, OP_PTR2);
-}
-
-static void gen_VPERM2x128(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    assert(s->vex_l);
-    gen_helper_vpermdq_ymm(OP_PTR0, OP_PTR1, OP_PTR2, imm);
-}
-
-static void gen_VPHMINPOSUW(DisasContext *s, X86DecodedInsn *decode)
-{
-    assert(!s->vex_l);
-    gen_helper_phminposuw_xmm(tcg_env, OP_PTR0, OP_PTR2);
-}
-
-static void gen_VROUNDSD(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    assert(!s->vex_l);
-    gen_helper_roundsd_xmm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, imm);
-}
-
-static void gen_VROUNDSS(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i32 imm = tcg_constant8u_i32(decode->immediate);
-    assert(!s->vex_l);
-    gen_helper_roundss_xmm(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2, imm);
-}
-
 static void gen_VSHUF(DisasContext *s, X86DecodedInsn *decode)
 {
     unsigned selector = decode->immediate & 0xff;
@@ -4592,8 +3372,8 @@ static void gen_VSHUF(DisasContext *s, X86DecodedInsn *decode)
     /* Legacy register SHUFPS is purely bitwise. Load every selected input
      * before any output so d may alias either source. Other encodings and
      * big-endian register layouts retain the existing helper. */
-    if (!HOST_BIG_ENDIAN && xemu_cpu_boost && !s->vex_l &&
-        !(s->prefix & (PREFIX_DATA | PREFIX_VEX)) &&
+    if (!HOST_BIG_ENDIAN && xemu_cpu_boost &&
+        !(s->prefix & PREFIX_DATA) &&
         !decode->op[1].has_ea && !decode->op[2].has_ea) {
         if (decode->op[1].offset == decode->op[2].offset) {
             if (selector == lane * 0x55) {
@@ -4621,10 +3401,8 @@ static void gen_VSHUF(DisasContext *s, X86DecodedInsn *decode)
     }
 
     TCGv_i32 imm = tcg_constant_i32(decode->immediate);
-    SSEFunc_0_pppi ps, pd, fn;
-    ps = s->vex_l ? gen_helper_shufps_ymm : gen_helper_shufps_xmm;
-    pd = s->vex_l ? gen_helper_shufpd_ymm : gen_helper_shufpd_xmm;
-    fn = s->prefix & PREFIX_DATA ? pd : ps;
+    SSEFunc_0_pppi fn = s->prefix & PREFIX_DATA ? gen_helper_shufpd_xmm
+                                                : gen_helper_shufps_xmm;
     fn(OP_PTR0, OP_PTR1, OP_PTR2, imm);
 }
 
@@ -4634,25 +3412,6 @@ static void gen_VUCOMI(DisasContext *s, X86DecodedInsn *decode)
     fn = s->prefix & PREFIX_DATA ? gen_helper_ucomisd : gen_helper_ucomiss;
     fn(tcg_env, OP_PTR1, OP_PTR2);
     assume_cc_op(s, CC_OP_EFLAGS);
-}
-
-static void gen_VZEROALL(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_ptr ptr = tcg_temp_new_ptr();
-
-    tcg_gen_addi_ptr(ptr, tcg_env, offsetof(CPUX86State, xmm_regs));
-    gen_helper_memset(ptr, ptr, tcg_constant_i32(0),
-                      tcg_constant_ptr(CPU_NB_REGS * sizeof(ZMMReg)));
-}
-
-static void gen_VZEROUPPER(DisasContext *s, X86DecodedInsn *decode)
-{
-    int i;
-
-    for (i = 0; i < CPU_NB_REGS; i++) {
-        int offset = offsetof(CPUX86State, xmm_regs[i].ZMM_X(1));
-        tcg_gen_gvec_dup_imm(MO_64, offset, 16, 16, 0);
-    }
 }
 
 static void gen_WAIT(DisasContext *s, X86DecodedInsn *decode)
@@ -4672,15 +3431,6 @@ static void gen_WRMSR(DisasContext *s, X86DecodedInsn *decode)
     gen_update_eip_cur(s);
     gen_helper_wrmsr(tcg_env);
     s->base.is_jmp = DISAS_EOB_NEXT;
-}
-
-static void gen_WRxxBASE(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv base = cpu_seg_base[s->modrm & 8 ? R_GS : R_FS];
-
-    /* Preserve hflags bits by testing CR4 at runtime.  */
-    gen_helper_cr4_testbit(tcg_env, tcg_constant_i32(CR4_FSGSBASE_MASK));
-    tcg_gen_mov_tl(base, s->T0);
 }
 
 static void gen_XADD(DisasContext *s, X86DecodedInsn *decode)
@@ -4749,36 +3499,4 @@ static void gen_XOR(DisasContext *s, X86DecodedInsn *decode)
         }
         prepare_update1_cc(decode, s, CC_OP_LOGICB + ot);
     }
-}
-
-static void gen_XRSTOR(DisasContext *s, X86DecodedInsn *decode)
-{
-    s->mmx_entered = false;
-    TCGv_i64 features = tcg_temp_new_i64();
-
-    tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
-    gen_helper_xrstor(tcg_env, s->A0, features);
-    if (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_MPX) {
-        /*
-         * XRSTOR is how MPX is enabled, which changes how
-         * we translate.  Thus we need to end the TB.
-         */
-        s->base.is_jmp = DISAS_EOB_NEXT;
-    }
-}
-
-static void gen_XSAVE(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i64 features = tcg_temp_new_i64();
-
-    tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
-    gen_helper_xsave(tcg_env, s->A0, features);
-}
-
-static void gen_XSAVEOPT(DisasContext *s, X86DecodedInsn *decode)
-{
-    TCGv_i64 features = tcg_temp_new_i64();
-
-    tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
-    gen_helper_xsave(tcg_env, s->A0, features);
 }

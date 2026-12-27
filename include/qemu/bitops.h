@@ -12,7 +12,6 @@
 #ifndef BITOPS_H
 #define BITOPS_H
 
-
 #include "host-utils.h"
 #include "qemu/barrier.h"
 
@@ -49,10 +48,8 @@
 #define BITS_PER_BYTE           CHAR_BIT
 #define BITS_PER_LONG           (sizeof (unsigned long) * BITS_PER_BYTE)
 #define BITS_TO_LONGS(nr)       DIV_ROUND_UP(nr, BITS_PER_BYTE * sizeof(long))
-#define BITS_TO_U32S(nr)        DIV_ROUND_UP(nr, BITS_PER_BYTE * sizeof(uint32_t))
 
 #define BIT(nr)                 (1UL << (nr))
-#define BIT_ULL(nr)             (1ULL << (nr))
 
 #define MAKE_64BIT_MASK(shift, length) \
     (((~0ULL) >> (64 - (length))) << (shift))
@@ -130,78 +127,6 @@ static inline void clear_bit(long nr, unsigned long *addr)
 }
 
 /**
- * clear_bit_atomic - Clears a bit in memory atomically
- * @nr: Bit to clear
- * @addr: Address to start counting from
- */
-static inline void clear_bit_atomic(long nr, unsigned long *addr)
-{
-    unsigned long mask = BIT_MASK(nr);
-    unsigned long *p = addr + BIT_WORD(nr);
-
-    bitmap_word_fetch_and(p, ~mask);
-    qemu_mb_after_rmw();
-}
-
-/**
- * change_bit - Toggle a bit in memory
- * @nr: Bit to change
- * @addr: Address to start counting from
- */
-static inline void change_bit(long nr, unsigned long *addr)
-{
-    unsigned long mask = BIT_MASK(nr);
-    unsigned long *p = addr + BIT_WORD(nr);
-
-    *p ^= mask;
-}
-
-/**
- * test_and_set_bit - Set a bit and return its old value
- * @nr: Bit to set
- * @addr: Address to count from
- */
-static inline int test_and_set_bit(long nr, unsigned long *addr)
-{
-    unsigned long mask = BIT_MASK(nr);
-    unsigned long *p = addr + BIT_WORD(nr);
-    unsigned long old = *p;
-
-    *p = old | mask;
-    return (old & mask) != 0;
-}
-
-/**
- * test_and_clear_bit - Clear a bit and return its old value
- * @nr: Bit to clear
- * @addr: Address to count from
- */
-static inline int test_and_clear_bit(long nr, unsigned long *addr)
-{
-    unsigned long mask = BIT_MASK(nr);
-    unsigned long *p = addr + BIT_WORD(nr);
-    unsigned long old = *p;
-
-    *p = old & ~mask;
-    return (old & mask) != 0;
-}
-
-/**
- * test_and_change_bit - Change a bit and return its old value
- * @nr: Bit to change
- * @addr: Address to count from
- */
-static inline int test_and_change_bit(long nr, unsigned long *addr)
-{
-    unsigned long mask = BIT_MASK(nr);
-    unsigned long *p = addr + BIT_WORD(nr);
-    unsigned long old = *p;
-
-    *p = old ^ mask;
-    return (old & mask) != 0;
-}
-
-/**
  * test_bit - Determine whether a bit is set
  * @nr: bit number to test
  * @addr: Address to start counting from
@@ -263,147 +188,8 @@ static inline unsigned long find_first_bit(const unsigned long *addr,
 }
 
 /**
- * find_first_zero_bit - find the first cleared bit in a memory region
- * @addr: The address to start the search at
- * @size: The maximum size to search
- *
- * Returns the bit number of the first cleared bit,
- * or @size if there is no clear bit in the bitmap.
- */
-static inline unsigned long find_first_zero_bit(const unsigned long *addr,
-                                                unsigned long size)
-{
-    return find_next_zero_bit(addr, size, 0);
-}
-
-/**
  * DOC:  'uint32_t' bit array APIs
  */
-
-#define BIT32_MASK(nr)            (1UL << ((nr) % 32))
-#define BIT32_WORD(nr)            ((nr) / 32)
-
-/**
- * set_bit32 - Set a bit in memory
- * @nr: the bit to set
- * @addr: the address to start counting from
- */
-static inline void set_bit32(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-
-    *p  |= mask;
-}
-
-/**
- * set_bit32_atomic - Set a bit in memory atomically
- * @nr: the bit to set
- * @addr: the address to start counting from
- */
-static inline void set_bit32_atomic(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-
-    retro_atomic_fetch_or_int((retro_atomic_int_t *)p, (int)mask);
-    qemu_mb_after_rmw();
-}
-
-/**
- * clear_bit32 - Clears a bit in memory
- * @nr: Bit to clear
- * @addr: Address to start counting from
- */
-static inline void clear_bit32(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-
-    *p &= ~mask;
-}
-
-/**
- * clear_bit32_atomic - Clears a bit in memory atomically
- * @nr: Bit to clear
- * @addr: Address to start counting from
- */
-static inline void clear_bit32_atomic(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-
-    retro_atomic_fetch_and_int((retro_atomic_int_t *)p, (int)~mask);
-    qemu_mb_after_rmw();
-}
-
-/**
- * change_bit32 - Toggle a bit in memory
- * @nr: Bit to change
- * @addr: Address to start counting from
- */
-static inline void change_bit32(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-
-    *p ^= mask;
-}
-
-/**
- * test_and_set_bit32 - Set a bit and return its old value
- * @nr: Bit to set
- * @addr: Address to count from
- */
-static inline int test_and_set_bit32(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-    uint32_t old = *p;
-
-    *p = old | mask;
-    return (old & mask) != 0;
-}
-
-/**
- * test_and_clear_bit32 - Clear a bit and return its old value
- * @nr: Bit to clear
- * @addr: Address to count from
- */
-static inline int test_and_clear_bit32(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-    uint32_t old = *p;
-
-    *p = old & ~mask;
-    return (old & mask) != 0;
-}
-
-/**
- * test_and_change_bit32 - Change a bit and return its old value
- * @nr: Bit to change
- * @addr: Address to count from
- */
-static inline int test_and_change_bit32(long nr, uint32_t *addr)
-{
-    uint32_t mask = BIT32_MASK(nr);
-    uint32_t *p = addr + BIT32_WORD(nr);
-    uint32_t old = *p;
-
-    *p = old ^ mask;
-    return (old & mask) != 0;
-}
-
-/**
- * test_bit32 - Determine whether a bit is set
- * @nr: bit number to test
- * @addr: Address to start counting from
- */
-static inline int test_bit32(long nr, const uint32_t *addr)
-{
-    return 1U & (addr[BIT32_WORD(nr)] >> (nr & 31));
-}
 
 /**
  * DOC: Miscellaneous bit operations on single values
@@ -494,35 +280,6 @@ static inline uint64_t ror64(uint64_t word, unsigned int shift)
 }
 
 /**
- * hswap32 - swap 16-bit halfwords within a 32-bit value
- * @h: value to swap
- */
-static inline uint32_t hswap32(uint32_t h)
-{
-    return rol32(h, 16);
-}
-
-/**
- * hswap64 - swap 16-bit halfwords within a 64-bit value
- * @h: value to swap
- */
-static inline uint64_t hswap64(uint64_t h)
-{
-    uint64_t m = 0x0000ffff0000ffffull;
-    h = rol64(h, 32);
-    return ((h & m) << 16) | ((h >> 16) & m);
-}
-
-/**
- * wswap64 - swap 32-bit words within a 64-bit value
- * @h: value to swap
- */
-static inline uint64_t wswap64(uint64_t h)
-{
-    return rol64(h, 32);
-}
-
-/**
  * extract32:
  * @value: the value to extract the bit field from
  * @start: the lowest bit in the bit field (numbered from 0)
@@ -539,25 +296,6 @@ static inline uint32_t extract32(uint32_t value, int start, int length)
 {
     assert(start >= 0 && length > 0 && length <= 32 - start);
     return (value >> start) & (~0U >> (32 - length));
-}
-
-/**
- * extract8:
- * @value: the value to extract the bit field from
- * @start: the lowest bit in the bit field (numbered from 0)
- * @length: the length of the bit field
- *
- * Extract from the 8 bit input @value the bit field specified by the
- * @start and @length parameters, and return it. The bit field must
- * lie entirely within the 8 bit word. It is valid to request that
- * all 8 bits are returned (ie @length 8 and @start 0).
- *
- * Returns: the value of the bit field extracted from the input value.
- */
-static inline uint8_t extract8(uint8_t value, int start, int length)
-{
-    assert(start >= 0 && length > 0 && length <= 8 - start);
-    return extract32(value, start, length);
 }
 
 /**
@@ -698,126 +436,6 @@ static inline uint64_t deposit64(uint64_t value, int start, int length,
     assert(start >= 0 && length > 0 && length <= 64 - start);
     mask = (~0ULL >> (64 - length)) << start;
     return (value & ~mask) | ((fieldval << start) & mask);
-}
-
-/**
- * half_shuffle32:
- * @x: 32-bit value (of which only the bottom 16 bits are of interest)
- *
- * Given an input value::
- *
- *   xxxx xxxx xxxx xxxx ABCD EFGH IJKL MNOP
- *
- * return the value where the bottom 16 bits are spread out into
- * the odd bits in the word, and the even bits are zeroed::
- *
- *   0A0B 0C0D 0E0F 0G0H 0I0J 0K0L 0M0N 0O0P
- *
- * Any bits set in the top half of the input are ignored.
- *
- * Returns: the shuffled bits.
- */
-static inline uint32_t half_shuffle32(uint32_t x)
-{
-    /* This algorithm is from _Hacker's Delight_ section 7-2 "Shuffling Bits".
-     * It ignores any bits set in the top half of the input.
-     */
-    x = ((x & 0xFF00) << 8) | (x & 0x00FF);
-    x = ((x << 4) | x) & 0x0F0F0F0F;
-    x = ((x << 2) | x) & 0x33333333;
-    x = ((x << 1) | x) & 0x55555555;
-    return x;
-}
-
-/**
- * half_shuffle64:
- * @x: 64-bit value (of which only the bottom 32 bits are of interest)
- *
- * Given an input value::
- *
- *   xxxx xxxx xxxx .... xxxx xxxx ABCD EFGH IJKL MNOP QRST UVWX YZab cdef
- *
- * return the value where the bottom 32 bits are spread out into
- * the odd bits in the word, and the even bits are zeroed::
- *
- *   0A0B 0C0D 0E0F 0G0H 0I0J 0K0L 0M0N .... 0U0V 0W0X 0Y0Z 0a0b 0c0d 0e0f
- *
- * Any bits set in the top half of the input are ignored.
- *
- * Returns: the shuffled bits.
- */
-static inline uint64_t half_shuffle64(uint64_t x)
-{
-    /* This algorithm is from _Hacker's Delight_ section 7-2 "Shuffling Bits".
-     * It ignores any bits set in the top half of the input.
-     */
-    x = ((x & 0xFFFF0000ULL) << 16) | (x & 0xFFFF);
-    x = ((x << 8) | x) & 0x00FF00FF00FF00FFULL;
-    x = ((x << 4) | x) & 0x0F0F0F0F0F0F0F0FULL;
-    x = ((x << 2) | x) & 0x3333333333333333ULL;
-    x = ((x << 1) | x) & 0x5555555555555555ULL;
-    return x;
-}
-
-/**
- * half_unshuffle32:
- * @x: 32-bit value (of which only the odd bits are of interest)
- *
- * Given an input value::
- *
- *   xAxB xCxD xExF xGxH xIxJ xKxL xMxN xOxP
- *
- * return the value where all the odd bits are compressed down
- * into the low half of the word, and the high half is zeroed::
- *
- *   0000 0000 0000 0000 ABCD EFGH IJKL MNOP
- *
- * Any even bits set in the input are ignored.
- *
- * Returns: the unshuffled bits.
- */
-static inline uint32_t half_unshuffle32(uint32_t x)
-{
-    /* This algorithm is from _Hacker's Delight_ section 7-2 "Shuffling Bits".
-     * where it is called an inverse half shuffle.
-     */
-    x &= 0x55555555;
-    x = ((x >> 1) | x) & 0x33333333;
-    x = ((x >> 2) | x) & 0x0F0F0F0F;
-    x = ((x >> 4) | x) & 0x00FF00FF;
-    x = ((x >> 8) | x) & 0x0000FFFF;
-    return x;
-}
-
-/**
- * half_unshuffle64:
- * @x: 64-bit value (of which only the odd bits are of interest)
- *
- * Given an input value::
- *
- *   xAxB xCxD xExF xGxH xIxJ xKxL xMxN .... xUxV xWxX xYxZ xaxb xcxd xexf
- *
- * return the value where all the odd bits are compressed down
- * into the low half of the word, and the high half is zeroed::
- *
- *   0000 0000 0000 .... 0000 0000 ABCD EFGH IJKL MNOP QRST UVWX YZab cdef
- *
- * Any even bits set in the input are ignored.
- *
- * Returns: the unshuffled bits.
- */
-static inline uint64_t half_unshuffle64(uint64_t x)
-{
-    /* This algorithm is from _Hacker's Delight_ section 7-2 "Shuffling Bits".
-     * where it is called an inverse half shuffle.
-     */
-    x &= 0x5555555555555555ULL;
-    x = ((x >> 1) | x) & 0x3333333333333333ULL;
-    x = ((x >> 2) | x) & 0x0F0F0F0F0F0F0F0FULL;
-    x = ((x >> 4) | x) & 0x00FF00FF00FF00FFULL;
-    x = ((x >> 8) | x) & 0x0000FFFF0000FFFFULL;
-    x = ((x >> 16) | x) & 0x00000000FFFFFFFFULL;
-    return x;
 }
 
 #endif

@@ -8,9 +8,7 @@
 #ifndef EXEC_MMAP_LOCK_H
 #define EXEC_MMAP_LOCK_H
 
-
 static inline void mmap_lock(void) {}
 static inline void mmap_unlock(void) {}
-#define WITH_MMAP_LOCK_GUARD()
 
 #endif /* EXEC_MMAP_LOCK_H */

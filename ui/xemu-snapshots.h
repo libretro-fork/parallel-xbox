@@ -26,7 +26,6 @@
 extern "C" {
 #endif
 
-#include "block/snapshot.h"
 #include "ui/gl-dispatch.h"
 
 #define XEMU_SNAPSHOT_DATA_MAGIC 0x78656d75 // 'xemu'
@@ -43,9 +42,6 @@ typedef struct XemuSnapshotData {
 
 // Implemented in xemu-snapshots.c
 
-void xemu_snapshots_save_extra_data(QEMUFile *f);
-bool xemu_snapshots_offset_extra_data(QEMUFile *f);
-void xemu_snapshots_mark_dirty(void);
 
 // Implemented in xemu-thumbnail.cc
 

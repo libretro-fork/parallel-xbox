@@ -19,9 +19,7 @@
  */
 
 #include "qemu/osdep.h"
-#include "qemu/qemu-print.h"
 #include "qapi/error.h"
-#include "qapi/type-helpers.h"
 #include "hw/core/cpu.h"
 #include "accel/tcg/cpu-ops.h"
 #include "accel/tcg/helper-retaddr.h"
@@ -184,7 +182,6 @@ static inline TCGTBCPUState xemu_get_tb_cpu_state(CPUState *cpu)
 static inline uint32_t xemu_lookup_cflags(CPUState *cpu)
 {
     if (unlikely(cpu->singlestep_enabled ||
-                 retro_atomic_load_relaxed_int(&one_insn_per_tb) ||
                  qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN))) {
         return curr_cflags(cpu);
     }
@@ -443,7 +440,6 @@ cpu_tb_exec(CPUState *cpu, TranslationBlock *itb, int *tb_exit)
     qemu_thread_jit_execute();
     ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);
     cpu->neg.can_do_io = true;
-    qemu_plugin_disable_mem_helpers(cpu);
     /*
      * TODO: Delay swapping back to the read-write region of the TB
      * until we actually need to modify the TB.  The read-only copy,
@@ -1011,8 +1007,6 @@ bool tcg_exec_realizefn(CPUState *cpu, Error **errp)
 
     cpu->tb_jmp_cache = g_new0(CPUJumpCache, 1);
     tlb_init(cpu);
-    tcg_iommu_init_notifier_list(cpu);
-    /* qemu_plugin_vcpu_init_hook delayed until cpu_index assigned. */
 
     return true;
 }
@@ -1020,7 +1014,6 @@ bool tcg_exec_realizefn(CPUState *cpu, Error **errp)
 /* undo the initializations in reverse order */
 void tcg_exec_unrealizefn(CPUState *cpu)
 {
-    tcg_iommu_free_notifier_list(cpu);
 
     tlb_destroy(cpu);
     g_free_rcu(cpu->tb_jmp_cache, rcu);

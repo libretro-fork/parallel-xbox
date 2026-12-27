@@ -74,7 +74,6 @@ static void rcu_init_complete(bool register_self) {
  if(concurrent){STORE(&init_entered,1);await(&init_release,1);STORE(&init_done,1);}
  else {assert(n<=2);consumers[n-1]=spawn(consume,(void *)(uintptr_t)n);}
 }
-static int atfork_depth=1;
 static uintptr_t registry[4];
 static struct { bool registered; } child_reader;
 static inline typeof(child_reader) *get_ptr_rcu_reader(void) { return &child_reader; }
@@ -102,8 +101,7 @@ int main(int argc,char **argv) {
   await(&first_read,1);STORE(&queue_release,1);
   for(unsigned i=0;i<16;i++)join(racers[i]);
   assert(LOAD(&callbacks)==1 && !try_dequeue());
-  atfork_depth=0;rcu_init_child();assert(LOAD(&init_calls)==0 && !LOAD(&parking_resets));
-  atfork_depth=1;memset(registry,0xff,sizeof(registry));enqueue(&callback_node);
+  memset(registry,0xff,sizeof(registry));enqueue(&callback_node);
   rcu_init_child();join(consumers[0]);
   assert(LOAD(&init_calls)==1 && LOAD(&callbacks)==2 && !try_dequeue());
   assert(LOAD(&parking_resets)==1);

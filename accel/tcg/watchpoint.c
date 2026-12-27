@@ -69,7 +69,6 @@ void cpu_check_watchpoint(CPUState *cpu, vaddr addr, vaddr len,
 {
     CPUWatchpoint *wp;
 
-    assert(tcg_enabled());
     if (cpu->watchpoint_hit) {
         /*
          * We re-entered the check after replacing the TB.

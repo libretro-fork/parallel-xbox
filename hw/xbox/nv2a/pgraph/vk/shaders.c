@@ -19,8 +19,8 @@
  */
 
 #include "qemu/osdep.h"
-#include <encodings/xxh3.h>
 #include "qemu/mstring.h"
+#include <encodings/xxh3.h>
 #include "renderer.h"
 #include "ui/xemu-settings.h"
 #include "hw/xbox/nv2a/pgraph/seed.h"

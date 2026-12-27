@@ -38,7 +38,7 @@ static MemoryRegion regions[]={
 };
 static MemoryRegion absent;
 static int address_space_memory;
-static unsigned reads,source_calls,syncs;
+static unsigned reads,source_calls;
 static uint32_t failed_read=UINT32_MAX;
 static bool device,short_map,source_ok=true,full_sources,bql=true,cpu_present=true;
 typedef struct FakeEnv { uint32_t eip,regs[8],cr[5],hflags;
@@ -48,7 +48,6 @@ static CPUState cpu;
 static CPUState *qemu_get_cpu(unsigned n){assert(n==0);return cpu_present?&cpu:NULL;}
 static CPUX86State *cpu_env(CPUState*c){return &c->env;}
 static bool bql_locked(void){return bql;}
-static void cpu_synchronize_state(CPUState*c){assert(c==&cpu);syncs++;}
 static int virt_to_phys(uint32_t a,hwaddr*p){reads++;if(a==failed_read)return 1;*p=a;return 0;}
 static MemoryRegion *address_space_translate(int*s,hwaddr a,hwaddr*off,hwaddr*length,bool write,int attrs)
 {
@@ -61,7 +60,7 @@ static MemoryRegion *address_space_translate(int*s,hwaddr a,hwaddr*off,hwaddr*le
  return &absent;
 }
 static bool memory_region_is_ram(MemoryRegion*r){return r!=&absent&&!device;}
-static bool memory_region_is_ram_device(MemoryRegion*r){(void)r;return device;}
+
 static uint8_t *memory_region_get_ram_ptr(MemoryRegion*r){return r->data;}
 static void lr_dsp_ownership_callback(void*p,MemoryRegion*r,hwaddr off,hwaddr size,bool write){assert(!write);(void)p;(void)r;(void)off;(void)size;}
 /* GLOBALS */
@@ -93,7 +92,7 @@ static void initialize(void)
 {
  memset(memory,0,sizeof(memory));memset(fs_data,0,sizeof(fs_data));memset(tls_data,0,sizeof(tls_data));
  memset(context_data,0,sizeof(context_data));memset(thread_data,0,sizeof(thread_data));memset(stack_data,0,sizeof(stack_data));
- setup_context();full_sources=false;reads=source_calls=syncs=0;xemu_doa3_fps_invalidate();
+ setup_context();full_sources=false;reads=source_calls=0;xemu_doa3_fps_invalidate();
 }
 static void private_xbe(const char*path)
 {
@@ -187,8 +186,8 @@ int main(int argc,char**argv)
  for(unsigned i=0;i<ARRAY_SIZE(failures);i++){initialize();failed_read=failures[i];assert(!xemu_doa3_checkpoint_valid()&&!source_calls);}
  initialize();device=true;assert(!xemu_doa3_checkpoint_valid());
  initialize();short_map=true;assert(!xemu_doa3_checkpoint_valid());
- initialize();bql=false;assert(!xemu_doa3_checkpoint_valid()&&!reads&&!syncs);
- initialize();cpu_present=false;assert(!xemu_doa3_checkpoint_valid()&&!reads&&!syncs);
+ initialize();bql=false;assert(!xemu_doa3_checkpoint_valid()&&!reads);
+ initialize();cpu_present=false;assert(!xemu_doa3_checkpoint_valid()&&!reads);
  initialize();source_ok=false;assert(!xemu_doa3_checkpoint_valid()&&source_calls==1);
  source_ok=true;assert(xemu_doa3_checkpoint_valid()&&source_calls==2);
  memory[DOA3_CHECKPOINT_PC]^=1;assert(!xemu_doa3_checkpoint_valid()&&source_calls==2);

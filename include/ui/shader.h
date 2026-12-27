@@ -5,5 +5,4 @@
 
 typedef struct QemuGLShader QemuGLShader;
 
-
 #endif /* QEMU_SHADER_H */

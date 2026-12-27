@@ -21,7 +21,6 @@
 #ifndef QCRYPTO_RANDOM_H
 #define QCRYPTO_RANDOM_H
 
-
 /**
  * qcrypto_random_bytes:
  * @buf: the buffer to fill

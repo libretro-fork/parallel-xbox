@@ -27,6 +27,7 @@
 #include "hw/qdev-properties.h"
 #include "net/net.h"
 #include "net/eth.h"
+#include "net/hub.h"
 #include "qemu/bswap.h"
 #include "qemu/iov.h"
 #include "migration/vmstate.h"
@@ -991,6 +992,8 @@ static void nvnet_realize(PCIDevice *pci_dev, Error **errp)
                           IOPORT_SIZE);
     pci_register_bar(d, 1, PCI_BASE_ADDRESS_SPACE_IO, &s->io);
 
+    /* on hub 0, where the Network Backend and the cabinet link plug in */
+    s->conf.peer = net_hub_add_port(0, NULL, NULL);
     qemu_macaddr_default_if_unset(&s->conf.macaddr);
     s->nic = qemu_new_nic(&nvnet_client_info, &s->conf,
                           object_get_typename(OBJECT(s)), dev->id,
@@ -1135,10 +1138,6 @@ static const VMStateDescription vmstate_nvnet = {
     // clang-format on
 };
 
-static const Property nvnet_properties[] = {
-    DEFINE_NIC_PROPERTIES(NvNetState, conf),
-};
-
 static void nvnet_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
@@ -1157,7 +1156,6 @@ static void nvnet_class_init(ObjectClass *klass, const void *data)
     set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
     dc->desc = "nForce Ethernet Controller";
     dc->vmsd = &vmstate_nvnet;
-    device_class_set_props(dc, nvnet_properties);
 }
 
 static const TypeInfo nvnet_info = {

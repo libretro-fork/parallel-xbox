@@ -24,12 +24,10 @@
  */
 
 #include "qemu/osdep.h"
-#include "qemu/option.h"
 #include "hw/hw.h"
 #include "hw/acpi/acpi.h"
 #include "hw/i2c/i2c.h"
 #include "hw/i2c/smbus_slave.h"
-#include "qemu/config-file.h"
 #include "qapi/error.h"
 #include "system/block-backend.h"
 #include "chihiro/chihiro.h"
@@ -38,7 +36,6 @@
 #include "smbus.h"
 #include "system/runstate.h"
 #include "hw/qdev-properties.h"
-#include "block/block_int-io.h"
 
 #define TYPE_XBOX_SMC "smbus-xbox-smc"
 #define XBOX_SMC(obj) OBJECT_CHECK(SMBusSMCDevice, (obj), TYPE_XBOX_SMC)

@@ -3,14 +3,8 @@
 #include "exec/cputlb.h"
 #include "hw/isa/isa.h"
 #include "migration/cpu.h"
-#include "kvm/hyperv.h"
 #include "hw/i386/x86.h"
-#include "kvm/kvm_i386.h"
-#include "hw/xen/xen.h"
 #include "exec/watchpoint.h"
-#include "system/kvm.h"
-#include "system/kvm_xen.h"
-#include "system/tcg.h"
 
 #include "qemu/error-report.h"
 
@@ -54,76 +48,6 @@ static const VMStateDescription vmstate_xmm_reg = {
     VMSTATE_STRUCT_SUB_ARRAY(_field, _state, _start, CPU_NB_REGS, 0,     \
                              vmstate_xmm_reg, ZMMReg)
 
-/* YMMH format is the same as XMM, but for bits 128-255 */
-static const VMStateDescription vmstate_ymmh_reg = {
-    .name = "ymmh_reg",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(ZMM_Q(2), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(3), ZMMReg),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-#define VMSTATE_YMMH_REGS_VARS(_field, _state, _start, _v)               \
-    VMSTATE_STRUCT_SUB_ARRAY(_field, _state, _start, CPU_NB_REGS, _v,    \
-                             vmstate_ymmh_reg, ZMMReg)
-
-static const VMStateDescription vmstate_zmmh_reg = {
-    .name = "zmmh_reg",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(ZMM_Q(4), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(5), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(6), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(7), ZMMReg),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-#define VMSTATE_ZMMH_REGS_VARS(_field, _state, _start)                   \
-    VMSTATE_STRUCT_SUB_ARRAY(_field, _state, _start, CPU_NB_REGS, 0,     \
-                             vmstate_zmmh_reg, ZMMReg)
-
-#ifdef TARGET_X86_64
-static const VMStateDescription vmstate_hi16_zmm_reg = {
-    .name = "hi16_zmm_reg",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(ZMM_Q(0), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(1), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(2), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(3), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(4), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(5), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(6), ZMMReg),
-        VMSTATE_UINT64(ZMM_Q(7), ZMMReg),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-#define VMSTATE_Hi16_ZMM_REGS_VARS(_field, _state, _start)               \
-    VMSTATE_STRUCT_SUB_ARRAY(_field, _state, _start, CPU_NB_REGS, 0,     \
-                             vmstate_hi16_zmm_reg, ZMMReg)
-#endif
-
-static const VMStateDescription vmstate_bnd_regs = {
-    .name = "bnd_regs",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(lb, BNDReg),
-        VMSTATE_UINT64(ub, BNDReg),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-#define VMSTATE_BND_REGS(_field, _state, _n)          \
-    VMSTATE_STRUCT_ARRAY(_field, _state, _n, 0, vmstate_bnd_regs, BNDReg)
-
 static const VMStateDescription vmstate_mtrr_var = {
     .name = "mtrr_var",
     .version_id = 1,
@@ -137,22 +61,6 @@ static const VMStateDescription vmstate_mtrr_var = {
 
 #define VMSTATE_MTRR_VARS(_field, _state, _n, _v)                    \
     VMSTATE_STRUCT_ARRAY(_field, _state, _n, _v, vmstate_mtrr_var, MTRRVar)
-
-static const VMStateDescription vmstate_lbr_records_var = {
-    .name = "lbr_records_var",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(from, LBREntry),
-        VMSTATE_UINT64(to, LBREntry),
-        VMSTATE_UINT64(info, LBREntry),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-#define VMSTATE_LBR_VARS(_field, _state, _n, _v)                    \
-    VMSTATE_STRUCT_ARRAY(_field, _state, _n, _v, vmstate_lbr_records_var, \
-                         LBREntry)
 
 typedef struct x86_FPReg_tmp {
     FPReg *parent;
@@ -292,14 +200,8 @@ static int cpu_post_load(void *opaque, int version_id)
     X86CPU *cpu = opaque;
     CPUState *cs = CPU(cpu);
     CPUX86State *env = &cpu->env;
+    target_ulong dr7;
     int i;
-
-    if (env->tsc_khz && env->user_tsc_khz &&
-        env->tsc_khz != env->user_tsc_khz) {
-        error_report("Mismatch between user-specified TSC frequency and "
-                     "migrated TSC frequency");
-        return -EINVAL;
-    }
 
     if (env->fpregs_format_vmstate) {
         error_report("Unsupported old non-softfloat CPU state");
@@ -355,50 +257,19 @@ static int cpu_post_load(void *opaque, int version_id)
     for(i = 0; i < 8; i++) {
         env->fptags[i] = (env->fptag_vmstate >> i) & 1;
     }
-    if (tcg_enabled()) {
-        target_ulong dr7;
-        update_fp_status(env);
-        update_mxcsr_status(env);
+    update_fp_status(env);
+    update_mxcsr_status(env);
 
-        cpu_breakpoint_remove_all(cs, BP_CPU);
-        cpu_watchpoint_remove_all(cs, BP_CPU);
+    cpu_breakpoint_remove_all(cs, BP_CPU);
+    cpu_watchpoint_remove_all(cs, BP_CPU);
 
-        /* Indicate all breakpoints disabled, as they are, then
-           let the helper re-enable them.  */
-        dr7 = env->dr[7];
-        env->dr[7] = dr7 & ~(DR7_GLOBAL_BP_MASK | DR7_LOCAL_BP_MASK);
-        cpu_x86_update_dr7(env, dr7);
-    }
+    /* Indicate all breakpoints disabled, as they are, then
+       let the helper re-enable them.  */
+    dr7 = env->dr[7];
+    env->dr[7] = dr7 & ~(DR7_GLOBAL_BP_MASK | DR7_LOCAL_BP_MASK);
+    cpu_x86_update_dr7(env, dr7);
     tlb_flush(cs);
     return 0;
-}
-
-static bool async_pf_msr_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-
-    return cpu->env.async_pf_en_msr != 0;
-}
-
-static bool async_pf_int_msr_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-
-    return cpu->env.async_pf_int_msr != 0;
-}
-
-static bool pv_eoi_msr_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-
-    return cpu->env.pv_eoi_en_msr != 0;
-}
-
-static bool steal_time_msr_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-
-    return cpu->env.steal_time_msr != 0;
 }
 
 static bool exception_info_needed(void *opaque)
@@ -448,65 +319,19 @@ static const VMStateDescription vmstate_error_code = {
     }
 };
 
-/* Poll control MSR enabled by default */
-static bool poll_control_msr_needed(void *opaque)
+static bool poll_control_needed(void *opaque)
 {
-    X86CPU *cpu = opaque;
-
-    return cpu->env.poll_control_msr != 1;
+    return true;
 }
 
-static const VMStateDescription vmstate_steal_time_msr = {
-    .name = "cpu/steal_time_msr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = steal_time_msr_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.steal_time_msr, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static const VMStateDescription vmstate_async_pf_msr = {
-    .name = "cpu/async_pf_msr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = async_pf_msr_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.async_pf_en_msr, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static const VMStateDescription vmstate_async_pf_int_msr = {
-    .name = "cpu/async_pf_int_msr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = async_pf_int_msr_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.async_pf_int_msr, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static const VMStateDescription vmstate_pv_eoi_msr = {
-    .name = "cpu/async_pv_eoi_msr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = pv_eoi_msr_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.pv_eoi_en_msr, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
+/* A KVM register that was zero in every state: its bytes stay. */
 static const VMStateDescription vmstate_poll_control_msr = {
     .name = "cpu/poll_control_msr",
     .version_id = 1,
     .minimum_version_id = 1,
-    .needed = poll_control_msr_needed,
+    .needed = poll_control_needed,
     .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.poll_control_msr, X86CPU),
+        VMSTATE_UNUSED(8),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -532,25 +357,6 @@ static const VMStateDescription vmstate_fpop_ip_dp = {
     }
 };
 
-static bool tsc_adjust_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->tsc_adjust != 0;
-}
-
-static const VMStateDescription vmstate_msr_tsc_adjust = {
-    .name = "cpu/msr_tsc_adjust",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = tsc_adjust_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.tsc_adjust, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
 static bool msr_smi_count_needed(void *opaque)
 {
     X86CPU *cpu = opaque;
@@ -570,39 +376,12 @@ static const VMStateDescription vmstate_msr_smi_count = {
     }
 };
 
-static bool tscdeadline_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->tsc_deadline != 0;
-}
-
-static const VMStateDescription vmstate_msr_tscdeadline = {
-    .name = "cpu/msr_tscdeadline",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = tscdeadline_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.tsc_deadline, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
 static bool misc_enable_needed(void *opaque)
 {
     X86CPU *cpu = opaque;
     CPUX86State *env = &cpu->env;
 
     return env->msr_ia32_misc_enable != MSR_IA32_MISC_ENABLE_DEFAULT;
-}
-
-static bool feature_control_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->msr_ia32_feature_control != 0;
 }
 
 static const VMStateDescription vmstate_msr_ia32_misc_enable = {
@@ -616,606 +395,6 @@ static const VMStateDescription vmstate_msr_ia32_misc_enable = {
     }
 };
 
-static const VMStateDescription vmstate_msr_ia32_feature_control = {
-    .name = "cpu/msr_ia32_feature_control",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = feature_control_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_ia32_feature_control, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool pmu_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    int i;
-
-    if (env->msr_fixed_ctr_ctrl || env->msr_global_ctrl ||
-        env->msr_global_status || env->msr_global_ovf_ctrl) {
-        return true;
-    }
-    for (i = 0; i < MAX_FIXED_COUNTERS; i++) {
-        if (env->msr_fixed_counters[i]) {
-            return true;
-        }
-    }
-    for (i = 0; i < MAX_GP_COUNTERS; i++) {
-        if (env->msr_gp_counters[i] || env->msr_gp_evtsel[i]) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static const VMStateDescription vmstate_msr_architectural_pmu = {
-    .name = "cpu/msr_architectural_pmu",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = pmu_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_fixed_ctr_ctrl, X86CPU),
-        VMSTATE_UINT64(env.msr_global_ctrl, X86CPU),
-        VMSTATE_UINT64(env.msr_global_status, X86CPU),
-        VMSTATE_UINT64(env.msr_global_ovf_ctrl, X86CPU),
-        VMSTATE_UINT64_ARRAY(env.msr_fixed_counters, X86CPU, MAX_FIXED_COUNTERS),
-        VMSTATE_UINT64_ARRAY(env.msr_gp_counters, X86CPU, MAX_GP_COUNTERS),
-        VMSTATE_UINT64_ARRAY(env.msr_gp_evtsel, X86CPU, MAX_GP_COUNTERS),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool mpx_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    unsigned int i;
-
-    for (i = 0; i < 4; i++) {
-        if (env->bnd_regs[i].lb || env->bnd_regs[i].ub) {
-            return true;
-        }
-    }
-
-    if (env->bndcs_regs.cfgu || env->bndcs_regs.sts) {
-        return true;
-    }
-
-    return !!env->msr_bndcfgs;
-}
-
-static const VMStateDescription vmstate_mpx = {
-    .name = "cpu/mpx",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = mpx_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_BND_REGS(env.bnd_regs, X86CPU, 4),
-        VMSTATE_UINT64(env.bndcs_regs.cfgu, X86CPU),
-        VMSTATE_UINT64(env.bndcs_regs.sts, X86CPU),
-        VMSTATE_UINT64(env.msr_bndcfgs, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_hypercall_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->msr_hv_hypercall != 0 || env->msr_hv_guest_os_id != 0;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_hypercall = {
-    .name = "cpu/msr_hyperv_hypercall",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_hypercall_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_hv_guest_os_id, X86CPU),
-        VMSTATE_UINT64(env.msr_hv_hypercall, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_vapic_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->msr_hv_vapic != 0;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_vapic = {
-    .name = "cpu/msr_hyperv_vapic",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_vapic_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_hv_vapic, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_time_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->msr_hv_tsc != 0;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_time = {
-    .name = "cpu/msr_hyperv_time",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_time_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_hv_tsc, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_crash_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    int i;
-
-    for (i = 0; i < HV_CRASH_PARAMS; i++) {
-        if (env->msr_hv_crash_params[i]) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_crash = {
-    .name = "cpu/msr_hyperv_crash",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_crash_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64_ARRAY(env.msr_hv_crash_params, X86CPU, HV_CRASH_PARAMS),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_runtime_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    if (!hyperv_feat_enabled(cpu, HYPERV_FEAT_RUNTIME)) {
-        return false;
-    }
-
-    return env->msr_hv_runtime != 0;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_runtime = {
-    .name = "cpu/msr_hyperv_runtime",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_runtime_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_hv_runtime, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_synic_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    int i;
-
-    if (env->msr_hv_synic_control != 0 ||
-        env->msr_hv_synic_evt_page != 0 ||
-        env->msr_hv_synic_msg_page != 0) {
-        return true;
-    }
-
-    for (i = 0; i < ARRAY_SIZE(env->msr_hv_synic_sint); i++) {
-        if (env->msr_hv_synic_sint[i] != 0) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static int hyperv_synic_post_load(void *opaque, int version_id)
-{
-    X86CPU *cpu = opaque;
-    hyperv_x86_synic_update(cpu);
-    return 0;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_synic = {
-    .name = "cpu/msr_hyperv_synic",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_synic_enable_needed,
-    .post_load = hyperv_synic_post_load,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_hv_synic_control, X86CPU),
-        VMSTATE_UINT64(env.msr_hv_synic_evt_page, X86CPU),
-        VMSTATE_UINT64(env.msr_hv_synic_msg_page, X86CPU),
-        VMSTATE_UINT64_ARRAY(env.msr_hv_synic_sint, X86CPU, HV_SINT_COUNT),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_stimer_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    int i;
-
-    for (i = 0; i < ARRAY_SIZE(env->msr_hv_stimer_config); i++) {
-        if (env->msr_hv_stimer_config[i] || env->msr_hv_stimer_count[i]) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_stimer = {
-    .name = "cpu/msr_hyperv_stimer",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_stimer_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64_ARRAY(env.msr_hv_stimer_config, X86CPU,
-                             HV_STIMER_COUNT),
-        VMSTATE_UINT64_ARRAY(env.msr_hv_stimer_count, X86CPU, HV_STIMER_COUNT),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool hyperv_reenlightenment_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->msr_hv_reenlightenment_control != 0 ||
-        env->msr_hv_tsc_emulation_control != 0 ||
-        env->msr_hv_tsc_emulation_status != 0;
-}
-
-static int hyperv_reenlightenment_post_load(void *opaque, int version_id)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    /*
-     * KVM doesn't fully support re-enlightenment notifications so we need to
-     * make sure TSC frequency doesn't change upon migration.
-     */
-    if ((env->msr_hv_reenlightenment_control & HV_REENLIGHTENMENT_ENABLE_BIT) &&
-        !env->user_tsc_khz) {
-        error_report("Guest enabled re-enlightenment notifications, "
-                     "'tsc-frequency=' has to be specified");
-        return -EINVAL;
-    }
-
-    return 0;
-}
-
-static const VMStateDescription vmstate_msr_hyperv_reenlightenment = {
-    .name = "cpu/msr_hyperv_reenlightenment",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = hyperv_reenlightenment_enable_needed,
-    .post_load = hyperv_reenlightenment_post_load,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_hv_reenlightenment_control, X86CPU),
-        VMSTATE_UINT64(env.msr_hv_tsc_emulation_control, X86CPU),
-        VMSTATE_UINT64(env.msr_hv_tsc_emulation_status, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool avx512_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    unsigned int i;
-
-    for (i = 0; i < NB_OPMASK_REGS; i++) {
-        if (env->opmask_regs[i]) {
-            return true;
-        }
-    }
-
-    for (i = 0; i < CPU_NB_REGS; i++) {
-#define ENV_XMM(reg, field) (env->xmm_regs[reg].ZMM_Q(field))
-        if (ENV_XMM(i, 4) || ENV_XMM(i, 6) ||
-            ENV_XMM(i, 5) || ENV_XMM(i, 7)) {
-            return true;
-        }
-#ifdef TARGET_X86_64
-        if (ENV_XMM(i+16, 0) || ENV_XMM(i+16, 1) ||
-            ENV_XMM(i+16, 2) || ENV_XMM(i+16, 3) ||
-            ENV_XMM(i+16, 4) || ENV_XMM(i+16, 5) ||
-            ENV_XMM(i+16, 6) || ENV_XMM(i+16, 7)) {
-            return true;
-        }
-#endif
-    }
-
-    return false;
-}
-
-static const VMStateDescription vmstate_avx512 = {
-    .name = "cpu/avx512",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = avx512_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64_ARRAY(env.opmask_regs, X86CPU, NB_OPMASK_REGS),
-        VMSTATE_ZMMH_REGS_VARS(env.xmm_regs, X86CPU, 0),
-#ifdef TARGET_X86_64
-        VMSTATE_Hi16_ZMM_REGS_VARS(env.xmm_regs, X86CPU, 16),
-#endif
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool xss_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->xss != 0;
-}
-
-static const VMStateDescription vmstate_xss = {
-    .name = "cpu/xss",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = xss_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.xss, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool umwait_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->umwait != 0;
-}
-
-static const VMStateDescription vmstate_umwait = {
-    .name = "cpu/umwait",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = umwait_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(env.umwait, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool pkru_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->pkru != 0;
-}
-
-static const VMStateDescription vmstate_pkru = {
-    .name = "cpu/pkru",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = pkru_needed,
-    .fields = (const VMStateField[]){
-        VMSTATE_UINT32(env.pkru, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool pkrs_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->pkrs != 0;
-}
-
-static const VMStateDescription vmstate_pkrs = {
-    .name = "cpu/pkrs",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = pkrs_needed,
-    .fields = (const VMStateField[]){
-        VMSTATE_UINT32(env.pkrs, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool tsc_khz_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->tsc_khz;
-}
-
-static const VMStateDescription vmstate_tsc_khz = {
-    .name = "cpu/tsc_khz",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = tsc_khz_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_INT64(env.tsc_khz, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-
-static bool mcg_ext_ctl_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    return cpu->enable_lmce && env->mcg_ext_ctl;
-}
-
-static const VMStateDescription vmstate_mcg_ext_ctl = {
-    .name = "cpu/mcg_ext_ctl",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = mcg_ext_ctl_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.mcg_ext_ctl, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool spec_ctrl_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->spec_ctrl != 0;
-}
-
-static const VMStateDescription vmstate_spec_ctrl = {
-    .name = "cpu/spec_ctrl",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = spec_ctrl_needed,
-    .fields = (const VMStateField[]){
-        VMSTATE_UINT64(env.spec_ctrl, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-
-static bool amd_tsc_scale_msr_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return (env->features[FEAT_SVM] & CPUID_SVM_TSCSCALE);
-}
-
-static const VMStateDescription amd_tsc_scale_msr_ctrl = {
-    .name = "cpu/amd_tsc_scale_msr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = amd_tsc_scale_msr_needed,
-    .fields = (const VMStateField[]){
-        VMSTATE_UINT64(env.amd_tsc_scale_msr, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-
-static bool intel_pt_enable_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    int i;
-
-    if (env->msr_rtit_ctrl || env->msr_rtit_status ||
-        env->msr_rtit_output_base || env->msr_rtit_output_mask ||
-        env->msr_rtit_cr3_match) {
-        return true;
-    }
-
-    for (i = 0; i < MAX_RTIT_ADDRS; i++) {
-        if (env->msr_rtit_addrs[i]) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static const VMStateDescription vmstate_msr_intel_pt = {
-    .name = "cpu/intel_pt",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = intel_pt_enable_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_rtit_ctrl, X86CPU),
-        VMSTATE_UINT64(env.msr_rtit_status, X86CPU),
-        VMSTATE_UINT64(env.msr_rtit_output_base, X86CPU),
-        VMSTATE_UINT64(env.msr_rtit_output_mask, X86CPU),
-        VMSTATE_UINT64(env.msr_rtit_cr3_match, X86CPU),
-        VMSTATE_UINT64_ARRAY(env.msr_rtit_addrs, X86CPU, MAX_RTIT_ADDRS),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool virt_ssbd_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->virt_ssbd != 0;
-}
-
-static const VMStateDescription vmstate_msr_virt_ssbd = {
-    .name = "cpu/virt_ssbd",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = virt_ssbd_needed,
-    .fields = (const VMStateField[]){
-        VMSTATE_UINT64(env.virt_ssbd, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool svm_npt_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return !!(env->hflags2 & HF2_NPT_MASK);
-}
-
-static const VMStateDescription vmstate_svm_npt = {
-    .name = "cpu/svn_npt",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = svm_npt_needed,
-    .fields = (const VMStateField[]){
-        VMSTATE_UINT64(env.nested_cr3, X86CPU),
-        VMSTATE_UINT32(env.nested_pg_mode, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool svm_guest_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return tcg_enabled() && env->int_ctl;
-}
-
-static const VMStateDescription vmstate_svm_guest = {
-    .name = "cpu/svm_guest",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = svm_guest_needed,
-    .fields = (const VMStateField[]){
-        VMSTATE_UINT32(env.int_ctl, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-#ifndef TARGET_X86_64
 static bool intel_efer32_needed(void *opaque)
 {
     X86CPU *cpu = opaque;
@@ -1234,182 +413,7 @@ static const VMStateDescription vmstate_efer32 = {
         VMSTATE_END_OF_LIST()
     }
 };
-#endif
 
-static bool msr_tsx_ctrl_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->features[FEAT_ARCH_CAPABILITIES] & ARCH_CAP_TSX_CTRL_MSR;
-}
-
-static const VMStateDescription vmstate_msr_tsx_ctrl = {
-    .name = "cpu/msr_tsx_ctrl",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = msr_tsx_ctrl_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(env.tsx_ctrl, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool intel_sgx_msrs_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return !!(env->features[FEAT_7_0_ECX] & CPUID_7_0_ECX_SGX_LC);
-}
-
-static const VMStateDescription vmstate_msr_intel_sgx = {
-    .name = "cpu/intel_sgx",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = intel_sgx_msrs_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64_ARRAY(env.msr_ia32_sgxlepubkeyhash, X86CPU, 4),
-                VMSTATE_END_OF_LIST()
-            }
-        };
-
-static bool pdptrs_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    return env->pdptrs_valid;
-}
-
-static int pdptrs_post_load(void *opaque, int version_id)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-    env->pdptrs_valid = true;
-    return 0;
-}
-
-
-static const VMStateDescription vmstate_pdptrs = {
-    .name = "cpu/pdptrs",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = pdptrs_needed,
-    .post_load = pdptrs_post_load,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64_ARRAY(env.pdptrs, X86CPU, 4),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool xfd_msrs_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return !!(env->features[FEAT_XSAVE] & CPUID_D_1_EAX_XFD);
-}
-
-static const VMStateDescription vmstate_msr_xfd = {
-    .name = "cpu/msr_xfd",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = xfd_msrs_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_xfd, X86CPU),
-        VMSTATE_UINT64(env.msr_xfd_err, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool msr_hwcr_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return env->msr_hwcr != 0;
-}
-
-static const VMStateDescription vmstate_msr_hwcr = {
-    .name = "cpu/msr_hwcr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = msr_hwcr_needed,
-    .fields = (VMStateField[]) {
-        VMSTATE_UINT64(env.msr_hwcr, X86CPU),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-#ifdef TARGET_X86_64
-static bool intel_fred_msrs_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return !!(env->features[FEAT_7_1_EAX] & CPUID_7_1_EAX_FRED);
-}
-
-static const VMStateDescription vmstate_msr_fred = {
-    .name = "cpu/fred",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = intel_fred_msrs_needed,
-    .fields = (VMStateField[]) {
-        VMSTATE_UINT64(env.fred_rsp0, X86CPU),
-        VMSTATE_UINT64(env.fred_rsp1, X86CPU),
-        VMSTATE_UINT64(env.fred_rsp2, X86CPU),
-        VMSTATE_UINT64(env.fred_rsp3, X86CPU),
-        VMSTATE_UINT64(env.fred_stklvls, X86CPU),
-        VMSTATE_UINT64(env.fred_ssp1, X86CPU),
-        VMSTATE_UINT64(env.fred_ssp2, X86CPU),
-        VMSTATE_UINT64(env.fred_ssp3, X86CPU),
-        VMSTATE_UINT64(env.fred_config, X86CPU),
-        VMSTATE_END_OF_LIST()
-            }
-        };
-
-static bool amx_xtile_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return !!(env->features[FEAT_7_0_EDX] & CPUID_7_0_EDX_AMX_TILE);
-}
-
-static const VMStateDescription vmstate_amx_xtile = {
-    .name = "cpu/intel_amx_xtile",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = amx_xtile_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT8_ARRAY(env.xtilecfg, X86CPU, 64),
-        VMSTATE_UINT8_ARRAY(env.xtiledata, X86CPU, 8192),
-        VMSTATE_END_OF_LIST()
-    }
-};
-#endif
-
-static bool arch_lbr_needed(void *opaque)
-{
-    X86CPU *cpu = opaque;
-    CPUX86State *env = &cpu->env;
-
-    return !!(env->features[FEAT_7_0_EDX] & CPUID_7_0_EDX_ARCH_LBR);
-}
-
-static const VMStateDescription vmstate_arch_lbr = {
-    .name = "cpu/arch_lbr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = arch_lbr_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT64(env.msr_lbr_ctl, X86CPU),
-        VMSTATE_UINT64(env.msr_lbr_depth, X86CPU),
-        VMSTATE_LBR_VARS(env.lbr_records, X86CPU, ARCH_LBR_NR_ENTRIES, 1),
-        VMSTATE_END_OF_LIST()
-    }
-};
 
 static bool triple_fault_needed(void *opaque)
 {
@@ -1470,14 +474,6 @@ const VMStateDescription vmstate_x86_cpu = {
         VMSTATE_UINT32(env.mxcsr, X86CPU),
         VMSTATE_XMM_REGS(env.xmm_regs, X86CPU, 0),
 
-#ifdef TARGET_X86_64
-        VMSTATE_UINT64(env.efer, X86CPU),
-        VMSTATE_UINT64(env.star, X86CPU),
-        VMSTATE_UINT64(env.lstar, X86CPU),
-        VMSTATE_UINT64(env.cstar, X86CPU),
-        VMSTATE_UINT64(env.fmask, X86CPU),
-        VMSTATE_UINT64(env.kernelgsbase, X86CPU),
-#endif
         VMSTATE_UINT32(env.smbase, X86CPU),
 
         VMSTATE_UINT64(env.pat, X86CPU),
@@ -1520,60 +516,19 @@ const VMStateDescription vmstate_x86_cpu = {
         /* XSAVE related fields */
         VMSTATE_UINT64_V(env.xcr0, X86CPU, 12),
         VMSTATE_UINT64_V(env.xstate_bv, X86CPU, 12),
-        VMSTATE_YMMH_REGS_VARS(env.xmm_regs, X86CPU, 0, 12),
+        /* the upper halves of the YMM registers this CPU has not */
+        VMSTATE_UNUSED_V(12, CPU_NB_REGS * 16),
         VMSTATE_END_OF_LIST()
         /* The above list is not sorted /wrt version numbers, watch out! */
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_exception_info,
         &vmstate_error_code,
-        &vmstate_async_pf_msr,
-        &vmstate_async_pf_int_msr,
-        &vmstate_pv_eoi_msr,
-        &vmstate_steal_time_msr,
         &vmstate_poll_control_msr,
         &vmstate_fpop_ip_dp,
-        &vmstate_msr_tsc_adjust,
-        &vmstate_msr_tscdeadline,
         &vmstate_msr_ia32_misc_enable,
-        &vmstate_msr_ia32_feature_control,
-        &vmstate_msr_architectural_pmu,
-        &vmstate_mpx,
-        &vmstate_msr_hyperv_hypercall,
-        &vmstate_msr_hyperv_vapic,
-        &vmstate_msr_hyperv_time,
-        &vmstate_msr_hyperv_crash,
-        &vmstate_msr_hyperv_runtime,
-        &vmstate_msr_hyperv_synic,
-        &vmstate_msr_hyperv_stimer,
-        &vmstate_msr_hyperv_reenlightenment,
-        &vmstate_avx512,
-        &vmstate_xss,
-        &vmstate_umwait,
-        &vmstate_tsc_khz,
         &vmstate_msr_smi_count,
-        &vmstate_pkru,
-        &vmstate_pkrs,
-        &vmstate_spec_ctrl,
-        &amd_tsc_scale_msr_ctrl,
-        &vmstate_mcg_ext_ctl,
-        &vmstate_msr_intel_pt,
-        &vmstate_msr_virt_ssbd,
-        &vmstate_svm_npt,
-        &vmstate_svm_guest,
-#ifndef TARGET_X86_64
         &vmstate_efer32,
-#endif
-        &vmstate_msr_tsx_ctrl,
-        &vmstate_msr_intel_sgx,
-        &vmstate_pdptrs,
-        &vmstate_msr_xfd,
-        &vmstate_msr_hwcr,
-#ifdef TARGET_X86_64
-        &vmstate_msr_fred,
-        &vmstate_amx_xtile,
-#endif
-        &vmstate_arch_lbr,
         &vmstate_triple_fault,
         NULL
     }

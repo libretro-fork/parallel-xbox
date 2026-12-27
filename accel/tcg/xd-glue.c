@@ -1302,7 +1302,7 @@ bool xd_block_prepare(CPUState *cpu, const TranslationBlock *tb, vaddr pc,
      * block made now and entered when one is unmasked leaves before its
      * first instruction: xd_fp_fill.) */
     if (xd_fp_on && !(flags & (HF_EM_MASK | HF_TS_MASK)) &&
-        (cpu_env(cpu)->features[FEAT_1_EDX] & xd_fp_cpuid) == xd_fp_cpuid &&
+        (cpu_env(cpu)->cpuid_features & xd_fp_cpuid) == xd_fp_cpuid &&
         xd_fp_allowed(cpu_env(cpu))) {
         b->fp = XD_FP_X87 | (flags & HF_OSFXSR_MASK ? XD_FP_SSE : 0);
     }

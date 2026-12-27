@@ -225,14 +225,10 @@
 #define X86_OP_ENTRY0(op, ...)                                    \
     X86_OP_ENTRY3(op, None, None, None, None, None, None, ## __VA_ARGS__)
 
-#define cpuid(feat) .cpuid = X86_FEAT_##feat,
 #define nolea .special = X86_SPECIAL_NoLoadEA,
 #define xchg .special = X86_SPECIAL_Locked,
 #define lock .special = X86_SPECIAL_HasLock,
 #define mmx .special = X86_SPECIAL_MMX,
-#define op0_Rd .special = X86_SPECIAL_Op0_Rd,
-#define op2_Ry .special = X86_SPECIAL_Op2_Ry,
-#define avx_movx .special = X86_SPECIAL_AVXExtMov,
 #define sextT0 .special = X86_SPECIAL_SExtT0,
 #define zextT0 .special = X86_SPECIAL_ZExtT0,
 #define op0_Mw .special = X86_SPECIAL_Op0_Mw,
@@ -247,19 +243,12 @@
 #define vex4_unal .vex_class = 4, .vex_special = X86_VEX_SSEUnaligned,
 #define vex4_rep5 .vex_class = 4, .vex_special = X86_VEX_REPScalar,
 #define vex5 .vex_class = 5,
-#define vex6 .vex_class = 6,
 #define vex7 .vex_class = 7,
-#define vex8 .vex_class = 8,
-#define vex11 .vex_class = 11,
-#define vex12 .vex_class = 12,
-#define vex13 .vex_class = 13,
 
 #define chk(a) .check = X86_CHECK_##a,
 #define chk2(a, b) .check = X86_CHECK_##a | X86_CHECK_##b,
 #define chk3(a, b, c) .check = X86_CHECK_##a | X86_CHECK_##b | X86_CHECK_##c,
-#define svm(a) .intercept = SVM_EXIT_##a, .has_intercept = true,
 
-#define avx2_256 .vex_special = X86_VEX_AVX2_256,
 
 #define P_00          1
 #define P_66          (1 << PREFIX_DATA)
@@ -321,20 +310,13 @@ static void decode_group8(DisasContext *s, CPUX86State *env, X86OpEntry *entry, 
 
 static void decode_group9(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
-    static const X86OpEntry group9_reg =
-        X86_OP_ENTRY0(multi0F);  /* unconverted */
     static const X86OpEntry cmpxchg8b =
-        X86_OP_ENTRY1(CMPXCHG8B,  M,q,  lock p_00 cpuid(CX8));
-    static const X86OpEntry cmpxchg16b =
-        X86_OP_ENTRY1(CMPXCHG16B, M,dq, lock p_00 cpuid(CX16));
-
+        X86_OP_ENTRY1(CMPXCHG8B,  M,q,  lock p_00);
     int modrm = get_modrm(s, env);
     int op = (modrm >> 3) & 7;
 
-    if ((modrm >> 6) == 3) {
-        *entry = group9_reg;
-    } else if (op == 1) {
-        *entry = REX_W(s) ? cmpxchg16b : cmpxchg8b;
+    if ((modrm >> 6) != 3 && op == 1) {
+        *entry = cmpxchg8b;
     } else {
         *entry = UNKNOWN_OPCODE;
     }
@@ -343,29 +325,15 @@ static void decode_group9(DisasContext *s, CPUX86State *env, X86OpEntry *entry, 
 static void decode_group15(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
     static const X86OpEntry group15_reg[8] = {
-        [0] = X86_OP_ENTRYw(RDxxBASE,   R,y, cpuid(FSGSBASE) chk(o64) p_f3),
-        [1] = X86_OP_ENTRYw(RDxxBASE,   R,y, cpuid(FSGSBASE) chk(o64) p_f3),
-        [2] = X86_OP_ENTRYr(WRxxBASE,   R,y, cpuid(FSGSBASE) chk(o64) p_f3 zextT0),
-        [3] = X86_OP_ENTRYr(WRxxBASE,   R,y, cpuid(FSGSBASE) chk(o64) p_f3 zextT0),
-        [5] = X86_OP_ENTRY0(LFENCE,          cpuid(SSE) p_00),
-        [6] = X86_OP_ENTRY0(MFENCE,          cpuid(SSE2) p_00),
-        [7] = X86_OP_ENTRY0(SFENCE,          cpuid(SSE) p_00),
+        [5] = X86_OP_ENTRY0(LFENCE, p_00),
+        [7] = X86_OP_ENTRY0(SFENCE, p_00),
     };
 
     static const X86OpEntry group15_mem[8] = {
-        [0] = X86_OP_ENTRYw(FXSAVE,     M,y, cpuid(FXSR) p_00),
-        [1] = X86_OP_ENTRYr(FXRSTOR,    M,y, cpuid(FXSR) p_00),
-        [2] = X86_OP_ENTRYr(LDMXCSR,    E,d, vex5 chk(VEX128) p_00),
-        [3] = X86_OP_ENTRYw(STMXCSR,    E,d, vex5 chk(VEX128) p_00),
-        [4] = X86_OP_ENTRYw(XSAVE,      M,y, cpuid(XSAVE) p_00),
-        [5] = X86_OP_ENTRYr(XRSTOR,     M,y, cpuid(XSAVE) p_00),
-        [6] = X86_OP_ENTRYw(XSAVEOPT,   M,b, cpuid(XSAVEOPT) p_00),
-        [7] = X86_OP_ENTRYw(NOP,        M,b, cpuid(CLFLUSH) p_00),
-    };
-
-    static const X86OpEntry group15_mem_66[8] = {
-        [6] = X86_OP_ENTRYw(NOP,        M,b, cpuid(CLWB)),
-        [7] = X86_OP_ENTRYw(NOP,        M,b, cpuid(CLFLUSHOPT)),
+        [0] = X86_OP_ENTRYw(FXSAVE,     M,y, p_00),
+        [1] = X86_OP_ENTRYr(FXRSTOR,    M,y, p_00),
+        [2] = X86_OP_ENTRYr(LDMXCSR,    E,d, vex5 p_00),
+        [3] = X86_OP_ENTRYw(STMXCSR,    E,d, vex5 p_00),
     };
 
     uint8_t modrm = get_modrm(s, env);
@@ -373,20 +341,9 @@ static void decode_group15(DisasContext *s, CPUX86State *env, X86OpEntry *entry,
 
     if ((modrm >> 6) == 3) {
         *entry = group15_reg[op];
-    } else if (s->prefix & PREFIX_DATA) {
-        *entry = group15_mem_66[op];
     } else {
         *entry = group15_mem[op];
     }
-}
-
-static void decode_group17(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    static const X86GenFunc group17_gen[8] = {
-        NULL, gen_BLSR, gen_BLSMSK, gen_BLSI,
-    };
-    int op = (get_modrm(s, env) >> 3) & 7;
-    entry->gen = group17_gen[op];
 }
 
 static void decode_group12(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
@@ -394,11 +351,11 @@ static void decode_group12(DisasContext *s, CPUX86State *env, X86OpEntry *entry,
     static const X86OpEntry opcodes_group12[8] = {
         {},
         {},
-        X86_OP_ENTRY3(PSRLW_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
+        X86_OP_ENTRY3(PSRLW_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
         {},
-        X86_OP_ENTRY3(PSRAW_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
+        X86_OP_ENTRY3(PSRAW_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
         {},
-        X86_OP_ENTRY3(PSLLW_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
+        X86_OP_ENTRY3(PSLLW_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
         {},
     };
 
@@ -411,11 +368,11 @@ static void decode_group13(DisasContext *s, CPUX86State *env, X86OpEntry *entry,
     static const X86OpEntry opcodes_group13[8] = {
         {},
         {},
-        X86_OP_ENTRY3(PSRLD_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
+        X86_OP_ENTRY3(PSRLD_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
         {},
-        X86_OP_ENTRY3(PSRAD_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
+        X86_OP_ENTRY3(PSRAD_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
         {},
-        X86_OP_ENTRY3(PSLLD_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
+        X86_OP_ENTRY3(PSLLD_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
         {},
     };
 
@@ -429,12 +386,12 @@ static void decode_group14(DisasContext *s, CPUX86State *env, X86OpEntry *entry,
         /* grp14 */
         {},
         {},
-        X86_OP_ENTRY3(PSRLQ_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
-        X86_OP_ENTRY3(PSRLDQ_i, H,x, U,x, I,b, vex7 avx2_256 p_66),
+        X86_OP_ENTRY3(PSRLQ_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
+        X86_OP_ENTRY3(PSRLDQ_i, H,x, U,x, I,b, vex7 p_66),
         {},
         {},
-        X86_OP_ENTRY3(PSLLQ_i,  H,x, U,x, I,b, vex7 mmx avx2_256 p_00_66),
-        X86_OP_ENTRY3(PSLLDQ_i, H,x, U,x, I,b, vex7 avx2_256 p_66),
+        X86_OP_ENTRY3(PSLLQ_i,  H,x, U,x, I,b, vex7 mmx p_00_66),
+        X86_OP_ENTRY3(PSLLDQ_i, H,x, U,x, I,b, vex7 p_66),
     };
 
     int op = (get_modrm(s, env) >> 3) & 7;
@@ -456,9 +413,9 @@ static void decode_0F70(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 {
     static const X86OpEntry pshufw[4] = {
         X86_OP_ENTRY3(PSHUFW,  P,q, Q,q, I,b, vex4 mmx),
-        X86_OP_ENTRY3(PSHUFD,  V,x, W,x, I,b, vex4 avx2_256),
-        X86_OP_ENTRY3(PSHUFHW, V,x, W,x, I,b, vex4 avx2_256),
-        X86_OP_ENTRY3(PSHUFLW, V,x, W,x, I,b, vex4 avx2_256),
+        X86_OP_ENTRY3(PSHUFD,  V,x, W,x, I,b, vex4),
+        X86_OP_ENTRY3(PSHUFHW, V,x, W,x, I,b, vex4),
+        X86_OP_ENTRY3(PSHUFLW, V,x, W,x, I,b, vex4),
     };
 
     *entry = *decode_by_prefix(s, pshufw);
@@ -466,37 +423,7 @@ static void decode_0F70(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 
 static void decode_0F77(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
-    if (!(s->prefix & PREFIX_VEX)) {
-        entry->gen = gen_EMMS;
-    } else if (!s->vex_l) {
-        entry->gen = gen_VZEROUPPER;
-        entry->vex_class = 8;
-    } else {
-        entry->gen = gen_VZEROALL;
-        entry->vex_class = 8;
-    }
-}
-
-static void decode_0F78(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    static const X86OpEntry opcodes_0F78[4] = {
-        {},
-        X86_OP_ENTRY3(EXTRQ_i,       V,x, None,None, I,w,  cpuid(SSE4A)), /* AMD extension */
-        {},
-        X86_OP_ENTRY3(INSERTQ_i,     V,x, U,x, I,w,        cpuid(SSE4A)), /* AMD extension */
-    };
-    *entry = *decode_by_prefix(s, opcodes_0F78);
-}
-
-static void decode_0F79(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    if (s->prefix & PREFIX_REPNZ) {
-        entry->gen = gen_INSERTQ_r; /* AMD extension */
-    } else if (s->prefix & PREFIX_DATA) {
-        entry->gen = gen_EXTRQ_r; /* AMD extension */
-    } else {
-        entry->gen = NULL;
-    };
+    entry->gen = gen_EMMS;
 }
 
 static void decode_0F7E(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
@@ -521,50 +448,6 @@ static void decode_0F7F(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
     *entry = *decode_by_prefix(s, opcodes_0F7F);
 }
 
-static void decode_0FB8(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    static const X86OpEntry popcnt =
-        X86_OP_ENTRYwr(POPCNT,    G,v, E,v,  cpuid(POPCNT) zextT0);
-
-    if (s->prefix & PREFIX_REPZ) {
-        *entry = popcnt;
-    } else {
-        memset(entry, 0, sizeof(*entry));
-    }
-}
-
-static void decode_0FBC(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    /* For BSF, pass 2op as the third operand so that we can use zextT0 */
-    static const X86OpEntry opcodes_0FBC[4] = {
-        X86_OP_ENTRY3(BSF,    G,v, E,v, 2op,v, zextT0),
-        X86_OP_ENTRY3(BSF,    G,v, E,v, 2op,v, zextT0), /* 0x66 */
-        X86_OP_ENTRYwr(TZCNT, G,v, E,v,        zextT0), /* 0xf3 */
-        X86_OP_ENTRY3(BSF,    G,v, E,v, 2op,v, zextT0), /* 0xf2 */
-    };
-    if (!(s->cpuid_ext3_features & CPUID_EXT3_ABM)) {
-        *entry = opcodes_0FBC[0];
-    } else {
-        *entry = *decode_by_prefix(s, opcodes_0FBC);
-    }
-}
-
-static void decode_0FBD(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    /* For BSR, pass 2op as the third operand so that we can use zextT0 */
-    static const X86OpEntry opcodes_0FBD[4] = {
-        X86_OP_ENTRY3(BSR,    G,v, E,v, 2op,v, zextT0),
-        X86_OP_ENTRY3(BSR,    G,v, E,v, 2op,v, zextT0), /* 0x66 */
-        X86_OP_ENTRYwr(LZCNT, G,v, E,v,        zextT0), /* 0xf3 */
-        X86_OP_ENTRY3(BSR,    G,v, E,v, 2op,v, zextT0), /* 0xf2 */
-    };
-    if (!(s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_BMI1)) {
-        *entry = opcodes_0FBD[0];
-    } else {
-        *entry = *decode_by_prefix(s, opcodes_0FBD);
-    }
-}
-
 static void decode_0FD6(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
     static const X86OpEntry movq[4] = {
@@ -575,333 +458,6 @@ static void decode_0FD6(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
     };
 
     *entry = *decode_by_prefix(s, movq);
-}
-
-static const X86OpEntry opcodes_0F38_00toEF[240] = {
-    [0x00] = X86_OP_ENTRY3(PSHUFB,    V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x01] = X86_OP_ENTRY3(PHADDW,    V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x02] = X86_OP_ENTRY3(PHADDD,    V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x03] = X86_OP_ENTRY3(PHADDSW,   V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x04] = X86_OP_ENTRY3(PMADDUBSW, V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x05] = X86_OP_ENTRY3(PHSUBW,    V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x06] = X86_OP_ENTRY3(PHSUBD,    V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x07] = X86_OP_ENTRY3(PHSUBSW,   V,x,  H,x,   W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-
-    [0x10] = X86_OP_ENTRY2(PBLENDVB,  V,x,         W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x13] = X86_OP_ENTRY2(VCVTPH2PS, V,x,         W,xh, vex11 chk(W0) cpuid(F16C) p_66),
-    [0x14] = X86_OP_ENTRY2(BLENDVPS,  V,x,         W,x,  vex4 cpuid(SSE41) p_66),
-    [0x15] = X86_OP_ENTRY2(BLENDVPD,  V,x,         W,x,  vex4 cpuid(SSE41) p_66),
-    /* Listed incorrectly as type 4 */
-    [0x16] = X86_OP_ENTRY3(VPERMD,    V,qq, H,qq,      W,qq,  vex6 chk(W0) cpuid(AVX2) p_66), /* vpermps */
-    [0x17] = X86_OP_ENTRY3(VPTEST,    None,None, V,x,  W,x,   vex4 cpuid(SSE41) p_66),
-
-    /*
-     * Source operand listed as Mq/Ux and similar in the manual; incorrectly listed
-     * as 128-bit only in 2-17.
-     */
-    [0x20] = X86_OP_ENTRY3(VPMOVSXBW, V,x,  None,None, W,q,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x21] = X86_OP_ENTRY3(VPMOVSXBD, V,x,  None,None, W,d,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x22] = X86_OP_ENTRY3(VPMOVSXBQ, V,x,  None,None, W,w,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x23] = X86_OP_ENTRY3(VPMOVSXWD, V,x,  None,None, W,q,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x24] = X86_OP_ENTRY3(VPMOVSXWQ, V,x,  None,None, W,d,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x25] = X86_OP_ENTRY3(VPMOVSXDQ, V,x,  None,None, W,q,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-
-    /* Same as PMOVSX.  */
-    [0x30] = X86_OP_ENTRY3(VPMOVZXBW, V,x,  None,None, W,q,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x31] = X86_OP_ENTRY3(VPMOVZXBD, V,x,  None,None, W,d,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x32] = X86_OP_ENTRY3(VPMOVZXBQ, V,x,  None,None, W,w,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x33] = X86_OP_ENTRY3(VPMOVZXWD, V,x,  None,None, W,q,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x34] = X86_OP_ENTRY3(VPMOVZXWQ, V,x,  None,None, W,d,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x35] = X86_OP_ENTRY3(VPMOVZXDQ, V,x,  None,None, W,q,   vex5 cpuid(SSE41) avx_movx avx2_256 p_66),
-    [0x36] = X86_OP_ENTRY3(VPERMD,    V,qq, H,qq,      W,qq,  vex6 chk(W0) cpuid(AVX2) p_66),
-    [0x37] = X86_OP_ENTRY3(PCMPGTQ,   V,x,  H,x,       W,x,   vex4 cpuid(SSE42) avx2_256 p_66),
-
-    [0x40] = X86_OP_ENTRY3(PMULLD,      V,x,  H,x,       W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x41] = X86_OP_ENTRY3(VPHMINPOSUW, V,dq, None,None, W,dq, vex4 cpuid(SSE41) p_66),
-    /* Listed incorrectly as type 4 */
-    [0x45] = X86_OP_ENTRY3(VPSRLV,      V,x,  H,x,       W,x,  vex6 cpuid(AVX2) p_66),
-    [0x46] = X86_OP_ENTRY3(VPSRAV,      V,x,  H,x,       W,x,  vex6 chk(W0) cpuid(AVX2) p_66),
-    [0x47] = X86_OP_ENTRY3(VPSLLV,      V,x,  H,x,       W,x,  vex6 cpuid(AVX2) p_66),
-
-    [0x90] = X86_OP_ENTRY3(VPGATHERD, V,x,  H,x,  M,d,  vex12 cpuid(AVX2) p_66), /* vpgatherdd/q */
-    [0x91] = X86_OP_ENTRY3(VPGATHERQ, V,x,  H,x,  M,q,  vex12 cpuid(AVX2) p_66), /* vpgatherqd/q */
-    [0x92] = X86_OP_ENTRY3(VPGATHERD, V,x,  H,x,  M,d,  vex12 cpuid(AVX2) p_66), /* vgatherdps/d */
-    [0x93] = X86_OP_ENTRY3(VPGATHERQ, V,x,  H,x,  M,q,  vex12 cpuid(AVX2) p_66), /* vgatherqps/d */
-
-    /* Should be exception type 2 but they do not have legacy SSE equivalents? */
-    [0x96] = X86_OP_ENTRY3(VFMADDSUB132Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x97] = X86_OP_ENTRY3(VFMSUBADD132Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-
-    [0xa6] = X86_OP_ENTRY3(VFMADDSUB213Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xa7] = X86_OP_ENTRY3(VFMSUBADD213Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-
-    [0xb6] = X86_OP_ENTRY3(VFMADDSUB231Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xb7] = X86_OP_ENTRY3(VFMSUBADD231Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-
-    [0x08] = X86_OP_ENTRY3(PSIGNB,    V,x,        H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x09] = X86_OP_ENTRY3(PSIGNW,    V,x,        H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x0a] = X86_OP_ENTRY3(PSIGND,    V,x,        H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x0b] = X86_OP_ENTRY3(PMULHRSW,  V,x,        H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    /* Listed incorrectly as type 4 */
-    [0x0c] = X86_OP_ENTRY3(VPERMILPS, V,x,        H,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
-    [0x0d] = X86_OP_ENTRY3(VPERMILPD, V,x,        H,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
-    [0x0e] = X86_OP_ENTRY3(VTESTPS,   None,None,  V,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
-    [0x0f] = X86_OP_ENTRY3(VTESTPD,   None,None,  V,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
-
-    [0x18] = X86_OP_ENTRY3(VPBROADCASTD,   V,x,  None,None, W,d,  vex6 chk(W0) cpuid(AVX) p_66), /* vbroadcastss */
-    [0x19] = X86_OP_ENTRY3(VPBROADCASTQ,   V,qq, None,None, W,q,  vex6 chk(W0) cpuid(AVX) p_66), /* vbroadcastsd */
-    [0x1a] = X86_OP_ENTRY3(VBROADCASTx128, V,qq, None,None, WM,dq,vex6 chk(W0) cpuid(AVX) p_66),
-    [0x1c] = X86_OP_ENTRY3(PABSB,          V,x,  None,None, W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x1d] = X86_OP_ENTRY3(PABSW,          V,x,  None,None, W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-    [0x1e] = X86_OP_ENTRY3(PABSD,          V,x,  None,None, W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-
-    [0x28] = X86_OP_ENTRY3(PMULDQ,        V,x, H,x,       W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x29] = X86_OP_ENTRY3(PCMPEQQ,       V,x, H,x,       W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x2a] = X86_OP_ENTRY3(MOVDQ,         V,x, None,None, WM,x, vex1 cpuid(SSE41) avx2_256 p_66), /* movntdqa */
-    [0x2b] = X86_OP_ENTRY3(VPACKUSDW,     V,x, H,x,       W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x2c] = X86_OP_ENTRY3(VMASKMOVPS,    V,x, H,x,       WM,x, vex6 chk(W0) cpuid(AVX) p_66),
-    [0x2d] = X86_OP_ENTRY3(VMASKMOVPD,    V,x, H,x,       WM,x, vex6 chk(W0) cpuid(AVX) p_66),
-    /* Incorrectly listed as Mx,Hx,Vx in the manual */
-    [0x2e] = X86_OP_ENTRY3(VMASKMOVPS_st, M,x, V,x,       H,x,  vex6 chk(W0) cpuid(AVX) p_66),
-    [0x2f] = X86_OP_ENTRY3(VMASKMOVPD_st, M,x, V,x,       H,x,  vex6 chk(W0) cpuid(AVX) p_66),
-
-    [0x38] = X86_OP_ENTRY3(PMINSB,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x39] = X86_OP_ENTRY3(PMINSD,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x3a] = X86_OP_ENTRY3(PMINUW,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x3b] = X86_OP_ENTRY3(PMINUD,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x3c] = X86_OP_ENTRY3(PMAXSB,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x3d] = X86_OP_ENTRY3(PMAXSD,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x3e] = X86_OP_ENTRY3(PMAXUW,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x3f] = X86_OP_ENTRY3(PMAXUD,        V,x,  H,x, W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-
-    /* VPBROADCASTQ not listed as W0 in table 2-16 */
-    [0x58] = X86_OP_ENTRY3(VPBROADCASTD,   V,x,  None,None, W,d,  vex6 chk(W0) cpuid(AVX2) p_66),
-    [0x59] = X86_OP_ENTRY3(VPBROADCASTQ,   V,x,  None,None, W,q,  vex6 chk(W0) cpuid(AVX2) p_66),
-    [0x5a] = X86_OP_ENTRY3(VBROADCASTx128, V,qq, None,None, WM,dq,vex6 chk(W0) cpuid(AVX2) p_66),
-
-    [0x78] = X86_OP_ENTRY3(VPBROADCASTB,   V,x,  None,None, W,b,  vex6 chk(W0) cpuid(AVX2) p_66),
-    [0x79] = X86_OP_ENTRY3(VPBROADCASTW,   V,x,  None,None, W,w,  vex6 chk(W0) cpuid(AVX2) p_66),
-
-    [0x8c] = X86_OP_ENTRY3(VPMASKMOV,    V,x,  H,x, WM,x, vex6 cpuid(AVX2) p_66),
-    [0x8e] = X86_OP_ENTRY3(VPMASKMOV_st, M,x,  V,x, H,x,  vex6 cpuid(AVX2) p_66),
-
-    /* Should be exception type 2 or 3 but they do not have legacy SSE equivalents? */
-    [0x98] = X86_OP_ENTRY3(VFMADD132Px,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x99] = X86_OP_ENTRY3(VFMADD132Sx,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x9a] = X86_OP_ENTRY3(VFMSUB132Px,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x9b] = X86_OP_ENTRY3(VFMSUB132Sx,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x9c] = X86_OP_ENTRY3(VFNMADD132Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x9d] = X86_OP_ENTRY3(VFNMADD132Sx, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x9e] = X86_OP_ENTRY3(VFNMSUB132Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0x9f] = X86_OP_ENTRY3(VFNMSUB132Sx, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-
-    [0xa8] = X86_OP_ENTRY3(VFMADD213Px,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xa9] = X86_OP_ENTRY3(VFMADD213Sx,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xaa] = X86_OP_ENTRY3(VFMSUB213Px,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xab] = X86_OP_ENTRY3(VFMSUB213Sx,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xac] = X86_OP_ENTRY3(VFNMADD213Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xad] = X86_OP_ENTRY3(VFNMADD213Sx, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xae] = X86_OP_ENTRY3(VFNMSUB213Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xaf] = X86_OP_ENTRY3(VFNMSUB213Sx, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-
-    [0xb8] = X86_OP_ENTRY3(VFMADD231Px,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xb9] = X86_OP_ENTRY3(VFMADD231Sx,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xba] = X86_OP_ENTRY3(VFMSUB231Px,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xbb] = X86_OP_ENTRY3(VFMSUB231Sx,  V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xbc] = X86_OP_ENTRY3(VFNMADD231Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xbd] = X86_OP_ENTRY3(VFNMADD231Sx, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xbe] = X86_OP_ENTRY3(VFNMSUB231Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-    [0xbf] = X86_OP_ENTRY3(VFNMSUB231Sx, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
-
-    [0xc8] = X86_OP_ENTRY2(SHA1NEXTE,   V,dq, W,dq, cpuid(SHA_NI)),
-    [0xc9] = X86_OP_ENTRY2(SHA1MSG1,    V,dq, W,dq, cpuid(SHA_NI)),
-    [0xca] = X86_OP_ENTRY2(SHA1MSG2,    V,dq, W,dq, cpuid(SHA_NI)),
-    [0xcb] = X86_OP_ENTRY2(SHA256RNDS2, V,dq, W,dq, cpuid(SHA_NI)),
-    [0xcc] = X86_OP_ENTRY2(SHA256MSG1,  V,dq, W,dq, cpuid(SHA_NI)),
-    [0xcd] = X86_OP_ENTRY2(SHA256MSG2,  V,dq, W,dq, cpuid(SHA_NI)),
-
-    [0xdb] = X86_OP_ENTRY3(VAESIMC,     V,dq, None,None, W,dq, vex4 cpuid(AES) p_66),
-    [0xdc] = X86_OP_ENTRY3(VAESENC,     V,x,  H,x,       W,x,  vex4 cpuid(AES) p_66),
-    [0xdd] = X86_OP_ENTRY3(VAESENCLAST, V,x,  H,x,       W,x,  vex4 cpuid(AES) p_66),
-    [0xde] = X86_OP_ENTRY3(VAESDEC,     V,x,  H,x,       W,x,  vex4 cpuid(AES) p_66),
-    [0xdf] = X86_OP_ENTRY3(VAESDECLAST, V,x,  H,x,       W,x,  vex4 cpuid(AES) p_66),
-
-    /*
-     * REG selects srcdest2 operand, VEX.vvvv selects src3.  VEX class not found
-     * in manual, assumed to be 13 from the VEX.L0 constraint.
-     */
-    [0xe0] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe1] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe2] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe3] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe4] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe5] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe6] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe7] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-
-    [0xe8] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xe9] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xea] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xeb] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xec] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xed] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xee] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-    [0xef] = X86_OP_ENTRY3(CMPccXADD,   M,y, G,y, B,y,  vex13 xchg chk(o64) cpuid(CMPCCXADD) p_66),
-};
-
-/* five rows for no prefix, 66, F3, F2, 66+F2  */
-static const X86OpEntry opcodes_0F38_F0toFF[16][5] = {
-    [0] = {
-        X86_OP_ENTRYwr(MOVBE, G,y, M,y, cpuid(MOVBE)),
-        X86_OP_ENTRYwr(MOVBE, G,w, M,w, cpuid(MOVBE)),
-        {},
-        X86_OP_ENTRY2(CRC32, G,d, E,b, cpuid(SSE42)),
-        X86_OP_ENTRY2(CRC32, G,d, E,b, cpuid(SSE42)),
-    },
-    [1] = {
-        X86_OP_ENTRYwr(MOVBE, M,y, G,y, cpuid(MOVBE)),
-        X86_OP_ENTRYwr(MOVBE, M,w, G,w, cpuid(MOVBE)),
-        {},
-        X86_OP_ENTRY2(CRC32, G,d, E,y, cpuid(SSE42)),
-        X86_OP_ENTRY2(CRC32, G,d, E,w, cpuid(SSE42)),
-    },
-    [2] = {
-        X86_OP_ENTRY3(ANDN, G,y, B,y, E,y, vex13 cpuid(BMI1)),
-        {},
-        {},
-        {},
-        {},
-    },
-    [3] = {
-        X86_OP_GROUP3(group17, B,y, None,None, E,y, vex13 cpuid(BMI1)),
-        {},
-        {},
-        {},
-        {},
-    },
-    [5] = {
-        X86_OP_ENTRY3(BZHI, G,y, E,y, B,y, vex13 cpuid(BMI1)),
-        {},
-        X86_OP_ENTRY3(PEXT, G,y, B,y, E,y, vex13 zextT0 cpuid(BMI2)),
-        X86_OP_ENTRY3(PDEP, G,y, B,y, E,y, vex13 zextT0 cpuid(BMI2)),
-        {},
-    },
-    [6] = {
-        {},
-        X86_OP_ENTRY2(ADCX, G,y, E,y, cpuid(ADX)),
-        X86_OP_ENTRY2(ADOX, G,y, E,y, cpuid(ADX)),
-        X86_OP_ENTRY3(MULX, /* B,y, */ G,y, E,y, 2,y, vex13 cpuid(BMI2)),
-        {},
-    },
-    [7] = {
-        X86_OP_ENTRY3(BEXTR, G,y, E,y, B,y, vex13 zextT0 cpuid(BMI1)),
-        X86_OP_ENTRY3(SHLX, G,y, E,y, B,y, vex13 cpuid(BMI1)),
-        X86_OP_ENTRY3(SARX, G,y, E,y, B,y, vex13 sextT0 cpuid(BMI1)),
-        X86_OP_ENTRY3(SHRX, G,y, E,y, B,y, vex13 zextT0 cpuid(BMI1)),
-        {},
-    },
-};
-
-static void decode_0F38(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    *b = x86_ldub_code(env, s);
-    if (*b < 0xf0) {
-        *entry = opcodes_0F38_00toEF[*b];
-    } else {
-        int row = 0;
-        if (s->prefix & PREFIX_REPZ) {
-            /* The REPZ (F3) prefix has priority over 66 */
-            row = 2;
-        } else {
-            row += s->prefix & PREFIX_REPNZ ? 3 : 0;
-            row += s->prefix & PREFIX_DATA ? 1 : 0;
-        }
-        *entry = opcodes_0F38_F0toFF[*b & 15][row];
-    }
-}
-
-static void decode_VINSERTPS(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    static const X86OpEntry
-        vinsertps_reg = X86_OP_ENTRY4(VINSERTPS_r, V,dq, H,dq, U,dq, vex5 cpuid(SSE41) p_66),
-        vinsertps_mem = X86_OP_ENTRY4(VINSERTPS_m, V,dq, H,dq, M,d,  vex5 cpuid(SSE41) p_66);
-
-    int modrm = get_modrm(s, env);
-    *entry = (modrm >> 6) == 3 ? vinsertps_reg : vinsertps_mem;
-}
-
-static const X86OpEntry opcodes_0F3A[256] = {
-    /*
-     * These are VEX-only, but incorrectly listed in the manual as exception type 4.
-     * Also the "qq" instructions are sometimes omitted by Table 2-17, but are VEX256
-     * only.
-     */
-    [0x00] = X86_OP_ENTRY3(VPERMQ,      V,qq, W,qq, I,b,  vex6 chk(W1) cpuid(AVX2) p_66),
-    [0x01] = X86_OP_ENTRY3(VPERMQ,      V,qq, W,qq, I,b,  vex6 chk(W1) cpuid(AVX2) p_66), /* VPERMPD */
-    [0x02] = X86_OP_ENTRY4(VBLENDPS,    V,x,  H,x,  W,x,  vex6 chk(W0) cpuid(AVX2) p_66), /* VPBLENDD */
-    [0x04] = X86_OP_ENTRY3(VPERMILPS_i, V,x,  W,x,  I,b,  vex6 chk(W0) cpuid(AVX) p_66),
-    [0x05] = X86_OP_ENTRY3(VPERMILPD_i, V,x,  W,x,  I,b,  vex6 chk(W0) cpuid(AVX) p_66),
-    [0x06] = X86_OP_ENTRY4(VPERM2x128,  V,qq, H,qq, W,qq, vex6 chk(W0) cpuid(AVX) p_66),
-
-    [0x14] = X86_OP_ENTRY3(PEXTRB,     E,b,  V,dq, I,b,  vex5 cpuid(SSE41) op0_Rd p_66),
-    [0x15] = X86_OP_ENTRY3(PEXTRW,     E,w,  V,dq, I,b,  vex5 cpuid(SSE41) op0_Rd p_66),
-    [0x16] = X86_OP_ENTRY3(PEXTR,      E,y,  V,dq, I,b,  vex5 cpuid(SSE41) p_66),
-    [0x17] = X86_OP_ENTRY3(VEXTRACTPS, E,d,  V,dq, I,b,  vex5 cpuid(SSE41) p_66),
-    [0x1d] = X86_OP_ENTRY3(VCVTPS2PH,  W,xh, V,x,  I,b,  vex11 chk(W0) cpuid(F16C) p_66),
-
-    [0x20] = X86_OP_ENTRY4(PINSRB,     V,dq, H,dq, E,b,  vex5 cpuid(SSE41) op2_Ry p_66),
-    [0x21] = X86_OP_GROUP0(VINSERTPS),
-    [0x22] = X86_OP_ENTRY4(PINSR,      V,dq, H,dq, E,y,  vex5 cpuid(SSE41) p_66),
-
-    [0x40] = X86_OP_ENTRY4(VDDPS,      V,x,  H,x,  W,x,  vex2 cpuid(SSE41) p_66),
-    [0x41] = X86_OP_ENTRY4(VDDPD,      V,dq, H,dq, W,dq, vex2 cpuid(SSE41) p_66),
-    [0x42] = X86_OP_ENTRY4(VMPSADBW,   V,x,  H,x,  W,x,  vex2 cpuid(SSE41) avx2_256 p_66),
-    [0x44] = X86_OP_ENTRY4(PCLMULQDQ,  V,dq, H,dq, W,dq, vex4 cpuid(PCLMULQDQ) p_66),
-    [0x46] = X86_OP_ENTRY4(VPERM2x128, V,qq, H,qq, W,qq, vex6 chk(W0) cpuid(AVX2) p_66),
-
-    [0x60] = X86_OP_ENTRY4(PCMPESTRM,  None,None, V,dq, W,dq, vex4_unal cpuid(SSE42) p_66),
-    [0x61] = X86_OP_ENTRY4(PCMPESTRI,  None,None, V,dq, W,dq, vex4_unal cpuid(SSE42) p_66),
-    [0x62] = X86_OP_ENTRY4(PCMPISTRM,  None,None, V,dq, W,dq, vex4_unal cpuid(SSE42) p_66),
-    [0x63] = X86_OP_ENTRY4(PCMPISTRI,  None,None, V,dq, W,dq, vex4_unal cpuid(SSE42) p_66),
-
-    [0x08] = X86_OP_ENTRY3(VROUNDPS,   V,x,  W,x,  I,b,  vex2 cpuid(SSE41) p_66),
-    [0x09] = X86_OP_ENTRY3(VROUNDPD,   V,x,  W,x,  I,b,  vex2 cpuid(SSE41) p_66),
-    /*
-     * Not listed as four operand in the manual.  Also writes and reads 128-bits
-     * from the first two operands due to the V operand picking higher entries of
-     * the H operand; the "Vss,Hss,Wss" description from the manual is incorrect.
-     * For other unary operations such as VSQRTSx this is hidden by the "REPScalar"
-     * value of vex_special, because the table lists the operand types of VSQRTPx.
-     */
-    [0x0a] = X86_OP_ENTRY4(VROUNDSS,   V,x,  H,x, W,ss, vex3 cpuid(SSE41) p_66),
-    [0x0b] = X86_OP_ENTRY4(VROUNDSD,   V,x,  H,x, W,sd, vex3 cpuid(SSE41) p_66),
-    [0x0c] = X86_OP_ENTRY4(VBLENDPS,   V,x,  H,x,  W,x,  vex4 cpuid(SSE41) p_66),
-    [0x0d] = X86_OP_ENTRY4(VBLENDPD,   V,x,  H,x,  W,x,  vex4 cpuid(SSE41) p_66),
-    [0x0e] = X86_OP_ENTRY4(VPBLENDW,   V,x,  H,x,  W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
-    [0x0f] = X86_OP_ENTRY4(PALIGNR,    V,x,  H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
-
-    [0x18] = X86_OP_ENTRY4(VINSERTx128,  V,qq, H,qq, W,dq, vex6 chk(W0) cpuid(AVX) p_66),
-    [0x19] = X86_OP_ENTRY3(VEXTRACTx128, W,dq, V,qq, I,b,  vex6 chk(W0) cpuid(AVX) p_66),
-
-    [0x38] = X86_OP_ENTRY4(VINSERTx128,  V,qq, H,qq, W,dq, vex6 chk(W0) cpuid(AVX2) p_66),
-    [0x39] = X86_OP_ENTRY3(VEXTRACTx128, W,dq, V,qq, I,b,  vex6 chk(W0) cpuid(AVX2) p_66),
-
-    /* Listed incorrectly as type 4 */
-    [0x4a] = X86_OP_ENTRY4(VBLENDVPS, V,x,  H,x,  W,x,   vex6 chk(W0) cpuid(AVX) p_66),
-    [0x4b] = X86_OP_ENTRY4(VBLENDVPD, V,x,  H,x,  W,x,   vex6 chk(W0) cpuid(AVX) p_66),
-    [0x4c] = X86_OP_ENTRY4(VPBLENDVB, V,x,  H,x,  W,x,   vex6 chk(W0) cpuid(AVX) p_66 avx2_256),
-
-    [0xcc] = X86_OP_ENTRY3(SHA1RNDS4,  V,dq, W,dq, I,b,  cpuid(SHA_NI)),
-
-    [0xdf] = X86_OP_ENTRY3(VAESKEYGEN, V,dq, W,dq, I,b,  vex4 cpuid(AES) p_66),
-
-    [0xF0] = X86_OP_ENTRY3(RORX, G,y, E,y, I,b, vex13 cpuid(BMI2) p_f2),
-};
-
-static void decode_0F3A(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
-{
-    *b = x86_ldub_code(env, s);
-    *entry = opcodes_0F3A[*b];
 }
 
 /*
@@ -973,23 +529,20 @@ static void decode_0F12(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
          */
         X86_OP_ENTRY3(VMOVLPx_ld, V,dq, H,dq,      M,q, vex5), /* MOVLPS */
         X86_OP_ENTRY3(VMOVLPx_ld, V,dq, H,dq,      M,q, vex5), /* MOVLPD */
-        X86_OP_ENTRY3(VMOVSLDUP,  V,x,  None,None, W,x, vex4 cpuid(SSE3)),
-        X86_OP_ENTRY3(VMOVDDUP,   V,x,  None,None, WM,q, vex5 cpuid(SSE3)), /* qq if VEX.256 */
+        {},
+        {},
     };
     static const X86OpEntry opcodes_0F12_reg[4] = {
         X86_OP_ENTRY3(VMOVHLPS,  V,dq, H,dq,       U,dq, vex7),
         X86_OP_ENTRY3(VMOVLPx,   W,x,  H,x,        U,q,  vex5), /* MOVLPD */
-        X86_OP_ENTRY3(VMOVSLDUP, V,x,  None,None,  U,x,  vex4 cpuid(SSE3)),
-        X86_OP_ENTRY3(VMOVDDUP,  V,x,  None,None,  U,x,  vex5 cpuid(SSE3)),
+        {},
+        {},
     };
 
     if ((get_modrm(s, env) >> 6) == 3) {
         *entry = *decode_by_prefix(s, opcodes_0F12_reg);
     } else {
         *entry = *decode_by_prefix(s, opcodes_0F12_mem);
-        if ((s->prefix & PREFIX_REPNZ) && s->vex_l) {
-            entry->s2 = X86_SIZE_qq;
-        }
     }
 }
 
@@ -1002,14 +555,14 @@ static void decode_0F16(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
          */
         X86_OP_ENTRY3(VMOVHPx_ld, V,dq, H,dq,      M,q, vex5), /* MOVHPS */
         X86_OP_ENTRY3(VMOVHPx_ld, V,dq, H,dq,      M,q, vex5), /* MOVHPD */
-        X86_OP_ENTRY3(VMOVSHDUP,  V,x,  None,None, W,x, vex4 cpuid(SSE3)),
+        {},
         {},
     };
     static const X86OpEntry opcodes_0F16_reg[4] = {
         /* Same as above, operand 1 could be Hq if it wasn't for big-endian.  */
         X86_OP_ENTRY3(VMOVLHPS,  V,dq, H,dq,      U,q, vex7),
         X86_OP_ENTRY3(VMOVHPx,   V,x,  H,x,       U,x, vex5), /* MOVHPD */
-        X86_OP_ENTRY3(VMOVSHDUP, V,x,  None,None, U,x, vex4 cpuid(SSE3)),
+        {},
         {},
     };
 
@@ -1037,8 +590,8 @@ static void decode_0F2B(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
         X86_OP_ENTRY3(MOVDQ,      M,x,  None,None, V,x, vex1), /* MOVNTPS */
         X86_OP_ENTRY3(MOVDQ,      M,x,  None,None, V,x, vex1), /* MOVNTPD */
         /* AMD extensions */
-        X86_OP_ENTRY3(VMOVSS_st,  M,ss, None,None, V,x, vex4 cpuid(SSE4A)), /* MOVNTSS */
-        X86_OP_ENTRY3(VMOVLPx_st, M,sd, None,None, V,x, vex4 cpuid(SSE4A)), /* MOVNTSD */
+        {},
+        {},
     };
 
     *entry = *decode_by_prefix(s, opcodes_0F2B);
@@ -1148,9 +701,7 @@ static const X86OpEntry opcodes_0F[256] = {
     [0x01] = X86_OP_ENTRY1(multi0F,     nop,v,                nolea), /* unconverted */
     [0x02] = X86_OP_ENTRYwr(LAR,        G,v, E,w,             chk(prot)),
     [0x03] = X86_OP_ENTRYwr(LSL,        G,v, E,w,             chk(prot)),
-    [0x05] = X86_OP_ENTRY0(SYSCALL,                           chk(o64_intel)),
-    [0x06] = X86_OP_ENTRY0(CLTS,                              chk(cpl0) svm(WRITE_CR0)),
-    [0x07] = X86_OP_ENTRY0(SYSRET,                            chk3(o64_intel, prot, cpl0)),
+    [0x06] = X86_OP_ENTRY0(CLTS,                              chk(cpl0)),
 
     [0x10] = X86_OP_GROUP0(0F10),
     [0x11] = X86_OP_GROUP0(0F11),
@@ -1166,26 +717,26 @@ static const X86OpEntry opcodes_0F[256] = {
      * Incorrectly listed as using "d" operand type in the manual.  In reality
      * there's no 16-bit version (like y) and it does not use REX.W (like d64).
      */
-    [0x20] = X86_OP_GROUPwr(MOV_CR_DR,   R,y_d64, C,y_d64, chk(cpl0) svm(READ_CR0)),
-    [0x21] = X86_OP_GROUPwr(MOV_CR_DR,   R,y_d64, D,y_d64, chk(cpl0) svm(READ_DR0)),
-    [0x22] = X86_OP_GROUPwr(MOV_CR_DR,   C,y_d64, R,y_d64, zextT0 chk(cpl0) svm(WRITE_CR0)),
-    [0x23] = X86_OP_GROUPwr(MOV_CR_DR,   D,y_d64, R,y_d64, zextT0 chk(cpl0) svm(WRITE_DR0)),
+    [0x20] = X86_OP_GROUPwr(MOV_CR_DR,   R,y_d64, C,y_d64, chk(cpl0)),
+    [0x21] = X86_OP_GROUPwr(MOV_CR_DR,   R,y_d64, D,y_d64, chk(cpl0)),
+    [0x22] = X86_OP_GROUPwr(MOV_CR_DR,   C,y_d64, R,y_d64, zextT0 chk(cpl0)),
+    [0x23] = X86_OP_GROUPwr(MOV_CR_DR,   D,y_d64, R,y_d64, zextT0 chk(cpl0)),
 
     [0x30] = X86_OP_ENTRY0(WRMSR,                             chk(cpl0)),
     [0x31] = X86_OP_ENTRY0(RDTSC),
     [0x32] = X86_OP_ENTRY0(RDMSR,                             chk(cpl0)),
     [0x33] = X86_OP_ENTRY0(RDPMC),
-    [0x34] = X86_OP_ENTRY0(SYSENTER,                          chk2(i64_amd, prot_or_vm86)),
-    [0x35] = X86_OP_ENTRY0(SYSEXIT,                           chk3(i64_amd, prot, cpl0)),
+    [0x34] = X86_OP_ENTRY0(SYSENTER,                          chk(prot_or_vm86)),
+    [0x35] = X86_OP_ENTRY0(SYSEXIT,                           chk2(prot, cpl0)),
 
-    [0x40] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x41] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x42] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x43] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x44] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x45] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x46] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x47] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
+    [0x40] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x41] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x42] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x43] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x44] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x45] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x46] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x47] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
 
     [0x50] = X86_OP_ENTRY3(MOVMSK,     G,y, None,None, U,x, vex7 p_00_66),
     [0x51] = X86_OP_GROUP3(sse_unary,  V,x, H,x, W,x, vex2_rep3 p_00_66_f3_f2), /* sqrtps */
@@ -1196,22 +747,22 @@ static const X86OpEntry opcodes_0F[256] = {
     [0x56] = X86_OP_ENTRY3(POR,        V,x, H,x, W,x,  vex4 p_00_66), /* vor */
     [0x57] = X86_OP_ENTRY3(PXOR,       V,x, H,x, W,x,  vex4 p_00_66), /* vxor */
 
-    [0x60] = X86_OP_ENTRY3(PUNPCKLBW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x61] = X86_OP_ENTRY3(PUNPCKLWD,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x62] = X86_OP_ENTRY3(PUNPCKLDQ,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x63] = X86_OP_ENTRY3(PACKSSWB,   V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x64] = X86_OP_ENTRY3(PCMPGTB,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x65] = X86_OP_ENTRY3(PCMPGTW,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x66] = X86_OP_ENTRY3(PCMPGTD,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x67] = X86_OP_ENTRY3(PACKUSWB,   V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
+    [0x60] = X86_OP_ENTRY3(PUNPCKLBW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x61] = X86_OP_ENTRY3(PUNPCKLWD,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x62] = X86_OP_ENTRY3(PUNPCKLDQ,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x63] = X86_OP_ENTRY3(PACKSSWB,   V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x64] = X86_OP_ENTRY3(PCMPGTB,    V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x65] = X86_OP_ENTRY3(PCMPGTW,    V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x66] = X86_OP_ENTRY3(PCMPGTD,    V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x67] = X86_OP_ENTRY3(PACKUSWB,   V,x, H,x, W,x,  vex4 mmx p_00_66),
 
     [0x70] = X86_OP_GROUP0(0F70),
     [0x71] = X86_OP_GROUP0(group12),
     [0x72] = X86_OP_GROUP0(group13),
     [0x73] = X86_OP_GROUP0(group14),
-    [0x74] = X86_OP_ENTRY3(PCMPEQB,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x75] = X86_OP_ENTRY3(PCMPEQW,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x76] = X86_OP_ENTRY3(PCMPEQD,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
+    [0x74] = X86_OP_ENTRY3(PCMPEQB,    V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x75] = X86_OP_ENTRY3(PCMPEQW,    V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x76] = X86_OP_ENTRY3(PCMPEQD,    V,x, H,x, W,x,  vex4 mmx p_00_66),
     [0x77] = X86_OP_GROUP0(0F77),
 
     [0x80] = X86_OP_ENTRYr(Jcc, J,z_f64),
@@ -1251,55 +802,45 @@ static const X86OpEntry opcodes_0F[256] = {
     [0xc0] = X86_OP_ENTRY2(XADD,       E,b, G,b,            lock),
     [0xc1] = X86_OP_ENTRY2(XADD,       E,v, G,v,            lock),
     [0xc2] = X86_OP_ENTRY4(VCMP,       V,x, H,x, W,x,       vex2_rep3 p_00_66_f3_f2),
-    [0xc3] = X86_OP_ENTRY3(MOV,        EM,y,G,y, None,None, cpuid(SSE2)), /* MOVNTI */
     [0xc4] = X86_OP_ENTRY4(PINSRW,     V,dq,H,dq,E,w,       vex5 mmx p_00_66),
     [0xc5] = X86_OP_ENTRY3(PEXTRW,     G,d, U,dq,I,b,       vex5 mmx p_00_66),
     [0xc6] = X86_OP_ENTRY4(VSHUF,      V,x, H,x, W,x,       vex4 p_00_66),
     [0xc7] = X86_OP_GROUP0(group9),
 
-    [0xd0] = X86_OP_ENTRY3(VADDSUB,   V,x, H,x, W,x,        vex2 cpuid(SSE3) p_66_f2),
-    [0xd1] = X86_OP_ENTRY3(PSRLW_r,   V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
-    [0xd2] = X86_OP_ENTRY3(PSRLD_r,   V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
-    [0xd3] = X86_OP_ENTRY3(PSRLQ_r,   V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
-    [0xd4] = X86_OP_ENTRY3(PADDQ,     V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
-    [0xd5] = X86_OP_ENTRY3(PMULLW,    V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
+    [0xd1] = X86_OP_ENTRY3(PSRLW_r,   V,x, H,x, W,x,        vex4 mmx p_00_66),
+    [0xd2] = X86_OP_ENTRY3(PSRLD_r,   V,x, H,x, W,x,        vex4 mmx p_00_66),
+    [0xd3] = X86_OP_ENTRY3(PSRLQ_r,   V,x, H,x, W,x,        vex4 mmx p_00_66),
+    [0xd4] = X86_OP_ENTRY3(PADDQ,     V,x, H,x, W,x,        vex4 mmx p_00_66),
+    [0xd5] = X86_OP_ENTRY3(PMULLW,    V,x, H,x, W,x,        vex4 mmx p_00_66),
     [0xd6] = X86_OP_GROUP0(0FD6),
-    [0xd7] = X86_OP_ENTRY3(PMOVMSKB,  G,d, None,None, U,x,  vex7 mmx avx2_256 p_00_66),
+    [0xd7] = X86_OP_ENTRY3(PMOVMSKB,  G,d, None,None, U,x,  vex7 mmx p_00_66),
 
-    [0xe0] = X86_OP_ENTRY3(PAVGB,     V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
-    [0xe1] = X86_OP_ENTRY3(PSRAW_r,   V,x, H,x, W,x,        vex7 mmx avx2_256 p_00_66),
-    [0xe2] = X86_OP_ENTRY3(PSRAD_r,   V,x, H,x, W,x,        vex7 mmx avx2_256 p_00_66),
-    [0xe3] = X86_OP_ENTRY3(PAVGW,     V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
-    [0xe4] = X86_OP_ENTRY3(PMULHUW,   V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
-    [0xe5] = X86_OP_ENTRY3(PMULHW,    V,x, H,x, W,x,        vex4 mmx avx2_256 p_00_66),
+    [0xe0] = X86_OP_ENTRY3(PAVGB,     V,x, H,x, W,x,        vex4 mmx p_00_66),
+    [0xe1] = X86_OP_ENTRY3(PSRAW_r,   V,x, H,x, W,x,        vex7 mmx p_00_66),
+    [0xe2] = X86_OP_ENTRY3(PSRAD_r,   V,x, H,x, W,x,        vex7 mmx p_00_66),
+    [0xe3] = X86_OP_ENTRY3(PAVGW,     V,x, H,x, W,x,        vex4 mmx p_00_66),
+    [0xe4] = X86_OP_ENTRY3(PMULHUW,   V,x, H,x, W,x,        vex4 mmx p_00_66),
+    [0xe5] = X86_OP_ENTRY3(PMULHW,    V,x, H,x, W,x,        vex4 mmx p_00_66),
     [0xe6] = X86_OP_GROUP0(0FE6),
     [0xe7] = X86_OP_ENTRY3(MOVDQ,     W,x, None,None, V,x,  vex1 mmx p_00_66), /* MOVNTQ/MOVNTDQ */
 
-    [0xf0] = X86_OP_ENTRY3(MOVDQ,    V,x, None,None, WM,x,  vex4_unal cpuid(SSE3) p_f2), /* LDDQU */
-    [0xf1] = X86_OP_ENTRY3(PSLLW_r,  V,x, H,x, W,x,         vex7 mmx avx2_256 p_00_66),
-    [0xf2] = X86_OP_ENTRY3(PSLLD_r,  V,x, H,x, W,x,         vex7 mmx avx2_256 p_00_66),
-    [0xf3] = X86_OP_ENTRY3(PSLLQ_r,  V,x, H,x, W,x,         vex7 mmx avx2_256 p_00_66),
-    [0xf4] = X86_OP_ENTRY3(PMULUDQ,  V,x, H,x, W,x,         vex4 mmx avx2_256 p_00_66),
-    [0xf5] = X86_OP_ENTRY3(PMADDWD,  V,x, H,x, W,x,         vex4 mmx avx2_256 p_00_66),
-    [0xf6] = X86_OP_ENTRY3(PSADBW,   V,x, H,x, W,x,         vex4 mmx avx2_256 p_00_66),
-    [0xf7] = X86_OP_ENTRY3(MASKMOV,  None,None, V,dq, U,dq, vex4_unal avx2_256 mmx p_00_66),
+    [0xf1] = X86_OP_ENTRY3(PSLLW_r,  V,x, H,x, W,x,         vex7 mmx p_00_66),
+    [0xf2] = X86_OP_ENTRY3(PSLLD_r,  V,x, H,x, W,x,         vex7 mmx p_00_66),
+    [0xf3] = X86_OP_ENTRY3(PSLLQ_r,  V,x, H,x, W,x,         vex7 mmx p_00_66),
+    [0xf4] = X86_OP_ENTRY3(PMULUDQ,  V,x, H,x, W,x,         vex4 mmx p_00_66),
+    [0xf5] = X86_OP_ENTRY3(PMADDWD,  V,x, H,x, W,x,         vex4 mmx p_00_66),
+    [0xf6] = X86_OP_ENTRY3(PSADBW,   V,x, H,x, W,x,         vex4 mmx p_00_66),
+    [0xf7] = X86_OP_ENTRY3(MASKMOV,  None,None, V,dq, U,dq, vex4_unal mmx p_00_66),
 
-    [0x08] = X86_OP_ENTRY0(NOP,           svm(INVD)),
-    [0x09] = X86_OP_ENTRY0(NOP,           svm(WBINVD)),
+    [0x08] = X86_OP_ENTRY0(NOP),
+    [0x09] = X86_OP_ENTRY0(NOP),
     [0x0b] = X86_OP_ENTRY0(UD),           /* UD2 */
     [0x0d] = X86_OP_ENTRY1(NOP,  M,v),    /* 3DNow! prefetch */
-    [0x0e] = X86_OP_ENTRY0(EMMS,                              cpuid(3DNOW)), /* femms */
-    /*
-     * 3DNow!'s opcode byte comes *after* modrm and displacements, making it
-     * more like an Ib operand.  Dispatch to the right helper in a single gen_*
-     * function.
-     */
-    [0x0f] = X86_OP_ENTRY3(3dnow,       P,q, Q,q, I,b,        cpuid(3DNOW)),
 
     [0x18] = X86_OP_ENTRY1(NOP,  nop,v),  /* prefetch/reserved NOP */
     [0x19] = X86_OP_ENTRY1(NOP,  nop,v),  /* reserved NOP */
-    [0x1a] = X86_OP_ENTRY1(multi0F, nop,v, nolea),  /* unconverted MPX */
-    [0x1b] = X86_OP_ENTRY1(multi0F, nop,v, nolea),  /* unconverted MPX */
+    [0x1a] = X86_OP_ENTRY1(NOP,  nop,v),  /* reserved NOP */
+    [0x1b] = X86_OP_ENTRY1(NOP,  nop,v),  /* reserved NOP */
     [0x1c] = X86_OP_ENTRY1(NOP,  nop,v),  /* reserved NOP */
     [0x1d] = X86_OP_ENTRY1(NOP,  nop,v),  /* reserved NOP */
     [0x1e] = X86_OP_ENTRY1(NOP,  nop,v),  /* reserved NOP */
@@ -1314,17 +855,14 @@ static const X86OpEntry opcodes_0F[256] = {
     [0x2E] = X86_OP_GROUP3(VxCOMISx,   None,None, V,x, W,x,  vex3 p_00_66), /* VUCOMISS/SD */
     [0x2F] = X86_OP_GROUP3(VxCOMISx,   None,None, V,x, W,x,  vex3 p_00_66), /* VCOMISS/SD */
 
-    [0x38] = X86_OP_GROUP0(0F38),
-    [0x3a] = X86_OP_GROUP0(0F3A),
-
-    [0x48] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x49] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x4a] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x4b] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x4c] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x4d] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x4e] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
-    [0x4f] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v, cpuid(CMOV)),
+    [0x48] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x49] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x4a] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x4b] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x4c] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x4d] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x4e] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
+    [0x4f] = X86_OP_ENTRY2(CMOVcc,     G,v, E,v),
 
     [0x58] = X86_OP_ENTRY3(VADD,       V,x, H,x, W,x, vex2_rep3 p_00_66_f3_f2),
     [0x59] = X86_OP_ENTRY3(VMUL,       V,x, H,x, W,x, vex2_rep3 p_00_66_f3_f2),
@@ -1335,19 +873,15 @@ static const X86OpEntry opcodes_0F[256] = {
     [0x5e] = X86_OP_ENTRY3(VDIV,       V,x, H,x, W,x, vex2_rep3 p_00_66_f3_f2),
     [0x5f] = X86_OP_ENTRY3(VMAX,       V,x, H,x, W,x, vex2_rep3 p_00_66_f3_f2),
 
-    [0x68] = X86_OP_ENTRY3(PUNPCKHBW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x69] = X86_OP_ENTRY3(PUNPCKHWD,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x6a] = X86_OP_ENTRY3(PUNPCKHDQ,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x6b] = X86_OP_ENTRY3(PACKSSDW,   V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0x6c] = X86_OP_ENTRY3(PUNPCKLQDQ, V,x, H,x, W,x,  vex4 p_66 avx2_256),
-    [0x6d] = X86_OP_ENTRY3(PUNPCKHQDQ, V,x, H,x, W,x,  vex4 p_66 avx2_256),
+    [0x68] = X86_OP_ENTRY3(PUNPCKHBW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x69] = X86_OP_ENTRY3(PUNPCKHWD,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x6a] = X86_OP_ENTRY3(PUNPCKHDQ,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x6b] = X86_OP_ENTRY3(PACKSSDW,   V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0x6c] = X86_OP_ENTRY3(PUNPCKLQDQ, V,x, H,x, W,x,  vex4 p_66),
+    [0x6d] = X86_OP_ENTRY3(PUNPCKHQDQ, V,x, H,x, W,x,  vex4 p_66),
     [0x6e] = X86_OP_ENTRY3(MOVD_to,    V,x, None,None, E,y, vex5 mmx p_00_66),  /* wrong dest Vy on SDM! */
     [0x6f] = X86_OP_GROUP0(0F6F),
 
-    [0x78] = X86_OP_GROUP0(0F78),
-    [0x79] = X86_OP_GROUP2(0F79,       V,x, U,x,       cpuid(SSE4A)),
-    [0x7c] = X86_OP_ENTRY3(VHADD,      V,x, H,x, W,x,  vex2 cpuid(SSE3) p_66_f2),
-    [0x7d] = X86_OP_ENTRY3(VHSUB,      V,x, H,x, W,x,  vex2 cpuid(SSE3) p_66_f2),
     [0x7e] = X86_OP_GROUP0(0F7E),
     [0x7f] = X86_OP_GROUP0(0F7F),
 
@@ -1371,7 +905,7 @@ static const X86OpEntry opcodes_0F[256] = {
 
     [0xa8] = X86_OP_ENTRYr(PUSH,   GS, w),
     [0xa9] = X86_OP_ENTRYw(POP,    GS, w),
-    [0xaa] = X86_OP_ENTRY0(RSM,             chk(smm) svm(RSM)),
+    [0xaa] = X86_OP_ENTRY0(RSM,             chk(smm)),
     [0xab] = X86_OP_ENTRY2(BTS,    E,v, G,v,             btEvGv),
     [0xac] = X86_OP_ENTRY4(SHRD,   E,v, 2op,v, G,v),
     [0xad] = X86_OP_ENTRY3(SHRD,   E,v, 2op,v, G,v),
@@ -1382,13 +916,13 @@ static const X86OpEntry opcodes_0F[256] = {
      */
     [0xaf] = X86_OP_ENTRY3(IMUL3,  G,v, E,v, 2op,v, sextT0),
 
-    [0xb8] = X86_OP_GROUP0(0FB8),
     /* decoded as modrm, which is visible as a difference between page fault and #UD */
     [0xb9] = X86_OP_ENTRYr(UD,     nop,v),                        /* UD1 */
     [0xba] = X86_OP_GROUP2(group8, E,v, I,b),
     [0xbb] = X86_OP_ENTRY2(BTC,    E,v, G,v,             btEvGv),
-    [0xbc] = X86_OP_GROUP0(0FBC),
-    [0xbd] = X86_OP_GROUP0(0FBD),
+    /* pass 2op as the third operand so that we can use zextT0 */
+    [0xbc] = X86_OP_ENTRY3(BSF,    G,v, E,v, 2op,v, zextT0),
+    [0xbd] = X86_OP_ENTRY3(BSR,    G,v, E,v, 2op,v, zextT0),
     [0xbe] = X86_OP_ENTRY3(MOV,    G,v, E,b, None, None, sextT0), /* MOVSX */
     [0xbf] = X86_OP_ENTRY3(MOV,    G,v, E,w, None, None, sextT0), /* MOVSX */
 
@@ -1402,31 +936,31 @@ static const X86OpEntry opcodes_0F[256] = {
     [0xcf] = X86_OP_ENTRY1(BSWAP,     LoBits,y),
 
     /* Incorrectly missing from 2-17 */
-    [0xd8] = X86_OP_ENTRY3(PSUBUSB,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xd9] = X86_OP_ENTRY3(PSUBUSW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xda] = X86_OP_ENTRY3(PMINUB,   V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xdb] = X86_OP_ENTRY3(PAND,     V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xdc] = X86_OP_ENTRY3(PADDUSB,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xdd] = X86_OP_ENTRY3(PADDUSW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xde] = X86_OP_ENTRY3(PMAXUB,   V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xdf] = X86_OP_ENTRY3(PANDN,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
+    [0xd8] = X86_OP_ENTRY3(PSUBUSB,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xd9] = X86_OP_ENTRY3(PSUBUSW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xda] = X86_OP_ENTRY3(PMINUB,   V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xdb] = X86_OP_ENTRY3(PAND,     V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xdc] = X86_OP_ENTRY3(PADDUSB,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xdd] = X86_OP_ENTRY3(PADDUSW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xde] = X86_OP_ENTRY3(PMAXUB,   V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xdf] = X86_OP_ENTRY3(PANDN,    V,x, H,x, W,x,  vex4 mmx p_00_66),
 
-    [0xe8] = X86_OP_ENTRY3(PSUBSB,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xe9] = X86_OP_ENTRY3(PSUBSW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xea] = X86_OP_ENTRY3(PMINSW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xeb] = X86_OP_ENTRY3(POR,     V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xec] = X86_OP_ENTRY3(PADDSB,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xed] = X86_OP_ENTRY3(PADDSW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xee] = X86_OP_ENTRY3(PMAXSW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xef] = X86_OP_ENTRY3(PXOR,    V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
+    [0xe8] = X86_OP_ENTRY3(PSUBSB,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xe9] = X86_OP_ENTRY3(PSUBSW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xea] = X86_OP_ENTRY3(PMINSW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xeb] = X86_OP_ENTRY3(POR,     V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xec] = X86_OP_ENTRY3(PADDSB,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xed] = X86_OP_ENTRY3(PADDSW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xee] = X86_OP_ENTRY3(PMAXSW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xef] = X86_OP_ENTRY3(PXOR,    V,x, H,x, W,x,  vex4 mmx p_00_66),
 
-    [0xf8] = X86_OP_ENTRY3(PSUBB,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xf9] = X86_OP_ENTRY3(PSUBW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xfa] = X86_OP_ENTRY3(PSUBD,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xfb] = X86_OP_ENTRY3(PSUBQ,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xfc] = X86_OP_ENTRY3(PADDB,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xfd] = X86_OP_ENTRY3(PADDW,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
-    [0xfe] = X86_OP_ENTRY3(PADDD,  V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
+    [0xf8] = X86_OP_ENTRY3(PSUBB,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xf9] = X86_OP_ENTRY3(PSUBW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xfa] = X86_OP_ENTRY3(PSUBD,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xfb] = X86_OP_ENTRY3(PSUBQ,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xfc] = X86_OP_ENTRY3(PADDB,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xfd] = X86_OP_ENTRY3(PADDW,  V,x, H,x, W,x,  vex4 mmx p_00_66),
+    [0xfe] = X86_OP_ENTRY3(PADDD,  V,x, H,x, W,x,  vex4 mmx p_00_66),
     [0xff] = X86_OP_ENTRYr(UD,     nop,v),                        /* UD0 */
 };
 
@@ -1565,7 +1099,7 @@ static void decode_group11(DisasContext *s, CPUX86State *env, X86OpEntry *entry,
 
 static void decode_90(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
-    static X86OpEntry pause = X86_OP_ENTRY0(PAUSE, svm(PAUSE));
+    static X86OpEntry pause = X86_OP_ENTRY0(PAUSE);
     static X86OpEntry nop = X86_OP_ENTRY0(NOP);
     static X86OpEntry xchg_ax = X86_OP_ENTRY2(XCHG, 0,v, LoBits,v);
 
@@ -1583,8 +1117,8 @@ static const X86OpEntry opcodes_root[256] = {
     [0x03] = X86_OP_ENTRY2(ADD, G,v, E,v, lock),
     [0x04] = X86_OP_ENTRY2(ADD, 0,b, I,b, lock),   /* AL, Ib */
     [0x05] = X86_OP_ENTRY2(ADD, 0,v, I,z, lock),   /* rAX, Iz */
-    [0x06] = X86_OP_ENTRYr(PUSH, ES, w, chk(i64)),
-    [0x07] = X86_OP_ENTRYw(POP, ES, w, chk(i64)),
+    [0x06] = X86_OP_ENTRYr(PUSH, ES, w),
+    [0x07] = X86_OP_ENTRYw(POP, ES, w),
 
     [0x10] = X86_OP_ENTRY2(ADC, E,b, G,b, lock),
     [0x11] = X86_OP_ENTRY2(ADC, E,v, G,v, lock),
@@ -1592,8 +1126,8 @@ static const X86OpEntry opcodes_root[256] = {
     [0x13] = X86_OP_ENTRY2(ADC, G,v, E,v, lock),
     [0x14] = X86_OP_ENTRY2(ADC, 0,b, I,b, lock),   /* AL, Ib */
     [0x15] = X86_OP_ENTRY2(ADC, 0,v, I,z, lock),   /* rAX, Iz */
-    [0x16] = X86_OP_ENTRYr(PUSH, SS, w, chk(i64)),
-    [0x17] = X86_OP_ENTRYw(POP, SS, w, chk(i64)),
+    [0x16] = X86_OP_ENTRYr(PUSH, SS, w),
+    [0x17] = X86_OP_ENTRYw(POP, SS, w),
 
     [0x20] = X86_OP_ENTRY2(AND, E,b, G,b, lock),
     [0x21] = X86_OP_ENTRY2(AND, E,v, G,v, lock),
@@ -1602,7 +1136,7 @@ static const X86OpEntry opcodes_root[256] = {
     [0x24] = X86_OP_ENTRY2(AND, 0,b, I,b, lock),   /* AL, Ib */
     [0x25] = X86_OP_ENTRY2(AND, 0,v, I,z, lock),   /* rAX, Iz */
     [0x26] = {},
-    [0x27] = X86_OP_ENTRY0(DAA, chk(i64)),
+    [0x27] = X86_OP_ENTRY0(DAA),
 
     [0x30] = X86_OP_ENTRY2(XOR, E,b, G,b, lock),
     [0x31] = X86_OP_ENTRY2(XOR, E,v, G,v, lock),
@@ -1611,16 +1145,16 @@ static const X86OpEntry opcodes_root[256] = {
     [0x34] = X86_OP_ENTRY2(XOR, 0,b, I,b, lock),   /* AL, Ib */
     [0x35] = X86_OP_ENTRY2(XOR, 0,v, I,z, lock),   /* rAX, Iz */
     [0x36] = {},
-    [0x37] = X86_OP_ENTRY0(AAA, chk(i64)),
+    [0x37] = X86_OP_ENTRY0(AAA),
 
-    [0x40] = X86_OP_ENTRY1(INC, 0,v, chk(i64)),
-    [0x41] = X86_OP_ENTRY1(INC, 1,v, chk(i64)),
-    [0x42] = X86_OP_ENTRY1(INC, 2,v, chk(i64)),
-    [0x43] = X86_OP_ENTRY1(INC, 3,v, chk(i64)),
-    [0x44] = X86_OP_ENTRY1(INC, 4,v, chk(i64)),
-    [0x45] = X86_OP_ENTRY1(INC, 5,v, chk(i64)),
-    [0x46] = X86_OP_ENTRY1(INC, 6,v, chk(i64)),
-    [0x47] = X86_OP_ENTRY1(INC, 7,v, chk(i64)),
+    [0x40] = X86_OP_ENTRY1(INC, 0,v),
+    [0x41] = X86_OP_ENTRY1(INC, 1,v),
+    [0x42] = X86_OP_ENTRY1(INC, 2,v),
+    [0x43] = X86_OP_ENTRY1(INC, 3,v),
+    [0x44] = X86_OP_ENTRY1(INC, 4,v),
+    [0x45] = X86_OP_ENTRY1(INC, 5,v),
+    [0x46] = X86_OP_ENTRY1(INC, 6,v),
+    [0x47] = X86_OP_ENTRY1(INC, 7,v),
 
     [0x50] = X86_OP_ENTRYr(PUSH, LoBits,d64),
     [0x51] = X86_OP_ENTRYr(PUSH, LoBits,d64),
@@ -1631,9 +1165,9 @@ static const X86OpEntry opcodes_root[256] = {
     [0x56] = X86_OP_ENTRYr(PUSH, LoBits,d64),
     [0x57] = X86_OP_ENTRYr(PUSH, LoBits,d64),
 
-    [0x60] = X86_OP_ENTRY0(PUSHA, chk(i64)),
-    [0x61] = X86_OP_ENTRY0(POPA, chk(i64)),
-    [0x62] = X86_OP_ENTRYrr(BOUND, G,v, M,a, chk(i64)),
+    [0x60] = X86_OP_ENTRY0(PUSHA),
+    [0x61] = X86_OP_ENTRY0(POPA),
+    [0x62] = X86_OP_ENTRYrr(BOUND, G,v, M,a),
     [0x63] = X86_OP_GROUP0(63),
     [0x64] = {},
     [0x65] = {},
@@ -1651,7 +1185,7 @@ static const X86OpEntry opcodes_root[256] = {
 
     [0x80] = X86_OP_GROUP2(group1, E,b, I,b),
     [0x81] = X86_OP_GROUP2(group1, E,v, I,z),
-    [0x82] = X86_OP_GROUP2(group1, E,b, I,b, chk(i64)),
+    [0x82] = X86_OP_GROUP2(group1, E,b, I,b),
     [0x83] = X86_OP_GROUP2(group1, E,v, I,b),
     [0x84] = X86_OP_ENTRYrr(AND, E,b, G,b),
     [0x85] = X86_OP_ENTRYrr(AND, E,v, G,v),
@@ -1689,8 +1223,8 @@ static const X86OpEntry opcodes_root[256] = {
     [0xC1] = X86_OP_GROUP2(group2, E,v, I,b),
     [0xC2] = X86_OP_ENTRYr(RET, I,w),
     [0xC3] = X86_OP_ENTRY0(RET),
-    [0xC4] = X86_OP_ENTRY3(LES, G,z, EM,p, None, None, chk(i64)),
-    [0xC5] = X86_OP_ENTRY3(LDS, G,z, EM,p, None, None, chk(i64)),
+    [0xC4] = X86_OP_ENTRY3(LES, G,z, EM,p, None, None),
+    [0xC5] = X86_OP_ENTRY3(LDS, G,z, EM,p, None, None),
     [0xC6] = X86_OP_GROUP3(group11, E,b, I,b, None, None), /* reg=000b */
     [0xC7] = X86_OP_GROUP3(group11, E,v, I,z, None, None), /* reg=000b */
 
@@ -1712,8 +1246,8 @@ static const X86OpEntry opcodes_root[256] = {
     [0xE6] = X86_OP_ENTRYrr(OUT,   0,b, I_unsigned,b), /* AL */
     [0xE7] = X86_OP_ENTRYrr(OUT,   0,z, I_unsigned,b), /* AX/EAX */
 
-    [0xF1] = X86_OP_ENTRY0(INT1,   svm(ICEBP)),
-    [0xF4] = X86_OP_ENTRY0(HLT,    chk(cpl0) svm(HLT)),
+    [0xF1] = X86_OP_ENTRY0(INT1),
+    [0xF4] = X86_OP_ENTRY0(HLT,    chk(cpl0)),
     [0xF5] = X86_OP_ENTRY0(CMC),
     [0xF6] = X86_OP_GROUP1(group3, E,b),
     [0xF7] = X86_OP_GROUP1(group3, E,v),
@@ -1724,7 +1258,7 @@ static const X86OpEntry opcodes_root[256] = {
     [0x0B] = X86_OP_ENTRY2(OR, G,v, E,v, lock),
     [0x0C] = X86_OP_ENTRY2(OR, 0,b, I,b, lock),   /* AL, Ib */
     [0x0D] = X86_OP_ENTRY2(OR, 0,v, I,z, lock),   /* rAX, Iz */
-    [0x0E] = X86_OP_ENTRYr(PUSH, CS, w, chk(i64)),
+    [0x0E] = X86_OP_ENTRYr(PUSH, CS, w),
     [0x0F] = X86_OP_GROUP0(0F),
 
     [0x18] = X86_OP_ENTRY2(SBB, E,b, G,b, lock),
@@ -1733,8 +1267,8 @@ static const X86OpEntry opcodes_root[256] = {
     [0x1B] = X86_OP_ENTRY2(SBB, G,v, E,v, lock),
     [0x1C] = X86_OP_ENTRY2(SBB, 0,b, I,b, lock),   /* AL, Ib */
     [0x1D] = X86_OP_ENTRY2(SBB, 0,v, I,z, lock),   /* rAX, Iz */
-    [0x1E] = X86_OP_ENTRYr(PUSH, DS, w, chk(i64)),
-    [0x1F] = X86_OP_ENTRYw(POP, DS, w, chk(i64)),
+    [0x1E] = X86_OP_ENTRYr(PUSH, DS, w),
+    [0x1F] = X86_OP_ENTRYw(POP, DS, w),
 
     [0x28] = X86_OP_ENTRY2(SUB, E,b, G,b, lock),
     [0x29] = X86_OP_ENTRY2(SUB, E,v, G,v, lock),
@@ -1743,7 +1277,7 @@ static const X86OpEntry opcodes_root[256] = {
     [0x2C] = X86_OP_ENTRY2(SUB, 0,b, I,b, lock),   /* AL, Ib */
     [0x2D] = X86_OP_ENTRY2(SUB, 0,v, I,z, lock),   /* rAX, Iz */
     [0x2E] = {},
-    [0x2F] = X86_OP_ENTRY0(DAS, chk(i64)),
+    [0x2F] = X86_OP_ENTRY0(DAS),
 
     [0x38] = X86_OP_ENTRYrr(SUB, E,b, G,b),
     [0x39] = X86_OP_ENTRYrr(SUB, E,v, G,v),
@@ -1752,16 +1286,16 @@ static const X86OpEntry opcodes_root[256] = {
     [0x3C] = X86_OP_ENTRYrr(SUB, 0,b, I,b),   /* AL, Ib */
     [0x3D] = X86_OP_ENTRYrr(SUB, 0,v, I,z),   /* rAX, Iz */
     [0x3E] = {},
-    [0x3F] = X86_OP_ENTRY0(AAS, chk(i64)),
+    [0x3F] = X86_OP_ENTRY0(AAS),
 
-    [0x48] = X86_OP_ENTRY1(DEC, 0,v, chk(i64)),
-    [0x49] = X86_OP_ENTRY1(DEC, 1,v, chk(i64)),
-    [0x4A] = X86_OP_ENTRY1(DEC, 2,v, chk(i64)),
-    [0x4B] = X86_OP_ENTRY1(DEC, 3,v, chk(i64)),
-    [0x4C] = X86_OP_ENTRY1(DEC, 4,v, chk(i64)),
-    [0x4D] = X86_OP_ENTRY1(DEC, 5,v, chk(i64)),
-    [0x4E] = X86_OP_ENTRY1(DEC, 6,v, chk(i64)),
-    [0x4F] = X86_OP_ENTRY1(DEC, 7,v, chk(i64)),
+    [0x48] = X86_OP_ENTRY1(DEC, 0,v),
+    [0x49] = X86_OP_ENTRY1(DEC, 1,v),
+    [0x4A] = X86_OP_ENTRY1(DEC, 2,v),
+    [0x4B] = X86_OP_ENTRY1(DEC, 3,v),
+    [0x4C] = X86_OP_ENTRY1(DEC, 4,v),
+    [0x4D] = X86_OP_ENTRY1(DEC, 5,v),
+    [0x4E] = X86_OP_ENTRY1(DEC, 6,v),
+    [0x4F] = X86_OP_ENTRY1(DEC, 7,v),
 
     [0x58] = X86_OP_ENTRYw(POP, LoBits,d64),
     [0x59] = X86_OP_ENTRYw(POP, LoBits,d64),
@@ -1802,10 +1336,10 @@ static const X86OpEntry opcodes_root[256] = {
 
     [0x98] = X86_OP_ENTRY1(CBW,    0,v), /* rAX */
     [0x99] = X86_OP_ENTRYwr(CWD,   2,v, 0,v), /* rDX, rAX */
-    [0x9A] = X86_OP_ENTRYrr(CALLF, I_unsigned,p, I_unsigned,w, chk(i64)),
+    [0x9A] = X86_OP_ENTRYrr(CALLF, I_unsigned,p, I_unsigned,w),
     [0x9B] = X86_OP_ENTRY0(WAIT),
-    [0x9C] = X86_OP_ENTRY0(PUSHF,  chk(vm86_iopl) svm(PUSHF)),
-    [0x9D] = X86_OP_ENTRY0(POPF,   chk(vm86_iopl) svm(POPF)),
+    [0x9C] = X86_OP_ENTRY0(PUSHF,  chk(vm86_iopl)),
+    [0x9D] = X86_OP_ENTRY0(POPF,   chk(vm86_iopl)),
     [0x9E] = X86_OP_ENTRY0(SAHF),
     [0x9F] = X86_OP_ENTRY0(LAHF),
 
@@ -1835,7 +1369,7 @@ static const X86OpEntry opcodes_root[256] = {
     [0xCC] = X86_OP_ENTRY0(INT3),
     [0xCD] = X86_OP_ENTRYr(INT, I,b,  chk(vm86_iopl)),
     [0xCE] = X86_OP_ENTRY0(INTO),
-    [0xCF] = X86_OP_ENTRY0(IRET,      chk(vm86_iopl) svm(IRET)),
+    [0xCF] = X86_OP_ENTRY0(IRET,      chk(vm86_iopl)),
 
     /*
      * x87 is nolea because it needs the address without segment base,
@@ -1852,7 +1386,7 @@ static const X86OpEntry opcodes_root[256] = {
 
     [0xE8] = X86_OP_ENTRYr(CALL,   J,z_f64),
     [0xE9] = X86_OP_ENTRYr(JMP,    J,z_f64),
-    [0xEA] = X86_OP_ENTRYrr(JMPF,  I_unsigned,p, I_unsigned,w, chk(i64)),
+    [0xEA] = X86_OP_ENTRYrr(JMPF,  I_unsigned,p, I_unsigned,w),
     [0xEB] = X86_OP_ENTRYr(JMP,    J,b),
     [0xEC] = X86_OP_ENTRYwr(IN,    0,b, 2,w), /* AL, DX */
     [0xED] = X86_OP_ENTRYwr(IN,    0,z, 2,w), /* AX/EAX, DX */
@@ -1876,12 +1410,7 @@ static const X86OpEntry opcodes_root[256] = {
 #undef vex4
 #undef vex4_unal
 #undef vex5
-#undef vex6
 #undef vex7
-#undef vex8
-#undef vex11
-#undef vex12
-#undef vex13
 
 /*
  * Decode the fixed part of the opcode and place the last
@@ -1905,8 +1434,7 @@ static int decode_modrm(DisasContext *s, CPUX86State *env,
     } else {
         op->has_ea = true;
         op->n = -1;
-        decode->mem = gen_lea_modrm_0(env, s, modrm,
-                                      decode->e.vex_class == 12);
+        decode->mem = gen_lea_modrm_0(env, s, modrm);
     }
     return modrm;
 }
@@ -1961,17 +1489,7 @@ static bool decode_op_size(DisasContext *s, X86OpEntry *e, X86OpSize size, MemOp
             *ot = MO_64;
             return true;
         }
-        if (s->vex_l && e->s0 != X86_SIZE_qq && e->s1 != X86_SIZE_qq) {
-            return false;
-        }
         *ot = MO_128;
-        return true;
-
-    case X86_SIZE_qq: /* AVX 256-bit */
-        if (!s->vex_l) {
-            return false;
-        }
-        *ot = MO_256;
         return true;
 
     case X86_SIZE_x:  /* 128/256-bit, based on operand size */
@@ -1983,11 +1501,11 @@ static bool decode_op_size(DisasContext *s, X86OpEntry *e, X86OpSize size, MemOp
         /* fall through */
     case X86_SIZE_ps: /* SSE/AVX packed single precision */
     case X86_SIZE_pd: /* SSE/AVX packed double precision */
-        *ot = s->vex_l ? MO_256 : MO_128;
+        *ot = MO_128;
         return true;
 
     case X86_SIZE_xh: /* SSE/AVX packed half register */
-        *ot = s->vex_l ? MO_128 : MO_64;
+        *ot = MO_64;
         return true;
 
     case X86_SIZE_d64:  /* Default to 64-bit in 64-bit mode */
@@ -2017,24 +1535,11 @@ static bool decode_op(DisasContext *s, CPUX86State *env, X86DecodedInsn *decode,
     case X86_TYPE_Y:  /* string destination */
         break;
 
-    case X86_TYPE_B:  /* VEX.vvvv selects a GPR */
-        op->unit = X86_OP_INT;
-        op->n = s->vex_v;
-        break;
-
     case X86_TYPE_C:  /* REG in the modrm byte selects a control register */
         op->unit = X86_OP_CR;
         op->n = ((get_modrm(s, env) >> 3) & 7) | REX_R(s);
-        if (op->n == 0 && (s->prefix & PREFIX_LOCK) &&
-            (s->cpuid_ext3_features & CPUID_EXT3_CR8LEG)) {
-            op->n = 8;
-            s->prefix &= ~PREFIX_LOCK;
-        }
         if (op->n != 0 && op->n != 2 && op->n != 3 && op->n != 4 && op->n != 8) {
             return false;
-        }
-        if (decode->e.intercept) {
-            decode->e.intercept += op->n;
         }
         break;
 
@@ -2047,9 +1552,6 @@ static bool decode_op(DisasContext *s, CPUX86State *env, X86DecodedInsn *decode,
              * code instead, to save on hflags bits.
              */
             return false;
-        }
-        if (decode->e.intercept) {
-            decode->e.intercept += op->n;
         }
         break;
 
@@ -2154,14 +1656,9 @@ static bool decode_op(DisasContext *s, CPUX86State *env, X86DecodedInsn *decode,
         };
         break;
 
-    case X86_TYPE_H:  /* For AVX, VEX.vvvv selects an XMM/YMM register */
-        if ((s->prefix & PREFIX_VEX)) {
-            op->unit = X86_OP_SSE;
-            op->n = s->vex_v;
-            break;
-        }
+    case X86_TYPE_H:  /* The first operand once more */
         if (op == &decode->op[0]) {
-            /* shifts place the destination in VEX.vvvv, use modrm */
+            /* shifts have the destination in modrm */
             return decode_op(s, env, decode, op, decode->e.op1, b);
         } else {
             return decode_op(s, env, decode, op, decode->e.op0, b);
@@ -2176,10 +1673,6 @@ static bool decode_op(DisasContext *s, CPUX86State *env, X86DecodedInsn *decode,
     case X86_TYPE_I_unsigned:  /* Immediate */
         op->unit = X86_OP_IMM;
         decode->immediate = op->imm = insn_get(env, s, op->ot);
-        break;
-
-    case X86_TYPE_L:  /* The upper 4 bits of the immediate select a 128-bit register */
-        op->n = insn_get(env, s, op->ot) >> 4;
         break;
 
     case X86_TYPE_2op:
@@ -2293,96 +1786,18 @@ static bool decode_insn(DisasContext *s, CPUX86State *env, X86DecodeFunc decode_
     return true;
 }
 
-static bool has_cpuid_feature(DisasContext *s, X86CPUIDFeature cpuid)
-{
-    switch (cpuid) {
-    case X86_FEAT_None:
-        return true;
-    case X86_FEAT_CMOV:
-        return (s->cpuid_features & CPUID_CMOV);
-    case X86_FEAT_CLFLUSH:
-        return (s->cpuid_features & CPUID_CLFLUSH);
-    case X86_FEAT_CX8:
-        return (s->cpuid_features & CPUID_CX8);
-    case X86_FEAT_FXSR:
-        return (s->cpuid_features & CPUID_FXSR);
-    case X86_FEAT_CX16:
-        return (s->cpuid_ext_features & CPUID_EXT_CX16);
-    case X86_FEAT_F16C:
-        return (s->cpuid_ext_features & CPUID_EXT_F16C);
-    case X86_FEAT_FMA:
-        return (s->cpuid_ext_features & CPUID_EXT_FMA);
-    case X86_FEAT_MOVBE:
-        return (s->cpuid_ext_features & CPUID_EXT_MOVBE);
-    case X86_FEAT_PCLMULQDQ:
-        return (s->cpuid_ext_features & CPUID_EXT_PCLMULQDQ);
-    case X86_FEAT_POPCNT:
-        return (s->cpuid_ext_features & CPUID_EXT_POPCNT);
-    case X86_FEAT_SSE:
-        return (s->cpuid_features & CPUID_SSE);
-    case X86_FEAT_SSE2:
-        return (s->cpuid_features & CPUID_SSE2);
-    case X86_FEAT_SSE3:
-        return (s->cpuid_ext_features & CPUID_EXT_SSE3);
-    case X86_FEAT_SSSE3:
-        return (s->cpuid_ext_features & CPUID_EXT_SSSE3);
-    case X86_FEAT_SSE41:
-        return (s->cpuid_ext_features & CPUID_EXT_SSE41);
-    case X86_FEAT_SSE42:
-        return (s->cpuid_ext_features & CPUID_EXT_SSE42);
-    case X86_FEAT_AES:
-        if (!(s->cpuid_ext_features & CPUID_EXT_AES)) {
-            return false;
-        } else if (!(s->prefix & PREFIX_VEX)) {
-            return true;
-        } else if (!(s->cpuid_ext_features & CPUID_EXT_AVX)) {
-            return false;
-        } else {
-            return !s->vex_l || (s->cpuid_7_0_ecx_features & CPUID_7_0_ECX_VAES);
-        }
-
-    case X86_FEAT_AVX:
-        return (s->cpuid_ext_features & CPUID_EXT_AVX);
-    case X86_FEAT_XSAVE:
-        return (s->cpuid_ext_features & CPUID_EXT_XSAVE);
-
-    case X86_FEAT_3DNOW:
-        return (s->cpuid_ext2_features & CPUID_EXT2_3DNOW);
-    case X86_FEAT_SSE4A:
-        return (s->cpuid_ext3_features & CPUID_EXT3_SSE4A);
-
-    case X86_FEAT_ADX:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_ADX);
-    case X86_FEAT_BMI1:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_BMI1);
-    case X86_FEAT_BMI2:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_BMI2);
-    case X86_FEAT_AVX2:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_AVX2);
-    case X86_FEAT_CLFLUSHOPT:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_CLFLUSHOPT);
-    case X86_FEAT_CLWB:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_CLWB);
-    case X86_FEAT_FSGSBASE:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_FSGSBASE);
-    case X86_FEAT_SHA_NI:
-        return (s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_SHA_NI);
-
-    case X86_FEAT_CMPCCXADD:
-        return (s->cpuid_7_1_eax_features & CPUID_7_1_EAX_CMPCCXADD);
-
-    case X86_FEAT_XSAVEOPT:
-        return (s->cpuid_xsave_features & CPUID_XSAVE_XSAVEOPT);
-    }
-    g_assert_not_reached();
-}
-
-static bool validate_vex(DisasContext *s, X86DecodedInsn *decode)
+/*
+ * The checks of an MMX or SSE instruction, which its exception class
+ * (vex_class) tells from the others. True when it may go ahead.
+ */
+static bool validate_sse(DisasContext *s, X86DecodedInsn *decode)
 {
     X86OpEntry *e = &decode->e;
 
-    switch (e->vex_special) {
-    case X86_VEX_REPScalar:
+    if (!e->vex_class) {
+        return true;
+    }
+    if (e->vex_special == X86_VEX_REPScalar) {
         /*
          * Instructions which differ between 00/66 and F2/F3 in the
          * exception classification and the size of the memory operand.
@@ -2390,136 +1805,28 @@ static bool validate_vex(DisasContext *s, X86DecodedInsn *decode)
         assert(e->vex_class == 1 || e->vex_class == 2 || e->vex_class == 4);
         if (s->prefix & (PREFIX_REPZ | PREFIX_REPNZ)) {
             e->vex_class = e->vex_class < 4 ? 3 : 5;
-            if (s->vex_l) {
-                goto illegal;
-            }
             assert(decode->e.s2 == X86_SIZE_x);
             if (decode->op[2].has_ea) {
                 decode->op[2].ot = s->prefix & PREFIX_REPZ ? MO_32 : MO_64;
             }
         }
-        break;
-
-    case X86_VEX_SSEUnaligned:
-        /* handled in sse_needs_alignment.  */
-        break;
-
-    case X86_VEX_AVX2_256:
-        if ((s->prefix & PREFIX_VEX) && s->vex_l && !has_cpuid_feature(s, X86_FEAT_AVX2)) {
-            goto illegal;
-        }
     }
 
-    switch (e->vex_class) {
-    case 0:
-        if (s->prefix & PREFIX_VEX) {
-            goto illegal;
-        }
-        return true;
-    case 1:
-    case 2:
-    case 3:
-    case 4:
-    case 5:
-    case 7:
-        if (s->prefix & PREFIX_VEX) {
-            if (!(s->flags & HF_AVX_EN_MASK)) {
-                goto illegal;
-            }
-        } else if (e->special != X86_SPECIAL_MMX ||
-                   (s->prefix & (PREFIX_REPZ | PREFIX_REPNZ | PREFIX_DATA))) {
-            if (!(s->flags & HF_OSFXSR_MASK)) {
-                goto illegal;
-            }
-        }
-        break;
-    case 12:
-        /* Must have a VSIB byte and no address prefix.  */
-        assert(s->has_modrm);
-        if ((s->modrm & 7) != 4 || s->aflag == MO_16) {
-            goto illegal;
-        }
-
-        /* Check no overlap between registers.  */
-        if (!decode->op[0].has_ea &&
-            (decode->op[0].n == decode->mem.index || decode->op[0].n == decode->op[1].n)) {
-            goto illegal;
-        }
-        assert(!decode->op[1].has_ea);
-        if (decode->op[1].n == decode->mem.index) {
-            goto illegal;
-        }
-        if (!decode->op[2].has_ea &&
-            (decode->op[2].n == decode->mem.index || decode->op[2].n == decode->op[1].n)) {
-            goto illegal;
-        }
-        /* fall through */
-    case 6:
-    case 11:
-        if (!(s->prefix & PREFIX_VEX)) {
-            goto illegal;
-        }
-        if (!(s->flags & HF_AVX_EN_MASK)) {
-            goto illegal;
-        }
-        break;
-    case 8:
-        /* Non-VEX case handled in decode_0F77.  */
-        assert(s->prefix & PREFIX_VEX);
-        if (!(s->flags & HF_AVX_EN_MASK)) {
-            goto illegal;
-        }
-        break;
-    case 13:
-        if (!(s->prefix & PREFIX_VEX)) {
-            goto illegal;
-        }
-        if (s->vex_l) {
-            goto illegal;
-        }
-        /* All integer instructions use VEX.vvvv, so exit.  */
-        return true;
+    if (!(s->flags & HF_OSFXSR_MASK) &&
+        (e->special != X86_SPECIAL_MMX ||
+         (s->prefix & (PREFIX_REPZ | PREFIX_REPNZ | PREFIX_DATA)))) {
+        gen_illegal_opcode(s);
+        return false;
     }
-
-    if (s->vex_v != 0 &&
-        e->op0 != X86_TYPE_H && e->op0 != X86_TYPE_B &&
-        e->op1 != X86_TYPE_H && e->op1 != X86_TYPE_B &&
-        e->op2 != X86_TYPE_H && e->op2 != X86_TYPE_B) {
-        goto illegal;
-    }
-
     if (s->flags & HF_TS_MASK) {
-        goto nm_exception;
+        gen_NM_exception(s);
+        return false;
     }
     if (s->flags & HF_EM_MASK) {
-        goto illegal;
-    }
-
-    if (e->check) {
-        if (e->check & X86_CHECK_VEX128) {
-            if (s->vex_l) {
-                goto illegal;
-            }
-        }
-        if (e->check & X86_CHECK_W0) {
-            if (s->vex_w) {
-                goto illegal;
-            }
-        }
-        if (e->check & X86_CHECK_W1) {
-            if (!s->vex_w) {
-                goto illegal;
-            }
-        }
+        gen_illegal_opcode(s);
+        return false;
     }
     return true;
-
-nm_exception:
-    gen_NM_exception(s);
-    return false;
-illegal:
-    gen_illegal_opcode(s);
-    return false;
 }
 
 /*
@@ -2537,25 +1844,11 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
     s->pc = s->base.pc_next;
     s->override = -1;
     s->popl_esp_hack = 0;
-#ifdef TARGET_X86_64
-    s->rex_r = 0;
-    s->rex_x = 0;
-    s->rex_b = 0;
-#endif
     s->rip_offset = 0; /* for relative ip address */
-    s->vex_l = 0;
-    s->vex_v = 0;
-    s->vex_w = false;
     s->has_modrm = false;
     s->prefix = 0;
 
- next_byte:;
-#ifdef TARGET_X86_64
-    /* clear any REX prefix followed by other prefixes.  */
-    int rex;
-    rex = -1;
- next_byte_rex:
-#endif
+ next_byte:
     b = x86_ldub_code(env, s);
 
     /* Collect prefixes.  */
@@ -2595,118 +1888,21 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
     case 0x67:
         s->prefix |= PREFIX_ADR;
         goto next_byte;
-#ifdef TARGET_X86_64
-    case 0x40 ... 0x4f:
-        if (CODE64(s)) {
-            /*
-             * REX prefix; ignored unless it is the last prefix, so
-             * for now just stash it
-             */
-            rex = b;
-            goto next_byte_rex;
-        }
-        break;
-#endif
-    case 0xc5: /* 2-byte VEX */
-    case 0xc4: /* 3-byte VEX */
-        /*
-         * VEX prefixes cannot be used except in 32-bit mode.
-         * Otherwise the instruction is LES or LDS.
-         */
-        if (CODE32(s) && !VM86(s)) {
-            static const int pp_prefix[4] = {
-                0, PREFIX_DATA, PREFIX_REPZ, PREFIX_REPNZ
-            };
-            int vex3, vex2 = x86_ldub_code(env, s);
-
-            if (!CODE64(s) && (vex2 & 0xc0) != 0xc0) {
-                /*
-                 * 4.1.4.6: In 32-bit mode, bits [7:6] must be 11b,
-                 * otherwise the instruction is LES or LDS.
-                 */
-                s->pc--; /* rewind the advance_pc() x86_ldub_code() did */
-                break;
-            }
-
-            /* 4.1.1-4.1.3: No preceding lock, 66, f2, f3, or rex prefixes. */
-            if (s->prefix & (PREFIX_REPZ | PREFIX_REPNZ
-                             | PREFIX_LOCK | PREFIX_DATA)) {
-                goto illegal_op;
-            }
-#ifdef TARGET_X86_64
-            if (rex != -1) {
-                goto illegal_op;
-            }
-            s->rex_r = (~vex2 >> 4) & 8;
-#endif
-            if (b == 0xc5) {
-                /* 2-byte VEX prefix: RVVVVlpp, implied 0f leading opcode byte */
-                vex3 = vex2;
-                decode_func = decode_0F;
-            } else {
-                /* 3-byte VEX prefix: RXBmmmmm wVVVVlpp */
-                vex3 = x86_ldub_code(env, s);
-#ifdef TARGET_X86_64
-                s->rex_x = (~vex2 >> 3) & 8;
-                s->rex_b = (~vex2 >> 2) & 8;
-#endif
-                s->vex_w = (vex3 >> 7) & 1;
-                switch (vex2 & 0x1f) {
-                case 0x01: /* Implied 0f leading opcode bytes.  */
-                    decode_func = decode_0F;
-                    break;
-                case 0x02: /* Implied 0f 38 leading opcode bytes.  */
-                    decode_func = decode_0F38;
-                    break;
-                case 0x03: /* Implied 0f 3a leading opcode bytes.  */
-                    decode_func = decode_0F3A;
-                    break;
-                default:   /* Reserved for future use.  */
-                    goto unknown_op;
-                }
-            }
-            s->vex_v = (~vex3 >> 3) & 0xf;
-            s->vex_l = (vex3 >> 2) & 1;
-            s->prefix |= pp_prefix[vex3 & 3] | PREFIX_VEX;
-        }
-        break;
     default:
         break;
     }
 
-    /* Post-process prefixes.  */
-    if (CODE64(s)) {
-#ifdef TARGET_X86_64
-        if (rex != -1) {
-            s->prefix |= PREFIX_REX;
-            s->vex_w = (rex >> 3) & 1;
-            s->rex_r = (rex & 0x4) << 1;
-            s->rex_x = (rex & 0x2) << 2;
-            s->rex_b = (rex & 0x1) << 3;
-        }
-#endif
-
-        /*
-         * In 64-bit mode, the default data size is 32-bit.  Select 64-bit
-         * data with rex_w, and 16-bit data with 0x66; rex_w takes precedence
-         * over 0x66 if both are present.
-         */
-        s->dflag = (REX_W(s) ? MO_64 : s->prefix & PREFIX_DATA ? MO_16 : MO_32);
-        /* In 64-bit mode, 0x67 selects 32-bit addressing.  */
-        s->aflag = (s->prefix & PREFIX_ADR ? MO_32 : MO_64);
+    /* Post-process prefixes: 0x66 selects the opposite data size, and 0x67
+     * the opposite addressing.  */
+    if (CODE32(s) ^ ((s->prefix & PREFIX_DATA) != 0)) {
+        s->dflag = MO_32;
     } else {
-        /* In 16/32-bit mode, 0x66 selects the opposite data size.  */
-        if (CODE32(s) ^ ((s->prefix & PREFIX_DATA) != 0)) {
-            s->dflag = MO_32;
-        } else {
-            s->dflag = MO_16;
-        }
-        /* In 16/32-bit mode, 0x67 selects the opposite addressing.  */
-        if (CODE32(s) ^ ((s->prefix & PREFIX_ADR) != 0)) {
-            s->aflag = MO_32;
-        }  else {
-            s->aflag = MO_16;
-        }
+        s->dflag = MO_16;
+    }
+    if (CODE32(s) ^ ((s->prefix & PREFIX_ADR) != 0)) {
+        s->aflag = MO_32;
+    } else {
+        s->aflag = MO_16;
     }
 
     memset(&decode, 0, sizeof(decode));
@@ -2719,27 +1915,8 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         goto unknown_op;
     }
 
-    if (!has_cpuid_feature(s, decode.e.cpuid)) {
-        goto illegal_op;
-    }
-
     /* Checks that result in #UD come first.  */
     if (decode.e.check) {
-        if (CODE64(s)) {
-            if (decode.e.check & X86_CHECK_i64) {
-                goto illegal_op;
-            }
-            if ((decode.e.check & X86_CHECK_i64_amd) && !IS_INTEL_CPU(env)) {
-                goto illegal_op;
-            }
-        } else {
-            if (decode.e.check & X86_CHECK_o64) {
-                goto illegal_op;
-            }
-            if ((decode.e.check & X86_CHECK_o64_intel) && IS_INTEL_CPU(env)) {
-                goto illegal_op;
-            }
-        }
         if (decode.e.check & X86_CHECK_prot_or_vm86) {
             if (!PE(s)) {
                 goto illegal_op;
@@ -2766,28 +1943,6 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         accept_lock = decode.op[0].has_ea;
         break;
 
-    case X86_SPECIAL_Op0_Rd:
-        assert(decode.op[0].unit == X86_OP_INT);
-        if (!decode.op[0].has_ea) {
-            decode.op[0].ot = MO_32;
-        }
-        break;
-
-    case X86_SPECIAL_Op2_Ry:
-        assert(decode.op[2].unit == X86_OP_INT);
-        if (!decode.op[2].has_ea) {
-            decode.op[2].ot = s->dflag == MO_16 ? MO_32 : s->dflag;
-        }
-        break;
-
-    case X86_SPECIAL_AVXExtMov:
-        if (!decode.op[2].has_ea) {
-            decode.op[2].ot = s->vex_l ? MO_256 : MO_128;
-        } else if (s->vex_l) {
-            decode.op[2].ot++;
-        }
-        break;
-
     case X86_SPECIAL_SExtT0:
     case X86_SPECIAL_ZExtT0:
         /* Handled in gen_load.  */
@@ -2809,7 +1964,7 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         goto illegal_op;
     }
 
-    if (!validate_vex(s, &decode)) {
+    if (!validate_sse(s, &decode)) {
         return;
     }
 
@@ -2825,10 +1980,6 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         if (CPL(s) != 0) {
             goto gp_fault;
         }
-    }
-    if (decode.e.has_intercept && unlikely(GUEST(s))) {
-        gen_helper_svm_check_intercept(tcg_env,
-                                       tcg_constant_i32(decode.e.intercept));
     }
     if (decode.e.check) {
         if ((decode.e.check & X86_CHECK_smm) && !(s->flags & HF_SMM_MASK)) {

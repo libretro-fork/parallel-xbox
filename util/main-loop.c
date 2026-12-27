@@ -31,7 +31,6 @@
 #include "system/cpu-timers.h"
 #include "qemu/main-loop.h"
 #include "block/aio.h"
-#include "block/thread-pool.h"
 #include "qemu/error-report.h"
 #include "qemu/queue.h"
 #include "qom/object.h"
@@ -129,63 +128,6 @@ int qemu_init_main_loop(Error **errp)
     return 0;
 }
 
-static void main_loop_update_params(EventLoopBase *base, Error **errp)
-{
-    ERRP_GUARD();
-
-    if (!qemu_aio_context) {
-        error_setg(errp, "qemu aio context not ready");
-        return;
-    }
-
-    aio_context_set_aio_params(qemu_aio_context, base->aio_max_batch);
-
-}
-
-MainLoop *mloop;
-
-static void main_loop_init(EventLoopBase *base, Error **errp)
-{
-    MainLoop *m = MAIN_LOOP(base);
-
-    if (mloop) {
-        error_setg(errp, "only one main-loop instance allowed");
-        return;
-    }
-
-    main_loop_update_params(base, errp);
-
-    mloop = m;
-}
-
-static bool main_loop_can_be_deleted(EventLoopBase *base)
-{
-    return false;
-}
-
-static void main_loop_class_init(ObjectClass *oc, const void *class_data)
-{
-    EventLoopBaseClass *bc = EVENT_LOOP_BASE_CLASS(oc);
-
-    bc->init = main_loop_init;
-    bc->update_params = main_loop_update_params;
-    bc->can_be_deleted = main_loop_can_be_deleted;
-}
-
-static const TypeInfo main_loop_info = {
-    .name = TYPE_MAIN_LOOP,
-    .parent = TYPE_EVENT_LOOP_BASE,
-    .class_init = main_loop_class_init,
-    .instance_size = sizeof(MainLoop),
-};
-
-static void main_loop_register_types(void)
-{
-    type_register_static(&main_loop_info);
-}
-
-type_init(main_loop_register_types)
-
 static int max_priority;
 
 #ifndef _WIN32
@@ -264,30 +206,6 @@ typedef struct PollingEntry {
 
 static PollingEntry *first_polling_entry;
 
-int qemu_add_polling_cb(PollingFunc *func, void *opaque)
-{
-    PollingEntry **ppe, *pe;
-    pe = g_new0(PollingEntry, 1);
-    pe->func = func;
-    pe->opaque = opaque;
-    for(ppe = &first_polling_entry; *ppe != NULL; ppe = &(*ppe)->next);
-    *ppe = pe;
-    return 0;
-}
-
-void qemu_del_polling_cb(PollingFunc *func, void *opaque)
-{
-    PollingEntry **ppe, *pe;
-    for(ppe = &first_polling_entry; *ppe != NULL; ppe = &(*ppe)->next) {
-        pe = *ppe;
-        if (pe->func == func && pe->opaque == opaque) {
-            *ppe = pe->next;
-            g_free(pe);
-            break;
-        }
-    }
-}
-
 /***********************************************************/
 /* Wait objects support */
 typedef struct WaitObjects {
@@ -299,52 +217,6 @@ typedef struct WaitObjects {
 } WaitObjects;
 
 static WaitObjects wait_objects = {0};
-
-int qemu_add_wait_object(HANDLE handle, WaitObjectFunc *func, void *opaque)
-{
-    int i;
-    WaitObjects *w = &wait_objects;
-
-    if (w->num >= MAXIMUM_WAIT_OBJECTS) {
-        return -1;
-    }
-
-    for (i = 0; i < w->num; i++) {
-        /* check if the same handle is added twice */
-        if (w->events[i] == handle) {
-            return -1;
-        }
-    }
-
-    w->events[w->num] = handle;
-    w->func[w->num] = func;
-    w->opaque[w->num] = opaque;
-    w->revents[w->num] = 0;
-    w->num++;
-    return 0;
-}
-
-void qemu_del_wait_object(HANDLE handle, WaitObjectFunc *func, void *opaque)
-{
-    int i, found;
-    WaitObjects *w = &wait_objects;
-
-    found = 0;
-    for (i = 0; i < w->num; i++) {
-        if (w->events[i] == handle) {
-            found = 1;
-        }
-        if (found && i < (MAXIMUM_WAIT_OBJECTS - 1)) {
-            w->events[i] = w->events[i + 1];
-            w->func[i] = w->func[i + 1];
-            w->opaque[i] = w->opaque[i + 1];
-            w->revents[i] = w->revents[i + 1];
-        }
-    }
-    if (found) {
-        w->num--;
-    }
-}
 
 static int pollfds_fill(GArray *pollfds, fd_set *rfds, fd_set *wfds,
                         fd_set *xfds)

@@ -31,7 +31,7 @@ typedef int QEMUClockType;
 static int rtc_clock=QEMU_CLOCK_VIRTUAL;
 static time_t rtc_ref_start_datetime=946684800;
 static int64_t guest_now;
-static unsigned periodic, updates, coalesced;
+static unsigned periodic, updates;
 static int64_t qemu_clock_get_ns(int clock){assert(clock==QEMU_CLOCK_VIRTUAL);return guest_now;}
 static int64_t qemu_clock_get_ms(int clock){return qemu_clock_get_ns(clock)/1000000;}
 typedef struct {
@@ -48,7 +48,6 @@ static void periodic_timer_update(MC146818RtcState*s,int64_t now,uint32_t old,bo
 }
 static void check_update_timer(MC146818RtcState*s){updates++;s->update_deadline=guest_now+1000000000;s->next_alarm_time=guest_now+5000000000;}
 static int64_t get_max_clock_jump(void){return 1000000000;}
-static void rtc_coalesced_timer_update(MC146818RtcState*s){(void)s;coalesced++;}
 /* PRODUCTION */
 int main(void){
  unsigned cases=0;
@@ -59,20 +58,20 @@ int main(void){
    .offset=phase,.next_periodic_time=INT64_C(1700000001000000000),
    .next_alarm_time=INT64_C(1700000010000000000),.saved_cmos_second=1700001234,
    .lost_tick_policy=phase%2};
-  periodic=updates=coalesced=0;
+  periodic=updates=0;
   assert(!rtc_post_load(&old,3));
   assert(get_guest_rtc_ns(&old)==INT64_C(1700001234000000000));
   assert(old.last_update==(uint64_t)guest_now && old.offset==0);
   assert(old.next_periodic_time==guest_now+976563 && old.update_deadline==guest_now+1000000000);
   assert(old.next_alarm_time==(uint64_t)guest_now+5000000000);
-  assert(periodic==1 && updates==1 && coalesced==phase%2);
+  assert(periodic==1 && updates==1);
   int64_t date=get_guest_rtc_ns(&old);guest_now+=123456789;
   assert(get_guest_rtc_ns(&old)==(uint64_t)(date+123456789));
   MC146818RtcState state=old;state.offset=phase;
   state.next_periodic_time=guest_now+999;state.update_deadline=guest_now+555555;
   int64_t before=get_guest_rtc_ns(&state);
   uint64_t alarm=state.next_alarm_time;
-  periodic=updates=coalesced=0;
+  periodic=updates=0;
   assert(!rtc_post_load(&state,4));
   assert(get_guest_rtc_ns(&state)==(uint64_t)before);
   assert(state.next_periodic_time==guest_now+999 && state.update_deadline==guest_now+555555);
@@ -86,7 +85,7 @@ int main(void){
  for(unsigned i=0;i<sizeof(deadlines)/sizeof(deadlines[0]);i++){
   MC146818RtcState state={.base_rtc=946684800,.last_update=guest_now,
     .next_periodic_time=deadlines[i],.update_deadline=guest_now+555555};
-  periodic=updates=coalesced=0;
+  periodic=updates=0;
   assert(!rtc_post_load(&state,4));
   if(i<3)assert(periodic==1 && state.next_periodic_time==guest_now+976563);
   else assert(!periodic && state.next_periodic_time==deadlines[i]);

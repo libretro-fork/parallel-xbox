@@ -24,11 +24,9 @@ typedef unsigned RunState;
 enum {RUN_STATE_SAVE_VM=1,RUN_STATE_RESTORE_VM=2,SHUTDOWN_CAUSE_SNAPSHOT_LOAD=3,RUN_STATE_INTERNAL_ERROR=4};
 typedef struct RAMBlock {unsigned bytes;} RAMBlock;
 typedef struct QEMUFile {uint8_t *out;const uint8_t *in;size_t capacity,used;} QEMUFile;
-typedef struct {QEMUFile *from_src_file;} MigrationIncomingState;
 typedef struct {uint64_t writes;} BlockBackend;
 typedef struct {unsigned unit;} DriveInfo;
 static struct {uint32_t ram_size;} machine;
-static MigrationIncomingState migration;
 static BlockBackend disk;static DriveInfo hdd;
 static LRDoa3CacheState live_cache;
 static Doa3MotionState live_motion;
@@ -59,7 +57,8 @@ static void global_state_store(void){}
 static __typeof__(machine)*qdev_get_machine(void){return &machine;}
 static unsigned qemu_target_page_size(void){return 4096;}
 static size_t qemu_ram_get_used_length(RAMBlock*b){return b->bytes;}
-static void foreach_not_ignored_block(int(*fn)(RAMBlock*,void*),void*p){RAMBlock b={4096};fn(&b,p);}
+static int qemu_ram_foreach_block(int(*fn)(RAMBlock*,void*),void*p){RAMBlock b={4096};return fn(&b,p);}
+static bool qemu_ram_is_migratable(RAMBlock*b){(void)b;return true;}
 #define IF_IDE 1
 static DriveInfo*drive_get(int type,int bus,int unit){assert(type==1&&bus==0&&unit==0);return &hdd;}
 static BlockBackend*blk_by_legacy_dinfo(DriveInfo*d){assert(d==&hdd);return &disk;}
@@ -71,11 +70,9 @@ static int qemu_savevm_state_libretro(QEMUFile*f,Error**e)
 {(void)e;assert(drain&&!running&&f->capacity>=sizeof(stream));memcpy(f->out,stream,sizeof(stream));f->used=sizeof(stream);saves++;return 0;}
 static size_t qemu_file_transferred(QEMUFile*f){return f->used;}
 static int qemu_fclose(QEMUFile*f){(void)f;return 0;}
-static MigrationIncomingState*migration_incoming_get_current(void){return &migration;}
 static void qemu_system_reset(unsigned reason){assert(reason==3&&lr_state_restoring()&&!running&&drain);}
 static int qemu_loadvm_state(QEMUFile*f,Error**e)
 {(void)e;assert(drain&&!running&&f->in&&f->capacity==sizeof(stream));loads++;return load_ok?0:-EINVAL;}
-static void migration_incoming_state_destroy(void){assert(migration.from_src_file);migration.from_src_file=NULL;}
 bool lr_doa3_cache_requested(void){return cache_requested;}
 bool lr_doa3_cache_state(LRDoa3CacheState*out){*out=live_cache;return true;}
 bool lr_doa3_cache_compatible(const LRDoa3CacheState*s){(void)s;return compatible_ok;}

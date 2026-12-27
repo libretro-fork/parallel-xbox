@@ -44,7 +44,6 @@
 #ifndef PIXMAN_MINIMAL_H
 #define PIXMAN_MINIMAL_H
 
-#define PIXMAN_TYPE_OTHER       0
 #define PIXMAN_TYPE_ARGB        2
 #define PIXMAN_TYPE_ABGR        3
 #define PIXMAN_TYPE_BGRA        8
@@ -61,15 +60,6 @@
         (((val >> (ofs)) & ((1 << (num)) - 1)) << ((val >> 22) & 3))
 
 #define PIXMAN_FORMAT_BPP(f)    PIXMAN_FORMAT_RESHIFT(f, 24, 8)
-#define PIXMAN_FORMAT_TYPE(f)   (((f) >> 16) & 0x3f)
-#define PIXMAN_FORMAT_A(f)      PIXMAN_FORMAT_RESHIFT(f, 12, 4)
-#define PIXMAN_FORMAT_R(f)      PIXMAN_FORMAT_RESHIFT(f, 8, 4)
-#define PIXMAN_FORMAT_G(f)      PIXMAN_FORMAT_RESHIFT(f, 4, 4)
-#define PIXMAN_FORMAT_B(f)      PIXMAN_FORMAT_RESHIFT(f, 0, 4)
-#define PIXMAN_FORMAT_DEPTH(f)  (PIXMAN_FORMAT_A(f) +   \
-                                 PIXMAN_FORMAT_R(f) +   \
-                                 PIXMAN_FORMAT_G(f) +   \
-                                 PIXMAN_FORMAT_B(f))
 
 typedef enum {
     /* 32bpp formats */
@@ -105,13 +95,6 @@ struct pixman_image {
     pixman_image_destroy_func_t destroy_func;
     void *destroy_data;
 };
-
-typedef struct pixman_color {
-    uint16_t    red;
-    uint16_t    green;
-    uint16_t    blue;
-    uint16_t    alpha;
-} pixman_color_t;
 
 static inline uint32_t *create_bits(pixman_format_code_t format,
                                     int width,
@@ -176,12 +159,6 @@ static inline pixman_image_t *pixman_image_create_bits(pixman_format_code_t form
                             width * DIV_ROUND_UP(PIXMAN_FORMAT_BPP(format), 8);
     i->ref_count = 1;
 
-    return i;
-}
-
-static inline pixman_image_t *pixman_image_ref(pixman_image_t *i)
-{
-    i->ref_count++;
     return i;
 }
 

@@ -32,9 +32,6 @@ static DirtyMemoryBlocks clients[DIRTY_MEMORY_NUM];
 static struct {void *dirty_memory[DIRTY_MEMORY_NUM];} ram_list;
 static int selected_mask=-1;
 static unsigned selected_loads,selected_seen;
-static bool emulate_xen;
-static unsigned xen_calls;
-static ram_addr_t expected_start,expected_length;
 static void *retro_atomic_load_acquire_ptr(void **p){
  assert(rcu_depth==1);
  if(selected_mask>=0){
@@ -46,8 +43,6 @@ static void *retro_atomic_load_acquire_ptr(void **p){
  return *p;
 }
 static void bitmap_set_atomic(unsigned long *w,unsigned long offset,unsigned long count){assert(rcu_depth==1&&offset+count<=DIRTY_MEMORY_BLOCK_SIZE);for(unsigned long i=0;i<count;i++)*w|=1ul<<(offset+i);}
-static bool xen_enabled(void){return emulate_xen;}
-static void xen_hvm_modified_memory(ram_addr_t a,ram_addr_t b){assert(!rcu_depth&&a==expected_start&&b==expected_length);xen_calls++;}
 static unsigned dirty_lookups;
 static bool test_bit(unsigned long offset,const unsigned long *words){dirty_lookups++;return !!(words[offset/(sizeof(unsigned long)*CHAR_BIT)]&(1ul<<(offset%(sizeof(unsigned long)*CHAR_BIT))));}
 static bool physical_memory_get_dirty_flag(ram_addr_t addr,unsigned client){dirty_lookups++;unsigned long p=(unsigned long)(addr>>12);assert(p<PAGES&&client<DIRTY_MEMORY_NUM);return !!(bits[client][p/DIRTY_MEMORY_BLOCK_SIZE]&(1ul<<(p%DIRTY_MEMORY_BLOCK_SIZE)));}
@@ -113,13 +108,11 @@ void physical_memory_set_dirty_range(ram_addr_t start,ram_addr_t length,uint8_t 
  DirtyMemoryBlocks moved[DIRTY_MEMORY_NUM];
  for(unsigned c=0;c<DIRTY_MEMORY_NUM;c++){moved[c]=clients[c];ram_list.dirty_memory[c]=&moved[c];}
  selected_mask=mask;selected_seen=selected_loads=0;
- unsigned before_locks=rcu_locks,before_xen=xen_calls;
- expected_start=start;expected_length=length;
+ unsigned before_locks=rcu_locks;
  physical_memory_set_dirty_range_impl(start,length,mask);
- assert(!rcu_depth && rcu_locks-before_locks==!!(mask||emulate_xen));
+ assert(!rcu_depth && rcu_locks-before_locks==!!mask);
  unsigned count=0;for(unsigned c=0;c<DIRTY_MEMORY_NUM;c++)count+=!!(mask&(1u<<c));
  assert(selected_loads==count && selected_seen==(mask&((1u<<DIRTY_MEMORY_NUM)-1)));
- assert(xen_calls-before_xen==emulate_xen);
  selected_mask=-1;
  for(unsigned c=0;c<DIRTY_MEMORY_NUM;c++)ram_list.dirty_memory[c]=&clients[c];
 }
@@ -140,7 +133,7 @@ int main(int argc,char **argv){
   unsigned need=0;do {need++;if(!(flags&(1u<<order[need-1])))break;}while(need<DIRTY_MEMORY_NUM);
   assert(dirty_lookups==need);
   assert(physical_memory_range_includes_clean(0,4096,(uint8_t)mask)==(mask&~flags));
-  physical_memory_clear_dirty_range(0,4096);for(unsigned c=0;c<DIRTY_MEMORY_NUM;c++)assert(!physical_memory_get_dirty_flag(0,c));cases++;
+  for(unsigned c=0;c<DIRTY_MEMORY_NUM;c++){physical_memory_test_and_clear_dirty(0,4096,c);assert(!physical_memory_get_dirty_flag(0,c));}cases++;
  }
  for(unsigned i=0;i<20000;i++){
   reset();hwaddr start=random32()%RAM_SIZE,length=1+random32()%(RAM_SIZE-start);unsigned mask=random32()&all;
@@ -151,16 +144,15 @@ int main(int argc,char **argv){
  /* Include unused mask bits, Xen notification and the legacy unaligned
   * zero-length behavior; these cannot be inferred from nonempty writes. */
  const hwaddr extra_lengths[]={0,1,4096,4097};
- for(unsigned mask=0;mask<256;mask++)for(unsigned xen=0;xen<2;xen++)
+ for(unsigned mask=0;mask<256;mask++)
  for(unsigned off=0;off<2;off++)for(unsigned l=0;l<ARRAY_SIZE(extra_lengths);l++){
-  reset();emulate_xen=xen;
+  reset();
   hwaddr start=DIRTY_MEMORY_BLOCK_SIZE*4096-1+off,length=extra_lengths[l];
   physical_memory_set_dirty_range(start,length,(uint8_t)mask);
   for(unsigned p=0;p<PAGES;p++)for(unsigned c=0;c<DIRTY_MEMORY_NUM;c++)
    assert(physical_memory_get_dirty_flag((hwaddr)p*4096,c)==(p>=start/4096&&p<TARGET_PAGE_ALIGN(start+length)/4096&&!!(mask&(1u<<c))));
   cases++;
  }
- emulate_xen=false;
  reset();PGRAPHVkState renderer={0};NV2AState d={.pgraph={&renderer},.vram=&ram,.vram_ptr=ram};renderer.storage_buffers[0].buffer=1;PvideoState s={.base=4080,.in_width=17,.in_height=7,.pitch=48,.format=1};unsigned uploads=0,skips=0;
  /* GPU bypass writes only dirty a live, overlapping cached source. */
  renderer.display.pvideo.upload_addr=4096;

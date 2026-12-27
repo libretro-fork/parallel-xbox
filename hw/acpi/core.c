@@ -23,14 +23,11 @@
 #include "qemu/timer.h"
 #include "hw/irq.h"
 #include "hw/acpi/acpi.h"
-#include "qemu/config-file.h"
 #include "qapi/error.h"
-#include "qapi/opts-visitor.h"
 #include "qapi/qapi-events-run-state.h"
 #include "qapi/qapi-visit-acpi.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
-#include "qemu/option.h"
 #include "system/runstate.h"
 #include "trace.h"
 
@@ -277,7 +274,6 @@ static void acpi_pm_cnt_write(void *opaque, hwaddr addr, uint64_t val,
             break;
         default:
             if (sus_typ == ar->pm1.cnt.s4_val) { /* S4 request */
-                qapi_event_send_suspend_disk();
                 qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
             }
             break;

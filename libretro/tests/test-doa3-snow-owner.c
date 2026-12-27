@@ -56,18 +56,14 @@ static MemoryRegion *address_space_translate(int *space, hwaddr physical, hwaddr
 static bool memory_region_is_ram(MemoryRegion *r)
 {
     (void)r;
-    return true;
+    return reject_kind != 2;
 }
 static bool memory_region_is_rom(MemoryRegion *r)
 {
     (void)r;
     return reject_kind == 1;
 }
-static bool memory_region_is_ram_device(MemoryRegion *r)
-{
-    (void)r;
-    return reject_kind == 2;
-}
+
 static void *memory_region_get_ram_ptr(MemoryRegion *r)
 {
     (void)r;

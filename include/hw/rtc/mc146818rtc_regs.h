@@ -34,7 +34,6 @@
 #define RTC_MINUTES_ALARM       3
 #define RTC_HOURS               4
 #define RTC_HOURS_ALARM         5
-#define RTC_ALARM_DONT_CARE    0xC0
 
 #define RTC_DAY_OF_WEEK         6
 #define RTC_DAY_OF_MONTH        7
@@ -46,9 +45,6 @@
 #define RTC_REG_C               12
 #define RTC_REG_D               13
 
-/* PC cmos mappings */
-#define RTC_CENTURY              0x32
-#define RTC_IBM_PS2_CENTURY_BYTE 0x37
 #define RTC_XBOX_CENTURY         0x7f
 
 #define REG_A_UIP 0x80

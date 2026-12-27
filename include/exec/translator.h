@@ -57,7 +57,6 @@ typedef enum DisasJumpType {
  * @is_jmp: What instruction to disassemble next.
  * @num_insns: Number of translated instructions (including current).
  * @max_insns: Maximum number of instructions to be translated in this TB.
- * @plugin_enabled: TCG plugin enabled in this TB.
  * @fake_insn: True if translator_fake_ldb used.
  * @insn_start: The last op emitted by the insn_start hook,
  *              which is expected to be INDEX_op_insn_start.
@@ -71,7 +70,6 @@ struct DisasContextBase {
     DisasJumpType is_jmp;
     int num_insns;
     int max_insns;
-    bool plugin_enabled;
     bool fake_insn;
     uint8_t code_mmuidx;
     struct TCGOp *insn_start;
@@ -181,8 +179,6 @@ uint16_t translator_lduw_end(CPUArchState *env, DisasContextBase *db,
                              vaddr pc, MemOp endian);
 uint32_t translator_ldl_end(CPUArchState *env, DisasContextBase *db,
                             vaddr pc, MemOp endian);
-uint64_t translator_ldq_end(CPUArchState *env, DisasContextBase *db,
-                            vaddr pc, MemOp endian);
 
 #ifdef COMPILING_PER_TARGET
 static inline uint16_t
@@ -197,32 +193,6 @@ translator_ldl(CPUArchState *env, DisasContextBase *db, vaddr pc)
     return translator_ldl_end(env, db, pc, MO_TE);
 }
 
-static inline uint64_t
-translator_ldq(CPUArchState *env, DisasContextBase *db, vaddr pc)
-{
-    return translator_ldq_end(env, db, pc, MO_TE);
-}
-
-static inline uint16_t
-translator_lduw_swap(CPUArchState *env, DisasContextBase *db,
-                     vaddr pc, bool do_swap)
-{
-    return translator_lduw_end(env, db, pc, MO_TE ^ (do_swap * MO_BSWAP));
-}
-
-static inline uint32_t
-translator_ldl_swap(CPUArchState *env, DisasContextBase *db,
-                    vaddr pc, bool do_swap)
-{
-    return translator_ldl_end(env, db, pc, MO_TE ^ (do_swap * MO_BSWAP));
-}
-
-static inline uint64_t
-translator_ldq_swap(CPUArchState *env, DisasContextBase *db,
-                    vaddr pc, bool do_swap)
-{
-    return translator_ldq_end(env, db, pc, MO_TE ^ (do_swap * MO_BSWAP));
-}
 #endif /* COMPILING_PER_TARGET */
 
 /**
@@ -236,8 +206,6 @@ translator_ldq_swap(CPUArchState *env, DisasContextBase *db,
  * All bytes must have been read during translation.
  * Return true on success or false on failure.
  */
-bool translator_st(const DisasContextBase *db, void *dest,
-                   vaddr addr, size_t len);
 
 /**
  * translator_st_len
@@ -246,7 +214,6 @@ bool translator_st(const DisasContextBase *db, void *dest,
  * Return the number of bytes available to copy from the
  * current translation block with translator_st.
  */
-size_t translator_st_len(const DisasContextBase *db);
 
 /**
  * translator_is_same_page

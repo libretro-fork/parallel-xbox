@@ -790,7 +790,9 @@ after every frame of the GP program, the tone comes through the GP DSP
 whole on the interpreter and on the JIT, the interpreter does not fall behind on a heavy program, and
 the JIT's state survives a savestate; savestates, loads and resets between
 frames, and right after a load the guest's RAM is byte for byte what it was
-when the state was saved, in the same process and in another one.
+when the state was saved, in the same process and in another one. The state's
+sections have the names, order, versions and sizes of older cores'
+(`test-state-sections.py`), whose states must go on loading.
 
 The harness's options are listed at the top of `harness.c`.
 
@@ -1852,8 +1854,6 @@ The POSIX core now uses direct GSource descriptor registration/check/dispatch. T
 
 `test-dma-retry.py CHECKOUT [CC]` compiles production DMA retry registration/cancellation, release publication and teardown against a coalescing atomic BH scheduler model. Real libretro-common threads force four first-registration/release windows, cancel while a releasing thread is paused before enqueue, retire queued callbacks before freeing their opaque AddressSpace, and race 20,000 registrations/releases. Notification BH allocation must remain lazy; callbacks/list operations stay on the owner. `DMA_RETRY_CFLAGS`, `DMA_RETRY_BINARY` and `DMA_RETRY_SKIP_RUN` support sanitizers/native builds. Actual BH queue behavior remains covered by full-core integration.
 
-`test-win-path-root.py CHECKOUT [CC]` checks production Windows root parsing on portable cases under sanitizers. Native Windows also compares 20,044 ASCII/UTF-8, drive, UNC and extended-prefix cases with the former PathCchSkipRoot implementation, resolved dynamically by the test when available. The core itself no longer imports PathCch or allocates/converts a wide path for resource relocation. `WIN_ROOT_CFLAGS`, `WIN_ROOT_BINARY` and `WIN_ROOT_SKIP_RUN` support cross-builds.
-
 `test-gl-dispatch-win32.py` builds a real WGL fixture (OpenGL 4 required).
 Run its frontend and native modes as separate processes. It verifies common
 resolution, native-only setup with no frontend GL context, shared buffer
@@ -2222,8 +2222,6 @@ FIFO acknowledgement. Presentation consumes the latest claimed publication or
 duplicates the previous image. GL also publishes renderer-composed images without
 CPU acknowledgement; legacy Vulkan interop still acknowledges frame end synchronously. `test-frame-completion.py` covers all four Vulkan flag
 combinations, including an owner that remains busy in the asynchronous path.
-
-`test-null-chardev.py CHECKOUT [CC]` runs the production sink and generic write/log paths through 960 combinations of short writes, retry/error handling, best-effort logging and zero-length requests. Unlogged null sinks take no locks and never read the payload; logged or real backends preserve their existing behavior. NULL source/INT_MAX and negative-length cases are covered. `NULL_CHARDEV_CFLAGS`, `NULL_CHARDEV_BINARY` and `NULL_CHARDEV_SKIP_RUN=1` support sanitized and native fixtures.
 
 OpenGL presentation receives width/height with the acquired resolved texture.
 The display slot already includes scanout clipping and internal-resolution

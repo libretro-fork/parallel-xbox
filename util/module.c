@@ -17,7 +17,6 @@
 #include "qemu/queue.h"
 #include "qemu/module.h"
 #include "qemu/cutils.h"
-#include "qemu/config-file.h"
 #include "qapi/error.h"
 #include "trace.h"
 
@@ -33,8 +32,6 @@ typedef QTAILQ_HEAD(, ModuleEntry) ModuleTypeList;
 static ModuleTypeList init_type_list[MODULE_INIT_MAX];
 static bool modules_init_done[MODULE_INIT_MAX];
 
-static ModuleTypeList dso_init_list;
-
 static void init_lists(void)
 {
     static int inited;
@@ -47,8 +44,6 @@ static void init_lists(void)
     for (i = 0; i < MODULE_INIT_MAX; i++) {
         QTAILQ_INIT(&init_type_list[i]);
     }
-
-    QTAILQ_INIT(&dso_init_list);
 
     inited = 1;
 }
@@ -92,11 +87,3 @@ void module_call_init(module_init_type type)
 
     modules_init_done[type] = true;
 }
-
-
-void module_allow_arch(const char *arch) {}
-void qemu_load_module_for_opts(const char *group) {}
-int module_load(const char *prefix, const char *name, Error **errp) { return 2; }
-int module_load_qom(const char *type, Error **errp) { return 2; }
-void module_load_qom_all(void) {}
-

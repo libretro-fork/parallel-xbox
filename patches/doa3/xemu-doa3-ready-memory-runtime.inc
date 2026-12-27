@@ -16,7 +16,7 @@ static bool ready_memory_ram(void *opaque,uint32_t pa,unsigned n,bool write,uint
     Doa3ReadyMemory *m=opaque;
     MemoryRegionSection s=memory_region_find(get_system_memory(),pa,n);
     bool ok=s.mr==m->ram && s.mr && memory_region_is_ram(s.mr) &&
-        !memory_region_is_rom(s.mr) && !memory_region_is_ram_device(s.mr) &&
+        !memory_region_is_rom(s.mr) &&
         (!write || !s.readonly) && int128_get64(s.size)>=n;
     if(ok) {
         uintptr_t h=(uintptr_t)memory_region_get_ram_ptr(s.mr)+s.offset_within_region;
@@ -33,8 +33,7 @@ static bool ready_memory_init(Doa3ReadyMemory *m,CPUState *cpu,uint64_t epoch)
     if(ram!=0x4000000 && ram!=0x8000000)return false;
     memset(m,0,sizeof(*m));m->cpu=cpu;
     MemoryRegionSection s=memory_region_find(get_system_memory(),0,ram);
-    if(!s.mr || !memory_region_is_ram(s.mr) || memory_region_is_rom(s.mr) ||
-       memory_region_is_ram_device(s.mr) || s.offset_within_region ||
+    if(!s.mr || !memory_region_is_ram(s.mr) || memory_region_is_rom(s.mr) || s.offset_within_region ||
        int128_get64(s.size)<ram) {
         if(s.mr)memory_region_unref(s.mr);
         return false;

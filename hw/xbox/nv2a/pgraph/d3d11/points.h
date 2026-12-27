@@ -6,8 +6,8 @@
  */
 #ifndef HW_XBOX_NV2A_PGRAPH_D3D11_POINTS_H
 #define HW_XBOX_NV2A_PGRAPH_D3D11_POINTS_H
-
 #include "qemu/mstring.h"
+
 
 /* Direct3D draws a point one pixel wide and has no point coordinates. A
  * point is drawn as an instance of four vertices instead (draw.c): the

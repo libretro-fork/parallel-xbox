@@ -23,37 +23,26 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/main-loop.h"
 #include "block/block.h"
-#include "block/export.h"
-#include "chardev/char.h"
 #include "exec/cpu-common.h"
 #include "hw/boards.h"
 #include "hw/resettable.h"
-#include "migration/misc.h"
-#include "migration/postcopy-ram.h"
-#include "monitor/monitor.h"
 #include "net/net.h"
-#include "net/vhost_net.h"
 #include "qapi/error.h"
 #include "qapi/qapi-commands-run-state.h"
 #include "qapi/qapi-events-run-state.h"
-#include "qemu/accel.h"
 #include "qemu/error-report.h"
-#include "qemu/job.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "qemu/sockets.h"
 #include "qemu/timer.h"
 #include <retro_atomic.h>
 #include "qom/object.h"
-#include "qom/object_interfaces.h"
 #include "system/cpus.h"
-#include "system/qtest.h"
 #include "system/reset.h"
 #include "system/runstate.h"
-#include "system/runstate-action.h"
 #include "system/system.h"
-#include "system/tpm.h"
 #include "trace.h"
 #include "ui/libretro-core.h"
 
@@ -254,55 +243,22 @@ void qemu_system_vmstop_request(RunState state)
 
 struct VMChangeStateEntry {
     VMChangeStateHandler *cb;
-    VMChangeStateHandler *prepare_cb;
-    VMChangeStateHandlerWithRet *cb_ret;
     void *opaque;
     QTAILQ_ENTRY(VMChangeStateEntry) entries;
-    int priority;
 };
 
 static QTAILQ_HEAD(, VMChangeStateEntry) vm_change_state_head =
     QTAILQ_HEAD_INITIALIZER(vm_change_state_head);
 
-VMChangeStateEntry *qemu_add_vm_change_state_handler_prio(
-        VMChangeStateHandler *cb, void *opaque, int priority)
-{
-    return qemu_add_vm_change_state_handler_prio_full(cb, NULL, NULL,
-                                                      opaque, priority);
-}
-
-VMChangeStateEntry *
-qemu_add_vm_change_state_handler_prio_full(VMChangeStateHandler *cb,
-                                           VMChangeStateHandler *prepare_cb,
-                                           VMChangeStateHandlerWithRet *cb_ret,
-                                           void *opaque, int priority)
-{
-    VMChangeStateEntry *e;
-    VMChangeStateEntry *other;
-
-    e = g_malloc0(sizeof(*e));
-    e->cb = cb;
-    e->prepare_cb = prepare_cb;
-    e->cb_ret = cb_ret;
-    e->opaque = opaque;
-    e->priority = priority;
-
-    /* Keep list sorted in ascending priority order */
-    QTAILQ_FOREACH(other, &vm_change_state_head, entries) {
-        if (priority < other->priority) {
-            QTAILQ_INSERT_BEFORE(other, e, entries);
-            return e;
-        }
-    }
-
-    QTAILQ_INSERT_TAIL(&vm_change_state_head, e, entries);
-    return e;
-}
-
 VMChangeStateEntry *qemu_add_vm_change_state_handler(VMChangeStateHandler *cb,
                                                      void *opaque)
 {
-    return qemu_add_vm_change_state_handler_prio(cb, opaque, 0);
+    VMChangeStateEntry *e = g_malloc0(sizeof(*e));
+
+    e->cb = cb;
+    e->opaque = opaque;
+    QTAILQ_INSERT_TAIL(&vm_change_state_head, e, entries);
+    return e;
 }
 
 void qemu_del_vm_change_state_handler(VMChangeStateEntry *e)
@@ -311,63 +267,27 @@ void qemu_del_vm_change_state_handler(VMChangeStateEntry *e)
     g_free(e);
 }
 
-int vm_state_notify(bool running, RunState state)
+void vm_state_notify(bool running, RunState state)
 {
     VMChangeStateEntry *e, *next;
-    int ret = 0;
 
     trace_vm_state_notify(running, state, RunState_str(state));
 
     if (running) {
         QTAILQ_FOREACH_SAFE(e, &vm_change_state_head, entries, next) {
-            if (e->prepare_cb) {
-                e->prepare_cb(e->opaque, running, state);
-            }
-        }
-
-        QTAILQ_FOREACH_SAFE(e, &vm_change_state_head, entries, next) {
-            if (e->cb) {
-                e->cb(e->opaque, running, state);
-            } else if (e->cb_ret) {
-                /*
-                 * Here ignore the return value of cb_ret because
-                 * we only care about the stopping the device during
-                 * the VM live migration to indicate whether the
-                 * connection between qemu and backend is normal.
-                 */
-                e->cb_ret(e->opaque, running, state);
-            }
+            e->cb(e->opaque, running, state);
         }
     } else {
         QTAILQ_FOREACH_REVERSE_SAFE(e, &vm_change_state_head, entries, next) {
-            if (e->prepare_cb) {
-                e->prepare_cb(e->opaque, running, state);
-            }
-        }
-
-        QTAILQ_FOREACH_REVERSE_SAFE(e, &vm_change_state_head, entries, next) {
-            if (e->cb) {
-                e->cb(e->opaque, running, state);
-            } else if (e->cb_ret) {
-                /*
-                 * We should execute all registered callbacks even if
-                 * one of them returns failure, otherwise, some cleanup
-                 * work of the device will be skipped.
-                 */
-                ret |= e->cb_ret(e->opaque, running, state);
-            }
+            e->cb(e->opaque, running, state);
         }
     }
-    return ret;
 }
 
 static ShutdownCause reset_requested;
 static retro_atomic_int_t shutdown_requested;   /* ShutdownCause */
-static int shutdown_signal;
 static bool force_shutdown;
-static pid_t shutdown_pid;
 static int powerdown_requested;
-static int debug_requested;
 static int suspend_requested;
 static WakeupReason wakeup_reason;
 static NotifierList powerdown_notifiers =
@@ -427,13 +347,6 @@ static int qemu_powerdown_requested(void)
     return r;
 }
 
-static int qemu_debug_requested(void)
-{
-    int r = debug_requested;
-    debug_requested = 0;
-    return r;
-}
-
 /*
  * Reset the VM. Issue an event unless @reason is SHUTDOWN_CAUSE_NONE.
  */
@@ -443,8 +356,6 @@ void qemu_system_reset(ShutdownCause reason)
     ResetType type;
 
     mc = current_machine ? MACHINE_GET_CLASS(current_machine) : NULL;
-
-    cpu_synchronize_all_states();
 
     switch (reason) {
     case SHUTDOWN_CAUSE_SNAPSHOT_LOAD:
@@ -457,27 +368,6 @@ void qemu_system_reset(ShutdownCause reason)
         mc->reset(current_machine, type);
     } else {
         qemu_devices_reset(type);
-    }
-    switch (reason) {
-    case SHUTDOWN_CAUSE_NONE:
-    case SHUTDOWN_CAUSE_SUBSYSTEM_RESET:
-    case SHUTDOWN_CAUSE_SNAPSHOT_LOAD:
-        break;
-    default:
-        qapi_event_send_reset(shutdown_caused_by_guest(reason), reason);
-    }
-
-    /*
-     * Some boards use the machine reset callback to point CPUs to the firmware
-     * entry point.  Assume that this is not the case for boards that support
-     * non-resettable CPUs (currently used only for confidential guests), in
-     * which case cpu_synchronize_all_post_init() is enough because
-     * it does _more_  than cpu_synchronize_all_post_reset().
-     */
-    if (cpus_are_resettable()) {
-        cpu_synchronize_all_post_reset();
-    } else {
-        assert(runstate_check(RUN_STATE_PRELAUNCH));
     }
 
     vm_set_suspended(false);
@@ -492,22 +382,14 @@ static void qemu_system_wakeup(void)
 
     mc = current_machine ? MACHINE_GET_CLASS(current_machine) : NULL;
 
-    if (mc && mc->wakeup) {
-        mc->wakeup(current_machine);
+    if (mc) {
+        mc->reset(current_machine, RESET_TYPE_WAKEUP);
     }
 }
 
 void qemu_system_reset_request(ShutdownCause reason)
 {
-    if (reboot_action == REBOOT_ACTION_SHUTDOWN &&
-        reason != SHUTDOWN_CAUSE_SUBSYSTEM_RESET) {
-        retro_atomic_store_relaxed_int(&shutdown_requested, reason);
-    } else if (!cpus_are_resettable()) {
-        error_report("cpus are not resettable, terminating");
-        retro_atomic_store_relaxed_int(&shutdown_requested, reason);
-    } else {
-        reset_requested = reason;
-    }
+    reset_requested = reason;
     cpu_stop_current();
     qemu_notify_event();
 }
@@ -517,7 +399,6 @@ static void qemu_system_suspend(void)
     pause_all_vcpus();
     notifier_list_notify(&suspend_notifiers, NULL);
     runstate_set(RUN_STATE_SUSPENDED);
-    qapi_event_send_suspend();
 }
 
 void qemu_system_suspend_request(void)
@@ -573,20 +454,6 @@ void qemu_register_wakeup_support(void)
     wakeup_suspend_enabled = true;
 }
 
-void qemu_system_killed(int signal, pid_t pid)
-{
-    shutdown_signal = signal;
-    shutdown_pid = pid;
-    shutdown_action = SHUTDOWN_ACTION_POWEROFF;
-
-    /* Cannot call qemu_system_shutdown_request directly because
-     * we are in a signal handler.
-     */
-    retro_atomic_store_relaxed_int(&shutdown_requested, SHUTDOWN_CAUSE_HOST_SIGNAL);
-    force_shutdown = true;
-    qemu_notify_event();
-}
-
 void qemu_system_shutdown_request(ShutdownCause reason)
 {
     trace_qemu_system_shutdown_request(reason);
@@ -599,20 +466,12 @@ void qemu_system_shutdown_request(ShutdownCause reason)
 
 static void qemu_system_powerdown(void)
 {
-    qapi_event_send_powerdown();
     notifier_list_notify(&powerdown_notifiers, NULL);
 }
 
 static void qemu_system_shutdown(ShutdownCause cause)
 {
-    qapi_event_send_shutdown(shutdown_caused_by_guest(cause), cause);
     notifier_list_notify(&shutdown_notifiers, &cause);
-}
-
-void qemu_system_debug_request(void)
-{
-    debug_requested = 1;
-    qemu_notify_event();
 }
 
 /*
@@ -627,9 +486,6 @@ bool qemu_libretro_handle_requests(void)
     ShutdownCause request;
     bool shutdown = false;
 
-    if (qemu_debug_requested()) {
-        vm_stop(RUN_STATE_DEBUG);
-    }
     if (qemu_suspend_requested()) {
         qemu_system_suspend();
     }
@@ -656,7 +512,6 @@ bool qemu_libretro_handle_requests(void)
         notifier_list_notify(&wakeup_notifiers, &wakeup_reason);
         wakeup_reason = QEMU_WAKEUP_REASON_NONE;
         resume_all_vcpus();
-        qapi_event_send_wakeup();
     }
     if (qemu_powerdown_requested()) {
         qemu_system_powerdown();
@@ -670,11 +525,6 @@ bool qemu_libretro_handle_requests(void)
 void qemu_add_exit_notifier(Notifier *notify)
 {
     notifier_list_add(&exit_notifiers, notify);
-}
-
-void qemu_remove_exit_notifier(Notifier *notify)
-{
-    notifier_remove(notify);
 }
 
 /* Whether the process is on its way out with this thread its only one.
@@ -713,7 +563,6 @@ void qemu_init_subsystems(void)
 
     os_set_line_buffering();
 
-    module_call_init(MODULE_INIT_TRACE);
 
     qemu_init_cpu_list();
     qemu_init_cpu_loop();
@@ -729,8 +578,6 @@ void qemu_init_subsystems(void)
 
     os_setup_early_signal_handling();
 
-    bdrv_init_with_whitelist();
     socket_init();
 }
-
 

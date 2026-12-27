@@ -44,8 +44,8 @@ uint64_t pbus_read(void *opaque, hwaddr addr, unsigned int size)
     uint64_t r = 0;
     uint32_t cfg_addr;
     if (pbus_pci_mirror_offset(addr, &cfg_addr)) {
-        r = pci_host_config_read_common(d, cfg_addr, PCI_CONFIG_SPACE_SIZE,
-                                        size);
+        r = d->config_read(d, cfg_addr,
+                           MIN(size, PCI_CONFIG_SPACE_SIZE - cfg_addr));
     }
 
 
@@ -61,7 +61,7 @@ void pbus_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size)
 
     uint32_t cfg_addr;
     if (pbus_pci_mirror_offset(addr, &cfg_addr)) {
-        pci_host_config_write_common(d, cfg_addr, PCI_CONFIG_SPACE_SIZE,
-                                     (uint32_t)val, size);
+        d->config_write(d, cfg_addr, (uint32_t)val,
+                        MIN(size, PCI_CONFIG_SPACE_SIZE - cfg_addr));
     }
 }

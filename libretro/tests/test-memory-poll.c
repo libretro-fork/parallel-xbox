@@ -29,7 +29,6 @@ static unsigned variant;
 static bool code_fault,data_fault,code_device,data_device,short_code,short_data;
 static void rcu_end(unsigned *p){(void)p;assert(rcu_depth);rcu_depth--;}
 #define RCU_READ_LOCK_GUARD() unsigned guard __attribute__((cleanup(rcu_end)))=++rcu_depth
-static void cpu_synchronize_state(CPUState *cpu){(void)cpu;assert(rcu_depth);}
 static hwaddr cpu_get_phys_page_attrs_debug(CPUState *cpu,uint32_t page,MemTxAttrs *attrs){
     (void)cpu;assert(rcu_depth);probes++;attrs->asidx=1;
     if((page==(code_va&TARGET_PAGE_MASK)&&code_fault)||(page==(data_va&TARGET_PAGE_MASK)&&data_fault))return (hwaddr)-1;
@@ -45,8 +44,8 @@ static MemoryRegion *address_space_translate(void *as,hwaddr addr,hwaddr *offset
     else region.ram=false;
     return &region;
 }
-static bool memory_region_is_ram(MemoryRegion *r){return r->ram;}
-static bool memory_region_is_ram_device(MemoryRegion *r){return r->device;}
+static bool memory_region_is_ram(MemoryRegion *r){return r->ram && !r->device;}
+
 #define BP_MEM_READ 1
 static uint64_t memory_region_get_ram_addr(MemoryRegion*r){assert(rcu_depth && r->ram && !r->device);return 0;}
 static void mem_check_access_callback_ramaddr(CPUState*cpu,uint64_t addr,uint64_t len,int flags){(void)cpu;(void)addr;assert(rcu_depth && len && flags==BP_MEM_READ);}

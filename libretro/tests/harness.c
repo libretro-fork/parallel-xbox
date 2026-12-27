@@ -84,7 +84,9 @@
  *                       its vertical blanks). A guest that a slow host
  *                       GPU made miss some is then looked at where its
  *                       work is, not where it would have been. Runs go on
- *                       until the count reaches --frames, 1800 more at most
+ *                       until the count reaches --frames, 1800 more at most.
+ *                       --save and --load go by it too; a load takes the
+ *                       guest back, the count goes on from where it was
  *     --strict          exit 1 unless every run gave one frame's worth of
  *                       audio in one batch and a video call, none of them
  *                       ending in silence after sound (samples run short)
@@ -915,6 +917,7 @@ static int hash_video;
 /* --guest-frames: where the guest counts its frames, and the count to end at */
 static long guest_clock_addr = -1;
 static int guest_target;
+static int guest_skip; /* what loads took the guest's count back by */
 static unsigned char pixel_done[64];
 #define MAX_SHOTS 1024
 static int shot_at[MAX_SHOTS], nshots;
@@ -925,6 +928,15 @@ static const char *shot_path[MAX_SHOTS];
 static int shots_shown;
 static unsigned char *shown_pic;
 static unsigned shown_w, shown_h;
+
+static int guest_clock(const unsigned char *ram, size_t size)
+{
+   if (!ram || (size_t)guest_clock_addr + 4 > size)
+      return -1;
+   ram += guest_clock_addr;
+   return (int)(ram[0] | (ram[1] << 8) | (ram[2] << 16)
+         | ((unsigned)ram[3] << 24)) + guest_skip;
+}
 
 static void shown_keep(const unsigned char *px, unsigned w, unsigned h,
       int bottom_up)
@@ -2940,6 +2952,7 @@ int main(int argc, char **argv)
    int prof_from = 0, prof_until = 0;
 #endif
    int frames = 600, realtime = 0, rt_runs = -1, die_after = -1, i;
+   int save_guest = -1, load_guest = -1;
    int save_at = -1, load_at = -1, load2_at = -1, load_every = 0, reset_at = -1, reload_at = -1;
    int runahead = 0;
    void *ra_state = NULL;
@@ -3313,6 +3326,9 @@ int main(int argc, char **argv)
    {
       guest_target = frames;
       frames += 1800;
+      save_guest = save_at;
+      load_guest = load_at;
+      save_at = load_at = -1;
    }
    for (run_no = 0; run_no < frames; run_no++)
    {
@@ -3333,16 +3349,23 @@ int main(int argc, char **argv)
       int clock = run_no;
       if (guest_clock_addr >= 0)
       {
-         const unsigned char *ram = (const unsigned char *)
-            p_mem_data(RETRO_MEMORY_SYSTEM_RAM);
-         if (ram && (size_t)guest_clock_addr + 4
-               <= p_mem_size(RETRO_MEMORY_SYSTEM_RAM))
-            clock = (int)(ram[guest_clock_addr]
-                  | (ram[guest_clock_addr + 1] << 8)
-                  | (ram[guest_clock_addr + 2] << 16)
-                  | ((unsigned)ram[guest_clock_addr + 3] << 24));
+         int count = guest_clock((const unsigned char *)
+               p_mem_data(RETRO_MEMORY_SYSTEM_RAM),
+               p_mem_size(RETRO_MEMORY_SYSTEM_RAM));
+         if (count >= 0)
+            clock = count;
          if (clock >= guest_target)
             break;
+         if (save_guest >= 0 && clock >= save_guest)
+         {
+            save_guest = -1;
+            save_at = run_no;
+         }
+         if (load_guest >= 0 && clock >= load_guest)
+         {
+            load_guest = -1;
+            load_at = run_no;
+         }
       }
       run_no_cb = clock;
       stick_on = stick_len && run_no >= stick_first &&
@@ -3398,6 +3421,10 @@ int main(int argc, char **argv)
                (now_us() - t) / 1000.0);
          if (!ok)
             fail = 1;
+         if (guest_clock_addr >= 0)
+            guest_skip += clock - guest_clock((const unsigned char *)
+                  p_mem_data(RETRO_MEMORY_SYSTEM_RAM),
+                  p_mem_size(RETRO_MEMORY_SYSTEM_RAM));
          if (verify_load)
          {
             size_t n = p_mem_size(RETRO_MEMORY_SYSTEM_RAM);

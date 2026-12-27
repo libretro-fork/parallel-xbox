@@ -93,16 +93,13 @@ static MemoryRegion *address_space_translate(int *space, hwaddr physical,
 }
 static bool memory_region_is_ram(MemoryRegion *r)
 {
-    return r->ram;
+    return r->ram && !r->device;
 }
 static bool memory_region_is_rom(MemoryRegion *r)
 {
     return r->rom;
 }
-static bool memory_region_is_ram_device(MemoryRegion *r)
-{
-    return r->device;
-}
+
 static void *memory_region_get_ram_ptr(MemoryRegion *r)
 {
     assert(r->ram && !r->rom && !r->device);

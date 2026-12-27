@@ -28,7 +28,6 @@
 #include "tcg/helper-tcg.h"
 #include "hw/i386/apic.h"
 #include "system/cpus.h"
-#include "system/hw_accel.h"
 #include "qemu/rcu.h"
 #include "exec/target_page.h"
 #include "exec/translation-block.h"
@@ -52,7 +51,6 @@ static const uint8_t *lr_idle_ram_ptr(CPUState *cpu, uint32_t addr, size_t len)
     if (!len || len > TARGET_PAGE_SIZE - (addr & ~TARGET_PAGE_MASK)) {
         return NULL;
     }
-    cpu_synchronize_state(cpu);
     phys = cpu_get_phys_page_attrs_debug(cpu, addr & TARGET_PAGE_MASK, &attrs);
     if (phys == (hwaddr)-1) {
         return NULL;
@@ -61,8 +59,7 @@ static const uint8_t *lr_idle_ram_ptr(CPUState *cpu, uint32_t addr, size_t len)
     mr = address_space_translate(cpu_get_address_space(cpu,
                                     cpu_asidx_from_attrs(cpu, attrs)),
                                  phys, &offset, &available, false, attrs);
-    if (available < len || !memory_region_is_ram(mr) ||
-        memory_region_is_ram_device(mr)) {
+    if (available < len || !memory_region_is_ram(mr)) {
         return NULL;
     }
     mem_check_access_callback_ramaddr(cpu,memory_region_get_ram_addr(mr)+offset,len,BP_MEM_READ);
@@ -282,65 +279,21 @@ target_ulong helper_inl(CPUX86State *env, uint32_t port)
                              cpu_get_mem_attrs(env), NULL));
 }
 
-target_ulong helper_read_cr8(CPUX86State *env)
-{
-    if (!(env->hflags2 & HF2_VINTR_MASK)) {
-        return cpu_get_apic_tpr(env_archcpu(env)->apic_state);
-    } else {
-        return env->int_ctl & V_TPR_MASK;
-    }
-}
-
 void helper_write_crN(CPUX86State *env, int reg, target_ulong t0)
 {
     switch (reg) {
     case 0:
-        /*
-        * If we reach this point, the CR0 write intercept is disabled.
-        * But we could still exit if the hypervisor has requested the selective
-        * intercept for bits other than TS and MP
-        */
-        if (cpu_svm_has_intercept(env, SVM_EXIT_CR0_SEL_WRITE) &&
-            ((env->cr[0] ^ t0) & ~(CR0_TS_MASK | CR0_MP_MASK))) {
-            cpu_vmexit(env, SVM_EXIT_CR0_SEL_WRITE, 0, GETPC());
-        }
         cpu_x86_update_cr0(env, t0);
         break;
     case 3:
-        if ((env->efer & MSR_EFER_LMA) &&
-                (t0 & ((~0ULL) << env_archcpu(env)->phys_bits))) {
-            cpu_vmexit(env, SVM_EXIT_ERR, 0, GETPC());
-        }
-        if (!(env->efer & MSR_EFER_LMA)) {
-            t0 &= 0xffffffffUL;
-        }
+        t0 &= 0xffffffffUL;
         cpu_x86_update_cr3(env, t0);
         break;
     case 4:
-        if (t0 & cr4_reserved_bits(env)) {
-            cpu_vmexit(env, SVM_EXIT_ERR, 0, GETPC());
-        }
-        if (((t0 ^ env->cr[4]) & CR4_LA57_MASK) &&
-            (env->hflags & HF_CS64_MASK)) {
-            raise_exception_ra(env, EXCP0D_GPF, GETPC());
+        if (t0 & CR4_RESERVED_MASK) {
+            raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
         }
         cpu_x86_update_cr4(env, t0);
-        break;
-    case 8:
-        if (!(env->hflags2 & HF2_VINTR_MASK)) {
-            {
-                BQL_LOCK_GUARD();
-                cpu_set_apic_tpr(env_archcpu(env)->apic_state, t0);
-            }
-        }
-        env->int_ctl = (env->int_ctl & ~V_TPR_MASK) | (t0 & V_TPR_MASK);
-
-        CPUState *cs = env_cpu(env);
-        if (ctl_has_irq(env)) {
-            cpu_interrupt(cs, CPU_INTERRUPT_VIRQ);
-        } else {
-            cpu_reset_interrupt(cs, CPU_INTERRUPT_VIRQ);
-        }
         break;
     default:
         env->cr[reg] = t0;
@@ -351,9 +304,6 @@ void helper_write_crN(CPUX86State *env, int reg, target_ulong t0)
 void helper_wrmsr(CPUX86State *env)
 {
     uint64_t val;
-    CPUState *cs = env_cpu(env);
-
-    cpu_svm_check_intercept_param(env, SVM_EXIT_MSR, 1, GETPC());
 
     val = ((uint32_t)env->regs[R_EAX]) |
         ((uint64_t)((uint32_t)env->regs[R_EDX]) << 32);
@@ -382,71 +332,11 @@ void helper_wrmsr(CPUX86State *env)
         break;
     }
     case MSR_EFER:
-        {
-            uint64_t update_mask;
-
-            update_mask = 0;
-            if (env->features[FEAT_8000_0001_EDX] & CPUID_EXT2_SYSCALL) {
-                update_mask |= MSR_EFER_SCE;
-            }
-            if (env->features[FEAT_8000_0001_EDX] & CPUID_EXT2_LM) {
-                update_mask |= MSR_EFER_LME;
-            }
-            if (env->features[FEAT_8000_0001_EDX] & CPUID_EXT2_FFXSR) {
-                update_mask |= MSR_EFER_FFXSR;
-            }
-            if (env->features[FEAT_8000_0001_EDX] & CPUID_EXT2_NX) {
-                update_mask |= MSR_EFER_NXE;
-            }
-            if (env->features[FEAT_8000_0001_ECX] & CPUID_EXT3_SVM) {
-                update_mask |= MSR_EFER_SVME;
-            }
-            if (env->features[FEAT_8000_0001_EDX] & CPUID_EXT2_FFXSR) {
-                update_mask |= MSR_EFER_FFXSR;
-            }
-            cpu_load_efer(env, (env->efer & ~update_mask) |
-                          (val & update_mask));
-        }
-        break;
-    case MSR_STAR:
-        env->star = val;
+        /* no extended features: no bit of it can change */
         break;
     case MSR_PAT:
         env->pat = val;
         break;
-    case MSR_IA32_PKRS:
-        if (val & 0xFFFFFFFF00000000ull) {
-            goto error;
-        }
-        env->pkrs = val;
-        tlb_flush(cs);
-        break;
-    case MSR_VM_HSAVE_PA:
-        if (val & (0xfff | ((~0ULL) << env_archcpu(env)->phys_bits))) {
-            goto error;
-        }
-        env->vm_hsave = val;
-        break;
-#ifdef TARGET_X86_64
-    case MSR_LSTAR:
-        env->lstar = val;
-        break;
-    case MSR_CSTAR:
-        env->cstar = val;
-        break;
-    case MSR_FMASK:
-        env->fmask = val;
-        break;
-    case MSR_FSBASE:
-        env->segs[R_FS].base = val;
-        break;
-    case MSR_GSBASE:
-        env->segs[R_GS].base = val;
-        break;
-    case MSR_KERNELGSBASE:
-        env->kernelgsbase = val;
-        break;
-#endif
     case MSR_MTRRphysBase(0):
     case MSR_MTRRphysBase(1):
     case MSR_MTRRphysBase(2):
@@ -501,32 +391,12 @@ void helper_wrmsr(CPUX86State *env)
             env->mcg_ctl = val;
         }
         break;
-    case MSR_TSC_AUX:
-        env->tsc_aux = val;
-        break;
     case MSR_IA32_MISC_ENABLE:
         env->msr_ia32_misc_enable = val;
         break;
-    case MSR_IA32_BNDCFGS:
-        /* FIXME: #GP if reserved bits are set.  */
-        /* FIXME: Extend highest implemented bit of linear address.  */
-        env->msr_bndcfgs = val;
-        cpu_sync_bndcs_hflags(env);
-        break;
-    case MSR_APIC_START ... MSR_APIC_END: {
-        int ret;
-        int index = (uint32_t)env->regs[R_ECX] - MSR_APIC_START;
-
-        {
-            BQL_LOCK_GUARD();
-            ret = apic_msr_write(env_archcpu(env)->apic_state, index, val);
-        }
-        if (ret < 0) {
-            goto error;
-        }
-
-        break;
-    }
+    case MSR_APIC_START ... MSR_APIC_END:
+        /* no x2APIC mode */
+        goto error;
     default:
         if ((uint32_t)env->regs[R_ECX] >= MSR_MC0_CTL
             && (uint32_t)env->regs[R_ECX] < MSR_MC0_CTL +
@@ -551,7 +421,6 @@ void helper_rdmsr(CPUX86State *env)
     X86CPU *x86_cpu = env_archcpu(env);
     uint64_t val;
 
-    cpu_svm_check_intercept_param(env, SVM_EXIT_MSR, 0, GETPC());
 
     switch ((uint32_t)env->regs[R_ECX]) {
     case MSR_IA32_SYSENTER_CS:
@@ -587,29 +456,6 @@ void helper_rdmsr(CPUX86State *env)
         /* CPU multiplier */
         val |= (((uint64_t)4ULL) << 40);
         break;
-#ifdef TARGET_X86_64
-    case MSR_LSTAR:
-        val = env->lstar;
-        break;
-    case MSR_CSTAR:
-        val = env->cstar;
-        break;
-    case MSR_FMASK:
-        val = env->fmask;
-        break;
-    case MSR_FSBASE:
-        val = env->segs[R_FS].base;
-        break;
-    case MSR_GSBASE:
-        val = env->segs[R_GS].base;
-        break;
-    case MSR_KERNELGSBASE:
-        val = env->kernelgsbase;
-        break;
-    case MSR_TSC_AUX:
-        val = env->tsc_aux;
-        break;
-#endif
     case MSR_SMI_COUNT:
         val = env->msr_smi_count;
         break;
@@ -658,7 +504,7 @@ void helper_rdmsr(CPUX86State *env)
         val = env->mtrr_deftype;
         break;
     case MSR_MTRRcap:
-        if (env->features[FEAT_1_EDX] & CPUID_MTRR) {
+        if (env->cpuid_features & CPUID_MTRR) {
             val = MSR_MTRRcap_VCNT | MSR_MTRRcap_FIXRANGE_SUPPORT |
                 MSR_MTRRcap_WC_SUPPORTED;
         } else {
@@ -691,24 +537,12 @@ void helper_rdmsr(CPUX86State *env)
      case MSR_IA32_UCODE_REV:
         val = x86_cpu->ucode_rev;
         break;
-    case MSR_CORE_THREAD_COUNT: {
-        val = cpu_x86_get_msr_core_thread_count(x86_cpu);
+    case MSR_CORE_THREAD_COUNT:
+        val = 1 | 1 << 16;  /* threads, bits 15..0; cores, bits 31..16 */
         break;
-    }
-    case MSR_APIC_START ... MSR_APIC_END: {
-        int ret;
-        int index = (uint32_t)env->regs[R_ECX] - MSR_APIC_START;
-
-        {
-            BQL_LOCK_GUARD();
-            ret = apic_msr_read(x86_cpu->apic_state, index, &val);
-        }
-        if (ret < 0) {
-            raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
-        }
-
-        break;
-    }
+    case MSR_APIC_START ... MSR_APIC_END:
+        /* no x2APIC mode */
+        raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
     default:
         if ((uint32_t)env->regs[R_ECX] >= MSR_MC0_CTL
             && (uint32_t)env->regs[R_ECX] < MSR_MC0_CTL +
@@ -738,33 +572,6 @@ G_NORETURN void helper_hlt(CPUX86State *env)
     cs->halted = 1;
     cs->exception_index = EXCP_HLT;
     cpu_loop_exit(cs);
-}
-
-void helper_monitor(CPUX86State *env, target_ulong ptr)
-{
-    if ((uint32_t)env->regs[R_ECX] != 0) {
-        raise_exception_ra(env, EXCP0D_GPF, GETPC());
-    }
-    /* XXX: store address? */
-    cpu_svm_check_intercept_param(env, SVM_EXIT_MONITOR, 0, GETPC());
-}
-
-G_NORETURN void helper_mwait(CPUX86State *env, int next_eip_addend)
-{
-    CPUState *cs = env_cpu(env);
-
-    if ((uint32_t)env->regs[R_ECX] != 0) {
-        raise_exception_ra(env, EXCP0D_GPF, GETPC());
-    }
-    cpu_svm_check_intercept_param(env, SVM_EXIT_MWAIT, 0, GETPC());
-    env->eip += next_eip_addend;
-
-    /* XXX: not complete but not completely erroneous */
-    if (cs->cpu_index != 0 || CPU_NEXT(cs) != NULL) {
-        helper_pause(env);
-    } else {
-        helper_hlt(env);
-    }
 }
 
 /* The delay loop's count at [ESP + disp] (translate.c

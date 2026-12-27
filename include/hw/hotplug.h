@@ -62,38 +62,4 @@ struct HotplugHandlerClass {
     bool (*is_hotpluggable_bus)(HotplugHandler *plug_handler, BusState *bus);
 };
 
-/**
- * hotplug_handler_plug:
- *
- * Call #HotplugHandlerClass.plug callback of @plug_handler.
- */
-void hotplug_handler_plug(HotplugHandler *plug_handler,
-                          DeviceState *plugged_dev,
-                          Error **errp);
-
-/**
- * hotplug_handler_pre_plug:
- *
- * Call #HotplugHandlerClass.pre_plug callback of @plug_handler.
- */
-void hotplug_handler_pre_plug(HotplugHandler *plug_handler,
-                              DeviceState *plugged_dev,
-                              Error **errp);
-
-/**
- * hotplug_handler_unplug_request:
- *
- * Calls #HotplugHandlerClass.unplug_request callback of @plug_handler.
- */
-void hotplug_handler_unplug_request(HotplugHandler *plug_handler,
-                                    DeviceState *plugged_dev,
-                                    Error **errp);
-/**
- * hotplug_handler_unplug:
- *
- * Calls #HotplugHandlerClass.unplug callback of @plug_handler.
- */
-void hotplug_handler_unplug(HotplugHandler *plug_handler,
-                            DeviceState *plugged_dev,
-                            Error **errp);
 #endif

@@ -26,13 +26,12 @@
 #include "hw/xbox/xbe-runtime.h"
 #include "migration/qemu-file.h"
 #include "migration/savevm.h"
-#include "migration/migration.h"
+#include "migration/qemu-file.h"
 #include "migration/global_state.h"
 #include "system/runstate.h"
 #include "system/block-backend.h"
 #include "system/blockdev.h"
 #include "block/block.h"
-#include "block/snapshot.h"
 #include "libretro-state.h"
 #include "patches/doa3/xemu-doa3-expansion-state.h"
 #include "patches/doa3/xemu-doa3-expansion-reservation.h"
@@ -79,6 +78,9 @@ static int lr_state_ram_bound(RAMBlock *rb, void *opaque)
     uint64_t pages = DIV_ROUND_UP(qemu_ram_get_used_length(rb),
                                   qemu_target_page_size());
 
+    if (!qemu_ram_is_migratable(rb)) {
+        return 0;
+    }
     /* each page as its header and its data, at worst; and the block's id
      * where the stream turns to it */
     *sum += pages * (qemu_target_page_size() + 16) + 512;
@@ -89,7 +91,7 @@ size_t lr_state_size(void)
 {
     size_t sum = sizeof(LRStateHeader) + DOA3_MOTION_PREFIX_BYTES + LR_STATE_DEVICES_MAX;
 
-    foreach_not_ignored_block(lr_state_ram_bound, &sum);
+    qemu_ram_foreach_block(lr_state_ram_bound, &sum);
     return sum;
 }
 
@@ -271,7 +273,6 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
         error_setg(errp, "DOA3 Fast I/O completion is pending; retry the state");
         return false;
     }
-    MigrationIncomingState *mis = migration_incoming_get_current();
     LRStateHeader hdr;
     QEMUFile file;
     QEMUFile *f = &file;
@@ -369,11 +370,10 @@ bool lr_state_load(const void *data, size_t size, bool *disk_newer,
     /* read where it lies: the page copied into the guest's RAM is the one
      * copy of a page, and what the loaders take in place is not copied */
     qemu_file_init_input(f, (const uint8_t *)data + stream_offset, len);
-    mis->from_src_file = f;
     ret = qemu_loadvm_state(f, errp);
     if (ret != 0) post_load_valid=false;
     /* Finish f while the caller-owned cursor and memory remain live. */
-    migration_incoming_state_destroy();
+    qemu_fclose(f);
 
     if(ret==0&&empty_layout) {
         if(!ngb_empty_restore_loaded(&lr_empty_restore,&empty_ticket,

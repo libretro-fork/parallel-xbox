@@ -13,8 +13,6 @@
  * mask constant so translation helpers compile away their disabled paths. */
 #define qemu_loglevel 0u
 
-#define LOG_TRACE (1u << 15)
-
 static inline bool qemu_loglevel_mask(int mask)
 {
     (void)mask;

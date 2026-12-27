@@ -131,21 +131,6 @@ double qnum_get_double(QNum *qn)
     g_assert_not_reached();
 }
 
-char *qnum_to_string(QNum *qn)
-{
-    switch (qn->kind) {
-    case QNUM_I64:
-        return g_strdup_printf("%" PRId64, qn->u.i64);
-    case QNUM_U64:
-        return g_strdup_printf("%" PRIu64, qn->u.u64);
-    case QNUM_DOUBLE:
-        /* 17 digits suffice for IEEE double */
-        return g_strdup_printf("%.17g", qn->u.dbl);
-    }
-
-    g_assert_not_reached();
-}
-
 /**
  * qnum_destroy_obj(): Free all memory allocated by a
  * QNum object

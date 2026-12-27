@@ -33,7 +33,7 @@ worker = worker.replace("retro_mpsc_empty(&rcu_requests)",
                         "(!retro_atomic_load_acquire_int(&stop) && retro_mpsc_empty(&rcu_requests))")
 control = control[:begin] + worker + control[end:]
 lifecycle = source[source.index("void rcu_register_thread(void)"):source.index("static void rcu_init_complete(")]
-initialization = source[source.index("static void rcu_init_complete("):source.index("static int atfork_depth")]
+initialization = source[source.index("static void rcu_init_complete("):source.index("#ifdef CONFIG_POSIX\nstatic void rcu_init_child")]
 begin = source.index("static void rcu_init_child(void)")
 end = source.index("\n}", begin) + 2
 child = "\n#ifndef _WIN32\n" + source[begin:end].replace("static void rcu_init_child", "static void __attribute__((unused)) rcu_init_child") + "\n#endif\n"

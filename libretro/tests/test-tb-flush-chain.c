@@ -17,13 +17,11 @@ static unsigned step,total,period,flushes,patches,locks,cleanups;
 static bool lookup_hit,two_page,reuse,breakpoint;
 #define CPU_FOREACH(c) for ((c)=current_cpu; (c); (c)=NULL)
 static void trace_tb_flush(void) {}
-static bool tcg_enabled(void) {return true;}
 static bool runstate_is_running(void) {return true;}
 static void tcg_flush_jmp_cache(CPUState *c) {cleanups++;}
 static void qht_reset_size(unsigned *table,unsigned size) {assert(size==32768);cleanups++;}
 static void tb_remove_all(void) {cleanups++;}
 static void tcg_region_reset_all(void) {cleanups++;}
-static void qemu_plugin_flush_cb(void) {flushes++;}
 /* FLUSH */
 static bool cpu_handle_exception(CPUState *c,int *ret) {*ret=7;return step>=total;}
 static bool cpu_handle_interrupt(CPUState *c,TranslationBlock **last) {return step>=total;}
@@ -73,6 +71,7 @@ int main(void) {
         unsigned executed=bp?2:total;
         unsigned expected_flush=hit||!stride?0:(executed-1)/stride;
         unsigned expected_patches=span?0:executed-1-expected_flush;
+        flushes=tb_ctx.flush_generation-before;
         assert(flushes==expected_flush && cleanups==5*flushes);
         assert(tb_ctx.flush_generation==before+flushes);
         assert(patches==expected_patches && cache.stores==(hit?0:executed));

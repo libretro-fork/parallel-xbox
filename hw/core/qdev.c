@@ -31,7 +31,6 @@
 #include "qobject/qdict.h"
 #include "qapi/visitor.h"
 #include "qemu/error-report.h"
-#include "qemu/option.h"
 #include "hw/irq.h"
 #include "hw/qdev-properties.h"
 #include "hw/boards.h"
@@ -151,7 +150,7 @@ DeviceState *qdev_new(const char *name)
 
 DeviceState *qdev_try_new(const char *name)
 {
-    ObjectClass *oc = module_object_class_by_name(name);
+    ObjectClass *oc = object_class_by_name(name);
     if (!oc) {
         return NULL;
     }
@@ -187,24 +186,6 @@ enum ListenerDirection { Forward, Reverse };
             abort();                                              \
         }                                                         \
     } while (0)
-
-bool qdev_should_hide_device(const QDict *opts, bool from_json, Error **errp)
-{
-    ERRP_GUARD();
-    DeviceListener *listener;
-
-    QTAILQ_FOREACH(listener, &device_listeners, link) {
-        if (listener->hide_device) {
-            if (listener->hide_device(listener, opts, from_json, errp)) {
-                return true;
-            } else if (*errp) {
-                return false;
-            }
-        }
-    }
-
-    return false;
-}
 
 void qdev_set_legacy_instance_id(DeviceState *dev, int alias_id,
                                  int required_for_version)
@@ -307,31 +288,6 @@ BusState *qdev_get_child_bus(DeviceState *dev, const char *name)
     return NULL;
 }
 
-DeviceState *qdev_find_recursive(BusState *bus, const char *id)
-{
-    BusChild *kid;
-    DeviceState *ret;
-    BusState *child;
-
-    WITH_RCU_READ_LOCK_GUARD() {
-        QTAILQ_FOREACH_RCU(kid, &bus->children, sibling) {
-            DeviceState *dev = kid->child;
-
-            if (dev->id && strcmp(dev->id, id) == 0) {
-                return dev;
-            }
-
-            QLIST_FOREACH(child, &dev->child_bus, sibling) {
-                ret = qdev_find_recursive(child, id);
-                if (ret) {
-                    return ret;
-                }
-            }
-        }
-    }
-    return NULL;
-}
-
 char *qdev_get_dev_path(DeviceState *dev)
 {
     BusClass *bc;
@@ -354,25 +310,10 @@ static bool device_get_realized(Object *obj, Error **errp)
     return qdev_is_realized(dev);
 }
 
-static bool check_only_migratable(Object *obj, Error **errp)
-{
-    DeviceClass *dc = DEVICE_GET_CLASS(obj);
-
-    if (!vmstate_check_only_migratable(dc->vmsd)) {
-        error_setg(errp, "Device %s is not migratable, but "
-                   "--only-migratable was specified",
-                   object_get_typename(obj));
-        return false;
-    }
-
-    return true;
-}
-
 static void device_set_realized(Object *obj, bool value, Error **errp)
 {
     DeviceState *dev = DEVICE(obj);
     DeviceClass *dc = DEVICE_GET_CLASS(dev);
-    HotplugHandler *hotplug_ctrl;
     BusState *bus;
     NamedClockList *ncl;
     Error *local_err = NULL;
@@ -386,10 +327,6 @@ static void device_set_realized(Object *obj, bool value, Error **errp)
     }
 
     if (value && !qdev_is_realized(dev)) {
-        if (!check_only_migratable(obj, errp)) {
-            goto fail;
-        }
-
         if (!obj->parent) {
             gchar *name = g_strdup_printf("device[%d]", unattached_count++);
 
@@ -397,14 +334,6 @@ static void device_set_realized(Object *obj, bool value, Error **errp)
                                       name, obj);
             unattached_parent = true;
             g_free(name);
-        }
-
-        hotplug_ctrl = qdev_get_hotplug_handler(dev);
-        if (hotplug_ctrl) {
-            hotplug_handler_pre_plug(hotplug_ctrl, dev, &local_err);
-            if (local_err != NULL) {
-                goto fail;
-            }
         }
 
         if (dc->realize) {
@@ -464,14 +393,7 @@ static void device_set_realized(Object *obj, bool value, Error **errp)
         }
         dev->pending_deleted_event = false;
 
-        if (hotplug_ctrl) {
-            hotplug_handler_plug(hotplug_ctrl, dev, &local_err);
-            if (local_err != NULL) {
-                goto child_realize_fail;
-            }
-       }
-
-       retro_atomic_store_release_int(&dev->realized, value);
+        retro_atomic_store_release_int(&dev->realized, value);
 
     } else if (!value && qdev_is_realized(dev)) {
 
@@ -534,22 +456,6 @@ fail:
     }
 }
 
-static bool device_get_hotpluggable(Object *obj, Error **errp)
-{
-    DeviceClass *dc = DEVICE_GET_CLASS(obj);
-    DeviceState *dev = DEVICE(obj);
-
-    return dc->hotpluggable && (dev->parent_bus == NULL ||
-                                qbus_is_hotpluggable(dev->parent_bus));
-}
-
-static bool device_get_hotplugged(Object *obj, Error **errp)
-{
-    DeviceState *dev = DEVICE(obj);
-
-    return dev->hotplugged;
-}
-
 static void device_initfn(Object *obj)
 {
     DeviceState *dev = DEVICE(obj);
@@ -565,16 +471,6 @@ static void device_initfn(Object *obj)
 
     QLIST_INIT(&dev->gpios);
     QLIST_INIT(&dev->clocks);
-}
-
-static void device_post_init(Object *obj)
-{
-    /*
-     * Note: ordered so that the user's global properties take
-     * precedence.
-     */
-    object_apply_compat_props(obj);
-    qdev_prop_set_globals(DEVICE(obj));
 }
 
 /* Unlink device from bus and free the structure.  */
@@ -598,11 +494,7 @@ static void device_finalize(Object *obj)
 
     qdev_finalize_clocklist(dev);
 
-    /* Only send event if the device had been completely realized */
     if (dev->pending_deleted_event) {
-        g_assert(dev->canonical_path);
-
-        qapi_event_send_device_deleted(dev->id, dev->canonical_path);
         g_free(dev->canonical_path);
         dev->canonical_path = NULL;
     }
@@ -678,10 +570,6 @@ static void device_class_init(ObjectClass *class, const void *data)
 
     object_class_property_add_bool(class, "realized",
                                    device_get_realized, device_set_realized);
-    object_class_property_add_bool(class, "hotpluggable",
-                                   device_get_hotpluggable, NULL);
-    object_class_property_add_bool(class, "hotplugged",
-                                   device_get_hotplugged, NULL);
     object_class_property_add_link(class, "parent_bus", TYPE_BUS,
                                    offsetof(DeviceState, parent_bus), NULL, 0);
 }
@@ -755,14 +643,6 @@ Object *machine_get_container(const char *name)
     return container;
 }
 
-char *qdev_get_human_name(DeviceState *dev)
-{
-    g_assert(dev != NULL);
-
-    return dev->id ?
-           g_strdup(dev->id) : object_get_canonical_path(OBJECT(dev));
-}
-
 static MachineInitPhase machine_phase;
 
 bool phase_check(MachineInitPhase phase)
@@ -781,7 +661,6 @@ static const TypeInfo device_type_info = {
     .parent = TYPE_OBJECT,
     .instance_size = sizeof(DeviceState),
     .instance_init = device_initfn,
-    .instance_post_init = device_post_init,
     .instance_finalize = device_finalize,
     .class_base_init = device_class_base_init,
     .class_init = device_class_init,

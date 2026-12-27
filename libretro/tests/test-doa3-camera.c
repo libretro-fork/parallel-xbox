@@ -66,10 +66,7 @@ static bool memory_region_is_rom(MemoryRegion *region)
 {
     return false;
 }
-static bool memory_region_is_ram_device(MemoryRegion *region)
-{
-    return false;
-}
+
 static uint8_t *memory_region_get_ram_ptr(MemoryRegion *region)
 {
     return memory;

@@ -10,7 +10,7 @@ def function(path,key):
     return s[a:b]
 core='target/i386/tcg/translate.c'; emit='target/i386/tcg/emit.c.inc'
 parts=[function(core,'static void gen_enter_mmx('),function(emit,'static void gen_EMMS('),
-       function(emit,'static void gen_FXRSTOR('),function(emit,'static void gen_XRSTOR(')]
+       function(emit,'static void gen_FXRSTOR(')]
 helpers='\n'.join(function('target/i386/tcg/fpu_helper.c','void helper_'+n+'(') for n in ['enter_mmx','emms'])
 s=(r/core).read_text()
 assert 'mmx_entered = false;' in function(core,'static void gen_x87(')
@@ -18,12 +18,10 @@ assert 'dc->mmx_entered = false;' in function(core,'static void i386_tr_init_dis
 rollback=function(core,'static void i386_tr_translate_insn(')
 assert rollback.index('orig_mmx_entered = dc->mmx_entered')<rollback.index('sigsetjmp(')
 assert rollback.index('case 2:')<rollback.index('dc->mmx_entered = orig_mmx_entered;')<rollback.index('tcg_remove_ops_after(')
-assert '[0x0e] = X86_OP_ENTRY0(EMMS,' in (r/'target/i386/tcg/decode-new.c.inc').read_text()
 decode=(r/'target/i386/tcg/decode-new.c.inc').read_text()
 assert decode.index('gen_enter_mmx(s);')<decode.index('gen_lea_modrm(s, &decode);')
 declarations=(r/'target/i386/helper.h').read_text()
 assert 'DEF_HELPER_2(fxrstor, void, env, tl)' in declarations
-assert 'DEF_HELPER_3(xrstor, void, env, tl, i64)' in declarations
 code=Path(__file__).with_suffix('.c').read_text().replace('/* HELPERS */',helpers).replace('/* PRODUCTION */','\n'.join(parts))
 with tempfile.TemporaryDirectory(prefix='mmx-entry-') as d:
     p=Path(d);src=p/'test.c';binary=os.environ.get('MMX_ENTRY_BINARY',str(p/'test'))

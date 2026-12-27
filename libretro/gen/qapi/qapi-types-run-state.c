@@ -38,55 +38,5 @@ const QEnumLookup RunState_lookup = {
     .size = RUN_STATE__MAX
 };
 
-const QEnumLookup ShutdownCause_lookup = {
-    .array = (const char *const[]) {
-        [SHUTDOWN_CAUSE_NONE] = "none",
-        [SHUTDOWN_CAUSE_HOST_ERROR] = "host-error",
-        [SHUTDOWN_CAUSE_HOST_QMP_QUIT] = "host-qmp-quit",
-        [SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET] = "host-qmp-system-reset",
-        [SHUTDOWN_CAUSE_HOST_SIGNAL] = "host-signal",
-        [SHUTDOWN_CAUSE_HOST_UI] = "host-ui",
-        [SHUTDOWN_CAUSE_GUEST_SHUTDOWN] = "guest-shutdown",
-        [SHUTDOWN_CAUSE_GUEST_RESET] = "guest-reset",
-        [SHUTDOWN_CAUSE_GUEST_PANIC] = "guest-panic",
-        [SHUTDOWN_CAUSE_SUBSYSTEM_RESET] = "subsystem-reset",
-        [SHUTDOWN_CAUSE_SNAPSHOT_LOAD] = "snapshot-load",
-    },
-    .size = SHUTDOWN_CAUSE__MAX
-};
-
-const QEnumLookup GuestPanicInformationType_lookup = {
-    .array = (const char *const[]) {
-        [GUEST_PANIC_INFORMATION_TYPE_HYPER_V] = "hyper-v",
-        [GUEST_PANIC_INFORMATION_TYPE_S390] = "s390",
-        [GUEST_PANIC_INFORMATION_TYPE_TDX] = "tdx",
-    },
-    .size = GUEST_PANIC_INFORMATION_TYPE__MAX
-};
-
-void qapi_free_GuestPanicInformation(GuestPanicInformation *obj)
-{
-    Visitor *v;
-
-    if (!obj) {
-        return;
-    }
-
-    v = qapi_dealloc_visitor_new();
-    visit_type_GuestPanicInformation(v, NULL, &obj, NULL);
-    visit_free(v);
-}
-
-const QEnumLookup S390CrashReason_lookup = {
-    .array = (const char *const[]) {
-        [S390_CRASH_REASON_UNKNOWN] = "unknown",
-        [S390_CRASH_REASON_DISABLED_WAIT] = "disabled-wait",
-        [S390_CRASH_REASON_EXTINT_LOOP] = "extint-loop",
-        [S390_CRASH_REASON_PGMINT_LOOP] = "pgmint-loop",
-        [S390_CRASH_REASON_OPINT_LOOP] = "opint-loop",
-    },
-    .size = S390_CRASH_REASON__MAX
-};
-
 /* Dummy declaration to prevent empty .o file */
 char qapi_dummy_qapi_types_run_state_c;

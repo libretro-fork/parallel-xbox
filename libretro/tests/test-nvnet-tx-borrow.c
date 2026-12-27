@@ -19,7 +19,7 @@ typedef struct {int unused;} NetClientState;
 typedef struct NetPacket NetPacket;
 typedef struct NetQueue NetQueue;
 typedef void NetPacketSent(NetClientState *,ssize_t);
-typedef ssize_t NetQueueDeliverFunc(NetClientState *,unsigned,const struct iovec *,int,void *);
+typedef ssize_t NetQueueDeliverFunc(NetClientState *,const struct iovec *,int,void *);
 /* QUEUE TYPES */
 static bool blocked,can_send=true;
 static bool qemu_can_send_packet(NetClientState *sender){return can_send;}
@@ -56,8 +56,8 @@ static AddressSpace *pci_get_address_space(PCIDevice*d){return &address_space;}
 static void *address_space_map_direct(AddressSpace*as,hwaddr a,hwaddr*n,bool write,int attrs){map_calls++;assert(as==&address_space&&!write);if(reject_map||!*n||a+*n>sizeof(ram)){*n=0;return NULL;}outstanding++;return ram+a;}
 static void address_space_unmap(AddressSpace*as,void*p,hwaddr n,bool write,hwaddr used){assert(outstanding==1&&n==used&&!write);outstanding--;unmaps++;}
 static void pci_dma_read(PCIDevice*d,uint32_t a,void*out,size_t n){assert(a+n<=sizeof(ram));dma_bytes+=n;memcpy(out,ram+a,n);}
-static ssize_t deliver(NetClientState*nc,unsigned flags,const struct iovec*iov,int count,void*opaque){assert(count==1);if(blocked)return 0;assert(iov[0].iov_len<=sizeof(delivered));delivered_size=iov[0].iov_len;memcpy(delivered,iov[0].iov_base,delivered_size);return delivered_size?delivered_size:1;}
-static void send_packet(NvNetState*s,const uint8_t*buf,size_t n){sends++;if(outstanding){assert(buf>=ram&&buf<ram+sizeof(ram));borrows++;}else assert(buf==s->tx_dma_buf);qemu_net_queue_send(&packets,&sender,0,buf,n,NULL);}
+static ssize_t deliver(NetClientState*nc,const struct iovec*iov,int count,void*opaque){assert(count==1);if(blocked)return 0;assert(iov[0].iov_len<=sizeof(delivered));delivered_size=iov[0].iov_len;memcpy(delivered,iov[0].iov_base,delivered_size);return delivered_size?delivered_size:1;}
+static void send_packet(NvNetState*s,const uint8_t*buf,size_t n){sends++;if(outstanding){assert(buf>=ram&&buf<ram+sizeof(ram));borrows++;}else assert(buf==s->tx_dma_buf);qemu_net_queue_send(&packets,&sender,buf,n,NULL);}
 /* TX */
 static NvNetState nic;
 static void reset(void){assert(!outstanding);assert(QTAILQ_EMPTY(&packets.packets));memset(&nic,0,sizeof(nic));nic.enabled=true;memset(ram,0,sizeof(ram));for(unsigned i=0;i<256;i++)ram[128+i]=(uint8_t)(i*13+7);memset(delivered,0,sizeof(delivered));delivered_size=dma_bytes=0;map_calls=unmaps=borrows=sends=0;blocked=reject_map=false;can_send=true;packets=(NetQueue){.nq_maxlen=10,.deliver=deliver};QTAILQ_INIT(&packets.packets);}

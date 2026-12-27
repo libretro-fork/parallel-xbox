@@ -7,7 +7,6 @@
 #include "qapi/error.h"
 #include "ui/console.h"
 #include "qemu/memfd.h"
-#include "standard-headers/drm/drm_fourcc.h"
 #include "trace.h"
 
 pixman_format_code_t qemu_default_pixman_format(int bpp, bool native_endian)

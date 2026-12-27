@@ -93,9 +93,6 @@ struct CPUAddressSpace;
 /* see accel/tcg/tb-jmp-cache.h */
 struct CPUJumpCache;
 
-/* see accel-cpu.h */
-struct AccelCPUClass;
-
 /* see sysemu-cpu-ops.h */
 struct SysemuCPUOps;
 
@@ -122,29 +119,8 @@ struct SysemuCPUOps;
  *       also implement the synchronize_from_tb hook.
  * @get_pc: Callback for getting the Program Counter register.
  *       As above, with the semantics of the target architecture.
- * @gdb_read_register: Callback for letting GDB read a register.
- *                     No more than @gdb_num_core_regs registers can be read.
- * @gdb_write_register: Callback for letting GDB write a register.
- *                     No more than @gdb_num_core_regs registers can be written.
- * @gdb_adjust_breakpoint: Callback for adjusting the address of a
- *       breakpoint.  Used by AVR to handle a gdb mis-feature with
- *       its Harvard architecture split code and data.
- * @gdb_num_core_regs: Number of core registers accessible to GDB or 0 to infer
- *                     from @gdb_core_xml_file.
- * @gdb_core_xml_file: File name for core registers GDB XML description.
- * @gdb_get_core_xml_file: Optional callback that returns the file name for
- * the core registers GDB XML description. The returned value is expected to
- * be a simple constant string: the caller will not g_free() it. If this
- * is NULL then @gdb_core_xml_file will be used instead.
- * @gdb_stop_before_watchpoint: Indicates whether GDB expects the CPU to stop
- *           before the insn which triggers a watchpoint rather than after it.
- * @gdb_arch_name: Optional callback that returns the architecture name known
- * to GDB. The returned value is expected to be a simple constant string:
- * the caller will not g_free() it.
  * @adjust_watchpoint_address: Perform a target-specific adjustment to an
  * address before attempting to match it against watchpoints.
- * @deprecation_note: If this CPUClass is deprecated, this field provides
- *                    related information.
  *
  * Represents a CPU family or model.
  */
@@ -153,28 +129,11 @@ struct CPUClass {
     DeviceClass parent_class;
     /*< public >*/
 
-    ObjectClass *(*class_by_name)(const char *cpu_model);
-    void (*list_cpus)(void);
-    void (*parse_features)(const char *typename, char *str, Error **errp);
-
     int (*memory_rw_debug)(CPUState *cpu, vaddr addr,
                            uint8_t *buf, size_t len, bool is_write);
-    void (*dump_state)(CPUState *cpu, FILE *, int flags);
-    void (*query_cpu_fast)(CPUState *cpu, CpuInfoFast *value);
     int64_t (*get_arch_id)(CPUState *cpu);
     void (*set_pc)(CPUState *cpu, vaddr value);
     vaddr (*get_pc)(CPUState *cpu);
-    int (*gdb_read_register)(CPUState *cpu, GByteArray *buf, int reg);
-    int (*gdb_write_register)(CPUState *cpu, uint8_t *buf, int reg);
-    vaddr (*gdb_adjust_breakpoint)(CPUState *cpu, vaddr addr);
-
-    const char *gdb_core_xml_file;
-    const char * (*gdb_arch_name)(CPUState *cpu);
-    const char * (*gdb_get_core_xml_file)(CPUState *cpu);
-
-
-    const char *deprecation_note;
-    struct AccelCPUClass *accel_cpu;
 
     /* when system emulation is not available, this pointer is NULL */
     const struct SysemuCPUOps *sysemu_ops;
@@ -183,17 +142,9 @@ struct CPUClass {
     const TCGCPUOps *tcg_ops;
 
     /*
-     * if not NULL, this is called in order for the CPUClass to initialize
-     * class data that depends on the accelerator, see accel/accel-common.c.
-     */
-    void (*init_accel_cpu)(struct AccelCPUClass *accel_cpu, CPUClass *cc);
-
-    /*
      * Keep non-pointer data at the end to minimize holes.
      */
     int reset_dump_flags;
-    int gdb_num_core_regs;
-    bool gdb_stop_before_watchpoint;
 };
 
 /*
@@ -367,9 +318,6 @@ typedef struct MemAccessCallback {
  * CPUNegativeOffsetState: Elements of CPUState most efficiently accessed
  *                         from CPUArchState, via small negative offsets.
  * @can_do_io: True if memory-mapped IO is allowed.
- * @plugin_mem_cbs: active plugin memory callbacks
- * @plugin_mem_value_low: 64 lower bits of latest accessed mem value.
- * @plugin_mem_value_high: 64 higher bits of latest accessed mem value.
  */
 typedef struct CPUNegativeOffsetState {
     CPUTLB tlb;
@@ -420,15 +368,11 @@ typedef union {
 
 #define RUN_ON_CPU_HOST_PTR(p)    ((run_on_cpu_data){.host_ptr = (p)})
 #define RUN_ON_CPU_HOST_INT(i)    ((run_on_cpu_data){.host_int = (i)})
-#define RUN_ON_CPU_HOST_ULONG(ul) ((run_on_cpu_data){.host_ulong = (ul)})
-#define RUN_ON_CPU_TARGET_PTR(v)  ((run_on_cpu_data){.target_ptr = (v)})
 #define RUN_ON_CPU_NULL           RUN_ON_CPU_HOST_PTR(NULL)
 
 typedef void (*run_on_cpu_func)(CPUState *cpu, run_on_cpu_data data);
 
 struct qemu_work_item;
-
-#define CPU_UNSET_NUMA_NODE_ID -1
 
 /**
  * struct CPUState - common state of one CPU core or thread.
@@ -471,19 +415,14 @@ struct qemu_work_item;
  * @num_ases: number of CPUAddressSpaces in @cpu_ases
  * @as: Pointer to the first AddressSpace, for the convenience of targets which
  *      only have a single AddressSpace
- * @gdb_regs: Additional GDB registers.
- * @gdb_num_regs: Number of total registers accessible to GDB.
- * @gdb_num_g_regs: Number of registers in GDB 'g' packets.
  * @node: QTAILQ of CPUs sharing TB cache.
  * @opaque: User data.
  * @mem_io_pc: Host Program Counter at which the memory was accessed.
- * @accel: Pointer to accelerator specific state.
  * @vcpu_dirty: Hardware accelerator is not synchronized with QEMU state
  * @kvm_fd: vCPU file descriptor for KVM.
  * @work_queue: Multiple publishers, drained only by this CPU's thread.
  * @work_pending: Detached FIFO batch, owned only by the consumer.
  * @work_count: Pending callbacks, including detached batches and publishers.
- * @plugin_state: per-CPU plugin state
  * @ignore_memory_transaction_failures: Cached copy of the MachineState
  *    flag of the same name: allows the board to suppress calling of the
  *    CPU do_transaction_failed hook function.
@@ -547,9 +486,6 @@ struct CPUState {
 
     struct CPUJumpCache *tb_jmp_cache;
 
-    GArray *gdb_regs;
-    int gdb_num_regs;
-    int gdb_num_g_regs;
     QTAILQ_RCU_ENTRY(CPUState) node;
 
     /* ice debug support */
@@ -576,7 +512,6 @@ struct CPUState {
     uint64_t dirty_pages;
     int kvm_vcpu_stats_fd;
 
-
     /* TODO Move common fields from CPUArchState here. */
     int cpu_index;
     int cluster_index;
@@ -585,7 +520,6 @@ struct CPUState {
     int32_t exception_index;
 
     bool vcpu_dirty;
-    AccelCPUState *accel;
 
     /* Used to keep track of an outstanding cpu throttle thread for migration
      * autoconverge
@@ -604,7 +538,6 @@ struct CPUState {
     bool prctl_unalign_sigbus;
 
     /* track IOMMUs whose translations we've cached in the TCG TLB */
-    GArray *iommu_notifiers;
 
     /* the libretro core's idle detection by block-end exits
      * (accel/tcg/cpu-exec.c): neg.lr_quiet as of the last exit, and the
@@ -664,10 +597,7 @@ typedef QTAILQ_RCU_HEAD(CPUTailQ, CPUState) CPUTailQ;
 extern CPUTailQ cpus_queue;
 
 #define first_cpu        QTAILQ_FIRST_RCU(&cpus_queue)
-#define CPU_NEXT(cpu)    QTAILQ_NEXT_RCU(cpu, node)
 #define CPU_FOREACH(cpu) QTAILQ_FOREACH_RCU(cpu, &cpus_queue, node)
-#define CPU_FOREACH_SAFE(cpu, next_cpu) \
-    QTAILQ_FOREACH_SAFE_RCU(cpu, &cpus_queue, node, next_cpu)
 
 #if defined(_WIN32)
 extern unsigned long tls_key_current_cpu;
@@ -691,7 +621,6 @@ extern __thread CPUState *current_cpu;
  *
  * Returns: %true if paging is enabled, %false otherwise.
  */
-bool cpu_paging_enabled(const CPUState *cpu);
 
 /**
  * cpu_memory_rw_debug:
@@ -802,19 +731,6 @@ void cpu_list_remove(CPUState *cpu);
 void cpu_reset(CPUState *cpu);
 
 /**
- * cpu_model_from_type:
- * @typename: The CPU type name
- *
- * Extract the CPU model name from the CPU type name. The
- * CPU type name is either the combination of the CPU model
- * name and suffix, or same to the CPU model name.
- *
- * Returns: CPU model name or NULL if the CPU class doesn't exist
- *          The user should g_free() the string once no longer needed.
- */
-char *cpu_model_from_type(const char *typename);
-
-/**
  * qemu_cpu_is_self:
  * @cpu: The vCPU to check against.
  *
@@ -890,18 +806,6 @@ void async_run_on_cpu(CPUState *cpu, run_on_cpu_func func, run_on_cpu_data data)
 void async_safe_run_on_cpu(CPUState *cpu, run_on_cpu_func func, run_on_cpu_data data);
 
 /**
- * cpu_in_exclusive_context()
- * @cpu: The vCPU to check
- *
- * Returns true if @cpu is an exclusive context, for example running
- * something which has previously been queued via async_safe_run_on_cpu().
- */
-static inline bool cpu_in_exclusive_context(const CPUState *cpu)
-{
-    return cpu->exclusive_context_count;
-}
-
-/**
  * qemu_get_cpu:
  * @index: The CPUState@cpu_index value of the CPU to obtain.
  *
@@ -942,18 +846,6 @@ static inline bool cpu_test_interrupt(CPUState *cpu, int mask)
  * this does not kick the vCPU.
  */
 void cpu_set_interrupt(CPUState *cpu, int mask);
-
-/**
- * cpu_set_pc:
- * @cpu: The CPU to set the program counter for.
- * @addr: Program counter value.
- *
- * Sets the program counter for a CPU.
- */
-static inline void cpu_set_pc(CPUState *cpu, vaddr addr)
-{
-    cpu->cc->set_pc(cpu, addr);
-}
 
 /**
  * cpu_reset_interrupt:
@@ -1050,9 +942,7 @@ void end_exclusive(void);
  */
 void qemu_init_vcpu(CPUState *cpu);
 
-#define SSTEP_ENABLE  0x1  /* Enable simulated HW single stepping */
 #define SSTEP_NOIRQ   0x2  /* Do not use IRQ while single stepping */
-#define SSTEP_NOTIMER 0x4  /* Do not Timers while single stepping */
 
 /* Breakpoint/watchpoint flags */
 #define BP_MEM_READ           0x01
@@ -1072,7 +962,6 @@ void qemu_init_vcpu(CPUState *cpu);
 
 int cpu_breakpoint_insert(CPUState *cpu, vaddr pc, int flags,
                           CPUBreakpoint **breakpoint);
-int cpu_breakpoint_remove(CPUState *cpu, vaddr pc, int flags);
 void cpu_breakpoint_remove_by_ref(CPUState *cpu, CPUBreakpoint *breakpoint);
 /* Caller owns a zero-initialized node through removal. Not part of BP_ANY. */
 void cpu_breakpoint_insert_host(CPUState *cpu, vaddr pc, CPUBreakpoint *breakpoint);

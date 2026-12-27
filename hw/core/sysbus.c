@@ -20,23 +20,12 @@
 #include "qemu/osdep.h"
 #include "qapi/error.h"
 #include "hw/sysbus.h"
-#include "monitor/monitor.h"
 #include "system/address-spaces.h"
-
-static char *sysbus_get_fw_dev_path(DeviceState *dev);
 
 typedef struct SysBusFind {
     void *opaque;
     FindSysbusDeviceFunc *func;
 } SysBusFind;
-
-
-static void system_bus_class_init(ObjectClass *klass, const void *data)
-{
-    BusClass *k = BUS_CLASS(klass);
-
-    k->get_fw_dev_path = sysbus_get_fw_dev_path;
-}
 
 void sysbus_connect_irq(SysBusDevice *dev, int n, qemu_irq irq)
 {
@@ -79,16 +68,6 @@ static void sysbus_mmio_map_common(SysBusDevice *dev, int n, hwaddr addr,
 void sysbus_mmio_map(SysBusDevice *dev, int n, hwaddr addr)
 {
     sysbus_mmio_map_common(dev, n, addr, false, 0);
-}
-
-void sysbus_init_mmio(SysBusDevice *dev, MemoryRegion *memory)
-{
-    int n;
-
-    assert(dev->num_mmio < QDEV_MAX_MMIO);
-    n = dev->num_mmio++;
-    dev->mmio[n].addr = -1;
-    dev->mmio[n].memory = memory;
 }
 
 void sysbus_init_ioports(SysBusDevice *dev, uint32_t ioport, uint32_t size)
@@ -142,30 +121,6 @@ DeviceState *sysbus_create_varargs(const char *name,
 bool sysbus_realize_and_unref(SysBusDevice *dev, Error **errp)
 {
     return qdev_realize_and_unref(DEVICE(dev), sysbus_get_default(), errp);
-}
-
-static char *sysbus_get_fw_dev_path(DeviceState *dev)
-{
-    SysBusDevice *s = SYS_BUS_DEVICE(dev);
-    SysBusDeviceClass *sbc = SYS_BUS_DEVICE_GET_CLASS(s);
-    char *addr, *fw_dev_path;
-
-    if (sbc->explicit_ofw_unit_address) {
-        addr = sbc->explicit_ofw_unit_address(s);
-        if (addr) {
-            fw_dev_path = g_strdup_printf("%s@%s", qdev_fw_name(dev), addr);
-            g_free(addr);
-            return fw_dev_path;
-        }
-    }
-    if (s->num_mmio) {
-        return g_strdup_printf("%s@" HWADDR_FMT_plx, qdev_fw_name(dev),
-                               s->mmio[0].addr);
-    }
-    if (s->num_pio) {
-        return g_strdup_printf("%s@i%04x", qdev_fw_name(dev), s->pio[0]);
-    }
-    return g_strdup(qdev_fw_name(dev));
 }
 
 static void sysbus_device_class_init(ObjectClass *klass, const void *data)
@@ -222,7 +177,6 @@ static const TypeInfo sysbus_types[] = {
         .name           = TYPE_SYSTEM_BUS,
         .parent         = TYPE_BUS,
         .instance_size  = sizeof(BusState),
-        .class_init     = system_bus_class_init,
     },
     {
         .name           = TYPE_SYS_BUS_DEVICE,

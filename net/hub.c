@@ -13,14 +13,9 @@
  */
 
 #include "qemu/osdep.h"
-#include "qapi/error.h"
-#include "monitor/monitor.h"
 #include "net/net.h"
-#include "clients.h"
 #include "hub.h"
 #include "qemu/iov.h"
-#include "qemu/error-report.h"
-#include "system/qtest.h"
 
 /*
  * A hub broadcasts incoming packets to all its ports except the source port.
@@ -175,7 +170,7 @@ static NetHubPort *net_hub_port_new(NetHub *hub, const char *name,
  * Create a port on a given hub
  * @hub_id: Number of the hub
  * @name: Net client name or NULL for default name.
- * @hubpeer: Peer to use (if "netdev=id" has been specified)
+ * @hubpeer: Peer to use, or NULL
  *
  * If there is no existing hub with the given id then a new hub is created.
  */
@@ -197,74 +192,6 @@ NetClientState *net_hub_add_port(int hub_id, const char *name,
 
     port = net_hub_port_new(hub, name, hubpeer);
     return &port->nc;
-}
-
-int net_init_hubport(const Netdev *netdev, const char *name,
-                     NetClientState *peer, Error **errp)
-{
-    const NetdevHubPortOptions *hubport;
-    NetClientState *hubpeer = NULL;
-
-    assert(netdev->type == NET_CLIENT_DRIVER_HUBPORT);
-    assert(!peer);
-    hubport = &netdev->u.hubport;
-
-    if (hubport->netdev) {
-        hubpeer = qemu_find_netdev(hubport->netdev);
-        if (!hubpeer) {
-            error_setg(errp, "netdev '%s' not found", hubport->netdev);
-            return -1;
-        }
-    }
-
-    net_hub_add_port(hubport->hubid, name, hubpeer);
-
-    return 0;
-}
-
-/**
- * Warn if hub configurations are likely wrong
- */
-void net_hub_check_clients(void)
-{
-    NetHub *hub;
-    NetHubPort *port;
-    NetClientState *peer;
-
-    QLIST_FOREACH(hub, &hubs, next) {
-        int has_nic = 0, has_host_dev = 0;
-
-        QLIST_FOREACH(port, &hub->ports, next) {
-            peer = port->nc.peer;
-            if (!peer) {
-                warn_report("hub port %s has no peer", port->nc.name);
-                continue;
-            }
-
-            switch (peer->info->type) {
-            case NET_CLIENT_DRIVER_NIC:
-                has_nic = 1;
-                break;
-            case NET_CLIENT_DRIVER_USER:
-            case NET_CLIENT_DRIVER_TAP:
-            case NET_CLIENT_DRIVER_SOCKET:
-            case NET_CLIENT_DRIVER_STREAM:
-            case NET_CLIENT_DRIVER_DGRAM:
-            case NET_CLIENT_DRIVER_VDE:
-            case NET_CLIENT_DRIVER_VHOST_USER:
-                has_host_dev = 1;
-                break;
-            default:
-                break;
-            }
-        }
-        if (has_host_dev && !has_nic) {
-            warn_report("hub %d with no nics", hub->id);
-        }
-        if (has_nic && !has_host_dev && !qtest_enabled()) {
-            warn_report("hub %d is not connected to host network", hub->id);
-        }
-    }
 }
 
 bool net_hub_flush(NetClientState *nc)

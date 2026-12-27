@@ -20,7 +20,6 @@
 #include <rthreads/rthreads.h>
 #include "qemu/thread.h"
 #include "qemu/timer.h"
-#include "block/graph-lock.h"
 #include "hw/qdev-core.h"
 
 typedef struct BlockAIOCB BlockAIOCB;
@@ -65,8 +64,6 @@ struct BHListSlice {
     BHList bh_list;
     QSIMPLEQ_ENTRY(BHListSlice) next;
 };
-
-typedef QSLIST_HEAD(, AioHandler) AioHandlerSList;
 
 struct AioContext {
     GSource source;
@@ -176,14 +173,6 @@ static inline bool aio_handlers_can_reclaim(AioContext *ctx)
 AioContext *aio_context_new(Error **errp);
 
 /**
- * aio_context_unref:
- * @ctx: The AioContext to operate on.
- *
- * Drop a reference to an AioContext.
- */
-void aio_context_unref(AioContext *ctx);
-
-/**
  * aio_bh_schedule_oneshot_full: Allocate a new bottom half structure that will
  * run only once and as soon as possible.
  *
@@ -215,25 +204,6 @@ void aio_bh_schedule_oneshot_full(AioContext *ctx, QEMUBHFunc *cb, void *opaque,
  */
 QEMUBH *aio_bh_new_full(AioContext *ctx, QEMUBHFunc *cb, void *opaque,
                         const char *name, MemReentrancyGuard *reentrancy_guard);
-
-/**
- * aio_bh_new: Allocate a new bottom half structure
- *
- * A convenience wrapper for aio_bh_new_full() that uses the cb as the name
- * string.
- */
-#define aio_bh_new(ctx, cb, opaque) \
-    aio_bh_new_full((ctx), (cb), (opaque), (stringify(cb)), NULL)
-
-/**
- * aio_bh_new_guarded: Allocate a new bottom half structure with a
- * reentrancy_guard
- *
- * A convenience wrapper for aio_bh_new_full() that uses the cb as the name
- * string.
- */
-#define aio_bh_new_guarded(ctx, cb, opaque, guard) \
-    aio_bh_new_full((ctx), (cb), (opaque), (stringify(cb)), guard)
 
 /**
  * aio_notify: Force processing of pending events.
@@ -312,7 +282,6 @@ void qemu_bh_schedule(QEMUBH *bh);
  *
  * @bh: The bottom half to be canceled.
  */
-void qemu_bh_cancel(QEMUBH *bh);
 
 /**
  *qemu_bh_delete: Cancel execution of a bottom half and free its resources.
@@ -360,7 +329,6 @@ void aio_dispatch(AioContext *ctx);
  * or more AIO events have completed, to ensure something has moved
  * before returning.
  */
-bool aio_poll(AioContext *ctx, bool blocking);
 
 /* Register a file descriptor and associated callbacks.  Behaves very similarly
  * to qemu_set_fd_handler.  Unlike qemu_set_fd_handler, these callbacks will

@@ -45,15 +45,6 @@ void os_daemonize(void)
 {
 }
 
-bool os_set_runas(const char *user_id)
-{
-    return false;
-}
-
-void os_set_chroot(const char *path)
-{
-}
-
 void os_setup_limits(void)
 {
 }

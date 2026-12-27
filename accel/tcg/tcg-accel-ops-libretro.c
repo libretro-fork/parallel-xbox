@@ -40,7 +40,6 @@ static void lr_force_rcu_cb(Notifier *notify, void *data)
 
 void lr_start_vcpu(CPUState *cpu)
 {
-    g_assert(tcg_enabled());
     tcg_cpu_init_cflags(cpu);
 
     /* The thread qemu_init runs on runs the guest: it is the vCPU's */
@@ -106,20 +105,12 @@ int lr_vcpu_run_slice(CPUState *cpu, int64_t ns)
      * across guest execution instead of transferring it at every MMIO. */
     g_assert(bql_locked());
     SET_current_cpu(cpu);
-    if (icount_enabled()) {
-        /* at most the instructions that take it to ns from now: the
-         * translated code stops itself there */
-        icount_prepare_for_run(cpu, MAX(icount_round(ns), 1));
-    }
+    /* at most the instructions that take it to ns from now: the
+     * translated code stops itself there */
+    icount_prepare_for_run(cpu, MAX(icount_round(ns), 1));
     r = tcg_cpu_exec(cpu);
-    if (icount_enabled()) {
-        icount_process_data(cpu);
-    }
+    icount_process_data(cpu);
     SET_current_cpu(NULL);
     g_assert(bql_locked());
-
-    if (r == EXCP_DEBUG) {
-        cpu_handle_guest_debug(cpu);
-    }
     return r;
 }

@@ -21,6 +21,8 @@
 #ifndef HW_XBOX_PCI_H
 #define HW_XBOX_PCI_H
 
+#include "hw/pci/pci_device.h"
+
 #include "hw/hw.h"
 #include "hw/isa/isa.h"
 #include "hw/pci/pci.h"

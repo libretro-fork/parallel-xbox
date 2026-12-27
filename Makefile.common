@@ -91,87 +91,22 @@ SOURCES_DATA_ASM := $(CORE_DIR)/libretro/data.S
 SOURCES_UTIL := \
 	$(CORE_DIR)/util/libretro-jit.c \
 	$(CORE_DIR)/crypto/random-platform.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-builtin-types.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-builtin-visit.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-events-misc.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-events-qdev.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-events-run-state.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-block-core.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-block.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-char.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-common.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-machine-common.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-machine.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-migration.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-net.c \
 	$(CORE_DIR)/libretro/gen/qapi/qapi-types-run-state.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-sockets.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-ui.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-types-virtio.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-char.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-common.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-machine-common.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-machine.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-misc.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-net.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-qdev.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-run-state.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-sockets.c \
-	$(CORE_DIR)/libretro/gen/qapi/qapi-visit-virtio.c \
-	$(CORE_DIR)/qapi/opts-visitor.c \
-	$(CORE_DIR)/qapi/qapi-clone-visitor.c \
-	$(CORE_DIR)/qapi/qapi-dealloc-visitor.c \
-	$(CORE_DIR)/qapi/qapi-forward-visitor.c \
-	$(CORE_DIR)/qapi/qapi-type-helpers.c \
 	$(CORE_DIR)/qapi/qapi-util.c \
 	$(CORE_DIR)/qapi/qapi-visit-core.c \
-	$(CORE_DIR)/qapi/qmp-dispatch.c \
-	$(CORE_DIR)/qapi/qmp-event.c \
 	$(CORE_DIR)/qapi/qobject-input-visitor.c \
 	$(CORE_DIR)/qapi/qobject-output-visitor.c \
-	$(CORE_DIR)/qapi/string-input-visitor.c \
-	$(CORE_DIR)/qapi/string-output-visitor.c \
-	$(CORE_DIR)/qobject/block-qdict.c \
-	$(CORE_DIR)/qobject/json-lexer.c \
-	$(CORE_DIR)/qobject/json-parser.c \
-	$(CORE_DIR)/qobject/json-streamer.c \
-	$(CORE_DIR)/qobject/json-writer.c \
 	$(CORE_DIR)/qobject/qbool.c \
 	$(CORE_DIR)/qobject/qdict.c \
-	$(CORE_DIR)/qobject/qjson.c \
 	$(CORE_DIR)/qobject/qlist.c \
-	$(CORE_DIR)/qobject/qlit.c \
 	$(CORE_DIR)/qobject/qnull.c \
 	$(CORE_DIR)/qobject/qnum.c \
 	$(CORE_DIR)/qobject/qobject.c \
 	$(CORE_DIR)/qobject/qstring.c \
-	$(CORE_DIR)/stubs/blk-commit-all.c \
-	$(CORE_DIR)/stubs/change-state-handler.c \
-	$(CORE_DIR)/stubs/cpu-get-clock.c \
-	$(CORE_DIR)/stubs/cpus-virtual-clock.c \
-	$(CORE_DIR)/stubs/error-printf.c \
-	$(CORE_DIR)/stubs/fdset.c \
-	$(CORE_DIR)/stubs/hotplug-stubs.c \
-	$(CORE_DIR)/stubs/icount.c \
-	$(CORE_DIR)/stubs/iothread-lock.c \
-	$(CORE_DIR)/stubs/is-daemonized.c \
-	$(CORE_DIR)/stubs/migr-blocker.c \
-	$(CORE_DIR)/stubs/monitor-core.c \
-	$(CORE_DIR)/stubs/physmem.c \
-	$(CORE_DIR)/stubs/qemu-timer-notify-cb.c \
-	$(CORE_DIR)/stubs/qmp-quit.c \
-	$(CORE_DIR)/stubs/ram-block.c \
-	$(CORE_DIR)/stubs/runstate-check.c \
-	$(CORE_DIR)/stubs/sysbus.c \
-	$(CORE_DIR)/stubs/thread-pool-none.c \
-	$(CORE_DIR)/stubs/vm-stop.c \
-	$(CORE_DIR)/stubs/vmstate.c \
-	$(CORE_DIR)/stubs/xen-hw-stub.c \
 	$(CORE_DIR)/util/aiocb.c \
 	$(CORE_DIR)/util/async.c \
 	$(CORE_DIR)/util/bitmap.c \
 	$(CORE_DIR)/util/bitops.c \
-	$(CORE_DIR)/util/block-helpers.c \
 	$(CORE_DIR)/util/bufferiszero.c \
 	$(CORE_DIR)/util/cacheflush.c \
 	$(CORE_DIR)/util/cpu-boost.c \
@@ -183,29 +118,20 @@ SOURCES_UTIL := \
 	$(CORE_DIR)/util/file-map.c \
 	$(CORE_DIR)/util/fifo8.c \
 	$(CORE_DIR)/util/getauxval.c \
-	$(CORE_DIR)/util/id.c \
 	$(CORE_DIR)/util/int128.c \
 	$(CORE_DIR)/util/interval-tree.c \
 	$(CORE_DIR)/util/iov.c \
-	$(CORE_DIR)/util/keyval.c \
 	$(CORE_DIR)/util/main-loop.c \
 	$(CORE_DIR)/util/memalign.c \
 	$(CORE_DIR)/util/module.c \
 	$(CORE_DIR)/util/notify.c \
 	$(CORE_DIR)/util/osdep.c \
-	$(CORE_DIR)/util/qemu-config.c \
-	$(CORE_DIR)/util/qemu-option.c \
-	$(CORE_DIR)/util/qemu-print.c \
-	$(CORE_DIR)/util/qemu-sockets.c \
 	$(CORE_DIR)/util/qemu-timer-common.c \
 	$(CORE_DIR)/util/qemu-timer.c \
 	$(CORE_DIR)/util/qht.c \
-	$(CORE_DIR)/util/range.c \
 	$(CORE_DIR)/util/rc4.c \
 	$(CORE_DIR)/util/rcu.c \
 	$(CORE_DIR)/util/process-barrier.c \
-	$(CORE_DIR)/util/unicode.c \
-	$(CORE_DIR)/util/uuid.c \
 
 SOURCES_UTIL_POSIX := \
 	$(CORE_DIR)/util/aio-posix.c \
@@ -227,32 +153,23 @@ SOURCES_UTIL_WIN32 := \
 
 # Block layer, crypto, chardev, I/O channels, QOM, migration core
 SOURCES_COMMON := \
-	$(CORE_DIR)/accel/accel-common.c \
 	$(CORE_DIR)/block/libretro-disk.c \
 	$(CORE_DIR)/block/libretro-chd.c \
 	$(CORE_DIR)/block/libretro-file.c \
 	$(CORE_DIR)/block/libretro-qcow2.c \
 	$(CORE_DIR)/block/qcow2-raw.c \
-	$(CORE_DIR)/chardev/char-fe.c \
-	$(CORE_DIR)/chardev/char-io.c \
-	$(CORE_DIR)/chardev/char-mux.c \
-	$(CORE_DIR)/chardev/char-null.c \
-	$(CORE_DIR)/chardev/char.c \
 	$(CORE_DIR)/cpu-common.c \
-	$(CORE_DIR)/event-loop-base.c \
 	$(CORE_DIR)/fpu/softfloat.c \
 	$(CORE_DIR)/hw/core/bus.c \
 	$(CORE_DIR)/hw/core/clock.c \
 	$(CORE_DIR)/hw/core/cpu-common.c \
 	$(CORE_DIR)/hw/core/irq.c \
-	$(CORE_DIR)/hw/core/machine-smp.c \
 	$(CORE_DIR)/hw/core/qdev-clock.c \
 	$(CORE_DIR)/hw/core/qdev-properties.c \
 	$(CORE_DIR)/hw/core/qdev.c \
 	$(CORE_DIR)/hw/core/resetcontainer.c \
 	$(CORE_DIR)/hw/core/resettable.c \
 	$(CORE_DIR)/hw/core/vmstate-if.c \
-	$(CORE_DIR)/migration/migration-stats.c \
 	$(CORE_DIR)/migration/qemu-file.c \
 	$(CORE_DIR)/migration/vmstate-types.c \
 	$(CORE_DIR)/migration/vmstate.c \
@@ -260,26 +177,18 @@ SOURCES_COMMON := \
 	$(CORE_DIR)/page-vary-common.c \
 	$(CORE_DIR)/qom/container.c \
 	$(CORE_DIR)/qom/object.c \
-	$(CORE_DIR)/qom/object_interfaces.c \
 	$(CORE_DIR)/qom/qom-qobject.c \
-	$(CORE_DIR)/semihosting/stubs-all.c \
-	$(CORE_DIR)/target-info.c \
 
 SOURCES_COMMON_POSIX := \
 
 SOURCES_COMMON_LINUX := \
 
 SOURCES_COMMON_DARWIN := \
-	$(CORE_DIR)/scsi/pr-manager-stub.c \
 
 SOURCES_COMMON_WIN32 := \
-	$(CORE_DIR)/chardev/char-console.c \
-	$(CORE_DIR)/chardev/char-win.c \
-	$(CORE_DIR)/scsi/pr-manager-stub.c \
 
 # The system emulator: devices, accelerator, monitor, the libretro frontend
 SOURCES_SYSTEM := \
-	$(CORE_DIR)/accel/accel-system.c \
 	$(CORE_DIR)/accel/tcg/cpu-exec-common.c \
 	$(CORE_DIR)/accel/tcg/cputlb.c \
 	$(CORE_DIR)/accel/tcg/icount-common.c \
@@ -293,31 +202,19 @@ SOURCES_SYSTEM := \
 	$(CORE_DIR)/accel/tcg/translate-all.c \
 	$(CORE_DIR)/accel/tcg/translator.c \
 	$(CORE_DIR)/accel/tcg/watchpoint.c \
-	$(CORE_DIR)/backends/hostmem.c \
 	$(CORE_DIR)/cpu-target.c \
 	$(CORE_DIR)/hw/acpi/acpi_interface.c \
 	$(CORE_DIR)/hw/acpi/core.c \
 	$(CORE_DIR)/hw/audio/pcspk.c \
-	$(CORE_DIR)/hw/block/block.c \
 	$(CORE_DIR)/hw/block/cdrom.c \
 	$(CORE_DIR)/hw/block/hd-geometry.c \
-	$(CORE_DIR)/hw/block/pflash_cfi01.c \
-	$(CORE_DIR)/hw/char/serial-isa.c \
 	$(CORE_DIR)/hw/char/serial.c \
 	$(CORE_DIR)/hw/core/cpu-system.c \
-	$(CORE_DIR)/hw/core/fw-path-provider.c \
 	$(CORE_DIR)/hw/core/gpio.c \
-	$(CORE_DIR)/hw/core/hotplug.c \
 	$(CORE_DIR)/hw/core/loader.c \
 	$(CORE_DIR)/hw/core/machine.c \
-	$(CORE_DIR)/hw/core/nmi.c \
-	$(CORE_DIR)/hw/core/numa.c \
-	$(CORE_DIR)/hw/core/qdev-fw.c \
-	$(CORE_DIR)/hw/core/qdev-hotplug.c \
-	$(CORE_DIR)/hw/core/qdev-properties-system.c \
 	$(CORE_DIR)/hw/core/reset.c \
 	$(CORE_DIR)/hw/core/sysbus.c \
-	$(CORE_DIR)/hw/cxl/cxl-host-stubs.c \
 	$(CORE_DIR)/hw/display/vga.c \
 	$(CORE_DIR)/hw/dma/i8257.c \
 	$(CORE_DIR)/hw/i2c/core.c \
@@ -333,64 +230,36 @@ SOURCES_SYSTEM := \
 	$(CORE_DIR)/hw/intc/i8259.c \
 	$(CORE_DIR)/hw/intc/i8259_common.c \
 	$(CORE_DIR)/hw/intc/intc.c \
-	$(CORE_DIR)/hw/intc/kvm_irqcount.c \
 	$(CORE_DIR)/hw/isa/isa-bus.c \
-	$(CORE_DIR)/hw/misc/pci-testdev.c \
-	$(CORE_DIR)/hw/net/vhost_net-stub.c \
-	$(CORE_DIR)/hw/pci/msi.c \
-	$(CORE_DIR)/hw/pci/msix.c \
 	$(CORE_DIR)/hw/pci/pci.c \
 	$(CORE_DIR)/hw/pci/pci_bridge.c \
 	$(CORE_DIR)/hw/pci/pci_host.c \
-	$(CORE_DIR)/hw/pci/pcie.c \
-	$(CORE_DIR)/hw/pci/pcie_sriov.c \
 	$(CORE_DIR)/hw/rtc/mc146818rtc.c \
-	$(CORE_DIR)/hw/smbios/smbios-stub.c \
 	$(CORE_DIR)/hw/timer/i8254.c \
 	$(CORE_DIR)/hw/timer/i8254_common.c \
 	$(CORE_DIR)/hw/usb/bus.c \
 	$(CORE_DIR)/hw/usb/core.c \
-	$(CORE_DIR)/hw/usb/desc-msos.c \
 	$(CORE_DIR)/hw/usb/desc.c \
 	$(CORE_DIR)/hw/usb/dev-hub.c \
 	$(CORE_DIR)/hw/usb/hcd-ohci-pci.c \
 	$(CORE_DIR)/hw/usb/hcd-ohci.c \
-	$(CORE_DIR)/hw/usb/pcap.c \
-	$(CORE_DIR)/hw/watchdog/watchdog.c \
-	$(CORE_DIR)/hw/xen/xen_stubs.c \
-	$(CORE_DIR)/migration/cpr-exec.c \
-	$(CORE_DIR)/migration/cpr.c \
 	$(CORE_DIR)/migration/global_state.c \
-	$(CORE_DIR)/migration/migration.c \
-	$(CORE_DIR)/migration/options.c \
 	$(CORE_DIR)/migration/ram-libretro.c \
 	$(CORE_DIR)/migration/savevm.c \
-	$(CORE_DIR)/migration/vfio-stub.c \
-	$(CORE_DIR)/net/eth.c \
-	$(CORE_DIR)/net/filter.c \
 	$(CORE_DIR)/net/hub.c \
 	$(CORE_DIR)/net/net.c \
-	$(CORE_DIR)/net/pcap-stub.c \
 	$(CORE_DIR)/net/queue.c \
 	$(CORE_DIR)/net/slirp.c \
 	$(CORE_DIR)/net/socket.c \
-	$(CORE_DIR)/net/util.c \
-	$(CORE_DIR)/semihosting/stubs-system.c \
-	$(CORE_DIR)/system/bootdevice.c \
 	$(CORE_DIR)/system/cpu-timers.c \
 	$(CORE_DIR)/system/cpus.c \
-	$(CORE_DIR)/system/datadir.c \
 	$(CORE_DIR)/system/dma-helpers.c \
-	$(CORE_DIR)/system/exit-with-parent.c \
 	$(CORE_DIR)/system/globals.c \
 	$(CORE_DIR)/system/ioport.c \
 	$(CORE_DIR)/system/memory.c \
-	$(CORE_DIR)/system/memory_mapping.c \
 	$(CORE_DIR)/system/physmem.c \
 	$(CORE_DIR)/system/qdev-monitor.c \
-	$(CORE_DIR)/system/ram-block-attributes.c \
 	$(CORE_DIR)/system/rtc.c \
-	$(CORE_DIR)/system/runstate-action.c \
 	$(CORE_DIR)/system/runstate.c \
 	$(CORE_DIR)/system/vl.c \
 	$(CORE_DIR)/system/watchpoint.c \
@@ -403,9 +272,7 @@ SOURCES_SYSTEM := \
 	$(CORE_DIR)/tcg/tcg-op-vec.c \
 	$(CORE_DIR)/tcg/tcg-op.c \
 	$(CORE_DIR)/tcg/tcg.c \
-	$(CORE_DIR)/ui/console-vc-stubs.c \
 	$(CORE_DIR)/ui/console.c \
-	$(CORE_DIR)/ui/cursor.c \
 	$(CORE_DIR)/ui/dmabuf.c \
 	$(CORE_DIR)/ui/libretro-chihiro.c \
 	$(CORE_DIR)/ui/libretro-settings-stub.c \
@@ -413,19 +280,16 @@ SOURCES_SYSTEM := \
 	$(CORE_DIR)/ui/libretro-stubs.c \
 	$(CORE_DIR)/ui/libretro.c \
 	$(CORE_DIR)/ui/qemu-pixman.c \
-	$(CORE_DIR)/ui/spice-module.c \
 	$(CORE_DIR)/ui/xemu-net.c \
 	$(CORE_DIR)/ui/xemu-widescreen.c \
 
 SOURCES_SYSTEM_POSIX := \
 
 SOURCES_SYSTEM_LINUX := \
-	$(CORE_DIR)/system/async-teardown.c \
 
 SOURCES_SYSTEM_DARWIN := \
 
 SOURCES_SYSTEM_WIN32 := \
-	$(CORE_DIR)/net/capture_win_ifnames.c \
 
 # Built for the i386 target: the CPU, the Xbox and Chihiro hardware, nv2a
 # The core has one x86 target. Compile its dispatcher with target types so
@@ -435,17 +299,7 @@ SOURCES_TARGET := \
 	$(CORE_DIR)/accel/tcg/xd-glue.c \
 	$(CORE_DIR)/target/i386/direct/xd-host.c \
 	$(CORE_DIR)/target/i386/direct/xd-translate.c \
-	$(CORE_DIR)/accel/accel-target.c \
-	$(CORE_DIR)/accel/stubs/kvm-stub.c \
-	$(CORE_DIR)/accel/stubs/xen-stub.c \
-	$(CORE_DIR)/hw/i386/kvm/xen-stubs.c \
-	$(CORE_DIR)/hw/i386/pc.c \
-	$(CORE_DIR)/hw/i386/pc_sysfw.c \
-	$(CORE_DIR)/hw/i386/sgx-stub.c \
-	$(CORE_DIR)/hw/i386/vapic.c \
-	$(CORE_DIR)/hw/i386/x86-common.c \
 	$(CORE_DIR)/hw/i386/x86-cpu.c \
-	$(CORE_DIR)/hw/i386/x86.c \
 	$(CORE_DIR)/hw/intc/apic.c \
 	$(CORE_DIR)/hw/intc/apic_common.c \
 	$(CORE_DIR)/hw/xbox/acpi_xbox.c \
@@ -552,20 +406,11 @@ SOURCES_TARGET := \
 	$(CORE_DIR)/hw/xbox/xid-gamepad.c \
 	$(CORE_DIR)/hw/xbox/xid-light-gun.c \
 	$(CORE_DIR)/hw/xbox/xid.c \
-	$(CORE_DIR)/libretro/gen/i386-softmmu-gdbstub-xml.c \
 	$(CORE_DIR)/page-vary-target.c \
-	$(CORE_DIR)/system/arch_init.c \
-	$(CORE_DIR)/system/globals-target.c \
-	$(CORE_DIR)/target-info-stub.c \
-	$(CORE_DIR)/target/i386/arch_dump.c \
-	$(CORE_DIR)/target/i386/arch_memory_mapping.c \
 	$(CORE_DIR)/target/i386/cpu-apic.c \
-	$(CORE_DIR)/target/i386/cpu-dump.c \
 	$(CORE_DIR)/target/i386/cpu-system.c \
 	$(CORE_DIR)/target/i386/cpu.c \
-	$(CORE_DIR)/target/i386/gdbstub.c \
 	$(CORE_DIR)/target/i386/helper.c \
-	$(CORE_DIR)/target/i386/kvm/hyperv-stub.c \
 	$(CORE_DIR)/target/i386/machine.c \
 	$(CORE_DIR)/target/i386/tcg/access.c \
 	$(CORE_DIR)/target/i386/tcg/bpt_helper.c \
@@ -576,7 +421,6 @@ SOURCES_TARGET := \
 	$(CORE_DIR)/target/i386/tcg/int_helper.c \
 	$(CORE_DIR)/target/i386/tcg/mem_helper.c \
 	$(CORE_DIR)/target/i386/tcg/misc_helper.c \
-	$(CORE_DIR)/target/i386/tcg/mpx_helper.c \
 	$(CORE_DIR)/target/i386/tcg/seg_helper.c \
 	$(CORE_DIR)/target/i386/tcg/system/bpt_helper.c \
 	$(CORE_DIR)/target/i386/tcg/system/excp_helper.c \
@@ -584,7 +428,6 @@ SOURCES_TARGET := \
 	$(CORE_DIR)/target/i386/tcg/system/misc_helper.c \
 	$(CORE_DIR)/target/i386/tcg/system/seg_helper.c \
 	$(CORE_DIR)/target/i386/tcg/system/smm_helper.c \
-	$(CORE_DIR)/target/i386/tcg/system/svm_helper.c \
 	$(CORE_DIR)/target/i386/tcg/system/tcg-cpu.c \
 	$(CORE_DIR)/target/i386/tcg/tcg-cpu.c \
 	$(CORE_DIR)/target/i386/tcg/translate.c \

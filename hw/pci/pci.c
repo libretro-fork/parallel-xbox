@@ -23,7 +23,8 @@
  */
 
 #include "qemu/osdep.h"
-#include "qemu/datadir.h"
+#include "qemu/cutils.h"
+#include "qapi/visitor.h"
 #include "qemu/units.h"
 #include "hw/irq.h"
 #include "hw/pci/pci.h"
@@ -31,36 +32,17 @@
 #include "hw/pci/pci_bus.h"
 #include "hw/pci/pci_host.h"
 #include "hw/qdev-properties.h"
-#include "hw/qdev-properties-system.h"
-#include "migration/cpr.h"
 #include "migration/qemu-file-types.h"
 #include "migration/vmstate.h"
-#include "net/net.h"
-#include "system/numa.h"
-#include "system/runstate.h"
 #include "system/system.h"
-#include "hw/loader.h"
 #include "qemu/error-report.h"
 #include "qemu/range.h"
 #include "trace.h"
-#include "hw/pci/msi.h"
-#include "hw/pci/msix.h"
-#include "hw/hotplug.h"
-#include "hw/boards.h"
 #include "qapi/error.h"
-#include "qemu/cutils.h"
 #include "pci-internal.h"
 
-#include "hw/xen/xen.h"
-#include "hw/i386/kvm/xen_evtchn.h"
-
-bool pci_available = true;
-
 static char *pcibus_get_dev_path(DeviceState *dev);
-static char *pcibus_get_fw_dev_path(DeviceState *dev);
 static void pcibus_reset_hold(Object *obj, ResetType type);
-static bool pcie_has_upstream_port(PCIDevice *dev);
-
 static void prop_pci_busnr_get(Object *obj, Visitor *v, const char *name,
                              void *opaque, Error **errp)
 {
@@ -75,28 +57,9 @@ static const PropertyInfo prop_pci_busnr = {
 };
 
 static const Property pci_props[] = {
-    DEFINE_PROP_PCI_DEVFN("addr", PCIDevice, devfn, -1),
-    DEFINE_PROP_STRING("romfile", PCIDevice, romfile),
-    DEFINE_PROP_UINT32("romsize", PCIDevice, romsize, UINT32_MAX),
-    DEFINE_PROP_INT32("rombar",  PCIDevice, rom_bar, -1),
+    DEFINE_PROP_INT32("addr", PCIDevice, devfn, -1),
     DEFINE_PROP_BIT("multifunction", PCIDevice, cap_present,
                     QEMU_PCI_CAP_MULTIFUNCTION_BITNR, false),
-    DEFINE_PROP_BIT("x-pcie-lnksta-dllla", PCIDevice, cap_present,
-                    QEMU_PCIE_LNKSTA_DLLLA_BITNR, true),
-    DEFINE_PROP_BIT("x-pcie-extcap-init", PCIDevice, cap_present,
-                    QEMU_PCIE_EXTCAP_INIT_BITNR, true),
-    DEFINE_PROP_STRING("failover_pair_id", PCIDevice,
-                       failover_pair_id),
-    DEFINE_PROP_UINT32("acpi-index",  PCIDevice, acpi_index, 0),
-    DEFINE_PROP_BIT("x-pcie-err-unc-mask", PCIDevice, cap_present,
-                    QEMU_PCIE_ERR_UNC_MASK_BITNR, true),
-    DEFINE_PROP_BIT("x-pcie-ari-nextfn-1", PCIDevice, cap_present,
-                    QEMU_PCIE_ARI_NEXTFN_1_BITNR, false),
-    DEFINE_PROP_SIZE32("x-max-bounce-buffer-size", PCIDevice,
-                     max_bounce_buffer_size, DEFAULT_MAX_BOUNCE_BUFFER_SIZE),
-    DEFINE_PROP_STRING("sriov-pf", PCIDevice, sriov_pf),
-    DEFINE_PROP_BIT("x-pcie-ext-tag", PCIDevice, cap_present,
-                    QEMU_PCIE_EXT_TAG_BITNR, true),
     { .name = "busnr", .info = &prop_pci_busnr },
 };
 
@@ -113,21 +76,6 @@ static const VMStateDescription vmstate_pcibus = {
     }
 };
 
-static gint g_cmp_uint32(gconstpointer a, gconstpointer b, gpointer user_data)
-{
-    return a - b;
-}
-
-static GSequence *pci_acpi_index_list(void)
-{
-    static GSequence *used_acpi_index_list;
-
-    if (!used_acpi_index_list) {
-        used_acpi_index_list = g_sequence_new(NULL);
-    }
-    return used_acpi_index_list;
-}
-
 static void pci_set_master(PCIDevice *d, bool enable)
 {
     memory_region_set_enabled(&d->bus_master_enable_region, enable);
@@ -136,7 +84,7 @@ static void pci_set_master(PCIDevice *d, bool enable)
 
 static void pci_init_bus_master(PCIDevice *pci_dev)
 {
-    AddressSpace *dma_as = pci_device_iommu_address_space(pci_dev);
+    AddressSpace *dma_as = &address_space_memory;
 
     memory_region_init_alias(&pci_dev->bus_master_enable_region,
                              OBJECT(pci_dev), "bus master",
@@ -168,32 +116,6 @@ static void pci_bus_realize(BusState *qbus, Error **errp)
     vmstate_register_any(NULL, &vmstate_pcibus, bus);
 }
 
-static void pcie_bus_realize(BusState *qbus, Error **errp)
-{
-    PCIBus *bus = PCI_BUS(qbus);
-    Error *local_err = NULL;
-
-    pci_bus_realize(qbus, &local_err);
-    if (local_err) {
-        error_propagate(errp, local_err);
-        return;
-    }
-
-    /*
-     * A PCI-E bus can support extended config space if it's the root
-     * bus, or if the bus/bridge above it does as well
-     */
-    if (pci_bus_is_root(bus)) {
-        bus->flags |= PCI_BUS_EXTENDED_CONFIG_SPACE;
-    } else {
-        PCIBus *parent_bus = pci_get_bus(bus->parent_dev);
-
-        if (pci_bus_allows_extended_config_space(parent_bus)) {
-            bus->flags |= PCI_BUS_EXTENDED_CONFIG_SPACE;
-        }
-    }
-}
-
 static void pci_bus_unrealize(BusState *qbus)
 {
     PCIBus *bus = PCI_BUS(qbus);
@@ -211,11 +133,6 @@ static int pcibus_num(PCIBus *bus)
     return bus->parent_dev->config[PCI_SECONDARY_BUS];
 }
 
-static uint16_t pcibus_numa_node(PCIBus *bus)
-{
-    return NUMA_NODE_UNASSIGNED;
-}
-
 static void pci_bus_class_init(ObjectClass *klass, const void *data)
 {
     BusClass *k = BUS_CLASS(klass);
@@ -223,14 +140,12 @@ static void pci_bus_class_init(ObjectClass *klass, const void *data)
     ResettableClass *rc = RESETTABLE_CLASS(klass);
 
     k->get_dev_path = pcibus_get_dev_path;
-    k->get_fw_dev_path = pcibus_get_fw_dev_path;
     k->realize = pci_bus_realize;
     k->unrealize = pci_bus_unrealize;
 
     rc->phases.hold = pcibus_reset_hold;
 
     pbc->bus_num = pcibus_num;
-    pbc->numa_node = pcibus_numa_node;
 }
 
 static const TypeInfo pci_bus_info = {
@@ -241,44 +156,13 @@ static const TypeInfo pci_bus_info = {
     .class_init = pci_bus_class_init,
 };
 
-static const TypeInfo cxl_interface_info = {
-    .name          = INTERFACE_CXL_DEVICE,
-    .parent        = TYPE_INTERFACE,
-};
-
-static const TypeInfo pcie_interface_info = {
-    .name          = INTERFACE_PCIE_DEVICE,
-    .parent        = TYPE_INTERFACE,
-};
-
 static const TypeInfo conventional_pci_interface_info = {
     .name          = INTERFACE_CONVENTIONAL_PCI_DEVICE,
     .parent        = TYPE_INTERFACE,
 };
 
-static void pcie_bus_class_init(ObjectClass *klass, const void *data)
-{
-    BusClass *k = BUS_CLASS(klass);
-
-    k->realize = pcie_bus_realize;
-}
-
-static const TypeInfo pcie_bus_info = {
-    .name = TYPE_PCIE_BUS,
-    .parent = TYPE_PCI_BUS,
-    .class_init = pcie_bus_class_init,
-};
-
-static const TypeInfo cxl_bus_info = {
-    .name       = TYPE_CXL_BUS,
-    .parent     = TYPE_PCIE_BUS,
-    .class_init = pcie_bus_class_init,
-};
-
 static void pci_update_mappings(PCIDevice *d);
 static void pci_irq_handler(void *opaque, int irq_num, int level);
-static void pci_add_option_rom(PCIDevice *pdev, bool is_default_rom, Error **);
-static void pci_del_option_rom(PCIDevice *pdev);
 
 static uint16_t pci_default_sub_vendor_id = 0;
 static uint16_t pci_default_sub_device_id = 0;
@@ -288,9 +172,6 @@ PCIHostStateList pci_host_bridges;
 int pci_bar(PCIDevice *d, int reg)
 {
     uint8_t type;
-
-    /* PCIe virtual functions do not have their own BARs */
-    assert(!pci_is_vf(d));
 
     if (reg != PCI_ROM_SLOT)
         return PCI_BASE_ADDRESS_0 + reg * 4;
@@ -355,90 +236,9 @@ void pci_device_deassert_intx(PCIDevice *dev)
     }
 }
 
-static void pci_msi_trigger(PCIDevice *dev, MSIMessage msg)
-{
-    MemTxAttrs attrs = {};
-
-    /*
-     * Xen uses the high bits of the address to contain some of the bits
-     * of the PIRQ#. Therefore we can't just send the write cycle and
-     * trust that it's caught by the APIC at 0xfee00000 because the
-     * target of the write might be e.g. 0x0x1000fee46000 for PIRQ#4166.
-     * So we intercept the delivery here instead of in kvm_send_msi().
-     */
-    if (xen_mode == XEN_EMULATE &&
-        xen_evtchn_deliver_pirq_msi(msg.address, msg.data)) {
-        return;
-    }
-    attrs.requester_id = pci_requester_id(dev);
-    address_space_stl_le(&dev->bus_master_as, msg.address, msg.data,
-                         attrs, NULL);
-}
-
-static uint8_t pci_pm_state(PCIDevice *d)
-{
-    uint16_t pmcsr;
-
-    if (!(d->cap_present & QEMU_PCI_CAP_PM)) {
-        return 0;
-    }
-
-    pmcsr = pci_get_word(d->config + d->pm_cap + PCI_PM_CTRL);
-
-    return pmcsr & PCI_PM_CTRL_STATE_MASK;
-}
-
-/*
- * Update the PM capability state based on the new value stored in config
- * space respective to the old, pre-write state provided.  If the new value
- * is rejected (unsupported or invalid transition) restore the old value.
- * Return the resulting PM state.
- */
-static uint8_t pci_pm_update(PCIDevice *d, uint32_t addr, int l, uint8_t old)
-{
-    uint16_t pmc;
-    uint8_t new;
-
-    if (!(d->cap_present & QEMU_PCI_CAP_PM) ||
-        !range_covers_byte(addr, l, d->pm_cap + PCI_PM_CTRL)) {
-        return old;
-    }
-
-    new = pci_pm_state(d);
-    if (new == old) {
-        return old;
-    }
-
-    pmc = pci_get_word(d->config + d->pm_cap + PCI_PM_PMC);
-
-    /*
-     * Transitions to D1 & D2 are only allowed if supported.  Devices may
-     * only transition to higher D-states or to D0.
-     */
-    if ((!(pmc & PCI_PM_CAP_D1) && new == 1) ||
-        (!(pmc & PCI_PM_CAP_D2) && new == 2) ||
-        (old && new && new < old)) {
-        pci_word_test_and_clear_mask(d->config + d->pm_cap + PCI_PM_CTRL,
-                                     PCI_PM_CTRL_STATE_MASK);
-        pci_word_test_and_set_mask(d->config + d->pm_cap + PCI_PM_CTRL,
-                                   old);
-        trace_pci_pm_bad_transition(d->name, pci_dev_bus_num(d),
-                                    PCI_SLOT(d->devfn), PCI_FUNC(d->devfn),
-                                    old, new);
-        return old;
-    }
-
-    trace_pci_pm_transition(d->name, pci_dev_bus_num(d), PCI_SLOT(d->devfn),
-                            PCI_FUNC(d->devfn), old, new);
-    return new;
-}
-
 static void pci_reset_regions(PCIDevice *dev)
 {
     int r;
-    if (pci_is_vf(dev)) {
-        return;
-    }
 
     for (r = 0; r < PCI_NUM_REGIONS; ++r) {
         PCIIORegion *region = &dev->io_regions[r];
@@ -457,10 +257,6 @@ static void pci_reset_regions(PCIDevice *dev)
 
 static void pci_do_device_reset(PCIDevice *dev)
 {
-    if ((dev->cap_present & QEMU_PCI_SKIP_RESET_ON_CPR) && cpr_is_incoming()) {
-        return;
-    }
-
     pci_device_deassert_intx(dev);
     assert(dev->irq_state == 0);
 
@@ -476,27 +272,8 @@ static void pci_do_device_reset(PCIDevice *dev)
                               pci_get_word(dev->wmask + PCI_INTERRUPT_LINE) |
                               pci_get_word(dev->w1cmask + PCI_INTERRUPT_LINE));
     dev->config[PCI_CACHE_LINE_SIZE] = 0x0;
-    /* Default PM state is D0 */
-    if (dev->cap_present & QEMU_PCI_CAP_PM) {
-        pci_word_test_and_clear_mask(dev->config + dev->pm_cap + PCI_PM_CTRL,
-                                     PCI_PM_CTRL_STATE_MASK);
-    }
     pci_reset_regions(dev);
     pci_update_mappings(dev);
-
-    msi_reset(dev);
-    msix_reset(dev);
-    pcie_sriov_pf_reset(dev);
-}
-
-/*
- * This function is called on #RST and FLR.
- * FLR if PCI_EXP_DEVCTL_BCR_FLR is set
- */
-void pci_device_reset(PCIDevice *dev)
-{
-    device_cold_reset(&dev->qdev);
-    pci_do_device_reset(dev);
 }
 
 /*
@@ -556,29 +333,12 @@ const char *pci_root_bus_path(PCIDevice *dev)
     return rootbus->qbus.name;
 }
 
-bool pci_bus_bypass_iommu(PCIBus *bus)
-{
-    PCIBus *rootbus = bus;
-    PCIHostState *host_bridge;
-
-    if (!pci_bus_is_root(bus)) {
-        rootbus = pci_device_root_bus(bus->parent_dev);
-    }
-
-    host_bridge = PCI_HOST_BRIDGE(rootbus->qbus.parent);
-
-    assert(host_bridge->bus == rootbus);
-
-    return host_bridge->bypass_iommu;
-}
-
 static void pci_root_bus_internal_init(PCIBus *bus, DeviceState *parent,
                                        MemoryRegion *mem, MemoryRegion *io,
                                        uint8_t devfn_min)
 {
     assert(PCI_FUNC(devfn_min) == 0);
     bus->devfn_min = devfn_min;
-    bus->slot_reserved_mask = 0x0;
     bus->address_space_mem = mem;
     bus->address_space_io = io;
     bus->flags |= PCI_BUS_IS_ROOT;
@@ -587,11 +347,6 @@ static void pci_root_bus_internal_init(PCIBus *bus, DeviceState *parent,
     QLIST_INIT(&bus->child);
 
     pci_host_bus_register(parent);
-}
-
-bool pci_bus_is_express(const PCIBus *bus)
-{
-    return object_dynamic_cast(OBJECT(bus), TYPE_PCIE_BUS);
 }
 
 PCIBus *pci_root_bus_new(DeviceState *parent, const char *name,
@@ -719,44 +474,21 @@ static const VMStateInfo vmstate_info_pci_irq_state = {
     .put  = put_pci_irq_state,
 };
 
-static bool migrate_is_pcie(void *opaque, int version_id)
-{
-    return pci_is_express((PCIDevice *)opaque);
-}
-
-static bool migrate_is_not_pcie(void *opaque, int version_id)
-{
-    return !pci_is_express((PCIDevice *)opaque);
-}
-
-static int pci_post_load(void *opaque, int version_id)
-{
-    pcie_sriov_pf_post_load(opaque);
-    return 0;
-}
-
 const VMStateDescription vmstate_pci_device = {
     .name = "PCIDevice",
     .version_id = 2,
     .minimum_version_id = 1,
-    .post_load = pci_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_INT32_POSITIVE_LE(version_id, PCIDevice),
-        VMSTATE_BUFFER_UNSAFE_INFO_TEST(config, PCIDevice,
-                                   migrate_is_not_pcie,
-                                   0, vmstate_info_pci_config,
+        VMSTATE_BUFFER_UNSAFE_INFO(config, PCIDevice, 0,
+                                   vmstate_info_pci_config,
                                    PCI_CONFIG_SPACE_SIZE),
-        VMSTATE_BUFFER_UNSAFE_INFO_TEST(config, PCIDevice,
-                                   migrate_is_pcie,
-                                   0, vmstate_info_pci_config,
-                                   PCIE_CONFIG_SPACE_SIZE),
         VMSTATE_BUFFER_UNSAFE_INFO(irq_state, PCIDevice, 2,
                                    vmstate_info_pci_irq_state,
                                    PCI_NUM_PINS * sizeof(int32_t)),
         VMSTATE_END_OF_LIST()
     }
 };
-
 
 static void pci_set_default_subsystem_id(PCIDevice *pci_dev)
 {
@@ -871,11 +603,6 @@ static void pci_init_multifunction(PCIBus *bus, PCIDevice *dev, Error **errp)
         dev->config[PCI_HEADER_TYPE] |= PCI_HEADER_TYPE_MULTI_FUNCTION;
     }
 
-    /* SR/IOV is not handled here. */
-    if (pci_is_vf(dev)) {
-        return;
-    }
-
     /*
      * multifunction bit is interpreted in two ways as follows.
      *   - all functions must set the bit to 1.
@@ -906,7 +633,7 @@ static void pci_init_multifunction(PCIBus *bus, PCIDevice *dev, Error **errp)
     /* function 0 indicates single function, so function > 0 must be NULL */
     for (func = 1; func < PCI_FUNC_MAX; ++func) {
         PCIDevice *device = bus->devices[PCI_DEVFN(slot, func)];
-        if (device && !pci_is_vf(device)) {
+        if (device) {
             error_setg(errp, "PCI: %x.0 indicates single function, "
                        "but %x.%x is already populated.",
                        slot, slot, func);
@@ -940,99 +667,11 @@ static void do_pci_unregister_device(PCIDevice *pci_dev)
     pci_get_bus(pci_dev)->devices[pci_dev->devfn] = NULL;
     pci_config_free(pci_dev);
 
-    if (xen_mode == XEN_EMULATE) {
-        xen_evtchn_remove_pci_device(pci_dev);
-    }
     if (memory_region_is_mapped(&pci_dev->bus_master_enable_region)) {
         memory_region_del_subregion(&pci_dev->bus_master_container_region,
                                     &pci_dev->bus_master_enable_region);
     }
     address_space_destroy(&pci_dev->bus_master_as);
-}
-
-/* Extract PCIReqIDCache into BDF format */
-static uint16_t pci_req_id_cache_extract(PCIReqIDCache *cache)
-{
-    uint8_t bus_n;
-    uint16_t result;
-
-    switch (cache->type) {
-    case PCI_REQ_ID_BDF:
-        result = pci_get_bdf(cache->dev);
-        break;
-    case PCI_REQ_ID_SECONDARY_BUS:
-        bus_n = pci_dev_bus_num(cache->dev);
-        result = PCI_BUILD_BDF(bus_n, 0);
-        break;
-    default:
-        error_report("Invalid PCI requester ID cache type: %d",
-                     cache->type);
-        exit(1);
-        break;
-    }
-
-    return result;
-}
-
-/* Parse bridges up to the root complex and return requester ID
- * cache for specific device.  For full PCIe topology, the cache
- * result would be exactly the same as getting BDF of the device.
- * However, several tricks are required when system mixed up with
- * legacy PCI devices and PCIe-to-PCI bridges.
- *
- * Here we cache the proxy device (and type) not requester ID since
- * bus number might change from time to time.
- */
-static PCIReqIDCache pci_req_id_cache_get(PCIDevice *dev)
-{
-    PCIDevice *parent;
-    PCIReqIDCache cache = {
-        .dev = dev,
-        .type = PCI_REQ_ID_BDF,
-    };
-
-    while (!pci_bus_is_root(pci_get_bus(dev))) {
-        /* We are under PCI/PCIe bridges */
-        parent = pci_get_bus(dev)->parent_dev;
-        if (pci_is_express(parent)) {
-            if (pcie_cap_get_type(parent) == PCI_EXP_TYPE_PCI_BRIDGE) {
-                /* When we pass through PCIe-to-PCI/PCIX bridges, we
-                 * override the requester ID using secondary bus
-                 * number of parent bridge with zeroed devfn
-                 * (pcie-to-pci bridge spec chap 2.3). */
-                cache.type = PCI_REQ_ID_SECONDARY_BUS;
-                cache.dev = dev;
-            }
-        } else {
-            /* Legacy PCI, override requester ID with the bridge's
-             * BDF upstream.  When the root complex connects to
-             * legacy PCI devices (including buses), it can only
-             * obtain requester ID info from directly attached
-             * devices.  If devices are attached under bridges, only
-             * the requester ID of the bridge that is directly
-             * attached to the root complex can be recognized. */
-            cache.type = PCI_REQ_ID_BDF;
-            cache.dev = parent;
-        }
-        dev = parent;
-    }
-
-    return cache;
-}
-
-uint16_t pci_requester_id(PCIDevice *dev)
-{
-    return pci_req_id_cache_extract(&dev->requester_id_cache);
-}
-
-static bool pci_bus_devfn_available(PCIBus *bus, int devfn)
-{
-    return !(bus->devices[devfn]);
-}
-
-static bool pci_bus_devfn_reserved(PCIBus *bus, int devfn)
-{
-    return bus->slot_reserved_mask & (1UL << PCI_SLOT(devfn));
 }
 
 /* -1 for devfn means auto assign */
@@ -1044,7 +683,6 @@ static PCIDevice *do_pci_register_device(PCIDevice *pci_dev,
     PCIConfigReadFunc *config_read = pc->config_read;
     PCIConfigWriteFunc *config_write = pc->config_write;
     Error *local_err = NULL;
-    DeviceState *dev = DEVICE(pci_dev);
     PCIBus *bus = pci_get_bus(pci_dev);
     bool is_bridge = IS_PCI_BRIDGE(pci_dev);
 
@@ -1059,21 +697,15 @@ static PCIDevice *do_pci_register_device(PCIDevice *pci_dev,
     if (devfn < 0) {
         for(devfn = bus->devfn_min ; devfn < ARRAY_SIZE(bus->devices);
             devfn += PCI_FUNC_MAX) {
-            if (pci_bus_devfn_available(bus, devfn) &&
-                   !pci_bus_devfn_reserved(bus, devfn)) {
+            if (!bus->devices[devfn]) {
                 goto found;
             }
         }
-        error_setg(errp, "PCI: no slot/function available for %s, all in use "
-                   "or reserved", name);
+        error_setg(errp, "PCI: no slot/function available for %s, all in use",
+                   name);
         return NULL;
     found: ;
-    } else if (pci_bus_devfn_reserved(bus, devfn)) {
-        error_setg(errp, "PCI: slot %d function %d not available for %s,"
-                   " reserved",
-                   PCI_SLOT(devfn), PCI_FUNC(devfn), name);
-        return NULL;
-    } else if (!pci_bus_devfn_available(bus, devfn)) {
+    } else if (bus->devices[devfn]) {
         error_setg(errp, "PCI: slot %d function %d not available for %s,"
                    " in use by %s,id=%s",
                    PCI_SLOT(devfn), PCI_FUNC(devfn), name,
@@ -1081,32 +713,13 @@ static PCIDevice *do_pci_register_device(PCIDevice *pci_dev,
         return NULL;
     }
 
-    /*
-     * Populating function 0 triggers a scan from the guest that
-     * exposes other non-zero functions. Hence we need to ensure that
-     * function 0 wasn't added yet.
-     */
-    if (dev->hotplugged && !pci_is_vf(pci_dev) &&
-        pci_get_function_0(pci_dev)) {
-        error_setg(errp, "PCI: slot %d function 0 already occupied by %s,"
-                   " new func %s cannot be exposed to guest.",
-                   PCI_SLOT(pci_get_function_0(pci_dev)->devfn),
-                   pci_get_function_0(pci_dev)->name,
-                   name);
-
-       return NULL;
-    }
-
     pci_dev->devfn = devfn;
-    pci_dev->requester_id_cache = pci_req_id_cache_get(pci_dev);
     pstrcpy(pci_dev->name, sizeof(pci_dev->name), name);
 
     memory_region_init(&pci_dev->bus_master_container_region, OBJECT(pci_dev),
                        "bus master container", UINT64_MAX);
     address_space_init(&pci_dev->bus_master_as,
                        &pci_dev->bus_master_container_region, pci_dev->name);
-    pci_dev->bus_master_as.max_bounce_buffer_size =
-        pci_dev->max_bounce_buffer_size;
 
     if (phase_check(PHASE_MACHINE_READY)) {
         pci_init_bus_master(pci_dev);
@@ -1178,8 +791,6 @@ static void pci_qdev_unrealize(DeviceState *dev)
     PCIDeviceClass *pc = PCI_DEVICE_GET_CLASS(pci_dev);
 
     pci_unregister_io_regions(pci_dev);
-    pci_del_option_rom(pci_dev);
-    pcie_sriov_unregister_device(pci_dev);
 
     if (pc->exit) {
         pc->exit(pci_dev);
@@ -1187,19 +798,6 @@ static void pci_qdev_unrealize(DeviceState *dev)
 
     pci_device_deassert_intx(pci_dev);
     do_pci_unregister_device(pci_dev);
-
-    pci_dev->msi_trigger = NULL;
-
-    /*
-     * clean up acpi-index so it could reused by another device
-     */
-    if (pci_dev->acpi_index) {
-        GSequence *used_indexes = pci_acpi_index_list();
-
-        g_sequence_remove(g_sequence_lookup(used_indexes,
-                          GINT_TO_POINTER(pci_dev->acpi_index),
-                          g_cmp_uint32, NULL));
-    }
 }
 
 void pci_register_bar(PCIDevice *pci_dev, int region_num,
@@ -1229,32 +827,24 @@ void pci_register_bar(PCIDevice *pci_dev, int region_num,
                         ? pci_get_bus(pci_dev)->address_space_io
                         : pci_get_bus(pci_dev)->address_space_mem;
 
-    if (pci_is_vf(pci_dev)) {
-        r->addr = pci_bar_address(pci_dev, region_num, r->type, r->size);
-        if (r->addr != PCI_BAR_UNMAPPED) {
-            memory_region_add_subregion_overlap(r->address_space,
-                                                r->addr, r->memory, 1);
-        }
+    r->addr = PCI_BAR_UNMAPPED;
+
+    wmask = ~(size - 1);
+    if (region_num == PCI_ROM_SLOT) {
+        /* ROM enable bit is writable */
+        wmask |= PCI_ROM_ADDRESS_ENABLE;
+    }
+
+    addr = pci_bar(pci_dev, region_num);
+    pci_set_long(pci_dev->config + addr, type);
+
+    if (!(r->type & PCI_BASE_ADDRESS_SPACE_IO) &&
+        r->type & PCI_BASE_ADDRESS_MEM_TYPE_64) {
+        pci_set_quad(pci_dev->wmask + addr, wmask);
+        pci_set_quad(pci_dev->cmask + addr, ~0ULL);
     } else {
-        r->addr = PCI_BAR_UNMAPPED;
-
-        wmask = ~(size - 1);
-        if (region_num == PCI_ROM_SLOT) {
-            /* ROM enable bit is writable */
-            wmask |= PCI_ROM_ADDRESS_ENABLE;
-        }
-
-        addr = pci_bar(pci_dev, region_num);
-        pci_set_long(pci_dev->config + addr, type);
-
-        if (!(r->type & PCI_BASE_ADDRESS_SPACE_IO) &&
-            r->type & PCI_BASE_ADDRESS_MEM_TYPE_64) {
-            pci_set_quad(pci_dev->wmask + addr, wmask);
-            pci_set_quad(pci_dev->cmask + addr, ~0ULL);
-        } else {
-            pci_set_long(pci_dev->wmask + addr, wmask & 0xffffffff);
-            pci_set_long(pci_dev->cmask + addr, 0xffffffff);
-        }
+        pci_set_long(pci_dev->wmask + addr, wmask & 0xffffffff);
+        pci_set_long(pci_dev->cmask + addr, 0xffffffff);
     }
 }
 
@@ -1323,33 +913,12 @@ static pcibus_t pci_config_get_bar_addr(PCIDevice *d, int reg,
                                         uint8_t type, pcibus_t size)
 {
     pcibus_t new_addr;
-    if (!pci_is_vf(d)) {
-        int bar = pci_bar(d, reg);
-        if (type & PCI_BASE_ADDRESS_MEM_TYPE_64) {
-            new_addr = pci_get_quad(d->config + bar);
-        } else {
-            new_addr = pci_get_long(d->config + bar);
-        }
+    int bar = pci_bar(d, reg);
+
+    if (type & PCI_BASE_ADDRESS_MEM_TYPE_64) {
+        new_addr = pci_get_quad(d->config + bar);
     } else {
-        PCIDevice *pf = d->exp.sriov_vf.pf;
-        uint16_t sriov_cap = pf->exp.sriov_cap;
-        int bar = sriov_cap + PCI_SRIOV_BAR + reg * 4;
-        uint16_t vf_offset =
-            pci_get_word(pf->config + sriov_cap + PCI_SRIOV_VF_OFFSET);
-        uint16_t vf_stride =
-            pci_get_word(pf->config + sriov_cap + PCI_SRIOV_VF_STRIDE);
-        uint32_t vf_num = d->devfn - (pf->devfn + vf_offset);
-
-        if (vf_num) {
-            vf_num /= vf_stride;
-        }
-
-        if (type & PCI_BASE_ADDRESS_MEM_TYPE_64) {
-            new_addr = pci_get_quad(pf->config + bar);
-        } else {
-            new_addr = pci_get_long(pf->config + bar);
-        }
-        new_addr += vf_num * size;
+        new_addr = pci_get_long(d->config + bar);
     }
     /* The ROM slot has a specific enable bit, keep it intact */
     if (reg != PCI_ROM_SLOT) {
@@ -1363,8 +932,7 @@ pcibus_t pci_bar_address(PCIDevice *d,
 {
     pcibus_t new_addr, last_addr;
     uint16_t cmd = pci_get_word(d->config + PCI_COMMAND);
-    MachineClass *mc = MACHINE_GET_CLASS(qdev_get_machine());
-    bool allow_0_address = mc->pci_allow_0_address;
+    const bool allow_0_address = false;
 
     if (type & PCI_BASE_ADDRESS_SPACE_IO) {
         if (!(cmd & PCI_COMMAND_IO)) {
@@ -1437,9 +1005,6 @@ static void pci_update_mappings(PCIDevice *d)
             continue;
 
         new_addr = pci_bar_address(d, i, r->type, r->size);
-        if (!d->enabled || pci_pm_state(d)) {
-            new_addr = PCI_BAR_UNMAPPED;
-        }
 
         /* This bar isn't changed */
         if (new_addr == r->addr)
@@ -1493,17 +1058,12 @@ uint32_t pci_default_read_config(PCIDevice *d,
 
     assert(address + len <= pci_config_size(d));
 
-    if (pci_is_express_downstream_port(d) &&
-        ranges_overlap(address, len, d->exp.exp_cap + PCI_EXP_LNKSTA, 2)) {
-        pcie_sync_bridge_lnk(d);
-    }
     memcpy(&val, d->config + address, len);
     return le32_to_cpu(val);
 }
 
 void pci_default_write_config(PCIDevice *d, uint32_t addr, uint32_t val_in, int l)
 {
-    uint8_t new_pm_state, old_pm_state = pci_pm_state(d);
     int i, was_irq_disabled = pci_irq_disabled(d);
     uint32_t val = val_in;
 
@@ -1517,25 +1077,18 @@ void pci_default_write_config(PCIDevice *d, uint32_t addr, uint32_t val_in, int 
         d->config[addr + i] &= ~(val & w1cmask); /* W1C: Write 1 to Clear */
     }
 
-    new_pm_state = pci_pm_update(d, addr, l, old_pm_state);
-
     if (ranges_overlap(addr, l, PCI_BASE_ADDRESS_0, 24) ||
         ranges_overlap(addr, l, PCI_ROM_ADDRESS, 4) ||
         ranges_overlap(addr, l, PCI_ROM_ADDRESS1, 4) ||
-        range_covers_byte(addr, l, PCI_COMMAND) ||
-        !!new_pm_state != !!old_pm_state) {
+        range_covers_byte(addr, l, PCI_COMMAND)) {
         pci_update_mappings(d);
     }
 
     if (ranges_overlap(addr, l, PCI_COMMAND, 2)) {
         pci_update_irq_disabled(d, was_irq_disabled);
-        pci_set_master(d, (pci_get_word(d->config + PCI_COMMAND) &
-                          PCI_COMMAND_MASTER) && d->enabled);
+        pci_set_master(d, pci_get_word(d->config + PCI_COMMAND) &
+                          PCI_COMMAND_MASTER);
     }
-
-    msi_write_config(d, addr, val_in, l);
-    msix_write_config(d, addr, val_in, l);
-    pcie_sriov_config_write(d, addr, val_in, l);
 }
 
 /***********************************************************/
@@ -1591,67 +1144,6 @@ int pci_swizzle_map_irq_fn(PCIDevice *pci_dev, int pin)
 {
     return pci_swizzle(PCI_SLOT(pci_dev->devfn), pin);
 }
-
-/***********************************************************/
-/* monitor info on PCI */
-
-static const pci_class_desc pci_class_descriptions[] =
-{
-    { 0x0001, "VGA controller", "display"},
-    { 0x0100, "SCSI controller", "scsi"},
-    { 0x0101, "IDE controller", "ide"},
-    { 0x0102, "Floppy controller", "fdc"},
-    { 0x0103, "IPI controller", "ipi"},
-    { 0x0104, "RAID controller", "raid"},
-    { 0x0106, "SATA controller"},
-    { 0x0107, "SAS controller"},
-    { 0x0180, "Storage controller"},
-    { 0x0200, "Ethernet controller", "ethernet"},
-    { 0x0201, "Token Ring controller", "token-ring"},
-    { 0x0202, "FDDI controller", "fddi"},
-    { 0x0203, "ATM controller", "atm"},
-    { 0x0280, "Network controller"},
-    { 0x0300, "VGA controller", "display", 0x00ff},
-    { 0x0301, "XGA controller"},
-    { 0x0302, "3D controller"},
-    { 0x0380, "Display controller"},
-    { 0x0400, "Video controller", "video"},
-    { 0x0401, "Audio controller", "sound"},
-    { 0x0402, "Phone"},
-    { 0x0403, "Audio controller", "sound"},
-    { 0x0480, "Multimedia controller"},
-    { 0x0500, "RAM controller", "memory"},
-    { 0x0501, "Flash controller", "flash"},
-    { 0x0580, "Memory controller"},
-    { 0x0600, "Host bridge", "host"},
-    { 0x0601, "ISA bridge", "isa"},
-    { 0x0602, "EISA bridge", "eisa"},
-    { 0x0603, "MC bridge", "mca"},
-    { 0x0604, "PCI bridge", "pci-bridge"},
-    { 0x0605, "PCMCIA bridge", "pcmcia"},
-    { 0x0606, "NUBUS bridge", "nubus"},
-    { 0x0607, "CARDBUS bridge", "cardbus"},
-    { 0x0608, "RACEWAY bridge"},
-    { 0x0680, "Bridge"},
-    { 0x0700, "Serial port", "serial"},
-    { 0x0701, "Parallel port", "parallel"},
-    { 0x0800, "Interrupt controller", "interrupt-controller"},
-    { 0x0801, "DMA controller", "dma-controller"},
-    { 0x0802, "Timer", "timer"},
-    { 0x0803, "RTC", "rtc"},
-    { 0x0900, "Keyboard", "keyboard"},
-    { 0x0901, "Pen", "pen"},
-    { 0x0902, "Mouse", "mouse"},
-    { 0x0A00, "Dock station", "dock", 0x00ff},
-    { 0x0B00, "i386 cpu", "cpu", 0x00ff},
-    { 0x0c00, "Firewire controller", "firewire"},
-    { 0x0c01, "Access bus controller", "access-bus"},
-    { 0x0c02, "SSA controller", "ssa"},
-    { 0x0c03, "USB controller", "usb"},
-    { 0x0c04, "Fibre channel controller", "fibre-channel"},
-    { 0x0c05, "SMBus"},
-    { 0, NULL}
-};
 
 /* Whether a given bus number is in range of the secondary
  * bus of the given bridge device. */
@@ -1721,7 +1213,6 @@ PCIBus *pci_find_bus_nr(PCIBus *bus, int bus_num)
     return NULL;
 }
 
-
 PCIDevice *pci_find_device(PCIBus *bus, int bus_num, uint8_t devfn)
 {
     bus = pci_find_bus_nr(bus, bus_num);
@@ -1732,62 +1223,11 @@ PCIDevice *pci_find_device(PCIBus *bus, int bus_num, uint8_t devfn)
     return bus->devices[devfn];
 }
 
-#define ONBOARD_INDEX_MAX (16 * 1024 - 1)
-
 static void pci_qdev_realize(DeviceState *qdev, Error **errp)
 {
     PCIDevice *pci_dev = (PCIDevice *)qdev;
     PCIDeviceClass *pc = PCI_DEVICE_GET_CLASS(pci_dev);
-    ObjectClass *klass = OBJECT_CLASS(pc);
     Error *local_err = NULL;
-    bool is_default_rom;
-    uint16_t class_id;
-
-    /*
-     * capped by systemd (see: udev-builtin-net_id.c)
-     * as it's the only known user honor it to avoid users
-     * misconfigure QEMU and then wonder why acpi-index doesn't work
-     */
-    if (pci_dev->acpi_index > ONBOARD_INDEX_MAX) {
-        error_setg(errp, "acpi-index should be less or equal to %u",
-                   ONBOARD_INDEX_MAX);
-        return;
-    }
-
-    /*
-     * make sure that acpi-index is unique across all present PCI devices
-     */
-    if (pci_dev->acpi_index) {
-        GSequence *used_indexes = pci_acpi_index_list();
-
-        if (g_sequence_lookup(used_indexes,
-                              GINT_TO_POINTER(pci_dev->acpi_index),
-                              g_cmp_uint32, NULL)) {
-            error_setg(errp, "a PCI device with acpi-index = %" PRIu32
-                       " already exist", pci_dev->acpi_index);
-            return;
-        }
-        g_sequence_insert_sorted(used_indexes,
-                                 GINT_TO_POINTER(pci_dev->acpi_index),
-                                 g_cmp_uint32, NULL);
-    }
-
-    if (pci_dev->romsize != UINT32_MAX && !is_power_of_2(pci_dev->romsize)) {
-        error_setg(errp, "ROM size %u is not a power of two", pci_dev->romsize);
-        return;
-    }
-
-    /* initialize cap_present for pci_is_express() and pci_config_size(),
-     * Note that hybrid PCIs are not set automatically and need to manage
-     * QEMU_PCI_CAP_EXPRESS manually */
-    if (object_class_dynamic_cast(klass, INTERFACE_PCIE_DEVICE) &&
-       !object_class_dynamic_cast(klass, INTERFACE_CONVENTIONAL_PCI_DEVICE)) {
-        pci_dev->cap_present |= QEMU_PCI_CAP_EXPRESS;
-    }
-
-    if (object_class_dynamic_cast(klass, INTERFACE_CXL_DEVICE)) {
-        pci_dev->cap_present |= QEMU_PCIE_CAP_CXL;
-    }
 
     pci_dev = do_pci_register_device(pci_dev,
                                      object_get_typename(OBJECT(qdev)),
@@ -1804,71 +1244,6 @@ static void pci_qdev_realize(DeviceState *qdev, Error **errp)
         }
     }
 
-    if (!pcie_sriov_register_device(pci_dev, errp)) {
-        pci_qdev_unrealize(DEVICE(pci_dev));
-        return;
-    }
-
-    /*
-     * A PCIe Downstream Port that do not have ARI Forwarding enabled must
-     * associate only Device 0 with the device attached to the bus
-     * representing the Link from the Port (PCIe base spec rev 4.0 ver 0.3,
-     * sec 7.3.1).
-     * With ARI, PCI_SLOT() can return non-zero value as the traditional
-     * 5-bit Device Number and 3-bit Function Number fields in its associated
-     * Routing IDs, Requester IDs and Completer IDs are interpreted as a
-     * single 8-bit Function Number. Hence, ignore ARI capable devices.
-     */
-    if (pci_is_express(pci_dev) &&
-        !pcie_find_capability(pci_dev, PCI_EXT_CAP_ID_ARI) &&
-        pcie_has_upstream_port(pci_dev) &&
-        PCI_SLOT(pci_dev->devfn)) {
-        warn_report("PCI: slot %d is not valid for %s,"
-                    " parent device only allows plugging into slot 0.",
-                    PCI_SLOT(pci_dev->devfn), pci_dev->name);
-    }
-
-    if (pci_dev->failover_pair_id) {
-        if (!pci_bus_is_express(pci_get_bus(pci_dev))) {
-            error_setg(errp, "failover primary device must be on "
-                             "PCIExpress bus");
-            pci_qdev_unrealize(DEVICE(pci_dev));
-            return;
-        }
-        class_id = pci_get_word(pci_dev->config + PCI_CLASS_DEVICE);
-        if (class_id != PCI_CLASS_NETWORK_ETHERNET) {
-            error_setg(errp, "failover primary device is not an "
-                             "Ethernet device");
-            pci_qdev_unrealize(DEVICE(pci_dev));
-            return;
-        }
-        if ((pci_dev->cap_present & QEMU_PCI_CAP_MULTIFUNCTION)
-            || (PCI_FUNC(pci_dev->devfn) != 0)) {
-            error_setg(errp, "failover: primary device must be in its own "
-                              "PCI slot");
-            pci_qdev_unrealize(DEVICE(pci_dev));
-            return;
-        }
-        qdev->allow_unplug_during_migration = true;
-    }
-
-    /* rom loading */
-    is_default_rom = false;
-    if (pci_dev->romfile == NULL && pc->romfile != NULL) {
-        pci_dev->romfile = g_strdup(pc->romfile);
-        is_default_rom = true;
-    }
-
-    pci_add_option_rom(pci_dev, is_default_rom, &local_err);
-    if (local_err) {
-        error_propagate(errp, local_err);
-        pci_qdev_unrealize(DEVICE(pci_dev));
-        return;
-    }
-
-    pci_set_power(pci_dev, true);
-
-    pci_dev->msi_trigger = pci_msi_trigger;
 }
 
 static PCIDevice *pci_new_internal(int devfn, bool multifunction,
@@ -1910,222 +1285,6 @@ PCIDevice *pci_create_simple(PCIBus *bus, int devfn, const char *name)
     PCIDevice *dev = pci_new(devfn, name);
     pci_realize_and_unref(dev, bus, &error_fatal);
     return dev;
-}
-
-/* Patch the PCI vendor and device ids in a PCI rom image if necessary.
-   This is needed for an option rom which is used for more than one device. */
-static void pci_patch_ids(PCIDevice *pdev, uint8_t *ptr, uint32_t size)
-{
-    uint16_t vendor_id;
-    uint16_t device_id;
-    uint16_t rom_vendor_id;
-    uint16_t rom_device_id;
-    uint16_t rom_magic;
-    uint16_t pcir_offset;
-    uint8_t checksum;
-
-    /* Words in rom data are little endian (like in PCI configuration),
-       so they can be read / written with pci_get_word / pci_set_word. */
-
-    /* Only a valid rom will be patched. */
-    rom_magic = pci_get_word(ptr);
-    if (rom_magic != 0xaa55) {
-        trace_pci_bad_rom_magic(rom_magic, 0xaa55);
-        return;
-    }
-    pcir_offset = pci_get_word(ptr + 0x18);
-    if (pcir_offset + 8 >= size || memcmp(ptr + pcir_offset, "PCIR", 4)) {
-        trace_pci_bad_pcir_offset(pcir_offset);
-        return;
-    }
-
-    vendor_id = pci_get_word(pdev->config + PCI_VENDOR_ID);
-    device_id = pci_get_word(pdev->config + PCI_DEVICE_ID);
-    rom_vendor_id = pci_get_word(ptr + pcir_offset + 4);
-    rom_device_id = pci_get_word(ptr + pcir_offset + 6);
-
-    trace_pci_rom_and_pci_ids(pdev->romfile, vendor_id, device_id,
-                              rom_vendor_id, rom_device_id);
-
-    checksum = ptr[6];
-
-    if (vendor_id != rom_vendor_id) {
-        /* Patch vendor id and checksum (at offset 6 for etherboot roms). */
-        checksum += (uint8_t)rom_vendor_id + (uint8_t)(rom_vendor_id >> 8);
-        checksum -= (uint8_t)vendor_id + (uint8_t)(vendor_id >> 8);
-        trace_pci_rom_checksum_change(ptr[6], checksum);
-        ptr[6] = checksum;
-        pci_set_word(ptr + pcir_offset + 4, vendor_id);
-    }
-
-    if (device_id != rom_device_id) {
-        /* Patch device id and checksum (at offset 6 for etherboot roms). */
-        checksum += (uint8_t)rom_device_id + (uint8_t)(rom_device_id >> 8);
-        checksum -= (uint8_t)device_id + (uint8_t)(device_id >> 8);
-        trace_pci_rom_checksum_change(ptr[6], checksum);
-        ptr[6] = checksum;
-        pci_set_word(ptr + pcir_offset + 6, device_id);
-    }
-}
-
-/* Add an option rom for the device */
-static void pci_add_option_rom(PCIDevice *pdev, bool is_default_rom,
-                               Error **errp)
-{
-    int64_t size = 0;
-    g_autofree char *path = NULL;
-    char name[32];
-    const VMStateDescription *vmsd;
-
-    /*
-     * In case of incoming migration ROM will come with migration stream, no
-     * reason to load the file.  Neither we want to fail if local ROM file
-     * mismatches with specified romsize.
-     */
-    bool load_file = !runstate_check(RUN_STATE_INMIGRATE);
-
-    if (!pdev->romfile || !strlen(pdev->romfile)) {
-        return;
-    }
-
-    if (!pdev->rom_bar) {
-        /*
-         * Load rom via fw_cfg instead of creating a rom bar,
-         * for 0.11 compatibility.
-         */
-        int class = pci_get_word(pdev->config + PCI_CLASS_DEVICE);
-
-        /*
-         * Hot-plugged devices can't use the option ROM
-         * if the rom bar is disabled.
-         */
-        if (DEVICE(pdev)->hotplugged) {
-            error_setg(errp, "Hot-plugged device without ROM bar"
-                       " can't have an option ROM");
-            return;
-        }
-
-        if (class == 0x0300) {
-            rom_add_vga(pdev->romfile);
-        } else {
-            rom_add_option(pdev->romfile, -1);
-        }
-        return;
-    }
-
-    if (pci_is_vf(pdev)) {
-        if (pdev->rom_bar > 0) {
-            error_setg(errp, "ROM BAR cannot be enabled for SR-IOV VF");
-        }
-
-        return;
-    }
-
-    if (load_file || pdev->romsize == UINT32_MAX) {
-        path = qemu_find_file(QEMU_FILE_TYPE_BIOS, pdev->romfile);
-        if (path == NULL) {
-            path = g_strdup(pdev->romfile);
-        }
-
-        size = get_image_size(path, NULL);
-        if (size < 0) {
-            error_setg(errp, "failed to find romfile \"%s\"", pdev->romfile);
-            return;
-        } else if (size == 0) {
-            error_setg(errp, "romfile \"%s\" is empty", pdev->romfile);
-            return;
-        } else if (size > 2 * GiB) {
-            error_setg(errp,
-                       "romfile \"%s\" too large (size cannot exceed 2 GiB)",
-                       pdev->romfile);
-            return;
-        }
-        if (pdev->romsize != UINT_MAX) {
-            if (size > pdev->romsize) {
-                error_setg(errp, "romfile \"%s\" (%u bytes) "
-                           "is too large for ROM size %u",
-                           pdev->romfile, (uint32_t)size, pdev->romsize);
-                return;
-            }
-        } else {
-            pdev->romsize = pow2ceil(size);
-        }
-    }
-
-    vmsd = qdev_get_vmsd(DEVICE(pdev));
-    snprintf(name, sizeof(name), "%s.rom",
-             vmsd ? vmsd->name : object_get_typename(OBJECT(pdev)));
-
-    pdev->has_rom = true;
-    memory_region_init_rom(&pdev->rom, OBJECT(pdev), name, pdev->romsize,
-                           &error_fatal);
-
-    if (load_file) {
-        void *ptr = memory_region_get_ram_ptr(&pdev->rom);
-
-        if (load_image_size(path, ptr, size) < 0) {
-            error_setg(errp, "failed to load romfile \"%s\"", pdev->romfile);
-            return;
-        }
-
-        if (is_default_rom) {
-            /* Only the default rom images will be patched (if needed). */
-            pci_patch_ids(pdev, ptr, size);
-        }
-    }
-
-    pci_register_bar(pdev, PCI_ROM_SLOT, 0, &pdev->rom);
-}
-
-static void pci_del_option_rom(PCIDevice *pdev)
-{
-    if (!pdev->has_rom)
-        return;
-
-    vmstate_unregister_ram(&pdev->rom, &pdev->qdev);
-    pdev->has_rom = false;
-}
-
-static char *pci_dev_fw_name(DeviceState *dev, char *buf, int len)
-{
-    PCIDevice *d = (PCIDevice *)dev;
-    const char *name = NULL;
-    const pci_class_desc *desc =  pci_class_descriptions;
-    int class = pci_get_word(d->config + PCI_CLASS_DEVICE);
-
-    while (desc->desc &&
-          (class & ~desc->fw_ign_bits) !=
-          (desc->class & ~desc->fw_ign_bits)) {
-        desc++;
-    }
-
-    if (desc->desc) {
-        name = desc->fw_name;
-    }
-
-    if (name) {
-        pstrcpy(buf, len, name);
-    } else {
-        snprintf(buf, len, "pci%04x,%04x",
-                 pci_get_word(d->config + PCI_VENDOR_ID),
-                 pci_get_word(d->config + PCI_DEVICE_ID));
-    }
-
-    return buf;
-}
-
-static char *pcibus_get_fw_dev_path(DeviceState *dev)
-{
-    PCIDevice *d = (PCIDevice *)dev;
-    char name[33];
-    int has_func = !!PCI_FUNC(d->devfn);
-
-    return g_strdup_printf("%s@%x%s%.*x",
-                           pci_dev_fw_name(dev, name, sizeof(name)),
-                           PCI_SLOT(d->devfn),
-                           has_func ? "," : "",
-                           has_func,
-                           PCI_FUNC(d->devfn));
 }
 
 static char *pcibus_get_dev_path(DeviceState *dev)
@@ -2177,41 +1336,6 @@ static char *pcibus_get_dev_path(DeviceState *dev)
     return path;
 }
 
-static int pci_qdev_find_recursive(PCIBus *bus,
-                                   const char *id, PCIDevice **pdev)
-{
-    DeviceState *qdev = qdev_find_recursive(&bus->qbus, id);
-    if (!qdev) {
-        return -ENODEV;
-    }
-
-    /* roughly check if given qdev is pci device */
-    if (object_dynamic_cast(OBJECT(qdev), TYPE_PCI_DEVICE)) {
-        *pdev = PCI_DEVICE(qdev);
-        return 0;
-    }
-    return -EINVAL;
-}
-
-int pci_qdev_find_device(const char *id, PCIDevice **pdev)
-{
-    PCIHostState *host_bridge;
-    int rc = -ENODEV;
-
-    QLIST_FOREACH(host_bridge, &pci_host_bridges, next) {
-        int tmp = pci_qdev_find_recursive(host_bridge->bus, id, pdev);
-        if (!tmp) {
-            rc = 0;
-            break;
-        }
-        if (tmp != -ENODEV) {
-            rc = tmp;
-        }
-    }
-
-    return rc;
-}
-
 MemoryRegion *pci_address_space(PCIDevice *dev)
 {
     return pci_get_bus(dev)->address_space_mem;
@@ -2230,189 +1354,6 @@ static void pci_device_class_init(ObjectClass *klass, const void *data)
     k->unrealize = pci_qdev_unrealize;
     k->bus_type = TYPE_PCI_BUS;
     device_class_set_props(k, pci_props);
-    object_class_property_set_description(
-        klass, "x-max-bounce-buffer-size",
-        "Maximum buffer size allocated for bounce buffers used for mapped "
-        "access to indirect DMA memory");
-}
-
-static void pci_device_class_base_init(ObjectClass *klass, const void *data)
-{
-    if (!object_class_is_abstract(klass)) {
-        ObjectClass *conventional =
-            object_class_dynamic_cast(klass, INTERFACE_CONVENTIONAL_PCI_DEVICE);
-        ObjectClass *pcie =
-            object_class_dynamic_cast(klass, INTERFACE_PCIE_DEVICE);
-        ObjectClass *cxl =
-            object_class_dynamic_cast(klass, INTERFACE_CXL_DEVICE);
-        assert(conventional || pcie || cxl);
-    }
-}
-
-/*
- * Get IOMMU root bus, aliased bus and devfn of a PCI device
- *
- * IOMMU root bus is needed by all call sites to call into iommu_ops.
- * For call sites which don't need aliased BDF, passing NULL to
- * aliased_[bus|devfn] is allowed.
- *
- * @piommu_bus: return root #PCIBus backed by an IOMMU for the PCI device.
- *
- * @aliased_bus: return aliased #PCIBus of the PCI device, optional.
- *
- * @aliased_devfn: return aliased devfn of the PCI device, optional.
- */
-static void pci_device_get_iommu_bus_devfn(PCIDevice *dev,
-                                           PCIBus **piommu_bus,
-                                           PCIBus **aliased_bus,
-                                           int *aliased_devfn)
-{
-    PCIBus *bus = pci_get_bus(dev);
-    PCIBus *iommu_bus = bus;
-    int devfn = dev->devfn;
-
-    while (iommu_bus && !iommu_bus->iommu_ops && iommu_bus->parent_dev) {
-        PCIBus *parent_bus = pci_get_bus(iommu_bus->parent_dev);
-
-        /*
-         * The requester ID of the provided device may be aliased, as seen from
-         * the IOMMU, due to topology limitations.  The IOMMU relies on a
-         * requester ID to provide a unique AddressSpace for devices, but
-         * conventional PCI buses pre-date such concepts.  Instead, the PCIe-
-         * to-PCI bridge creates and accepts transactions on behalf of down-
-         * stream devices.  When doing so, all downstream devices are masked
-         * (aliased) behind a single requester ID.  The requester ID used
-         * depends on the format of the bridge devices.  Proper PCIe-to-PCI
-         * bridges, with a PCIe capability indicating such, follow the
-         * guidelines of chapter 2.3 of the PCIe-to-PCI/X bridge specification,
-         * where the bridge uses the seconary bus as the bridge portion of the
-         * requester ID and devfn of 00.0.  For other bridges, typically those
-         * found on the root complex such as the dmi-to-pci-bridge, we follow
-         * the convention of typical bare-metal hardware, which uses the
-         * requester ID of the bridge itself.  There are device specific
-         * exceptions to these rules, but these are the defaults that the
-         * Linux kernel uses when determining DMA aliases itself and believed
-         * to be true for the bare metal equivalents of the devices emulated
-         * in QEMU.
-         */
-        if (!pci_bus_is_express(iommu_bus)) {
-            PCIDevice *parent = iommu_bus->parent_dev;
-
-            if (pci_is_express(parent) &&
-                pcie_cap_get_type(parent) == PCI_EXP_TYPE_PCI_BRIDGE) {
-                devfn = PCI_DEVFN(0, 0);
-                bus = iommu_bus;
-            } else {
-                devfn = parent->devfn;
-                bus = parent_bus;
-            }
-        }
-
-        /*
-         * When multiple PCI Express Root Buses are defined using pxb-pcie,
-         * the IOMMU configuration may be specific to each root bus. However,
-         * pxb-pcie acts as a special root complex whose parent is effectively
-         * the default root complex(pcie.0). Ensure that we retrieve the
-         * correct IOMMU ops(if any) in such cases.
-         */
-        if (pci_bus_is_express(iommu_bus) && pci_bus_is_root(iommu_bus)) {
-            if (parent_bus->iommu_per_bus) {
-                break;
-            }
-        }
-
-        iommu_bus = parent_bus;
-    }
-
-    assert(0 <= devfn && devfn < PCI_DEVFN_MAX);
-    assert(iommu_bus);
-
-    if (pci_bus_bypass_iommu(bus) || !iommu_bus->iommu_ops) {
-        iommu_bus = NULL;
-    }
-
-    *piommu_bus = iommu_bus;
-
-    if (aliased_bus) {
-        *aliased_bus = bus;
-    }
-
-    if (aliased_devfn) {
-        *aliased_devfn = devfn;
-    }
-}
-
-AddressSpace *pci_device_iommu_address_space(PCIDevice *dev)
-{
-    PCIBus *bus;
-    PCIBus *iommu_bus;
-    int devfn;
-
-    pci_device_get_iommu_bus_devfn(dev, &iommu_bus, &bus, &devfn);
-    if (iommu_bus) {
-        return iommu_bus->iommu_ops->get_address_space(bus,
-                                 iommu_bus->iommu_opaque, devfn);
-    }
-    return &address_space_memory;
-}
-
-static bool pcie_has_upstream_port(PCIDevice *dev)
-{
-    PCIDevice *parent_dev = pci_bridge_get_device(pci_get_bus(dev));
-
-    /* Device associated with an upstream port.
-     * As there are several types of these, it's easier to check the
-     * parent device: upstream ports are always connected to
-     * root or downstream ports.
-     */
-    return parent_dev &&
-        pci_is_express(parent_dev) &&
-        parent_dev->exp.exp_cap &&
-        (pcie_cap_get_type(parent_dev) == PCI_EXP_TYPE_ROOT_PORT ||
-         pcie_cap_get_type(parent_dev) == PCI_EXP_TYPE_DOWNSTREAM);
-}
-
-PCIDevice *pci_get_function_0(PCIDevice *pci_dev)
-{
-    PCIBus *bus = pci_get_bus(pci_dev);
-
-    if(pcie_has_upstream_port(pci_dev)) {
-        /* With an upstream PCIe port, we only support 1 device at slot 0 */
-        return bus->devices[0];
-    } else {
-        /* Other bus types might support multiple devices at slots 0-31 */
-        return bus->devices[PCI_DEVFN(PCI_SLOT(pci_dev->devfn), 0)];
-    }
-}
-
-void pci_set_power(PCIDevice *d, bool state)
-{
-    /*
-     * Don't change the enabled state of VFs when powering on/off the device.
-     *
-     * When powering on, VFs must not be enabled immediately but they must
-     * wait until the guest configures SR-IOV.
-     * When powering off, their corresponding PFs will be reset and disable
-     * VFs.
-     */
-    if (!pci_is_vf(d)) {
-        pci_set_enabled(d, state);
-    }
-}
-
-void pci_set_enabled(PCIDevice *d, bool state)
-{
-    if (d->enabled == state) {
-        return;
-    }
-
-    d->enabled = state;
-    pci_update_mappings(d);
-    pci_set_master(d, (pci_get_word(d->config + PCI_COMMAND)
-                      & PCI_COMMAND_MASTER) && d->enabled);
-    if (qdev_is_realized(&d->qdev)) {
-        pci_device_reset(d);
-    }
 }
 
 static const TypeInfo pci_device_type_info = {
@@ -2422,17 +1363,12 @@ static const TypeInfo pci_device_type_info = {
     .abstract = true,
     .class_size = sizeof(PCIDeviceClass),
     .class_init = pci_device_class_init,
-    .class_base_init = pci_device_class_base_init,
 };
 
 static void pci_register_types(void)
 {
     type_register_static(&pci_bus_info);
-    type_register_static(&pcie_bus_info);
-    type_register_static(&cxl_bus_info);
     type_register_static(&conventional_pci_interface_info);
-    type_register_static(&cxl_interface_info);
-    type_register_static(&pcie_interface_info);
     type_register_static(&pci_device_type_info);
 }
 

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "qemu/osdep.h"
+#include "qemu/main-loop.h"
 #include "hw/xbox/xbe-runtime.h"
 #include "patches/ngb/xemu-ngb-ram.h"
 #include "cpu.h"

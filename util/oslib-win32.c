@@ -36,6 +36,13 @@
 #include "qemu/error-report.h"
 #include <malloc.h>
 
+bool fd_is_socket(int fd)
+{
+    int optval;
+    socklen_t optlen = sizeof(optval);
+    return !getsockopt(fd, SOL_SOCKET, SO_TYPE, &optval, &optlen);
+}
+
 static int get_allocation_granularity(void)
 {
     SYSTEM_INFO system_info;
@@ -228,35 +235,6 @@ int qemu_get_thread_id(void)
     return GetCurrentThreadId();
 }
 
-char *
-qemu_get_local_state_dir(void)
-{
-    const char * const *data_dirs = g_get_system_data_dirs();
-
-    g_assert(data_dirs && data_dirs[0]);
-
-    return g_strdup(data_dirs[0]);
-}
-
-void qemu_set_tty_echo(int fd, bool echo)
-{
-    HANDLE handle = (HANDLE)_get_osfhandle(fd);
-    DWORD dwMode = 0;
-
-    if (handle == INVALID_HANDLE_VALUE) {
-        return;
-    }
-
-    GetConsoleMode(handle, &dwMode);
-
-    if (echo) {
-        SetConsoleMode(handle, dwMode | ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT);
-    } else {
-        SetConsoleMode(handle,
-                       dwMode & ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT));
-    }
-}
-
 int getpagesize(void)
 {
     SYSTEM_INFO system_info;
@@ -264,13 +242,6 @@ int getpagesize(void)
     GetSystemInfo(&system_info);
     return system_info.dwPageSize;
 }
-
-char *qemu_get_pid_name(pid_t pid)
-{
-    /* XXX Implement me */
-    abort();
-}
-
 
 bool qemu_socket_select(int sockfd, WSAEVENT hEventObject,
                         long lNetworkEvents, Error **errp)
@@ -314,116 +285,6 @@ void qemu_socket_unselect_nofail(int sockfd)
     }
 }
 
-int qemu_socketpair(int domain, int type, int protocol, int sv[2])
-{
-    struct sockaddr_un addr = {
-        0,
-    };
-    socklen_t socklen;
-    int listener = -1;
-    int client = -1;
-    int server = -1;
-    g_autofree char *path = NULL;
-    int tmpfd;
-    u_long arg;
-    int ret = -1;
-
-    g_return_val_if_fail(sv != NULL, -1);
-
-    addr.sun_family = AF_UNIX;
-    socklen = sizeof(addr);
-
-    tmpfd = g_file_open_tmp(NULL, &path, NULL);
-    if (tmpfd == -1 || !path) {
-        errno = EACCES;
-        goto out;
-    }
-
-    close(tmpfd);
-
-    if (strlen(path) >= sizeof(addr.sun_path)) {
-        errno = EINVAL;
-        goto out;
-    }
-
-    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
-
-    listener = socket(domain, type, protocol);
-    if (listener == -1) {
-        goto out;
-    }
-
-    if (DeleteFile(path) == 0 && GetLastError() != ERROR_FILE_NOT_FOUND) {
-        errno = EACCES;
-        goto out;
-    }
-    g_clear_pointer(&path, g_free);
-
-    if (bind(listener, (struct sockaddr *)&addr, socklen) == -1) {
-        goto out;
-    }
-
-    if (listen(listener, 1) == -1) {
-        goto out;
-    }
-
-    client = socket(domain, type, protocol);
-    if (client == -1) {
-        goto out;
-    }
-
-    arg = 1;
-    if (ioctlsocket(client, FIONBIO, &arg) != NO_ERROR) {
-        goto out;
-    }
-
-    if (connect(client, (struct sockaddr *)&addr, socklen) == -1 &&
-        WSAGetLastError() != WSAEWOULDBLOCK) {
-        goto out;
-    }
-
-    server = accept(listener, NULL, NULL);
-    if (server == -1) {
-        goto out;
-    }
-
-    arg = 0;
-    if (ioctlsocket(client, FIONBIO, &arg) != NO_ERROR) {
-        goto out;
-    }
-
-    arg = 0;
-    if (ioctlsocket(client, SIO_AF_UNIX_GETPEERPID, &arg) != NO_ERROR) {
-        goto out;
-    }
-
-    if (arg != GetCurrentProcessId()) {
-        errno = EPERM;
-        goto out;
-    }
-
-    sv[0] = server;
-    server = -1;
-    sv[1] = client;
-    client = -1;
-    ret = 0;
-
-out:
-    if (listener != -1) {
-        close(listener);
-    }
-    if (client != -1) {
-        close(client);
-    }
-    if (server != -1) {
-        close(server);
-    }
-    if (path) {
-        DeleteFile(path);
-    }
-    return ret;
-}
-
 #undef connect
 int qemu_connect_wrap(int sockfd, const struct sockaddr *addr,
                       socklen_t addrlen)
@@ -446,7 +307,6 @@ int qemu_connect_wrap(int sockfd, const struct sockaddr *addr,
     return ret;
 }
 
-
 #undef listen
 int qemu_listen_wrap(int sockfd, int backlog)
 {
@@ -463,7 +323,6 @@ int qemu_listen_wrap(int sockfd, int backlog)
     }
     return ret;
 }
-
 
 #undef bind
 int qemu_bind_wrap(int sockfd, const struct sockaddr *addr,
@@ -556,7 +415,6 @@ int qemu_close_wrap(int fd)
     return ret;
 }
 
-
 #undef socket
 int qemu_socket_wrap(int domain, int type, int protocol)
 {
@@ -578,7 +436,6 @@ int qemu_socket_wrap(int domain, int type, int protocol)
 
     return fd;
 }
-
 
 #undef accept
 int qemu_accept_wrap(int sockfd, struct sockaddr *addr,
@@ -607,7 +464,6 @@ int qemu_accept_wrap(int sockfd, struct sockaddr *addr,
     return fd;
 }
 
-
 #undef shutdown
 int qemu_shutdown_wrap(int sockfd, int how)
 {
@@ -625,7 +481,6 @@ int qemu_shutdown_wrap(int sockfd, int how)
     return ret;
 }
 
-
 #undef ioctlsocket
 int qemu_ioctlsocket_wrap(int fd, int req, void *val)
 {
@@ -642,7 +497,6 @@ int qemu_ioctlsocket_wrap(int fd, int req, void *val)
     }
     return ret;
 }
-
 
 #undef getsockopt
 int qemu_getsockopt_wrap(int sockfd, int level, int optname,
@@ -662,7 +516,6 @@ int qemu_getsockopt_wrap(int sockfd, int level, int optname,
     return ret;
 }
 
-
 #undef setsockopt
 int qemu_setsockopt_wrap(int sockfd, int level, int optname,
                          const void *optval, socklen_t optlen)
@@ -680,7 +533,6 @@ int qemu_setsockopt_wrap(int sockfd, int level, int optname,
     }
     return ret;
 }
-
 
 #undef getpeername
 int qemu_getpeername_wrap(int sockfd, struct sockaddr *addr,
@@ -700,7 +552,6 @@ int qemu_getpeername_wrap(int sockfd, struct sockaddr *addr,
     return ret;
 }
 
-
 #undef getsockname
 int qemu_getsockname_wrap(int sockfd, struct sockaddr *addr,
                           socklen_t *addrlen)
@@ -719,7 +570,6 @@ int qemu_getsockname_wrap(int sockfd, struct sockaddr *addr,
     return ret;
 }
 
-
 #undef send
 ssize_t qemu_send_wrap(int sockfd, const void *buf, size_t len, int flags)
 {
@@ -736,7 +586,6 @@ ssize_t qemu_send_wrap(int sockfd, const void *buf, size_t len, int flags)
     }
     return ret;
 }
-
 
 #undef sendto
 ssize_t qemu_sendto_wrap(int sockfd, const void *buf, size_t len, int flags,
@@ -756,7 +605,6 @@ ssize_t qemu_sendto_wrap(int sockfd, const void *buf, size_t len, int flags,
     return ret;
 }
 
-
 #undef recv
 ssize_t qemu_recv_wrap(int sockfd, void *buf, size_t len, int flags)
 {
@@ -773,7 +621,6 @@ ssize_t qemu_recv_wrap(int sockfd, void *buf, size_t len, int flags)
     }
     return ret;
 }
-
 
 #undef recvfrom
 ssize_t qemu_recvfrom_wrap(int sockfd, void *buf, size_t len, int flags,
@@ -793,41 +640,6 @@ ssize_t qemu_recvfrom_wrap(int sockfd, void *buf, size_t len, int flags,
     return ret;
 }
 
-bool qemu_write_pidfile(const char *filename, Error **errp)
-{
-    char buffer[128];
-    int len;
-    HANDLE file;
-    OVERLAPPED overlap;
-    BOOL ret;
-    wchar_t *wfilename;
-    memset(&overlap, 0, sizeof(overlap));
-
-    wfilename = g_utf8_to_utf16(filename, -1, NULL, NULL, NULL);
-    if (!wfilename) {
-        error_setg(errp, "Failed to convert PID file's filename");
-        return false;     
-    }
-
-    file = CreateFileW(wfilename, GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-
-    g_free(wfilename);
-    if (file == INVALID_HANDLE_VALUE) {
-        error_setg(errp, "Failed to create PID file");
-        return false;
-    }
-    len = snprintf(buffer, sizeof(buffer), FMT_pid "\n", (pid_t)getpid());
-    ret = WriteFile(file, (LPCVOID)buffer, (DWORD)len,
-                    NULL, &overlap);
-    CloseHandle(file);
-    if (ret == 0) {
-        error_setg(errp, "Failed to write PID file");
-        return false;
-    }
-    return true;
-}
-
 size_t qemu_get_host_physmem(void)
 {
     MEMORYSTATUSEX statex;
@@ -837,16 +649,6 @@ size_t qemu_get_host_physmem(void)
         return statex.ullTotalPhys;
     }
     return 0;
-}
-
-int qemu_msync(void *addr, size_t length, int fd)
-{
-    /**
-     * Perform the sync based on the file descriptor
-     * The sync range will most probably be wider than the one
-     * requested - but it will still get the job done
-     */
-    return qemu_fdatasync(fd);
 }
 
 int qemu_access(const char *pathname, int mode)

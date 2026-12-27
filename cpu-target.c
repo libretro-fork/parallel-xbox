@@ -33,7 +33,7 @@ void cpu_abort(CPUState *cpu, const char *fmt, ...)
     fprintf(stderr, "qemu: fatal: ");
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
-    cpu_dump_state(cpu, stderr, CPU_DUMP_FPU | CPU_DUMP_CCOP);
+    fprintf(stderr, "pc=%08x\n", (unsigned)cpu->cc->get_pc(cpu));
     va_end(ap);
     abort();
 }

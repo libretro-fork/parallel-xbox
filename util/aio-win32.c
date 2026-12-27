@@ -194,7 +194,6 @@ void aio_set_event_notifier(AioContext *ctx,
     aio_notify(ctx);
 }
 
-
 bool aio_prepare(AioContext *ctx)
 {
     static struct timeval tv0;
@@ -335,106 +334,6 @@ void aio_dispatch(AioContext *ctx)
     aio_handler_walk_end(ctx);
 }
 
-bool aio_poll(AioContext *ctx, bool blocking)
-{
-    AioHandler *node;
-    HANDLE events[MAXIMUM_WAIT_OBJECTS];
-    bool progress, have_select_revents, first;
-    unsigned count;
-    int timeout;
-
-    /*
-     * There cannot be two concurrent aio_poll calls for the same AioContext (or
-     * an aio_poll concurrent with a GSource prepare/check/dispatch callback).
-     * We rely on this below to avoid slow concurrent accesses to ctx->notify_me.
-     *
-     * aio_poll() may only be called in the AioContext's thread. iohandler_ctx
-     * is special in that it runs in the main thread, but that thread's context
-     * is qemu_aio_context.
-     */
-    assert(in_aio_context_home_thread(ctx == iohandler_get_aio_context() ?
-                                      qemu_get_aio_context() : ctx));
-    progress = false;
-
-    /* aio_notify can avoid the expensive event_notifier_set if
-     * everything (file descriptors, bottom halves, timers) will
-     * be re-evaluated before the next blocking poll().  This is
-     * already true when aio_poll is called with blocking == false;
-     * if blocking == true, it is only true after poll() returns,
-     * so disable the optimization now.
-     */
-    if (blocking) {
-        retro_atomic_store_relaxed_int(&ctx->notify_me,
-            retro_atomic_load_relaxed_int(&ctx->notify_me) + 2);
-        /*
-         * Write ctx->notify_me before computing the timeout
-         * (reading bottom half flags, etc.).  Pairs with
-         * the full fence in aio_notify().
-         */
-        retro_atomic_thread_fence_seq_cst();
-    }
-
-    aio_handler_walk_begin(ctx);
-    have_select_revents = aio_prepare(ctx);
-
-    /* fill fd sets */
-    count = 0;
-    aio_assert_handler_owner(ctx);
-    QLIST_FOREACH_RCU(node, &ctx->aio_handlers, node) {
-        if (!node->deleted && node->io_notify) {
-            assert(count < MAXIMUM_WAIT_OBJECTS);
-            events[count++] = event_notifier_get_handle(node->e);
-        }
-    }
-
-    first = true;
-
-    /* ctx->notifier is always registered.  */
-    assert(count > 0);
-
-    /* Multiple iterations, all of them non-blocking except the first,
-     * may be necessary to process all pending events.  After the first
-     * WaitForMultipleObjects call ctx->notify_me will be decremented.
-     */
-    do {
-        HANDLE event;
-        int ret;
-
-        timeout = blocking && !have_select_revents
-            ? qemu_timeout_ns_to_ms(aio_compute_timeout(ctx)) : 0;
-        ret = WaitForMultipleObjects(count, events, FALSE, timeout);
-        if (blocking) {
-            assert(first);
-            retro_atomic_store_release_int(&ctx->notify_me,
-                retro_atomic_load_relaxed_int(&ctx->notify_me) - 2);
-            aio_notify_accept(ctx);
-        }
-
-        if (first) {
-            progress |= aio_bh_poll(ctx);
-            first = false;
-        }
-
-        /* if we have any signaled events, dispatch event */
-        event = NULL;
-        if ((DWORD) (ret - WAIT_OBJECT_0) < count) {
-            event = events[ret - WAIT_OBJECT_0];
-            events[ret - WAIT_OBJECT_0] = events[--count];
-        } else if (!have_select_revents) {
-            break;
-        }
-
-        have_select_revents = false;
-        blocking = false;
-
-        progress |= aio_dispatch_handlers(ctx, event);
-    } while (count > 0);
-
-    aio_handler_walk_end(ctx);
-
-    return progress;
-}
-
 bool aio_context_setup(AioContext *ctx, Error **errp)
 {
     return true;
@@ -443,7 +342,6 @@ bool aio_context_setup(AioContext *ctx, Error **errp)
 void aio_context_destroy(AioContext *ctx)
 {
 }
-
 
 void aio_context_set_aio_params(AioContext *ctx, int64_t max_batch)
 {

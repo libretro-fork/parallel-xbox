@@ -28,15 +28,11 @@
 #include "hw/char/serial.h"
 #include "hw/irq.h"
 #include "migration/vmstate.h"
-#include "chardev/char-serial.h"
 #include "qapi/error.h"
 #include "qemu/timer.h"
 #include "system/reset.h"
-#include "system/runstate.h"
 #include "qemu/error-report.h"
 #include "trace.h"
-#include "hw/qdev-properties.h"
-#include "hw/qdev-properties-system.h"
 
 #define UART_LCR_DLAB   0x80    /* Divisor latch access bit */
 
@@ -100,10 +96,9 @@
 #define UART_FCR_RFR        0x02    /* RCVR Fifo Reset */
 #define UART_FCR_FE         0x01    /* FIFO Enable */
 
-#define MAX_XMIT_RETRY      4
+#define SERIAL_BAUDBASE     115200
 
-static void serial_receive1(void *opaque, const uint8_t *buf, int size);
-static void serial_xmit(SerialState *s);
+static void serial_receive1(SerialState *s, uint8_t byte);
 
 static inline void recv_fifo_put(SerialState *s, uint8_t chr)
 {
@@ -149,135 +144,59 @@ static void serial_update_parameters(SerialState *s)
 {
     float speed;
     int parity, data_bits, stop_bits, frame_size;
-    QEMUSerialSetParams ssp;
 
     /* Start bit. */
     frame_size = 1;
     if (s->lcr & 0x08) {
         /* Parity bit. */
         frame_size++;
-        if (s->lcr & 0x10)
-            parity = 'E';
-        else
-            parity = 'O';
+        parity = (s->lcr & 0x10) ? 'E' : 'O';
     } else {
-            parity = 'N';
+        parity = 'N';
     }
-    if (s->lcr & 0x04) {
-        stop_bits = 2;
-    } else {
-        stop_bits = 1;
-    }
-
+    stop_bits = (s->lcr & 0x04) ? 2 : 1;
     data_bits = (s->lcr & 0x03) + 5;
     frame_size += data_bits + stop_bits;
     /* Zero divisor should give about 3500 baud */
-    speed = (s->divider == 0) ? 3500 : (float) s->baudbase / s->divider;
-    ssp.speed = speed;
-    ssp.parity = parity;
-    ssp.data_bits = data_bits;
-    ssp.stop_bits = stop_bits;
+    speed = (s->divider == 0) ? 3500 : (float) SERIAL_BAUDBASE / s->divider;
     s->char_transmit_time =  (NANOSECONDS_PER_SECOND / speed) * frame_size;
-    qemu_chr_fe_ioctl(&s->chr, CHR_IOCTL_SERIAL_SET_PARAMS, &ssp);
     trace_serial_update_parameters(speed, parity, data_bits, stop_bits);
 }
 
-static void serial_update_msl(SerialState *s)
-{
-    uint8_t omsr;
-    int flags;
-
-    timer_del(s->modem_status_poll);
-
-    if (qemu_chr_fe_ioctl(&s->chr, CHR_IOCTL_SERIAL_GET_TIOCM,
-                          &flags) == -ENOTSUP) {
-        s->poll_msl = -1;
-        return;
-    }
-
-    omsr = s->msr;
-
-    s->msr = (flags & CHR_TIOCM_CTS) ? s->msr | UART_MSR_CTS : s->msr & ~UART_MSR_CTS;
-    s->msr = (flags & CHR_TIOCM_DSR) ? s->msr | UART_MSR_DSR : s->msr & ~UART_MSR_DSR;
-    s->msr = (flags & CHR_TIOCM_CAR) ? s->msr | UART_MSR_DCD : s->msr & ~UART_MSR_DCD;
-    s->msr = (flags & CHR_TIOCM_RI) ? s->msr | UART_MSR_RI : s->msr & ~UART_MSR_RI;
-
-    if (s->msr != omsr) {
-         /* Set delta bits */
-         s->msr = s->msr | ((s->msr >> 4) ^ (omsr >> 4));
-         /* UART_MSR_TERI only if change was from 1 -> 0 */
-         if ((s->msr & UART_MSR_TERI) && !(omsr & UART_MSR_RI))
-             s->msr &= ~UART_MSR_TERI;
-         serial_update_irq(s);
-    }
-
-    /* The real 16550A apparently has a 250ns response latency to line status changes.
-       We'll be lazy and poll only every 10ms, and only poll it at all if MSI interrupts are turned on */
-
-    if (s->poll_msl) {
-        timer_mod(s->modem_status_poll, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
-                  NANOSECONDS_PER_SECOND / 100);
-    }
-}
-
-static gboolean serial_watch_cb(void *do_not_use, GIOCondition cond,
-                                void *opaque)
-{
-    SerialState *s = opaque;
-    s->watch_tag = 0;
-    serial_xmit(s);
-    return G_SOURCE_REMOVE;
-}
-
+/* The far end of the port: there is none in the core. A byte sent is gone
+ * once it is written, and only loopback ever receives one. */
 static void serial_xmit(SerialState *s)
 {
     do {
-        assert(!(s->lsr & UART_LSR_TEMT));
-        if (s->tsr_retry == 0) {
-            assert(!(s->lsr & UART_LSR_THRE));
+        uint8_t tsr;
 
-            if (s->fcr & UART_FCR_FE) {
-                assert(!fifo8_is_empty(&s->xmit_fifo));
-                s->tsr = fifo8_pop(&s->xmit_fifo);
-                if (!s->xmit_fifo.num) {
-                    s->lsr |= UART_LSR_THRE;
-                }
-            } else {
-                s->tsr = s->thr;
+        assert(!(s->lsr & UART_LSR_TEMT));
+        assert(!(s->lsr & UART_LSR_THRE));
+
+        if (s->fcr & UART_FCR_FE) {
+            assert(!fifo8_is_empty(&s->xmit_fifo));
+            tsr = fifo8_pop(&s->xmit_fifo);
+            if (!s->xmit_fifo.num) {
                 s->lsr |= UART_LSR_THRE;
             }
-            if ((s->lsr & UART_LSR_THRE) && !s->thr_ipending) {
-                s->thr_ipending = 1;
-                serial_update_irq(s);
-            }
+        } else {
+            tsr = s->thr;
+            s->lsr |= UART_LSR_THRE;
+        }
+        if ((s->lsr & UART_LSR_THRE) && !s->thr_ipending) {
+            s->thr_ipending = 1;
+            serial_update_irq(s);
         }
 
         if (s->mcr & UART_MCR_LOOP) {
             /* in loopback mode, say that we just received a char */
-            serial_receive1(s, &s->tsr, 1);
-        } else {
-            int rc = qemu_chr_fe_write(&s->chr, &s->tsr, 1);
-
-            if ((rc == 0 ||
-                 (rc == -1 && errno == EAGAIN)) &&
-                s->tsr_retry < MAX_XMIT_RETRY) {
-                assert(s->watch_tag == 0);
-                s->watch_tag =
-                    qemu_chr_fe_add_watch(&s->chr, G_IO_OUT | G_IO_HUP,
-                                          serial_watch_cb, s);
-                if (s->watch_tag > 0) {
-                    s->tsr_retry++;
-                    return;
-                }
-            }
+            serial_receive1(s, tsr);
         }
-        s->tsr_retry = 0;
 
         /* Transmit another byte if it is already available. It is only
            possible when FIFO is enabled and not empty. */
     } while (!(s->lsr & UART_LSR_THRE));
 
-    s->last_xmit_ts = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->lsr |= UART_LSR_TEMT;
 }
 
@@ -311,24 +230,6 @@ static void serial_write_fcr(SerialState *s, uint8_t val)
     }
 }
 
-static void serial_update_tiocm(SerialState *s)
-{
-    int flags;
-
-    qemu_chr_fe_ioctl(&s->chr, CHR_IOCTL_SERIAL_GET_TIOCM, &flags);
-
-    flags &= ~(CHR_TIOCM_RTS | CHR_TIOCM_DTR);
-
-    if (s->mcr & UART_MCR_RTS) {
-        flags |= CHR_TIOCM_RTS;
-    }
-    if (s->mcr & UART_MCR_DTR) {
-        flags |= CHR_TIOCM_DTR;
-    }
-
-    qemu_chr_fe_ioctl(&s->chr, CHR_IOCTL_SERIAL_SET_TIOCM, &flags);
-}
-
 static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
                                 unsigned size)
 {
@@ -355,9 +256,7 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
             s->lsr &= ~UART_LSR_THRE;
             s->lsr &= ~UART_LSR_TEMT;
             serial_update_irq(s);
-            if (s->tsr_retry == 0) {
-                serial_xmit(s);
-            }
+            serial_xmit(s);
         }
         break;
     case 1:
@@ -367,19 +266,6 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
         } else {
             uint8_t changed = (s->ier ^ val) & 0x0f;
             s->ier = val & 0x0f;
-            /* If the backend device is a real serial port, turn polling of the modem
-             * status lines on physical port on or off depending on UART_IER_MSI state.
-             */
-            if ((changed & UART_IER_MSI) && s->poll_msl >= 0) {
-                if (s->ier & UART_IER_MSI) {
-                     s->poll_msl = 1;
-                     serial_update_msl(s);
-                } else {
-                     timer_del(s->modem_status_poll);
-                     s->poll_msl = 0;
-                }
-            }
-
             /* Turning on the THRE interrupt on IER can trigger the interrupt
              * if LSR.THRE=1, even if it had been masked before by reading IIR.
              * This is not in the datasheet, but Windows relies on it.  It is
@@ -429,32 +315,11 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
         serial_update_irq(s);
         break;
     case 3:
-        {
-            int break_enable;
-            s->lcr = val;
-            serial_update_parameters(s);
-            break_enable = (val >> 6) & 1;
-            if (break_enable != s->last_break_enable) {
-                s->last_break_enable = break_enable;
-                qemu_chr_fe_ioctl(&s->chr, CHR_IOCTL_SERIAL_SET_BREAK,
-                                  &break_enable);
-            }
-        }
+        s->lcr = val;
+        serial_update_parameters(s);
         break;
     case 4:
-        {
-            int old_mcr = s->mcr;
-            s->mcr = val & 0x1f;
-            if (val & UART_MCR_LOOP)
-                break;
-
-            if (s->poll_msl >= 0 && old_mcr != s->mcr) {
-                serial_update_tiocm(s);
-                /* Update the modem status after a one-character-send wait-time, since there may be a response
-                   from the device/computer at the other end of the serial line */
-                timer_mod(s->modem_status_poll, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->char_transmit_time);
-            }
-        }
+        s->mcr = val & 0x1f;
         break;
     case 5:
         break;
@@ -492,10 +357,6 @@ static uint64_t serial_ioport_read(void *opaque, hwaddr addr, unsigned size)
                 s->lsr &= ~(UART_LSR_DR | UART_LSR_BI);
             }
             serial_update_irq(s);
-            if (!(s->mcr & UART_MCR_LOOP)) {
-                /* in loopback mode, don't receive any data */
-                qemu_chr_fe_accept_input(&s->chr);
-            }
         }
         break;
     case 1:
@@ -534,8 +395,6 @@ static uint64_t serial_ioport_read(void *opaque, hwaddr addr, unsigned size)
             ret |= (s->mcr & 0x02) << 3;
             ret |= (s->mcr & 0x01) << 5;
         } else {
-            if (s->poll_msl >= 0)
-                serial_update_msl(s);
             ret = s->msr;
             /* Clear delta bits & msr int after read, if they were set */
             if (s->msr & UART_MSR_ANY_DELTA) {
@@ -552,36 +411,6 @@ static uint64_t serial_ioport_read(void *opaque, hwaddr addr, unsigned size)
     return ret;
 }
 
-static int serial_can_receive(SerialState *s)
-{
-    if(s->fcr & UART_FCR_FE) {
-        if (s->recv_fifo.num < UART_FIFO_LENGTH) {
-            /*
-             * Advertise (fifo.itl - fifo.count) bytes when count < ITL, and 1
-             * if above. If UART_FIFO_LENGTH - fifo.count is advertised the
-             * effect will be to almost always fill the fifo completely before
-             * the guest has a chance to respond, effectively overriding the ITL
-             * that the guest has set.
-             */
-            return (s->recv_fifo.num <= s->recv_fifo_itl) ?
-                        s->recv_fifo_itl - s->recv_fifo.num : 1;
-        } else {
-            return 0;
-        }
-    } else {
-        return !(s->lsr & UART_LSR_DR);
-    }
-}
-
-static void serial_receive_break(SerialState *s)
-{
-    s->rbr = 0;
-    /* When the LSR_DR is set a null byte is pushed into the fifo */
-    recv_fifo_put(s, '\0');
-    s->lsr |= UART_LSR_BI | UART_LSR_DR;
-    serial_update_irq(s);
-}
-
 /* There's data in recv_fifo and s->rbr has not been read for 4 char transmit times */
 static void fifo_timeout_int (void *opaque) {
     SerialState *s = opaque;
@@ -591,41 +420,20 @@ static void fifo_timeout_int (void *opaque) {
     }
 }
 
-static int serial_can_receive1(void *opaque)
+static void serial_receive1(SerialState *s, uint8_t byte)
 {
-    SerialState *s = opaque;
-    return serial_can_receive(s);
-}
-
-static void serial_receive1(void *opaque, const uint8_t *buf, int size)
-{
-    SerialState *s = opaque;
-
-    if (s->wakeup) {
-        qemu_system_wakeup_request(QEMU_WAKEUP_REASON_OTHER, NULL);
-    }
     if(s->fcr & UART_FCR_FE) {
-        int i;
-        for (i = 0; i < size; i++) {
-            recv_fifo_put(s, buf[i]);
-        }
+        recv_fifo_put(s, byte);
         s->lsr |= UART_LSR_DR;
         /* call the timeout receive callback in 4 char transmit time */
         timer_mod(s->fifo_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->char_transmit_time * 4);
     } else {
         if (s->lsr & UART_LSR_DR)
             s->lsr |= UART_LSR_OE;
-        s->rbr = buf[0];
+        s->rbr = byte;
         s->lsr |= UART_LSR_DR;
     }
     serial_update_irq(s);
-}
-
-static void serial_event(void *opaque, QEMUChrEvent event)
-{
-    SerialState *s = opaque;
-    if (event == CHR_EVENT_BREAK)
-        serial_receive_break(s);
 }
 
 static int serial_pre_save(void *opaque)
@@ -640,7 +448,6 @@ static int serial_pre_load(void *opaque)
 {
     SerialState *s = opaque;
     s->thr_ipending = -1;
-    s->poll_msl = -1;
     return 0;
 }
 
@@ -655,31 +462,12 @@ static int serial_post_load(void *opaque, int version_id)
         s->thr_ipending = ((s->iir & UART_IIR_ID) == UART_IIR_THRI);
     }
 
-    if (s->tsr_retry > 0) {
-        /* tsr_retry > 0 implies LSR.TEMT = 0 (transmitter not empty).  */
-        if (s->lsr & UART_LSR_TEMT) {
-            error_report("inconsistent state in serial device "
-                         "(tsr empty, tsr_retry=%d", s->tsr_retry);
-            return -1;
-        }
-
-        if (s->tsr_retry > MAX_XMIT_RETRY) {
-            s->tsr_retry = MAX_XMIT_RETRY;
-        }
-
-        assert(s->watch_tag == 0);
-        s->watch_tag = qemu_chr_fe_add_watch(&s->chr, G_IO_OUT | G_IO_HUP,
-                                             serial_watch_cb, s);
-    } else {
-        /* tsr_retry == 0 implies LSR.TEMT = 1 (transmitter empty).  */
-        if (!(s->lsr & UART_LSR_TEMT)) {
-            error_report("inconsistent state in serial device "
-                         "(tsr not empty, tsr_retry=0");
-            return -1;
-        }
+    /* nothing is ever left waiting to be sent */
+    if (!(s->lsr & UART_LSR_TEMT)) {
+        error_report("inconsistent state in serial device (tsr not empty)");
+        return -1;
     }
 
-    s->last_break_enable = (s->lcr >> 6) & 1;
     /* Initialize fcr via setter to perform essential side-effects */
     serial_write_fcr(s, s->fcr_vmstate);
     serial_update_parameters(s);
@@ -709,25 +497,6 @@ static const VMStateDescription vmstate_serial_thr_ipending = {
     .needed = serial_thr_ipending_needed,
     .fields = (const VMStateField[]) {
         VMSTATE_INT32(thr_ipending, SerialState),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
-static bool serial_tsr_needed(void *opaque)
-{
-    SerialState *s = (SerialState *)opaque;
-    return s->tsr_retry != 0;
-}
-
-static const VMStateDescription vmstate_serial_tsr = {
-    .name = "serial/tsr",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = serial_tsr_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(tsr_retry, SerialState),
-        VMSTATE_UINT8(thr, SerialState),
-        VMSTATE_UINT8(tsr, SerialState),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -801,24 +570,6 @@ static const VMStateDescription vmstate_serial_timeout_ipending = {
     }
 };
 
-static bool serial_poll_needed(void *opaque)
-{
-    SerialState *s = (SerialState *)opaque;
-    return s->poll_msl >= 0;
-}
-
-static const VMStateDescription vmstate_serial_poll = {
-    .name = "serial/poll",
-    .version_id = 1,
-    .needed = serial_poll_needed,
-    .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
-        VMSTATE_INT32(poll_msl, SerialState),
-        VMSTATE_TIMER_PTR(modem_status_poll, SerialState),
-        VMSTATE_END_OF_LIST()
-    }
-};
-
 const VMStateDescription vmstate_serial = {
     .name = "serial",
     .version_id = 3,
@@ -841,12 +592,10 @@ const VMStateDescription vmstate_serial = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_serial_thr_ipending,
-        &vmstate_serial_tsr,
         &vmstate_serial_recv_fifo,
         &vmstate_serial_xmit_fifo,
         &vmstate_serial_fifo_timeout_timer,
         &vmstate_serial_timeout_ipending,
-        &vmstate_serial_poll,
         NULL
     }
 };
@@ -854,11 +603,6 @@ const VMStateDescription vmstate_serial = {
 static void serial_reset(void *opaque)
 {
     SerialState *s = opaque;
-
-    if (s->watch_tag > 0) {
-        g_source_remove(s->watch_tag);
-        s->watch_tag = 0;
-    }
 
     s->rbr = 0;
     s->ier = 0;
@@ -870,66 +614,25 @@ static void serial_reset(void *opaque)
     s->divider = 0x0C;
     s->mcr = UART_MCR_OUT2;
     s->scr = 0;
-    s->tsr_retry = 0;
     s->char_transmit_time = (NANOSECONDS_PER_SECOND / 9600) * 10;
-    s->poll_msl = 0;
 
     s->timeout_ipending = 0;
     timer_del(s->fifo_timeout_timer);
-    timer_del(s->modem_status_poll);
 
     fifo8_reset(&s->recv_fifo);
     fifo8_reset(&s->xmit_fifo);
 
-    s->last_xmit_ts = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-
     s->thr_ipending = 0;
-    s->last_break_enable = 0;
     qemu_irq_lower(s->irq);
-
-    serial_update_msl(s);
-    s->msr &= ~UART_MSR_ANY_DELTA;
-}
-
-static int serial_be_change(void *opaque)
-{
-    SerialState *s = opaque;
-
-    qemu_chr_fe_set_handlers(&s->chr, serial_can_receive1, serial_receive1,
-                             serial_event, serial_be_change, s, NULL, true);
-
-    serial_update_parameters(s);
-
-    qemu_chr_fe_ioctl(&s->chr, CHR_IOCTL_SERIAL_SET_BREAK,
-                      &s->last_break_enable);
-
-    s->poll_msl = (s->ier & UART_IER_MSI) ? 1 : 0;
-    serial_update_msl(s);
-
-    if (s->poll_msl >= 0 && !(s->mcr & UART_MCR_LOOP)) {
-        serial_update_tiocm(s);
-    }
-
-    if (s->watch_tag > 0) {
-        g_source_remove(s->watch_tag);
-        s->watch_tag = qemu_chr_fe_add_watch(&s->chr, G_IO_OUT | G_IO_HUP,
-                                             serial_watch_cb, s);
-    }
-
-    return 0;
 }
 
 static void serial_realize(DeviceState *dev, Error **errp)
 {
     SerialState *s = SERIAL(dev);
 
-    s->modem_status_poll = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) serial_update_msl, s);
-
     s->fifo_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) fifo_timeout_int, s);
     qemu_register_reset(serial_reset, s);
 
-    qemu_chr_fe_set_handlers(&s->chr, serial_can_receive1, serial_receive1,
-                             serial_event, serial_be_change, s, NULL, true);
     fifo8_create(&s->recv_fifo, UART_FIFO_LENGTH);
     fifo8_create(&s->xmit_fifo, UART_FIFO_LENGTH);
     serial_reset(s);
@@ -938,10 +641,6 @@ static void serial_realize(DeviceState *dev, Error **errp)
 static void serial_unrealize(DeviceState *dev)
 {
     SerialState *s = SERIAL(dev);
-
-    qemu_chr_fe_deinit(&s->chr, false);
-
-    timer_free(s->modem_status_poll);
 
     timer_free(s->fifo_timeout_timer);
 
@@ -964,12 +663,6 @@ const MemoryRegionOps serial_io_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
-static const Property serial_properties[] = {
-    DEFINE_PROP_CHR("chardev", SerialState, chr),
-    DEFINE_PROP_UINT32("baudbase", SerialState, baudbase, 115200),
-    DEFINE_PROP_BOOL("wakeup", SerialState, wakeup, false),
-};
-
 static void serial_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
@@ -978,7 +671,6 @@ static void serial_class_init(ObjectClass *klass, const void *data)
     dc->user_creatable = false;
     dc->realize = serial_realize;
     dc->unrealize = serial_unrealize;
-    device_class_set_props(dc, serial_properties);
 }
 
 static const TypeInfo serial_info = {

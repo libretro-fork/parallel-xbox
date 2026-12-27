@@ -23,13 +23,11 @@
 #include "qemu/error-report.h"
 #include "qemu/main-loop.h"
 #include <rthreads/rthreads.h>
-#include "qemu/qemu-print.h"
 #include "qemu/target-info.h"
 #include "qom/object.h"
 #include "trace.h"
 #include "system/physmem.h"
 #include "system/ram_addr.h"
-#include "system/kvm.h"
 #include "system/runstate.h"
 #include "system/tcg.h"
 #include "qemu/accel.h"
@@ -44,8 +42,6 @@
 
 static unsigned memory_region_transaction_depth;
 static bool memory_region_update_pending;
-static bool ioeventfd_update_pending;
-unsigned int global_dirty_tracking;
 
 static QTAILQ_HEAD(, MemoryListener) memory_listeners
     = QTAILQ_HEAD_INITIALIZER(memory_listeners);
@@ -79,12 +75,6 @@ static bool addrrange_equal(AddrRange r1, AddrRange r2)
 static Int128 addrrange_end(AddrRange r)
 {
     return int128_add(r.start, r.size);
-}
-
-static AddrRange addrrange_shift(AddrRange range, Int128 delta)
-{
-    int128_addto(&range.start, delta);
-    return range;
 }
 
 static bool addrrange_contains(AddrRange range, Int128 addr)
@@ -164,62 +154,6 @@ enum ListenerDirection { Forward, Reverse };
         MEMORY_LISTENER_CALL(as, callback, dir, &mrs, ##_args);         \
     } while(0)
 
-struct CoalescedMemoryRange {
-    AddrRange addr;
-    QTAILQ_ENTRY(CoalescedMemoryRange) link;
-};
-
-struct MemoryRegionIoeventfd {
-    AddrRange addr;
-    bool match_data;
-    uint64_t data;
-    EventNotifier *e;
-};
-
-static bool memory_region_ioeventfd_before(MemoryRegionIoeventfd *a,
-                                           MemoryRegionIoeventfd *b)
-{
-    if (int128_lt(a->addr.start, b->addr.start)) {
-        return true;
-    } else if (int128_gt(a->addr.start, b->addr.start)) {
-        return false;
-    } else if (int128_lt(a->addr.size, b->addr.size)) {
-        return true;
-    } else if (int128_gt(a->addr.size, b->addr.size)) {
-        return false;
-    } else if (a->match_data < b->match_data) {
-        return true;
-    } else  if (a->match_data > b->match_data) {
-        return false;
-    } else if (a->match_data) {
-        if (a->data < b->data) {
-            return true;
-        } else if (a->data > b->data) {
-            return false;
-        }
-    }
-    if (a->e < b->e) {
-        return true;
-    } else if (a->e > b->e) {
-        return false;
-    }
-    return false;
-}
-
-static bool memory_region_ioeventfd_equal(MemoryRegionIoeventfd *a,
-                                          MemoryRegionIoeventfd *b)
-{
-    if (int128_eq(a->addr.start, b->addr.start) &&
-        (!int128_nz(a->addr.size) || !int128_nz(b->addr.size) ||
-         (int128_eq(a->addr.size, b->addr.size) &&
-          (a->match_data == b->match_data) &&
-          ((a->match_data && (a->data == b->data)) || !a->match_data) &&
-          (a->e == b->e))))
-        return true;
-
-    return false;
-}
-
 /* Range of memory in the global map.  Addresses are absolute. */
 struct FlatRange {
     MemoryRegion *mr;
@@ -228,8 +162,6 @@ struct FlatRange {
     uint8_t dirty_log_mask;
     bool romd_mode;
     bool readonly;
-    bool nonvolatile;
-    bool unmergeable;
 };
 
 #define FOR_EACH_FLAT_RANGE(var, view)          \
@@ -245,8 +177,6 @@ section_from_flat_range(FlatRange *fr, FlatView *fv)
         .size = fr->addr.size,
         .offset_within_address_space = int128_get64(fr->addr.start),
         .readonly = fr->readonly,
-        .nonvolatile = fr->nonvolatile,
-        .unmergeable = fr->unmergeable,
     };
 }
 
@@ -256,9 +186,7 @@ static bool flatrange_equal(FlatRange *a, FlatRange *b)
         && addrrange_equal(a->addr, b->addr)
         && a->offset_in_region == b->offset_in_region
         && a->romd_mode == b->romd_mode
-        && a->readonly == b->readonly
-        && a->nonvolatile == b->nonvolatile
-        && a->unmergeable == b->unmergeable;
+        && a->readonly == b->readonly;
 }
 
 static FlatView *flatview_new(MemoryRegion *mr_root)
@@ -340,9 +268,7 @@ static bool can_merge(FlatRange *r1, FlatRange *r2)
                      int128_make64(r2->offset_in_region))
         && r1->dirty_log_mask == r2->dirty_log_mask
         && r1->romd_mode == r2->romd_mode
-        && r1->readonly == r2->readonly
-        && r1->nonvolatile == r2->nonvolatile
-        && !r1->unmergeable && !r2->unmergeable;
+        && r1->readonly == r2->readonly;
 }
 
 /* Attempt to simplify a view by merging adjacent ranges */
@@ -504,7 +430,7 @@ static MemTxResult access_with_adjusted_size(hwaddr addr,
 
     /* Do not allow more than one simultaneous access to a device's IO Regions */
     if (mr->dev && !mr->disable_reentrancy_guard &&
-        !mr->ram_device && !mr->ram && !mr->rom_device && !mr->readonly) {
+        !mr->ram && !mr->rom_device && !mr->readonly) {
         if (mr->dev->mem_reentrancy_guard.engaged_in_io) {
             warn_report_once("Blocked re-entrant IO on MemoryRegion: "
                              "%s at addr: 0x%" HWADDR_PRIX,
@@ -557,9 +483,7 @@ static void render_memory_region(FlatView *view,
                                  MemoryRegion *mr,
                                  Int128 base,
                                  AddrRange clip,
-                                 bool readonly,
-                                 bool nonvolatile,
-                                 bool unmergeable)
+                                 bool readonly)
 {
     MemoryRegion *subregion;
     unsigned i;
@@ -575,8 +499,6 @@ static void render_memory_region(FlatView *view,
 
     int128_addto(&base, int128_make64(mr->addr));
     readonly |= mr->readonly;
-    nonvolatile |= mr->nonvolatile;
-    unmergeable |= mr->unmergeable;
 
     tmp = addrrange_make(base, mr->size);
 
@@ -590,14 +512,14 @@ static void render_memory_region(FlatView *view,
         int128_subfrom(&base, int128_make64(mr->alias->addr));
         int128_subfrom(&base, int128_make64(mr->alias_offset));
         render_memory_region(view, mr->alias, base, clip,
-                             readonly, nonvolatile, unmergeable);
+                             readonly);
         return;
     }
 
     /* Render subregions in priority order. */
     QTAILQ_FOREACH(subregion, &mr->subregions, subregions_link) {
         render_memory_region(view, subregion, base, clip,
-                             readonly, nonvolatile, unmergeable);
+                             readonly);
     }
 
     if (!mr->terminates) {
@@ -612,8 +534,6 @@ static void render_memory_region(FlatView *view,
     fr.dirty_log_mask = memory_region_get_dirty_log_mask(mr);
     fr.romd_mode = mr->romd_mode;
     fr.readonly = readonly;
-    fr.nonvolatile = nonvolatile;
-    fr.unmergeable = unmergeable;
 
     /* Render the region itself into any gaps left by the current view. */
     for (i = 0; i < view->nr && int128_nz(remain); ++i) {
@@ -700,7 +620,7 @@ static FlatView *generate_memory_topology(MemoryRegion *mr)
     if (mr) {
         render_memory_region(view, mr, int128_zero(),
                              addrrange_make(int128_zero(), int128_2_64()),
-                             false, false, false);
+                             false);
     }
     flatview_simplify(view);
     if (view->nr) {
@@ -709,9 +629,7 @@ static FlatView *generate_memory_topology(MemoryRegion *mr)
         if (int128_eq(fr->addr.start, int128_zero()) &&
             int128_gethi(fr->addr.size) == 0 &&
             memory_region_is_ram(fr->mr) && !fr->readonly &&
-            !fr->mr->rom_device &&
-            !memory_region_is_ram_device(fr->mr) &&
-            !memory_region_is_iommu(fr->mr)) {
+            !fr->mr->rom_device) {
             view->lr_ram_mr = fr->mr;
             view->lr_ram_offset = fr->offset_in_region;
             view->lr_ram_host = (uint8_t *)memory_region_get_ram_ptr(fr->mr) +
@@ -736,55 +654,6 @@ static FlatView *generate_memory_topology(MemoryRegion *mr)
     return view;
 }
 
-static void address_space_add_del_ioeventfds(AddressSpace *as,
-                                             MemoryRegionIoeventfd *fds_new,
-                                             unsigned fds_new_nb,
-                                             MemoryRegionIoeventfd *fds_old,
-                                             unsigned fds_old_nb)
-{
-    unsigned iold, inew;
-    MemoryRegionIoeventfd *fd;
-    MemoryRegionSection section;
-
-    /* Generate a symmetric difference of the old and new fd sets, adding
-     * and deleting as necessary.
-     */
-
-    iold = inew = 0;
-    while (iold < fds_old_nb || inew < fds_new_nb) {
-        if (iold < fds_old_nb
-            && (inew == fds_new_nb
-                || memory_region_ioeventfd_before(&fds_old[iold],
-                                                  &fds_new[inew]))) {
-            fd = &fds_old[iold];
-            section = (MemoryRegionSection) {
-                .fv = address_space_to_flatview(as),
-                .offset_within_address_space = int128_get64(fd->addr.start),
-                .size = fd->addr.size,
-            };
-            MEMORY_LISTENER_CALL(as, eventfd_del, Forward, &section,
-                                 fd->match_data, fd->data, fd->e);
-            ++iold;
-        } else if (inew < fds_new_nb
-                   && (iold == fds_old_nb
-                       || memory_region_ioeventfd_before(&fds_new[inew],
-                                                         &fds_old[iold]))) {
-            fd = &fds_new[inew];
-            section = (MemoryRegionSection) {
-                .fv = address_space_to_flatview(as),
-                .offset_within_address_space = int128_get64(fd->addr.start),
-                .size = fd->addr.size,
-            };
-            MEMORY_LISTENER_CALL(as, eventfd_add, Reverse, &section,
-                                 fd->match_data, fd->data, fd->e);
-            ++inew;
-        } else {
-            ++iold;
-            ++inew;
-        }
-    }
-}
-
 FlatView *address_space_get_flatview(AddressSpace *as)
 {
     FlatView *view;
@@ -797,140 +666,6 @@ FlatView *address_space_get_flatview(AddressSpace *as)
          */
     } while (!flatview_ref(view));
     return view;
-}
-
-static void address_space_update_ioeventfds(AddressSpace *as)
-{
-    FlatView *view;
-    FlatRange *fr;
-    unsigned ioeventfd_nb = 0;
-    unsigned ioeventfd_max;
-    MemoryRegionIoeventfd *ioeventfds;
-    AddrRange tmp;
-    unsigned i;
-
-    if (!as->ioeventfd_notifiers) {
-        return;
-    }
-
-    /*
-     * It is likely that the number of ioeventfds hasn't changed much, so use
-     * the previous size as the starting value, with some headroom to avoid
-     * gratuitous reallocations.
-     */
-    ioeventfd_max = QEMU_ALIGN_UP(as->ioeventfd_nb, 4);
-    ioeventfds = g_new(MemoryRegionIoeventfd, ioeventfd_max);
-
-    view = address_space_get_flatview(as);
-    FOR_EACH_FLAT_RANGE(fr, view) {
-        for (i = 0; i < fr->mr->ioeventfd_nb; ++i) {
-            tmp = addrrange_shift(fr->mr->ioeventfds[i].addr,
-                                  int128_sub(fr->addr.start,
-                                             int128_make64(fr->offset_in_region)));
-            if (addrrange_intersects(fr->addr, tmp)) {
-                ++ioeventfd_nb;
-                if (ioeventfd_nb > ioeventfd_max) {
-                    ioeventfd_max = MAX(ioeventfd_max * 2, 4);
-                    ioeventfds = g_realloc(ioeventfds,
-                            ioeventfd_max * sizeof(*ioeventfds));
-                }
-                ioeventfds[ioeventfd_nb-1] = fr->mr->ioeventfds[i];
-                ioeventfds[ioeventfd_nb-1].addr = tmp;
-            }
-        }
-    }
-
-    address_space_add_del_ioeventfds(as, ioeventfds, ioeventfd_nb,
-                                     as->ioeventfds, as->ioeventfd_nb);
-
-    g_free(as->ioeventfds);
-    as->ioeventfds = ioeventfds;
-    as->ioeventfd_nb = ioeventfd_nb;
-    flatview_unref(view);
-}
-
-/*
- * Notify the memory listeners about the coalesced IO change events of
- * range `cmr'.  Only the part that has intersection of the specified
- * FlatRange will be sent.
- */
-static void flat_range_coalesced_io_notify(FlatRange *fr, AddressSpace *as,
-                                           CoalescedMemoryRange *cmr, bool add)
-{
-    AddrRange tmp;
-
-    tmp = addrrange_shift(cmr->addr,
-                          int128_sub(fr->addr.start,
-                                     int128_make64(fr->offset_in_region)));
-    if (!addrrange_intersects(tmp, fr->addr)) {
-        return;
-    }
-    tmp = addrrange_intersection(tmp, fr->addr);
-
-    if (add) {
-        MEMORY_LISTENER_UPDATE_REGION(fr, as, Forward, coalesced_io_add,
-                                      int128_get64(tmp.start),
-                                      int128_get64(tmp.size));
-    } else {
-        MEMORY_LISTENER_UPDATE_REGION(fr, as, Reverse, coalesced_io_del,
-                                      int128_get64(tmp.start),
-                                      int128_get64(tmp.size));
-    }
-}
-
-static void flat_range_coalesced_io_del(FlatRange *fr, AddressSpace *as)
-{
-    CoalescedMemoryRange *cmr;
-
-    QTAILQ_FOREACH(cmr, &fr->mr->coalesced, link) {
-        flat_range_coalesced_io_notify(fr, as, cmr, false);
-    }
-}
-
-static void flat_range_coalesced_io_add(FlatRange *fr, AddressSpace *as)
-{
-    MemoryRegion *mr = fr->mr;
-    CoalescedMemoryRange *cmr;
-
-    if (QTAILQ_EMPTY(&mr->coalesced)) {
-        return;
-    }
-
-    QTAILQ_FOREACH(cmr, &mr->coalesced, link) {
-        flat_range_coalesced_io_notify(fr, as, cmr, true);
-    }
-}
-
-static void
-flat_range_coalesced_io_notify_listener_add_del(FlatRange *fr,
-                                                MemoryRegionSection *mrs,
-                                                MemoryListener *listener,
-                                                AddressSpace *as, bool add)
-{
-    CoalescedMemoryRange *cmr;
-    MemoryRegion *mr = fr->mr;
-    AddrRange tmp;
-
-    QTAILQ_FOREACH(cmr, &mr->coalesced, link) {
-        tmp = addrrange_shift(cmr->addr,
-                              int128_sub(fr->addr.start,
-                                         int128_make64(fr->offset_in_region)));
-
-        if (!addrrange_intersects(tmp, fr->addr)) {
-            return;
-        }
-        tmp = addrrange_intersection(tmp, fr->addr);
-
-        if (add && listener->coalesced_io_add) {
-            listener->coalesced_io_add(listener, mrs,
-                                       int128_get64(tmp.start),
-                                       int128_get64(tmp.size));
-        } else if (!add && listener->coalesced_io_del) {
-            listener->coalesced_io_del(listener, mrs,
-                                       int128_get64(tmp.start),
-                                       int128_get64(tmp.size));
-        }
-    }
 }
 
 static void address_space_update_topology_pass(AddressSpace *as,
@@ -965,7 +700,6 @@ static void address_space_update_topology_pass(AddressSpace *as,
             /* In old but not in new, or in both but attributes changed. */
 
             if (!adding) {
-                flat_range_coalesced_io_del(frold, as);
                 MEMORY_LISTENER_UPDATE_REGION(frold, as, Reverse, region_del);
             }
 
@@ -994,7 +728,6 @@ static void address_space_update_topology_pass(AddressSpace *as,
 
             if (adding) {
                 MEMORY_LISTENER_UPDATE_REGION(frnew, as, Forward, region_add);
-                flat_range_coalesced_io_add(frnew, as);
             }
 
             ++inew;
@@ -1102,7 +835,6 @@ static void address_space_update_topology(AddressSpace *as)
 
 void memory_region_transaction_begin(void)
 {
-    qemu_flush_coalesced_mmio_buffer();
     ++memory_region_transaction_depth;
 }
 
@@ -1122,18 +854,11 @@ void memory_region_transaction_commit(void)
 
             QTAILQ_FOREACH(as, &address_spaces, address_spaces_link) {
                 address_space_set_flatview(as);
-                address_space_update_ioeventfds(as);
             }
             memory_region_update_pending = false;
-            ioeventfd_update_pending = false;
             MEMORY_LISTENER_CALL_GLOBAL(commit, Forward);
-        } else if (ioeventfd_update_pending) {
-            QTAILQ_FOREACH(as, &address_spaces, address_spaces_link) {
-                address_space_update_ioeventfds(as);
-            }
-            ioeventfd_update_pending = false;
         }
-   }
+    }
 }
 
 static void memory_region_destructor_none(MemoryRegion *mr)
@@ -1270,7 +995,6 @@ static void memory_region_initfn(Object *obj)
     mr->romd_mode = true;
     mr->destructor = memory_region_destructor_none;
     QTAILQ_INIT(&mr->subregions);
-    QTAILQ_INIT(&mr->coalesced);
 
     op = object_property_add(OBJECT(mr), "container",
                              "link<" TYPE_MEMORY_REGION ">",
@@ -1289,13 +1013,6 @@ static void memory_region_initfn(Object *obj)
                         memory_region_get_size,
                         NULL, /* memory_region_set_size, */
                         NULL, NULL);
-}
-
-static void iommu_memory_region_initfn(Object *obj)
-{
-    MemoryRegion *mr = MEMORY_REGION(obj);
-
-    mr->is_iommu = true;
 }
 
 static uint64_t unassigned_mem_read(void *opaque, hwaddr addr,
@@ -1418,32 +1135,6 @@ MemTxResult memory_region_dispatch_read(MemoryRegion *mr,
     return r;
 }
 
-/* Return true if an eventfd was signalled */
-static bool memory_region_dispatch_write_eventfds(MemoryRegion *mr,
-                                                    hwaddr addr,
-                                                    uint64_t data,
-                                                    unsigned size,
-                                                    MemTxAttrs attrs)
-{
-    MemoryRegionIoeventfd ioeventfd = {
-        .addr = addrrange_make(int128_make64(addr), int128_make64(size)),
-        .data = data,
-    };
-    unsigned i;
-
-    for (i = 0; i < mr->ioeventfd_nb; i++) {
-        ioeventfd.match_data = mr->ioeventfds[i].match_data;
-        ioeventfd.e = mr->ioeventfds[i].e;
-
-        if (memory_region_ioeventfd_equal(&ioeventfd, &mr->ioeventfds[i])) {
-            event_notifier_set(ioeventfd.e);
-            return true;
-        }
-    }
-
-    return false;
-}
-
 MemTxResult memory_region_dispatch_write(MemoryRegion *mr,
                                          hwaddr addr,
                                          uint64_t data,
@@ -1465,16 +1156,6 @@ MemTxResult memory_region_dispatch_write(MemoryRegion *mr,
     }
 
     adjust_endianness(mr, &data, op);
-
-    /*
-     * FIXME: it's not clear why under KVM the write would be processed
-     * directly, instead of going through eventfd.  This probably should
-     * test "tcg_enabled() || qtest_enabled()", or should just go away.
-     */
-    if (!kvm_enabled() &&
-        memory_region_dispatch_write_eventfds(mr, addr, data, size, attrs)) {
-        return MEMTX_OK;
-    }
 
     if (mr->ops->write) {
         return access_with_adjusted_size(addr, &data, size,
@@ -1511,23 +1192,12 @@ bool memory_region_init_ram_nomigrate(MemoryRegion *mr,
                                       uint64_t size,
                                       Error **errp)
 {
-    return memory_region_init_ram_flags_nomigrate(mr, owner, name,
-                                                  size, 0, errp);
-}
-
-bool memory_region_init_ram_flags_nomigrate(MemoryRegion *mr,
-                                            Object *owner,
-                                            const char *name,
-                                            uint64_t size,
-                                            uint32_t ram_flags,
-                                            Error **errp)
-{
     Error *err = NULL;
     memory_region_init(mr, owner, name, size);
     mr->ram = true;
     mr->terminates = true;
     mr->destructor = memory_region_destructor_ram;
-    mr->ram_block = qemu_ram_alloc(size, ram_flags, mr, &err);
+    mr->ram_block = qemu_ram_alloc(size, mr, &err);
     if (err) {
         mr->size = int128_zero();
         object_unparent(OBJECT(mr));
@@ -1536,10 +1206,6 @@ bool memory_region_init_ram_flags_nomigrate(MemoryRegion *mr,
     }
     return true;
 }
-
-#if defined(CONFIG_POSIX) && !defined(EMSCRIPTEN)
-
-#endif
 
 void memory_region_init_alias(MemoryRegion *mr,
                               Object *owner,
@@ -1559,38 +1225,11 @@ bool memory_region_init_rom_nomigrate(MemoryRegion *mr,
                                       uint64_t size,
                                       Error **errp)
 {
-    if (!memory_region_init_ram_flags_nomigrate(mr, owner, name,
-                                                size, 0, errp)) {
+    if (!memory_region_init_ram_nomigrate(mr, owner, name, size, errp)) {
          return false;
     }
     mr->readonly = true;
 
-    return true;
-}
-
-bool memory_region_init_rom_device_nomigrate(MemoryRegion *mr,
-                                             Object *owner,
-                                             const MemoryRegionOps *ops,
-                                             void *opaque,
-                                             const char *name,
-                                             uint64_t size,
-                                             Error **errp)
-{
-    Error *err = NULL;
-    assert(ops);
-    memory_region_init(mr, owner, name, size);
-    mr->ops = ops;
-    mr->opaque = opaque;
-    mr->terminates = true;
-    mr->rom_device = true;
-    mr->destructor = memory_region_destructor_ram;
-    mr->ram_block = qemu_ram_alloc(size, 0, mr, &err);
-    if (err) {
-        mr->size = int128_zero();
-        object_unparent(OBJECT(mr));
-        error_propagate(errp, err);
-        return false;
-    }
     return true;
 }
 
@@ -1636,9 +1275,7 @@ static void memory_region_finalize(Object *obj)
     memory_region_transaction_commit();
 
     mr->destructor(mr);
-    memory_region_clear_coalescing(mr);
     g_free((char *)mr->name);
-    g_free(mr->ioeventfds);
 }
 
 void memory_region_destroy(MemoryRegion *mr)
@@ -1646,9 +1283,7 @@ void memory_region_destroy(MemoryRegion *mr)
     assert(QTAILQ_EMPTY(&mr->subregions));
     assert(memory_region_transaction_depth == 0);
     mr->destructor(mr);
-    memory_region_clear_coalescing(mr);
     g_free((char *)mr->name);
-    g_free(mr->ioeventfds);
 }
 
 Object *memory_region_owner(MemoryRegion *mr)
@@ -1698,112 +1333,15 @@ const char *memory_region_name(const MemoryRegion *mr)
     return mr->name;
 }
 
-bool memory_region_is_ram_device(MemoryRegion *mr)
-{
-    return mr->ram_device;
-}
-
 uint8_t memory_region_get_dirty_log_mask(MemoryRegion *mr)
 {
     uint8_t mask = mr->dirty_log_mask;
     RAMBlock *rb = mr->ram_block;
 
-    if (global_dirty_tracking && ((rb && qemu_ram_is_migratable(rb)) ||
-                             memory_region_is_iommu(mr))) {
-        mask |= (1 << DIRTY_MEMORY_MIGRATION);
-    }
-
-    if (tcg_enabled() && rb) {
-        /* TCG only cares about dirty memory logging for RAM, not IOMMU.  */
+    if (rb) {
         mask |= (1 << DIRTY_MEMORY_CODE);
     }
     return mask;
-}
-
-static int memory_region_update_iommu_notify_flags(IOMMUMemoryRegion *iommu_mr,
-                                                   Error **errp)
-{
-    IOMMUNotifierFlag flags = IOMMU_NOTIFIER_NONE;
-    IOMMUNotifier *iommu_notifier;
-    IOMMUMemoryRegionClass *imrc = IOMMU_MEMORY_REGION_GET_CLASS(iommu_mr);
-    int ret = 0;
-
-    IOMMU_NOTIFIER_FOREACH(iommu_notifier, iommu_mr) {
-        flags |= iommu_notifier->notifier_flags;
-    }
-
-    if (flags != iommu_mr->iommu_notify_flags && imrc->notify_flag_changed) {
-        ret = imrc->notify_flag_changed(iommu_mr,
-                                        iommu_mr->iommu_notify_flags,
-                                        flags, errp);
-    }
-
-    if (!ret) {
-        iommu_mr->iommu_notify_flags = flags;
-    }
-    return ret;
-}
-
-int memory_region_register_iommu_notifier(MemoryRegion *mr,
-                                          IOMMUNotifier *n, Error **errp)
-{
-    IOMMUMemoryRegion *iommu_mr;
-    int ret;
-
-    if (mr->alias) {
-        return memory_region_register_iommu_notifier(mr->alias, n, errp);
-    }
-
-    /* We need to register for at least one bitfield */
-    iommu_mr = IOMMU_MEMORY_REGION(mr);
-    assert(n->notifier_flags != IOMMU_NOTIFIER_NONE);
-    assert(n->start <= n->end);
-    assert(n->iommu_idx >= 0 &&
-           n->iommu_idx < memory_region_iommu_num_indexes(iommu_mr));
-
-    QLIST_INSERT_HEAD(&iommu_mr->iommu_notify, n, node);
-    ret = memory_region_update_iommu_notify_flags(iommu_mr, errp);
-    if (ret) {
-        QLIST_REMOVE(n, node);
-    }
-    return ret;
-}
-
-void memory_region_unregister_iommu_notifier(MemoryRegion *mr,
-                                             IOMMUNotifier *n)
-{
-    IOMMUMemoryRegion *iommu_mr;
-
-    if (mr->alias) {
-        memory_region_unregister_iommu_notifier(mr->alias, n);
-        return;
-    }
-    QLIST_REMOVE(n, node);
-    iommu_mr = IOMMU_MEMORY_REGION(mr);
-    memory_region_update_iommu_notify_flags(iommu_mr, NULL);
-}
-
-int memory_region_iommu_num_indexes(IOMMUMemoryRegion *iommu_mr)
-{
-    IOMMUMemoryRegionClass *imrc = IOMMU_MEMORY_REGION_GET_CLASS(iommu_mr);
-
-    if (!imrc->num_indexes) {
-        return 1;
-    }
-
-    return imrc->num_indexes(iommu_mr);
-}
-
-int memory_region_set_ram_discard_manager(MemoryRegion *mr,
-                                          RamDiscardManager *rdm)
-{
-    g_assert(memory_region_is_ram(mr));
-    if (mr->rdm && rdm) {
-        return -EBUSY;
-    }
-
-    mr->rdm = rdm;
-    return 0;
 }
 
 void memory_region_set_log(MemoryRegion *mr, bool log, unsigned client)
@@ -2020,25 +1558,6 @@ void memory_region_set_readonly(MemoryRegion *mr, bool readonly)
     }
 }
 
-void memory_region_rom_device_set_romd(MemoryRegion *mr, bool romd_mode)
-{
-    if (mr->romd_mode != romd_mode) {
-        memory_region_transaction_begin();
-        mr->romd_mode = romd_mode;
-        memory_region_update_pending |= mr->enabled;
-        memory_region_transaction_commit();
-    }
-}
-
-int memory_region_get_fd(MemoryRegion *mr)
-{
-    RCU_READ_LOCK_GUARD();
-    while (mr->alias) {
-        mr = mr->alias;
-    }
-    return mr->ram_block->fd;
-}
-
 void *memory_region_get_ram_ptr(MemoryRegion *mr)
 {
     uint64_t offset = 0;
@@ -2074,65 +1593,6 @@ ram_addr_t memory_region_get_ram_addr(MemoryRegion *mr)
     return mr->ram_block ? mr->ram_block->offset : RAM_ADDR_INVALID;
 }
 
-/*
- * Call proper memory listeners about the change on the newly
- * added/removed CoalescedMemoryRange.
- */
-static void memory_region_update_coalesced_range(MemoryRegion *mr,
-                                                 CoalescedMemoryRange *cmr,
-                                                 bool add)
-{
-    AddressSpace *as;
-    FlatView *view;
-    FlatRange *fr;
-
-    QTAILQ_FOREACH(as, &address_spaces, address_spaces_link) {
-        view = address_space_get_flatview(as);
-        FOR_EACH_FLAT_RANGE(fr, view) {
-            if (fr->mr == mr) {
-                flat_range_coalesced_io_notify(fr, as, cmr, add);
-            }
-        }
-        flatview_unref(view);
-    }
-}
-
-void memory_region_add_coalescing(MemoryRegion *mr,
-                                  hwaddr offset,
-                                  uint64_t size)
-{
-    CoalescedMemoryRange *cmr = g_malloc(sizeof(*cmr));
-
-    cmr->addr = addrrange_make(int128_make64(offset), int128_make64(size));
-    QTAILQ_INSERT_TAIL(&mr->coalesced, cmr, link);
-    memory_region_update_coalesced_range(mr, cmr, true);
-    memory_region_set_flush_coalesced(mr);
-}
-
-void memory_region_clear_coalescing(MemoryRegion *mr)
-{
-    CoalescedMemoryRange *cmr;
-
-    if (QTAILQ_EMPTY(&mr->coalesced)) {
-        return;
-    }
-
-    qemu_flush_coalesced_mmio_buffer();
-    mr->flush_coalesced_mmio = false;
-
-    while (!QTAILQ_EMPTY(&mr->coalesced)) {
-        cmr = QTAILQ_FIRST(&mr->coalesced);
-        QTAILQ_REMOVE(&mr->coalesced, cmr, link);
-        memory_region_update_coalesced_range(mr, cmr, false);
-        g_free(cmr);
-    }
-}
-
-void memory_region_set_flush_coalesced(MemoryRegion *mr)
-{
-    mr->flush_coalesced_mmio = true;
-}
-
 void memory_region_enable_lockless_io(MemoryRegion *mr)
 {
     mr->lockless_io = true;
@@ -2146,78 +1606,6 @@ void memory_region_enable_lockless_io(MemoryRegion *mr)
      * TODO: remove this when reentrancy_guard becomes per transaction.
      */
     mr->disable_reentrancy_guard = true;
-}
-
-void memory_region_add_eventfd(MemoryRegion *mr,
-                               hwaddr addr,
-                               unsigned size,
-                               bool match_data,
-                               uint64_t data,
-                               EventNotifier *e)
-{
-    MemoryRegionIoeventfd mrfd = {
-        .addr.start = int128_make64(addr),
-        .addr.size = int128_make64(size),
-        .match_data = match_data,
-        .data = data,
-        .e = e,
-    };
-    unsigned i;
-
-    if (size) {
-        MemOp mop = (target_big_endian() ? MO_BE : MO_LE) | size_memop(size);
-        adjust_endianness(mr, &mrfd.data, mop);
-    }
-    memory_region_transaction_begin();
-    for (i = 0; i < mr->ioeventfd_nb; ++i) {
-        if (memory_region_ioeventfd_before(&mrfd, &mr->ioeventfds[i])) {
-            break;
-        }
-    }
-    ++mr->ioeventfd_nb;
-    mr->ioeventfds = g_realloc(mr->ioeventfds,
-                                  sizeof(*mr->ioeventfds) * mr->ioeventfd_nb);
-    memmove(&mr->ioeventfds[i+1], &mr->ioeventfds[i],
-            sizeof(*mr->ioeventfds) * (mr->ioeventfd_nb-1 - i));
-    mr->ioeventfds[i] = mrfd;
-    ioeventfd_update_pending |= mr->enabled;
-    memory_region_transaction_commit();
-}
-
-void memory_region_del_eventfd(MemoryRegion *mr,
-                               hwaddr addr,
-                               unsigned size,
-                               bool match_data,
-                               uint64_t data,
-                               EventNotifier *e)
-{
-    MemoryRegionIoeventfd mrfd = {
-        .addr.start = int128_make64(addr),
-        .addr.size = int128_make64(size),
-        .match_data = match_data,
-        .data = data,
-        .e = e,
-    };
-    unsigned i;
-
-    if (size) {
-        MemOp mop = (target_big_endian() ? MO_BE : MO_LE) | size_memop(size);
-        adjust_endianness(mr, &mrfd.data, mop);
-    }
-    memory_region_transaction_begin();
-    for (i = 0; i < mr->ioeventfd_nb; ++i) {
-        if (memory_region_ioeventfd_equal(&mrfd, &mr->ioeventfds[i])) {
-            break;
-        }
-    }
-    assert(i != mr->ioeventfd_nb);
-    memmove(&mr->ioeventfds[i], &mr->ioeventfds[i+1],
-            sizeof(*mr->ioeventfds) * (mr->ioeventfd_nb - (i+1)));
-    --mr->ioeventfd_nb;
-    mr->ioeventfds = g_realloc(mr->ioeventfds,
-                                  sizeof(*mr->ioeventfds)*mr->ioeventfd_nb + 1);
-    ioeventfd_update_pending |= mr->enabled;
-    memory_region_transaction_commit();
 }
 
 static void memory_region_update_container_subregions(MemoryRegion *subregion)
@@ -2308,22 +1696,6 @@ void memory_region_set_enabled(MemoryRegion *mr, bool enabled)
     memory_region_transaction_commit();
 }
 
-void memory_region_set_size(MemoryRegion *mr, uint64_t size)
-{
-    Int128 s = int128_make64(size);
-
-    if (size == UINT64_MAX) {
-        s = int128_2_64();
-    }
-    if (int128_eq(s, mr->size)) {
-        return;
-    }
-    memory_region_transaction_begin();
-    mr->size = s;
-    memory_region_update_pending = true;
-    memory_region_transaction_commit();
-}
-
 static int cmp_flatrange_addr(const void *addr_, const void *fr_)
 {
     const AddrRange *addr = addr_;
@@ -2392,7 +1764,6 @@ static MemoryRegionSection memory_region_find_rcu(MemoryRegion *mr,
     ret.size = range.size;
     ret.offset_within_address_space = int128_get64(range.start);
     ret.readonly = fr->readonly;
-    ret.nonvolatile = fr->nonvolatile;
     return ret;
 }
 
@@ -2408,65 +1779,19 @@ MemoryRegionSection memory_region_find(MemoryRegion *mr,
     return ret;
 }
 
-MemoryRegionSection *memory_region_section_new_copy(MemoryRegionSection *s)
-{
-    MemoryRegionSection *tmp = g_new(MemoryRegionSection, 1);
-
-    *tmp = *s;
-    if (tmp->mr) {
-        memory_region_ref(tmp->mr);
-    }
-    if (tmp->fv) {
-        bool ret  = flatview_ref(tmp->fv);
-
-        g_assert(ret);
-    }
-    return tmp;
-}
-
-void memory_region_section_free_copy(MemoryRegionSection *s)
-{
-    if (s->fv) {
-        flatview_unref(s->fv);
-    }
-    if (s->mr) {
-        memory_region_unref(s->mr);
-    }
-    g_free(s);
-}
-
 void memory_global_after_dirty_log_sync(void)
 {
     MEMORY_LISTENER_CALL_GLOBAL(log_global_after_sync, Forward);
 }
 
-/*
- * Dirty track stop flags that are postponed due to VM being stopped.  Should
- * only be used within vmstate_change hook.
- */
-
 static void listener_add_address_space(MemoryListener *listener,
                                        AddressSpace *as)
 {
-    unsigned i;
     FlatView *view;
     FlatRange *fr;
-    MemoryRegionIoeventfd *fd;
 
     if (listener->begin) {
         listener->begin(listener);
-    }
-    if (global_dirty_tracking) {
-        /*
-         * Currently only VFIO can fail log_global_start(), and it's not
-         * yet allowed to hotplug any PCI device during migration. So this
-         * should never fail when invoked, guard it with error_abort.  If
-         * it can start to fail in the future, we need to be able to fail
-         * the whole listener_add_address_space() and its callers.
-         */
-        if (listener->log_global_start) {
-            listener->log_global_start(listener, &error_abort);
-        }
     }
 
     view = address_space_get_flatview(as);
@@ -2477,30 +1802,8 @@ static void listener_add_address_space(MemoryListener *listener,
             listener->region_add(listener, &section);
         }
 
-        /* send coalesced io add notifications */
-        flat_range_coalesced_io_notify_listener_add_del(fr, &section,
-                                                        listener, as, true);
-
         if (fr->dirty_log_mask && listener->log_start) {
             listener->log_start(listener, &section, 0, fr->dirty_log_mask);
-        }
-    }
-
-    /*
-     * register all eventfds for this address space for the newly registered
-     * listener.
-     */
-    for (i = 0; i < as->ioeventfd_nb; i++) {
-        fd = &as->ioeventfds[i];
-        MemoryRegionSection section = (MemoryRegionSection) {
-            .fv = view,
-            .offset_within_address_space = int128_get64(fd->addr.start),
-            .size = fd->addr.size,
-        };
-
-        if (listener->eventfd_add) {
-            listener->eventfd_add(listener, &section,
-                                  fd->match_data, fd->data, fd->e);
         }
     }
 
@@ -2513,10 +1816,8 @@ static void listener_add_address_space(MemoryListener *listener,
 static void listener_del_address_space(MemoryListener *listener,
                                        AddressSpace *as)
 {
-    unsigned i;
     FlatView *view;
     FlatRange *fr;
-    MemoryRegionIoeventfd *fd;
 
     if (listener->begin) {
         listener->begin(listener);
@@ -2529,29 +1830,8 @@ static void listener_del_address_space(MemoryListener *listener,
             listener->log_stop(listener, &section, fr->dirty_log_mask, 0);
         }
 
-        /* send coalesced io del notifications */
-        flat_range_coalesced_io_notify_listener_add_del(fr, &section,
-                                                        listener, as, false);
         if (listener->region_del) {
             listener->region_del(listener, &section);
-        }
-    }
-
-    /*
-     * de-register all eventfds for this address space for the current
-     * listener.
-     */
-    for (i = 0; i < as->ioeventfd_nb; i++) {
-        fd = &as->ioeventfds[i];
-        MemoryRegionSection section = (MemoryRegionSection) {
-            .fv = view,
-            .offset_within_address_space = int128_get64(fd->addr.start),
-            .size = fd->addr.size,
-        };
-
-        if (listener->eventfd_del) {
-            listener->eventfd_del(listener, &section,
-                                  fd->match_data, fd->data, fd->e);
         }
     }
 
@@ -2594,20 +1874,12 @@ void memory_listener_register(MemoryListener *listener, AddressSpace *as)
     }
 
     listener_add_address_space(listener, as);
-
-    if (listener->eventfd_add || listener->eventfd_del) {
-        as->ioeventfd_notifiers++;
-    }
 }
 
 void memory_listener_unregister(MemoryListener *listener)
 {
     if (!listener->address_space) {
         return;
-    }
-
-    if (listener->eventfd_add || listener->eventfd_del) {
-        listener->address_space->ioeventfd_notifiers--;
     }
 
     listener_del_address_space(listener, listener->address_space);
@@ -2621,8 +1893,6 @@ void address_space_init(AddressSpace *as, MemoryRegion *root, const char *name)
     memory_region_ref(root);
     as->root = root;
     retro_atomic_ptr_init(&as->current_map, NULL);
-    as->ioeventfd_nb = 0;
-    as->ioeventfds = NULL;
     QTAILQ_INIT(&as->listeners);
     QTAILQ_INSERT_TAIL(&address_spaces, as, address_spaces_link);
     as->max_bounce_buffer_size = DEFAULT_MAX_BOUNCE_BUFFER_SIZE;
@@ -2632,7 +1902,6 @@ void address_space_init(AddressSpace *as, MemoryRegion *root, const char *name)
     QLIST_INIT(&as->map_client_list);
     as->name = g_strdup(name ? name : "anonymous");
     address_space_update_topology(as);
-    address_space_update_ioeventfds(as);
 }
 
 static void do_address_space_destroy(AddressSpace *as)
@@ -2645,7 +1914,6 @@ static void do_address_space_destroy(AddressSpace *as)
 
     flatview_unref(retro_atomic_load_relaxed_ptr(&as->current_map));
     g_free(as->name);
-    g_free(as->ioeventfds);
     memory_region_unref(as->root);
 }
 
@@ -2703,30 +1971,6 @@ void address_space_destroy_free(AddressSpace *as)
 
 typedef struct MemoryRegionList MemoryRegionList;
 
-struct MemoryRegionList {
-    const MemoryRegion *mr;
-    QTAILQ_ENTRY(MemoryRegionList) mrqueue;
-};
-
-typedef QTAILQ_HEAD(, MemoryRegionList) MemoryRegionListHead;
-
-#define MR_SIZE(size) (int128_nz(size) ? (hwaddr)int128_get64( \
-                           int128_sub((size), int128_one())) : 0)
-#define MTREE_INDENT "  "
-
-struct FlatViewInfo {
-    int counter;
-    bool dispatch_tree;
-    bool owner;
-    AccelClass *ac;
-};
-
-struct AddressSpaceInfo {
-    MemoryRegionListHead *ml_head;
-    bool owner;
-    bool disabled;
-};
-
 bool memory_region_init_ram(MemoryRegion *mr,
                             Object *owner,
                             const char *name,
@@ -2773,37 +2017,6 @@ bool memory_region_init_rom(MemoryRegion *mr,
     return true;
 }
 
-bool memory_region_init_rom_device(MemoryRegion *mr,
-                                   Object *owner,
-                                   const MemoryRegionOps *ops,
-                                   void *opaque,
-                                   const char *name,
-                                   uint64_t size,
-                                   Error **errp)
-{
-    DeviceState *owner_dev;
-
-    if (!memory_region_init_rom_device_nomigrate(mr, owner, ops, opaque,
-                                                 name, size, errp)) {
-        return false;
-    }
-    /* This will assert if owner is neither NULL nor a DeviceState.
-     * We only want the owner here for the purposes of defining a
-     * unique name for migration. TODO: Ideally we should implement
-     * a naming scheme for Objects which are not DeviceStates, in
-     * which case we can relax this restriction.
-     */
-    owner_dev = DEVICE(owner);
-    vmstate_register_ram(mr, owner_dev);
-
-    return true;
-}
-
-/*
- * Support system builds with CONFIG_FUZZ using a weak symbol and a stub for
- * the fuzz_dma_read_cb callback
- */
-
 static const TypeInfo memory_region_info = {
     .parent             = TYPE_OBJECT,
     .name               = TYPE_MEMORY_REGION,
@@ -2813,26 +2026,9 @@ static const TypeInfo memory_region_info = {
     .instance_finalize  = memory_region_finalize,
 };
 
-static const TypeInfo iommu_memory_region_info = {
-    .parent             = TYPE_MEMORY_REGION,
-    .name               = TYPE_IOMMU_MEMORY_REGION,
-    .class_size         = sizeof(IOMMUMemoryRegionClass),
-    .instance_size      = sizeof(IOMMUMemoryRegion),
-    .instance_init      = iommu_memory_region_initfn,
-    .abstract           = true,
-};
-
-static const TypeInfo ram_discard_manager_info = {
-    .parent             = TYPE_INTERFACE,
-    .name               = TYPE_RAM_DISCARD_MANAGER,
-    .class_size         = sizeof(RamDiscardManagerClass),
-};
-
 static void memory_register_types(void)
 {
     type_register_static(&memory_region_info);
-    type_register_static(&iommu_memory_region_info);
-    type_register_static(&ram_discard_manager_info);
 }
 
 type_init(memory_register_types)

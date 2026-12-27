@@ -45,25 +45,4 @@ static inline size_t qemu_target_page_size(void)
     return TARGET_PAGE_SIZE;
 }
 
-static inline int qemu_target_page_mask(void)
-{
-    return TARGET_PAGE_MASK;
-}
-
-static inline int qemu_target_page_bits(void)
-{
-    return TARGET_PAGE_BITS;
-}
-
-/* Convert target pages to MiB (2**20). */
-static inline size_t qemu_target_pages_to_MiB(size_t pages)
-{
-    int page_bits = TARGET_PAGE_BITS;
-
-    /* So far, the largest (non-huge) page size is 64k, i.e. 16 bits. */
-    g_assert(page_bits < 20);
-
-    return pages >> (20 - page_bits);
-}
-
 #endif

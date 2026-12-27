@@ -20,26 +20,25 @@
 
 #include "qemu/osdep.h"
 #include "qemu/file-map.h"
-#include "qemu/option.h"
-#include "qemu/datadir.h"
 #include "hw/hw.h"
 #include "hw/loader.h"
-#include "hw/i386/pc.h"
-#include "hw/i386/kvm/clock.h"
+#include "hw/i386/x86.h"
+#include "hw/i386/apic.h"
+#include "hw/intc/i8259.h"
+#include "hw/irq.h"
+#include "hw/isa/isa.h"
+#include "hw/qdev-properties.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_ids.h"
 #include "hw/usb.h"
-#include "net/net.h"
 #include "hw/boards.h"
 #include "hw/ide/pci.h"
 #include "ui/xemu-settings.h"
 #include "system/system.h"
-#include "system/kvm.h"
-#include "kvm/kvm_i386.h"
+#include "system/reset.h"
 #include "hw/dma/i8257.h"
 
 #include "hw/sysbus.h"
-#include "system/arch_init.h"
 #include "system/memory.h"
 #include "system/address-spaces.h"
 #include "cpu.h"
@@ -53,7 +52,6 @@
 
 #include "hw/xbox/xbox_pci.h"
 #include "hw/i2c/i2c.h"
-#include "hw/i2c/smbus_eeprom.h"
 #include "hw/xbox/nv2a/nv2a.h"
 #include "hw/xbox/mcpx/apu/apu.h"
 
@@ -67,13 +65,9 @@
 static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
 {
     const uint32_t rom_start = 0xFF000000;
-    const char *bios_name;
-
-    /* Locate BIOS ROM image */
-    bios_name = ms->firmware ?: "bios.bin";
 
     int failed_to_load_bios = 1;
-    char *filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, bios_name);
+    const char *filename = ms->firmware;
     uint32_t bios_size = 256 * 1024;
 
     XemuFileMap bios_map = { 0 };
@@ -99,9 +93,6 @@ static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
     if (failed_to_load_bios) {
         fprintf(stderr, "Failed to load BIOS '%s'\n", filename ? filename : "(null)");
         memset(bios_data, 0xff, bios_size);
-    }
-    if (filename != NULL) {
-        g_free(filename);
     }
 
     /* Create BIOS region */
@@ -155,11 +146,8 @@ static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
     }
 
     if ((bootrom_file != NULL) && *bootrom_file) {
-        filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, bootrom_file);
-        assert(filename);
-
         XemuFileMap bootrom_map = { 0 };
-        bool bootrom_mapped = xemu_file_map(&bootrom_map, filename);
+        bool bootrom_mapped = xemu_file_map(&bootrom_map, bootrom_file);
         int bootrom_size = bootrom_mapped ? (int)MIN(bootrom_map.len, INT32_MAX)
                                           : -1;
         if (bootrom_size != 512) {
@@ -173,7 +161,6 @@ static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
         memcpy(bios_data + bios_size - bootrom_size, bootrom_map.data,
                bootrom_size);
         xemu_file_unmap(&bootrom_map);
-        g_free(filename);
     }
 
     // Leave last BIOS image overlay writeable to satisfy cache dependency
@@ -188,18 +175,12 @@ static void xbox_flash_init(MachineState *ms, MemoryRegion *rom_memory)
 /* The machine's RAM, for the frontend (retro_get_memory_data) */
 MemoryRegion *xbox_ram_memory;
 
-static void xbox_memory_init(PCMachineState *pcms,
+static void xbox_memory_init(MachineState *machine,
                              MemoryRegion *system_memory,
                              MemoryRegion *rom_memory,
                              MemoryRegion **ram_memory)
 {
-    // int linux_boot, i;
-    MemoryRegion *ram;//, *option_rom_mr;
-    // FWCfgState *fw_cfg;
-    MachineState *machine = MACHINE(pcms);
-    // PCMachineClass *pcmc = PC_MACHINE_GET_CLASS(pcms);
-
-    // linux_boot = (machine->kernel_filename != NULL);
+    MemoryRegion *ram;
 
     /* Allocate RAM.  We allocate it as a single memory region and use
      * aliases to address portions of it, mostly for backwards compatibility
@@ -214,40 +195,44 @@ static void xbox_memory_init(PCMachineState *pcms,
     memory_region_add_subregion(system_memory, 0, ram);
 
     xbox_flash_init(machine, rom_memory);
-    pc_system_flash_cleanup_unused(pcms);
+}
+
+/* The CPU's interrupt lines: 0 to 15 are the two i8259's (the Xbox has no
+ * I/O APIC) */
+static qemu_irq xbox_i8259_irq[ISA_NUM_IRQS];
+
+static void xbox_gsi_handler(void *opaque, int n, int level)
+{
+    if (n < ISA_NUM_IRQS && xbox_i8259_irq[n]) {
+        qemu_set_irq(xbox_i8259_irq[n], level);
+    }
+}
+
+static void xbox_cpu_init(MachineState *machine)
+{
+    Object *cpu = object_new(machine->cpu_type);
+
+    apic_set_max_apic_id(1);
+    object_property_set_uint(cpu, "apic-id", 0, &error_fatal);
+    CPU(cpu)->cpu_index = 0;
+    qdev_realize(DEVICE(cpu), NULL, &error_fatal);
+    object_unref(cpu);
 }
 
 /* PC hardware initialisation */
 static void xbox_init(MachineState *machine)
 {
-    xbox_init_common(machine, NULL, NULL);
-}
-
-void xbox_init_common(MachineState *machine,
-                      PCIBus **pci_bus_out,
-                      ISABus **isa_bus_out)
-{
-    PCMachineState *pcms = PC_MACHINE(machine);
-    PCMachineClass *pcmc = PC_MACHINE_GET_CLASS(pcms);
-    X86MachineState *x86ms = X86_MACHINE(machine);
     MemoryRegion *system_memory = get_system_memory();
-    // MemoryRegion *system_io = get_system_io();
 
     PCIBus *pci_bus;
     ISABus *isa_bus;
 
-    // qemu_irq *i8259;
     // qemu_irq smi_irq; // XBOX_TODO: SMM support?
+    qemu_irq *gsi;
+    qemu_irq *i8259;
 
-    GSIState *gsi_state;
-
-    // DriveInfo *hd[MAX_IDE_BUS * MAX_IDE_DEVS];
-    // BusState *idebus[MAX_IDE_BUS];
-    MC146818RtcState *rtc_state;
-    ISADevice *pit = NULL;
-    int pit_isa_irq = 0;
-    qemu_irq pit_alt_irq = NULL;
-    // ISADevice *pit;
+    ISADevice *pit;
+    ISADevice *pcspk;
 
     MemoryRegion *ram_memory;
     MemoryRegion *pci_memory;
@@ -256,24 +241,18 @@ void xbox_init_common(MachineState *machine,
     I2CBus *smbus;
     PCIBus *agp_bus;
 
-    x86_cpus_init(x86ms, pcmc->default_cpu_version);
-
-    if (kvm_enabled()) {
-        kvmclock_create(pcmc->kvmclock_create_always);
-    }
+    xbox_cpu_init(machine);
 
     pci_memory = g_new(MemoryRegion, 1);
     memory_region_init(pci_memory, NULL, "pci", UINT64_MAX);
     rom_memory = pci_memory;
 
-    // pc_guest_info_init(pcms);
-
     /* allocate ram and load rom/bios */
-    xbox_memory_init(pcms, system_memory, rom_memory, &ram_memory);
+    xbox_memory_init(machine, system_memory, rom_memory, &ram_memory);
 
-    gsi_state = pc_gsi_create(&x86ms->gsi, pcmc->pci_enabled);
+    gsi = qemu_allocate_irqs(xbox_gsi_handler, NULL, 24);
 
-    xbox_pci_init(x86ms->gsi,
+    xbox_pci_init(gsi,
                   get_system_memory(), get_system_io(),
                   pci_memory, ram_memory, rom_memory,
                   &pci_bus,
@@ -281,31 +260,22 @@ void xbox_init_common(MachineState *machine,
                   &smbus,
                   &agp_bus);
 
-    pcms->pcibus = pci_bus;
+    isa_bus_register_input_irqs(isa_bus, gsi);
 
-    isa_bus_register_input_irqs(isa_bus, x86ms->gsi);
+    i8259 = i8259_init(isa_bus, x86_allocate_cpu_irq());
+    memcpy(xbox_i8259_irq, i8259, sizeof(xbox_i8259_irq));
+    g_free(i8259);
 
-    pc_i8259_create(isa_bus, gsi_state->i8259_irq);
-
-    if (tcg_enabled()) {
-        x86_register_ferr_irq(x86ms->gsi[13]);
-    }
+    x86_register_ferr_irq(gsi[13]);
 
     /* init basic PC hardware */
-    rtc_state = mc146818_rtc_init(isa_bus, 2000, NULL);
-    x86ms->rtc = ISA_DEVICE(rtc_state);
-
-    if (kvm_pit_in_kernel()) {
-        pit = kvm_pit_init(isa_bus, 0x40);
-    } else {
-        pit = i8254_pit_init(isa_bus, 0x40, pit_isa_irq, pit_alt_irq);
-    }
-
+    mc146818_rtc_init(isa_bus, 2000, NULL);
+    pit = i8254_pit_init(isa_bus, 0x40, 0, NULL);
     i8257_dma_init(OBJECT(machine), isa_bus, 0);
 
-    object_property_set_link(OBJECT(pcms->pcspk), "pit",
-                             OBJECT(pit), &error_fatal);
-    isa_realize_and_unref(pcms->pcspk, isa_bus, &error_fatal);
+    pcspk = isa_new(TYPE_PC_SPEAKER);
+    object_property_set_link(OBJECT(pcspk), "pit", OBJECT(pit), &error_fatal);
+    isa_realize_and_unref(pcspk, isa_bus, &error_fatal);
 
     if (XBOX_MACHINE(machine)->chihiro) {
         chihiro_ide_interface_init();
@@ -343,9 +313,7 @@ void xbox_init_common(MachineState *machine,
     pci_realize_and_unref(usb0, pci_bus, &error_fatal);
 
     /* Ethernet! */
-    PCIDevice *nvnet = pci_new(PCI_DEVFN(4, 0), "nvnet");
-    qemu_configure_nic_device(DEVICE(nvnet), true, "nvnet");
-    pci_realize_and_unref(nvnet, pci_bus, &error_fatal);
+    pci_create_simple(pci_bus, PCI_DEVFN(4, 0), "nvnet");
 
     /* APU! */
     PCIDevice *apu = mcpx_apu_init(pci_bus, PCI_DEVFN(5, 0), ram_memory);
@@ -357,15 +325,7 @@ void xbox_init_common(MachineState *machine,
     /* GPU! */
     nv2a_init(agp_bus, PCI_DEVFN(0, 0), ram_memory);
 
-    /* FIXME: Stub the memory controller */
-    pci_create_simple(pci_bus, PCI_DEVFN(0, 3), "pci-testdev");
-
-    if (pci_bus_out) {
-        *pci_bus_out = pci_bus;
-    }
-    if (isa_bus_out) {
-        *isa_bus_out = isa_bus;
-    }
+    pci_create_simple(pci_bus, PCI_DEVFN(0, 3), "xbox-memctrl");
 
     /* A real Chihiro is an Xbox with add-on boards. The machine property
      * adds the mediaboard LPC I/O device, which provides the XBAM
@@ -569,31 +529,8 @@ static void machine_set_video_encoder(Object *obj, const char *value,
     ms->video_encoder = g_strdup(value);
 }
 
-static void xbox_machine_options(MachineClass *m)
+static void xbox_machine_options(ObjectClass *oc)
 {
-    ObjectClass *oc = OBJECT_CLASS(m);
-
-    PCMachineClass *pcmc = PC_MACHINE_CLASS(m);
-    m->desc              = "Microsoft Xbox";
-    m->max_cpus          = 1;
-    m->option_rom_has_mr = true;
-    m->rom_file_has_mr   = false;
-    m->no_floppy         = 1,
-    m->no_cdrom          = 1,
-    m->default_cpu_type  = X86_CPU_TYPE_NAME("pentium3");
-    m->is_default        = true;
-    m->default_nic       = "nvnet";
-    /* The RAM is xbox.ram (xbox_memory_init): no generic pc.ram backend,
-     * which was allocated, never mapped and saved in every state */
-    m->default_ram_id    = NULL;
-
-    pcmc->pci_enabled         = true;
-    pcmc->has_acpi_build      = false;
-    pcmc->smbios_defaults     = false;
-    pcmc->gigabyte_align      = false;
-    pcmc->smbios_legacy_mode  = true;
-    pcmc->has_reserved_memory = false;
-
     object_class_property_add_str(oc, "bootrom", machine_get_bootrom,
                                   machine_set_bootrom);
     object_class_property_set_description(oc, "bootrom", "Xbox bootrom file");
@@ -632,6 +569,7 @@ static void xbox_machine_options(MachineClass *m)
 
 static inline void xbox_machine_initfn(Object *obj)
 {
+    MACHINE(obj)->cpu_type = X86_CPU_TYPE_NAME("pentium3");
     object_property_set_str(obj, "avpack", "hdtv", &error_fatal);
     object_property_set_bool(obj, "short-animation", false, &error_fatal);
     object_property_set_str(obj, "smc-version", "P01", &error_fatal);
@@ -640,8 +578,16 @@ static inline void xbox_machine_initfn(Object *obj)
 
 static void xbox_machine_reset(MachineState *machine, ResetType type)
 {
-    XboxMachineClass *xmc = XBOX_MACHINE_CLASS(MACHINE_GET_CLASS(machine));
-    xmc->parent_reset(machine, type);
+    CPUState *cs;
+
+    qemu_devices_reset(type);
+
+    /* Reset APIC after devices have been reset to cancel
+     * any changes that qemu_devices_reset() might have done.
+     */
+    CPU_FOREACH(cs) {
+        x86_cpu_after_reset(X86_CPU(cs));
+    }
     /* Run after all devices, including the LPC overlay and CPU, reset.
      * Loading a snapshot restores an existing boot state instead.
      */
@@ -653,30 +599,24 @@ static void xbox_machine_reset(MachineState *machine, ResetType type)
 static void xbox_machine_class_init(ObjectClass *oc, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
-    xbox_machine_options(mc);
+    xbox_machine_options(oc);
+    mc->name = "xbox";
     mc->init = xbox_init;
-    XBOX_MACHINE_CLASS(oc)->parent_reset = mc->reset;
     mc->reset = xbox_machine_reset;
 }
 
-static const TypeInfo pc_machine_type_xbox = {
+static const TypeInfo xbox_machine_type = {
     .name = TYPE_XBOX_MACHINE,
-    .parent = TYPE_PC_MACHINE,
+    .parent = TYPE_MACHINE,
     .abstract = false,
     .instance_size = sizeof(XboxMachineState),
     .instance_init = xbox_machine_initfn,
-    .class_size = sizeof(XboxMachineClass),
     .class_init = xbox_machine_class_init,
-    .interfaces = (InterfaceInfo[]) {
-         // { TYPE_HOTPLUG_HANDLER },
-         // { TYPE_NMI },
-         { }
-    },
 };
 
-static void pc_machine_init_xbox(void)
+static void xbox_machine_register_types(void)
 {
-    type_register_static(&pc_machine_type_xbox);
+    type_register_static(&xbox_machine_type);
 }
 
-type_init(pc_machine_init_xbox)
+type_init(xbox_machine_register_types)

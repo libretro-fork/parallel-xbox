@@ -33,8 +33,7 @@ static void memory_region_ref(MemoryRegion*m){m->refs++;}
 static void memory_region_unref(MemoryRegion*m){assert(m->refs);m->refs--;}
 static hwaddr flatview_extend_translation(FlatView*f,hwaddr a,hwaddr target,MemoryRegion*m,hwaddr x,hwaddr l,bool w,MemTxAttrs attrs)
 {return MIN(target,translated);}
-static void fuzz_dma_read_cb(hwaddr a,hwaddr l,MemoryRegion*m){}
-static void *qemu_ram_ptr_length(void*block,hwaddr x,hwaddr*l,bool lock,bool write)
+static void *qemu_ram_ptr_length(void*block,hwaddr x,hwaddr*l)
 {*l=MIN(*l,ram_limit);assert(x+*l<=sizeof(ram));return fail_ptr?NULL:ram+x;}
 static CPUState *qemu_get_cpu(int n){assert(n==0);return &cpu;}
 static hwaddr memory_region_get_ram_addr(MemoryRegion*m){return m->base;}

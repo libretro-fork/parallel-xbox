@@ -24,55 +24,22 @@
  */
 
 #include "qemu/osdep.h"
-#include "monitor/monitor.h"
+#include "block/block.h"
 #include "qemu/thread-local.h"
-#include "qapi/error.h"
-#include "qapi/qapi-commands-machine.h"
-#include "qapi/qapi-commands-misc.h"
-#include "qapi/qapi-events-run-state.h"
-#include "qapi/qmp/qerror.h"
-#include "accel/accel-cpu-ops.h"
-#include "system/hw_accel.h"
 #include "exec/cpu-common.h"
 #include "qemu/thread.h"
 #include "qemu/main-loop.h"
 #include "qemu/timer.h"
-#include "qemu/plugin.h"
 #include "system/cpus.h"
-#include "hw/nmi.h"
+#include "exec/icount.h"
+#include "accel/tcg/tcg-accel-ops-libretro.h"
 #include "system/runstate.h"
 #include "system/cpu-timers.h"
-#include "system/whpx.h"
-#include "hw/boards.h"
 #include "hw/hw.h"
-#include "ui/xemu-settings.h"
 #include "trace.h"
-
-#ifdef CONFIG_LINUX
-
-#include <sys/prctl.h>
-
-#ifndef PR_MCE_KILL
-#define PR_MCE_KILL 33
-#endif
-
-#ifndef PR_MCE_KILL_SET
-#define PR_MCE_KILL_SET 1
-#endif
-
-#ifndef PR_MCE_KILL_EARLY
-#define PR_MCE_KILL_EARLY 1
-#endif
-
-#endif /* CONFIG_LINUX */
 
 /* The Big QEMU Lock (BQL) */
 static QemuMutex bql;
-
-/*
- * The chosen accelerator is supposed to register this.
- */
-static const AccelOpsClass *cpus_accel;
 
 bool cpu_is_stopped(CPUState *cpu)
 {
@@ -95,152 +62,19 @@ bool cpu_thread_is_idle(CPUState *cpu)
     if (!cpu->halted || cpu_has_work(cpu)) {
         return false;
     }
-    if (cpus_accel->cpu_thread_is_idle) {
-        return cpus_accel->cpu_thread_is_idle(cpu);
-    }
     return true;
-}
-
-bool all_cpu_threads_idle(void)
-{
-    CPUState *cpu;
-
-    CPU_FOREACH(cpu) {
-        if (!cpu_thread_is_idle(cpu)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/***********************************************************/
-void hw_error(const char *fmt, ...)
-{
-    va_list ap;
-    CPUState *cpu;
-
-    va_start(ap, fmt);
-    fprintf(stderr, "qemu: hardware error: ");
-    vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
-    CPU_FOREACH(cpu) {
-        fprintf(stderr, "CPU #%d:\n", cpu->cpu_index);
-        cpu_dump_state(cpu, stderr, CPU_DUMP_FPU);
-    }
-    va_end(ap);
-    abort();
-}
-
-void cpu_synchronize_all_states(void)
-{
-    CPUState *cpu;
-
-    CPU_FOREACH(cpu) {
-        cpu_synchronize_state(cpu);
-    }
-}
-
-void cpu_synchronize_all_post_reset(void)
-{
-    CPUState *cpu;
-
-    CPU_FOREACH(cpu) {
-        cpu_synchronize_post_reset(cpu);
-    }
-}
-
-void cpu_synchronize_all_post_init(void)
-{
-    CPUState *cpu;
-
-    CPU_FOREACH(cpu) {
-        cpu_synchronize_post_init(cpu);
-    }
-}
-
-void cpu_synchronize_all_pre_loadvm(void)
-{
-    CPUState *cpu;
-
-    CPU_FOREACH(cpu) {
-        cpu_synchronize_pre_loadvm(cpu);
-    }
-}
-
-void cpu_synchronize_state(CPUState *cpu)
-{
-    if (cpus_accel->synchronize_state) {
-        cpus_accel->synchronize_state(cpu);
-    }
-}
-
-void cpu_synchronize_post_reset(CPUState *cpu)
-{
-    if (cpus_accel->synchronize_post_reset) {
-        cpus_accel->synchronize_post_reset(cpu);
-    }
-}
-
-void cpu_synchronize_post_init(CPUState *cpu)
-{
-    if (cpus_accel->synchronize_post_init) {
-        cpus_accel->synchronize_post_init(cpu);
-    }
-}
-
-void cpu_synchronize_pre_loadvm(CPUState *cpu)
-{
-    if (cpus_accel->synchronize_pre_loadvm) {
-        cpus_accel->synchronize_pre_loadvm(cpu);
-    }
-}
-
-bool cpus_are_resettable(void)
-{
-    if (cpus_accel->cpus_are_resettable) {
-        return cpus_accel->cpus_are_resettable();
-    }
-    return true;
-}
-
-void cpu_exec_reset_hold(CPUState *cpu)
-{
-    if (cpus_accel->cpu_reset_hold) {
-        cpus_accel->cpu_reset_hold(cpu);
-    }
 }
 
 int64_t cpus_get_virtual_clock(void)
 {
-    /*
-     * XXX
-     *
-     * need to check that cpus_accel is not NULL, because qcow2 calls
-     * qemu_get_clock_ns(CLOCK_VIRTUAL) without any accel initialized and
-     * with ticks disabled in some io-tests:
-     * 030 040 041 060 099 120 127 140 156 161 172 181 191 192 195 203 229 249 256 267
-     *
-     * is this expected?
-     *
-     * XXX
-     */
-    if (cpus_accel && cpus_accel->get_virtual_clock) {
-        return cpus_accel->get_virtual_clock();
-    }
-    return cpu_get_clock();
+    /* the guest's instructions, once they count */
+    return icount_enabled() ? icount_get() : cpu_get_clock();
 }
 
 void cpu_set_interrupt(CPUState *cpu, int mask)
 {
     /* Pairs with cpu_test_interrupt(). */
     retro_atomic_fetch_or_int(&cpu->interrupt_request, mask);
-}
-
-void cpu_interrupt(CPUState *cpu, int mask)
-{
-    g_assert(bql_locked());
-
-    cpus_accel->handle_interrupt(cpu, mask);
 }
 
 /*
@@ -260,7 +94,7 @@ bool vm_get_suspended(void)
 
 static int do_vm_stop(RunState state, bool send_stop)
 {
-    int ret = 0;
+    int ret;
     RunState oldstate = runstate_get();
 
     if (runstate_is_live(oldstate)) {
@@ -270,18 +104,11 @@ static int do_vm_stop(RunState state, bool send_stop)
         if (oldstate == RUN_STATE_RUNNING) {
             pause_all_vcpus();
         }
-        ret = vm_state_notify(0, state);
-        if (send_stop) {
-            qapi_event_send_stop();
-        }
+        vm_state_notify(0, state);
     }
 
     bdrv_drain_all();
-    /*
-     * Even if vm_state_notify() return failure,
-     * it would be better to flush as before.
-     */
-    ret |= bdrv_flush_all();
+    ret = bdrv_flush_all();
     trace_vm_stop_flush_all(ret);
 
     return ret;
@@ -306,66 +133,6 @@ bool cpu_can_run(CPUState *cpu)
     return true;
 }
 
-void cpu_handle_guest_debug(CPUState *cpu)
-{
-    qemu_system_debug_request();
-    cpu->stopped = true;
-}
-
-#ifdef CONFIG_LINUX
-static void sigbus_reraise(void)
-{
-    sigset_t set;
-    struct sigaction action;
-
-    memset(&action, 0, sizeof(action));
-    action.sa_handler = SIG_DFL;
-    if (!sigaction(SIGBUS, &action, NULL)) {
-        raise(SIGBUS);
-        sigemptyset(&set);
-        sigaddset(&set, SIGBUS);
-        pthread_sigmask(SIG_UNBLOCK, &set, NULL);
-    }
-    perror("Failed to re-raise SIGBUS!");
-    abort();
-}
-
-static void sigbus_handler(int n, siginfo_t *siginfo, void *ctx)
-{
-    if (siginfo->si_code != BUS_MCEERR_AO && siginfo->si_code != BUS_MCEERR_AR) {
-        sigbus_reraise();
-    }
-
-    if (current_cpu) {
-        /* Called asynchronously in VCPU thread.  */
-        if (kvm_on_sigbus_vcpu(current_cpu, siginfo->si_code, siginfo->si_addr)) {
-            sigbus_reraise();
-        }
-    } else {
-        /* Called synchronously (via signalfd) in main thread.  */
-        if (kvm_on_sigbus(siginfo->si_code, siginfo->si_addr)) {
-            sigbus_reraise();
-        }
-    }
-}
-
-static void qemu_init_sigbus(void)
-{
-    struct sigaction action;
-
-    memset(&action, 0, sizeof(action));
-    action.sa_flags = SA_SIGINFO;
-    action.sa_sigaction = sigbus_handler;
-    sigaction(SIGBUS, &action, NULL);
-
-    prctl(PR_MCE_KILL, PR_MCE_KILL_SET, PR_MCE_KILL_EARLY, 0, 0);
-}
-#else /* !CONFIG_LINUX */
-static void qemu_init_sigbus(void)
-{
-}
-#endif /* !CONFIG_LINUX */
-
 /* cpu creation */
 static QemuCond qemu_cpu_cond;
 /* system init */
@@ -373,7 +140,6 @@ static QemuCond qemu_pause_cond;
 
 void qemu_init_cpu_loop(void)
 {
-    qemu_init_sigbus();
     qemu_cond_init(&qemu_cpu_cond);
     qemu_cond_init(&qemu_pause_cond);
     qemu_mutex_init(&bql);
@@ -396,25 +162,9 @@ static void qemu_cpu_stop(CPUState *cpu, bool exit)
     qemu_cond_broadcast(&qemu_pause_cond);
 }
 
-void cpus_kick_thread(CPUState *cpu)
-{
-    if (retro_atomic_load_relaxed_int(&cpu->thread_kicked)) {
-        return;
-    }
-    retro_atomic_store_relaxed_int(&cpu->thread_kicked, 1);
-
-    /* The libretro vCPU shares the emulation owner, not a signal thread. */
-    cpu_exit(cpu);
-    qemu_notify_event();
-}
-
 void qemu_cpu_kick(CPUState *cpu)
 {
-    if (cpus_accel->kick_vcpu_thread) {
-        cpus_accel->kick_vcpu_thread(cpu);
-    } else { /* default */
-        cpus_kick_thread(cpu);
-    }
+    lr_kick_vcpu(cpu);
 }
 
 bool qemu_cpu_is_self(CPUState *cpu)
@@ -541,20 +291,9 @@ void cpu_remove_sync(CPUState *cpu)
     assert(cpu->stopped || qemu_cpu_is_self(cpu));
 }
 
-void cpus_register_accel(const AccelOpsClass *ops)
-{
-    assert(ops != NULL);
-    assert(ops->create_vcpu_thread != NULL); /* mandatory */
-    assert(ops->handle_interrupt);
-
-    cpus_accel = ops;
-}
-
 void qemu_init_vcpu(CPUState *cpu)
 {
-    MachineState *ms = MACHINE(qdev_get_machine());
-
-    cpu->nr_threads =  ms->smp.threads;
+    cpu->nr_threads = 1;
     cpu->stopped = true;
 
     if (!cpu->as) {
@@ -565,9 +304,8 @@ void qemu_init_vcpu(CPUState *cpu)
         cpu_address_space_init(cpu, 0, "cpu-memory", cpu->memory);
     }
 
-    /* accelerators all implement the AccelOpsClass */
-    g_assert(cpus_accel != NULL && cpus_accel->create_vcpu_thread != NULL);
-    cpus_accel->create_vcpu_thread(cpu);
+    /* The core's emulator thread runs the vCPU itself (ui/libretro.c) */
+    lr_start_vcpu(cpu);
 
     while (!cpu->created) {
         qemu_cond_wait(&qemu_cpu_cond, &bql);
@@ -602,7 +340,7 @@ int vm_stop(RunState state)
  * Returns 0 if the vCPUs should be restarted, -1 on an error condition,
  * and 1 otherwise.
  */
-int vm_prepare_start(bool step_pending)
+static int vm_prepare_start(void)
 {
     int ret = vm_was_suspended ? 1 : 0;
     RunState state = vm_was_suspended ? RUN_STATE_SUSPENDED : RUN_STATE_RUNNING;
@@ -613,25 +351,9 @@ int vm_prepare_start(bool step_pending)
         return -1;
     }
 
-    /* Ensure that a STOP/RESUME pair of events is emitted if a
-     * vmstop request was pending.  The BLOCK_IO_ERROR event, for
-     * example, according to documentation is always followed by
-     * the STOP event.
-     */
     if (runstate_is_running()) {
-        qapi_event_send_stop();
-        qapi_event_send_resume();
         return -1;
     }
-
-    /*
-     * WHPX accelerator needs to know whether we are going to step
-     * any CPUs, before starting the first one.
-     */
-    accel_pre_resume(MACHINE(qdev_get_machine()), step_pending);
-
-    /* We are sending this now, but the CPUs will be resumed shortly later */
-    qapi_event_send_resume();
 
     cpu_enable_ticks();
     runstate_set(state);
@@ -642,7 +364,7 @@ int vm_prepare_start(bool step_pending)
 
 void vm_start(void)
 {
-    if (!vm_prepare_start(false)) {
+    if (!vm_prepare_start()) {
         resume_all_vcpus();
     }
 }

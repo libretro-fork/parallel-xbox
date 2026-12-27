@@ -36,19 +36,11 @@
 #include "qemu/module.h"
 #include "qemu/range.h"
 #include "qapi/error.h"
-#include "hw/acpi/acpi_aml_interface.h"
-#include "hw/qdev-properties.h"
 
 /* PCI bridge subsystem vendor ID helper functions */
 #define PCI_SSVID_SIZEOF        8
 #define PCI_SSVID_SVID          4
 #define PCI_SSVID_SSID          6
-
-/* Accessor function to get parent bridge device from pci bus. */
-PCIDevice *pci_bridge_get_device(PCIBus *bus)
-{
-    return bus->parent_dev;
-}
 
 /* Accessor function to get secondary bus from pci-to-pci bridge device */
 PCIBus *pci_bridge_get_sec_bus(PCIBridge *br)
@@ -351,11 +343,6 @@ void pci_bridge_initfn(PCIDevice *dev, const char *typename)
     pci_bridge_region_init(br);
     QLIST_INIT(&sec_bus->child);
     QLIST_INSERT_HEAD(&parent->child, sec_bus, sibling);
-
-    /* For express secondary buses, secondary latency timer is RO 0 */
-    if (pci_bus_is_express(sec_bus) && !br->pcie_writeable_slt_bug) {
-        dev->wmask[PCI_SEC_LATENCY_TIMER] = 0;
-    }
 }
 
 /* default qdev clean up function for PCI-to-PCI bridge */
@@ -371,24 +358,10 @@ void pci_bridge_exitfn(PCIDevice *pci_dev)
     /* object_unparent() is called automatically during device deletion */
 }
 
-
-static const Property pci_bridge_properties[] = {
-    DEFINE_PROP_BOOL("x-pci-express-writeable-slt-bug", PCIBridge,
-                     pcie_writeable_slt_bug, false),
-};
-
-static void pci_bridge_class_init(ObjectClass *klass, const void *data)
-{
-    DeviceClass *k = DEVICE_CLASS(klass);
-
-    device_class_set_props(k, pci_bridge_properties);
-}
-
 static const TypeInfo pci_bridge_type_info = {
     .name = TYPE_PCI_BRIDGE,
     .parent = TYPE_PCI_DEVICE,
     .instance_size = sizeof(PCIBridge),
-    .class_init = pci_bridge_class_init,
     .abstract = true,
 };
 

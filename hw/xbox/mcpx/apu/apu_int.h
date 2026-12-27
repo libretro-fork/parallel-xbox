@@ -24,6 +24,7 @@
 #include "qemu/osdep.h"
 #include <math.h>
 #include "hw/hw.h"
+#include "qapi/error.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
 #include "cpu.h"

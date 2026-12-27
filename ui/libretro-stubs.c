@@ -16,10 +16,7 @@ typedef struct QEMUFile QEMUFile;
 
 #include "hw/qdev-core.h"
 #include "qapi/error.h"
-#include "monitor/qdev.h"
 #include "qobject/qdict.h"
-#include "qemu/option.h"
-#include "qemu/config-file.h"
 #include <retro_atomic.h>
 
 #include "xemu-input.h"
@@ -291,38 +288,20 @@ void libretro_input_create_xid_devices(void)
     }
 
     for (int i = 0; i < 4; i++) {
-        char *tmp;
+        char name[32], port[16];
+        DeviceState *usbhub_dev = qdev_new("usb-hub");
+        DeviceState *dev = qdev_new("usb-xbox-gamepad");
 
-        QDict *usbhub_qdict = qdict_new();
-        qdict_put_str(usbhub_qdict, "driver", "usb-hub");
-        tmp = g_strdup_printf("1.%d", port_map[i]);
-        qdict_put_str(usbhub_qdict, "port", tmp);
-        qdict_put_int(usbhub_qdict, "ports", 3);
-        QemuOpts *usbhub_opts = qemu_opts_from_qdict(
-            qemu_find_opts("device"), usbhub_qdict, &error_abort);
-        DeviceState *usbhub_dev = qdev_device_add(usbhub_opts, &error_abort);
-        g_free(tmp);
+        snprintf(port, sizeof(port), "1.%d", port_map[i]);
+        object_property_set_str(OBJECT(usbhub_dev), "port", port, &error_abort);
+        object_property_set_uint(OBJECT(usbhub_dev), "ports", 3, &error_abort);
+        qdev_plug(usbhub_dev, NULL, &error_abort);
 
-        QDict *qdict = qdict_new();
-        qdict_put_str(qdict, "driver", "usb-xbox-gamepad");
-
-        tmp = g_strdup_printf("libretro_gamepad_%d", i);
-        qdict_put_str(qdict, "id", tmp);
-        g_free(tmp);
-
-        qdict_put_int(qdict, "index", i);
-        tmp = g_strdup_printf("1.%d.1", port_map[i]);
-        qdict_put_str(qdict, "port", tmp);
-        g_free(tmp);
-
-        QemuOpts *opts = qemu_opts_from_qdict(
-            qemu_find_opts("device"), qdict, &error_abort);
-        DeviceState *dev = qdev_device_add(opts, &error_abort);
-
-        qobject_unref(usbhub_qdict);
-        object_unref(OBJECT(usbhub_dev));
-        qobject_unref(qdict);
-        if (dev) object_unref(OBJECT(dev));
+        snprintf(port, sizeof(port), "1.%d.1", port_map[i]);
+        object_property_set_str(OBJECT(dev), "port", port, &error_abort);
+        object_property_set_uint(OBJECT(dev), "index", i, &error_abort);
+        snprintf(name, sizeof(name), "libretro_gamepad_%d", i);
+        qdev_plug(dev, name, &error_abort);
 
         libretro_controllers[i].device = usbhub_dev;
     }
@@ -332,52 +311,11 @@ void libretro_input_create_xid_devices(void)
 void xemu_input_init(void) {}
 void xemu_input_update_controllers(void) {}
 void xemu_input_update_sdl_kbd_controller_state(ControllerState *state) { (void)state; }
-void xemu_input_bind(int index, ControllerState *state, int save)
-{
-    (void)index; (void)state; (void)save;
-}
-bool xemu_input_bind_xmu(int player_index, int peripheral_port_index,
-                         const char *filename, bool is_rebind)
-{
-    (void)player_index; (void)peripheral_port_index;
-    (void)filename; (void)is_rebind;
-    return false;
-}
+
 void xemu_input_rebind_xmu(int port) { (void)port; }
-void xemu_input_unbind_xmu(int player_index, int peripheral_port_index)
-{
-    (void)player_index; (void)peripheral_port_index;
-}
-int xemu_input_get_controller_default_bind_port(ControllerState *state, int start)
-{
-    (void)state; (void)start;
-    return -1;
-}
-void xemu_save_peripheral_settings(int player_index, int peripheral_index,
-                                   int peripheral_type,
-                                   const char *peripheral_parameter)
-{
-    (void)player_index; (void)peripheral_index;
-    (void)peripheral_type; (void)peripheral_parameter;
-}
+
 void xemu_input_set_test_mode(int enabled) { (void)enabled; }
 void xemu_input_reset_input_mapping(ControllerState *state) { (void)state; }
 
 /* ========================================================================= */
 /* xemu snapshot stubs                                                       */
-/* ========================================================================= */
-
-void xemu_snapshots_mark_dirty(void)
-{
-}
-
-bool xemu_snapshots_offset_extra_data(QEMUFile *f)
-{
-    (void)f;
-    return true;
-}
-
-void xemu_snapshots_save_extra_data(QEMUFile *f)
-{
-    (void)f;
-}

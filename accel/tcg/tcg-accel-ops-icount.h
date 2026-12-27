@@ -13,6 +13,4 @@
 void icount_prepare_for_run(CPUState *cpu, int64_t cpu_budget);
 void icount_process_data(CPUState *cpu);
 
-void icount_handle_interrupt(CPUState *cpu, int mask);
-
 #endif /* TCG_ACCEL_OPS_ICOUNT_H */

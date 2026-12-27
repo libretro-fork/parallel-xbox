@@ -265,7 +265,6 @@ struct Object
     \
     DECLARE_INSTANCE_CHECKER(InstanceType, MODULE_OBJ_NAME, TYPE_##MODULE_OBJ_NAME)
 
-
 /**
  * DO_OBJECT_DEFINE_TYPE_EXTENDED:
  * @ModuleObjName: the object name with initial caps
@@ -360,29 +359,6 @@ struct Object
                                 false, { NULL })
 
 /**
- * OBJECT_DEFINE_TYPE_WITH_INTERFACES:
- * @ModuleObjName: the object name with initial caps
- * @module_obj_name: the object name in lowercase with underscore separators
- * @MODULE_OBJ_NAME: the object name in uppercase with underscore separators
- * @PARENT_MODULE_OBJ_NAME: the parent object name in uppercase with underscore
- *                          separators
- * @...: list of initializers for "InterfaceInfo" to declare implemented interfaces
- *
- * This is a specialization of OBJECT_DEFINE_TYPE_EXTENDED, which is suitable
- * for the common case of a non-abstract type, with one or more implemented
- * interfaces.
- *
- * Note when passing the list of interfaces, be sure to include the final
- * NULL entry, e.g.  { TYPE_USER_CREATABLE }, { NULL }
- */
-#define OBJECT_DEFINE_TYPE_WITH_INTERFACES(ModuleObjName, module_obj_name, \
-                                           MODULE_OBJ_NAME, \
-                                           PARENT_MODULE_OBJ_NAME, ...) \
-    OBJECT_DEFINE_TYPE_EXTENDED(ModuleObjName, module_obj_name, \
-                                MODULE_OBJ_NAME, PARENT_MODULE_OBJ_NAME, \
-                                false, __VA_ARGS__)
-
-/**
  * OBJECT_DEFINE_ABSTRACT_TYPE:
  * @ModuleObjName: the object name with initial caps
  * @module_obj_name: the object name in lowercase with underscore separators
@@ -418,25 +394,6 @@ struct Object
     DO_OBJECT_DEFINE_TYPE_EXTENDED(ModuleObjName, module_obj_name, \
                                    MODULE_OBJ_NAME, PARENT_MODULE_OBJ_NAME, \
                                    false, 0, __VA_ARGS__)
-
-/**
- * OBJECT_DEFINE_SIMPLE_TYPE:
- * @ModuleObjName: the object name with initial caps
- * @module_obj_name: the object name in lowercase with underscore separators
- * @MODULE_OBJ_NAME: the object name in uppercase with underscore separators
- * @PARENT_MODULE_OBJ_NAME: the parent object name in uppercase with underscore
- *                          separators
- *
- * This is a variant of OBJECT_DEFINE_TYPE_EXTENDED, which is suitable for
- * the common case of a non-abstract type, without any interfaces, and with
- * no requirement for a class struct. If you declared your type with
- * OBJECT_DECLARE_SIMPLE_TYPE then this is probably the right choice for
- * defining it.
- */
-#define OBJECT_DEFINE_SIMPLE_TYPE(ModuleObjName, module_obj_name, \
-                                  MODULE_OBJ_NAME, PARENT_MODULE_OBJ_NAME) \
-    OBJECT_DEFINE_SIMPLE_TYPE_WITH_INTERFACES(ModuleObjName, module_obj_name, \
-        MODULE_OBJ_NAME, PARENT_MODULE_OBJ_NAME, { NULL })
 
 /**
  * struct TypeInfo:
@@ -596,14 +553,6 @@ struct InterfaceClass
 #define TYPE_INTERFACE "interface"
 
 /**
- * INTERFACE_CLASS:
- * @klass: class to cast from
- * Returns: An #InterfaceClass or raise an error if cast is invalid
- */
-#define INTERFACE_CLASS(klass) \
-    OBJECT_CLASS_CHECK(InterfaceClass, klass, TYPE_INTERFACE)
-
-/**
  * INTERFACE_CHECK:
  * @interface: the type to return
  * @obj: the object to convert to an interface
@@ -639,26 +588,6 @@ Object *object_new_with_class(ObjectClass *klass);
  */
 Object *object_new(const char *typename);
 
-bool object_apply_global_props(Object *obj, const GPtrArray *props,
-                               Error **errp);
-void object_set_machine_compat_props(GPtrArray *compat_props);
-void object_set_accelerator_compat_props(GPtrArray *compat_props);
-void object_register_sugar_prop(const char *driver, const char *prop,
-                                const char *value, bool optional);
-void object_apply_compat_props(Object *obj);
-
-/**
- * object_set_propv:
- * @obj: the object instance to set properties on
- * @errp: pointer to error object
- * @vargs: list of property names and values
- *
- * See object_set_props() for documentation.
- *
- * Returns: %true on success, %false on error.
- */
-bool object_set_propv(Object *obj, Error **errp, va_list vargs);
-
 /**
  * object_initialize:
  * @obj: A pointer to the memory to be used for the object.
@@ -670,53 +599,6 @@ bool object_set_propv(Object *obj, Error **errp, va_list vargs);
  * and will be finalized when the last reference is dropped.
  */
 void object_initialize(void *obj, size_t size, const char *typename);
-
-/**
- * object_initialize_child_with_props:
- * @parentobj: The parent object to add a property to
- * @propname: The name of the property
- * @childobj: A pointer to the memory to be used for the object.
- * @size: The maximum size available at @childobj for the object.
- * @type: The name of the type of the object to instantiate.
- * @errp: If an error occurs, a pointer to an area to store the error
- * @...: list of property names and values
- *
- * This function will initialize an object. The memory for the object should
- * have already been allocated. The object will then be added as child property
- * to a parent with object_property_add_child() function. The returned object
- * has a reference count of 1 (for the "child<...>" property from the parent),
- * so the object will be finalized automatically when the parent gets removed.
- *
- * The variadic parameters are a list of pairs of (propname, propvalue)
- * strings. The propname of %NULL indicates the end of the property list.
- * If the object implements the user creatable interface, the object will
- * be marked complete once all the properties have been processed.
- *
- * Returns: %true on success, %false on failure.
- */
-bool object_initialize_child_with_props(Object *parentobj,
-                             const char *propname,
-                             void *childobj, size_t size, const char *type,
-                             Error **errp, ...) G_GNUC_NULL_TERMINATED;
-
-/**
- * object_initialize_child_with_propsv:
- * @parentobj: The parent object to add a property to
- * @propname: The name of the property
- * @childobj: A pointer to the memory to be used for the object.
- * @size: The maximum size available at @childobj for the object.
- * @type: The name of the type of the object to instantiate.
- * @errp: If an error occurs, a pointer to an area to store the error
- * @vargs: list of property names and values
- *
- * See object_initialize_child() for documentation.
- *
- * Returns: %true on success, %false on failure.
- */
-bool object_initialize_child_with_propsv(Object *parentobj,
-                              const char *propname,
-                              void *childobj, size_t size, const char *type,
-                              Error **errp, va_list vargs);
 
 /**
  * object_initialize_child:
@@ -817,20 +699,6 @@ static void do_qemu_init_ ## type_array(void)                               \
 type_init(do_qemu_init_ ## type_array)
 
 /**
- * object_set_properties_from_keyval:
- * @obj: a QOM object
- * @qdict: a dictionary with the properties to be set
- * @from_json: true if leaf values of @qdict are typed, false if they
- * are strings
- * @errp: pointer to error object
- *
- * For each key in the dictionary, parse the value string if needed,
- * then set the corresponding property in @obj.
- */
-void object_set_properties_from_keyval(Object *obj, const QDict *qdict,
-                                       bool from_json, Error **errp);
-
-/**
  * object_class_dynamic_cast_assert:
  * @klass: The #ObjectClass to attempt to cast.
  * @typename: The QOM typename of the class to cast to.
@@ -880,7 +748,6 @@ ObjectClass *object_class_get_parent(ObjectClass *klass);
  *
  * Returns: The QOM typename for @klass.
  */
-const char *object_class_get_name(ObjectClass *klass);
 
 /**
  * object_class_is_abstract:
@@ -888,7 +755,6 @@ const char *object_class_get_name(ObjectClass *klass);
  *
  * Returns: %true if @klass is abstract, %false otherwise.
  */
-bool object_class_is_abstract(ObjectClass *klass);
 
 /**
  * object_class_by_name:
@@ -899,30 +765,12 @@ bool object_class_is_abstract(ObjectClass *klass);
 ObjectClass *object_class_by_name(const char *typename);
 
 /**
- * module_object_class_by_name:
- * @typename: The QOM typename to obtain the class for.
- *
- * For objects which might be provided by a module.  Behaves like
- * object_class_by_name, but additionally tries to load the module
- * needed in case the class is not available.
- *
- * Returns: The class for @typename or %NULL if not found.
- */
-ObjectClass *module_object_class_by_name(const char *typename);
-
-void object_class_foreach(void (*fn)(ObjectClass *klass, void *opaque),
-                          const char *implements_type, bool include_abstract,
-                          void *opaque);
-
-/**
  * object_class_get_list:
  * @implements_type: The type to filter for, including its derivatives.
  * @include_abstract: Whether to include abstract classes.
  *
  * Returns: A singly-linked list of the classes in reverse hashtable order.
  */
-GSList *object_class_get_list(const char *implements_type,
-                              bool include_abstract);
 
 /**
  * object_class_get_list_sorted:
@@ -932,8 +780,6 @@ GSList *object_class_get_list(const char *implements_type,
  * Returns: A singly-linked list of the classes in alphabetical
  * case-insensitive order.
  */
-GSList *object_class_get_list_sorted(const char *implements_type,
-                              bool include_abstract);
 
 /**
  * object_ref:
@@ -1038,7 +884,6 @@ void object_property_set_default_bool(ObjectProperty *prop, bool value);
  *
  * Set the property default value.
  */
-void object_property_set_default_str(ObjectProperty *prop, const char *value);
 
 /**
  * object_property_set_default_list:
@@ -1046,7 +891,6 @@ void object_property_set_default_str(ObjectProperty *prop, const char *value);
  *
  * Set the property default value to be an empty list.
  */
-void object_property_set_default_list(ObjectProperty *prop);
 
 /**
  * object_property_set_default_int:
@@ -1290,8 +1134,6 @@ bool object_property_set_int(Object *obj, const char *name,
  * Returns: the value of the property, converted to an integer, or -1 if
  * an error occurs (including when the property value is not an integer).
  */
-int64_t object_property_get_int(Object *obj, const char *name,
-                                Error **errp);
 
 /**
  * object_property_set_uint:
@@ -1316,8 +1158,6 @@ bool object_property_set_uint(Object *obj, const char *name,
  * Returns: the value of the property, converted to an unsigned integer, or 0
  * an error occurs (including when the property value is not an integer).
  */
-uint64_t object_property_get_uint(Object *obj, const char *name,
-                                  Error **errp);
 
 /**
  * object_property_set:
@@ -1334,20 +1174,6 @@ uint64_t object_property_get_uint(Object *obj, const char *name,
  */
 bool object_property_set(Object *obj, const char *name, Visitor *v,
                          Error **errp);
-
-/**
- * object_property_parse:
- * @obj: the object
- * @name: the name of the property
- * @string: the string that will be used to parse the property value.
- * @errp: returns an error if this function fails
- *
- * Parses a string and writes the result into a property of an object.
- *
- * Returns: %true on success, %false on failure.
- */
-bool object_property_parse(Object *obj, const char *name,
-                           const char *string, Error **errp);
 
 /**
  * object_property_get_type:
@@ -1375,8 +1201,6 @@ Object *object_get_root(void);
  *
  * Returns: the container with @name.
  */
-Object *object_get_container(const char *name);
-
 
 /**
  * object_get_objects_root:
@@ -1387,7 +1211,6 @@ Object *object_get_container(const char *name);
  *
  * Returns: the user object container
  */
-Object *object_get_objects_root(void);
 
 /**
  * object_get_canonical_path_component:
@@ -1594,13 +1417,6 @@ ObjectProperty *object_class_property_add_bool(ObjectClass *klass,
                                     bool (*get)(Object *, Error **),
                                     void (*set)(Object *, bool, Error **));
 
-ObjectProperty *object_class_property_add_enum(ObjectClass *klass,
-                                    const char *name,
-                                    const char *typename,
-                                    const QEnumLookup *lookup,
-                                    int (*get)(Object *, Error **),
-                                    void (*set)(Object *, int, Error **));
-
 /**
  * object_property_add_tm:
  * @obj: the object to add a property to
@@ -1657,8 +1473,6 @@ ObjectProperty *object_property_add_uint64_ptr(Object *obj, const char *name,
  *
  * Returns: The newly added property on success, or %NULL on failure.
  */
-ObjectProperty *object_property_add_alias(Object *obj, const char *name,
-                               Object *target_obj, const char *target_name);
 
 /**
  * object_property_set_description:
@@ -1670,8 +1484,6 @@ ObjectProperty *object_property_add_alias(Object *obj, const char *name,
  *
  * Returns: %true on success, %false on failure.
  */
-void object_property_set_description(Object *obj, const char *name,
-                                     const char *description);
 void object_class_property_set_description(ObjectClass *klass, const char *name,
                                            const char *description);
 
@@ -1689,8 +1501,6 @@ void object_class_property_set_description(ObjectClass *klass, const char *name,
  *
  * Returns: The last value returned by @fn, or 0 if there is no child.
  */
-int object_child_foreach(Object *obj, int (*fn)(Object *child, void *opaque),
-                         void *opaque);
 
 /**
  * object_child_foreach_recursive:

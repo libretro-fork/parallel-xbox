@@ -127,36 +127,6 @@ static inline uint64_t muldiv64_round_up(uint64_t a, uint32_t b, uint32_t c)
 #endif
 
 /**
- * clz8 - count leading zeros in a 8-bit value.
- * @val: The value to search
- *
- * Returns 8 if the value is zero.  Note that the GCC builtin is
- * undefined if the value is zero.
- *
- * Note that the GCC builtin will upcast its argument to an `unsigned int`
- * so this function subtracts off the number of prepended zeroes.
- */
-static inline int clz8(uint8_t val)
-{
-    return val ? __builtin_clz(val) - 24 : 8;
-}
-
-/**
- * clz16 - count leading zeros in a 16-bit value.
- * @val: The value to search
- *
- * Returns 16 if the value is zero.  Note that the GCC builtin is
- * undefined if the value is zero.
- *
- * Note that the GCC builtin will upcast its argument to an `unsigned int`
- * so this function subtracts off the number of prepended zeroes.
- */
-static inline int clz16(uint16_t val)
-{
-    return val ? __builtin_clz(val) - 16 : 16;
-}
-
-/**
  * clz32 - count leading zeros in a 32-bit value.
  * @val: The value to search
  *
@@ -200,30 +170,6 @@ static inline int clz64(uint64_t val)
 static inline int clo64(uint64_t val)
 {
     return clz64(~val);
-}
-
-/**
- * ctz8 - count trailing zeros in a 8-bit value.
- * @val: The value to search
- *
- * Returns 8 if the value is zero.  Note that the GCC builtin is
- * undefined if the value is zero.
- */
-static inline int ctz8(uint8_t val)
-{
-    return val ? __builtin_ctz(val) : 8;
-}
-
-/**
- * ctz16 - count trailing zeros in a 16-bit value.
- * @val: The value to search
- *
- * Returns 16 if the value is zero.  Note that the GCC builtin is
- * undefined if the value is zero.
- */
-static inline int ctz16(uint16_t val)
-{
-    return val ? __builtin_ctz(val) : 16;
 }
 
 /**
@@ -304,15 +250,6 @@ static inline int clrsb64(uint64_t val)
 #endif
 }
 
-/**
- * ctpop8 - count the population of one bits in an 8-bit value.
- * @val: The value to search
- */
-static inline int ctpop8(uint8_t val)
-{
-    return __builtin_popcount(val);
-}
-
 /*
  * parity8 - return the parity (1 = odd) of an 8-bit value.
  * @val: The value to search
@@ -320,15 +257,6 @@ static inline int ctpop8(uint8_t val)
 static inline int parity8(uint8_t val)
 {
     return __builtin_parity(val);
-}
-
-/**
- * ctpop16 - count the population of one bits in a 16-bit value.
- * @val: The value to search
- */
-static inline int ctpop16(uint16_t val)
-{
-    return __builtin_popcount(val);
 }
 
 /**
@@ -347,50 +275,6 @@ static inline int ctpop32(uint32_t val)
 static inline int ctpop64(uint64_t val)
 {
     return __builtin_popcountll(val);
-}
-
-/**
- * revbit8 - reverse the bits in an 8-bit value.
- * @x: The value to modify.
- */
-static inline uint8_t revbit8(uint8_t x)
-{
-#if __has_builtin(__builtin_bitreverse8)
-    return __builtin_bitreverse8(x);
-#else
-    /* Assign the correct nibble position.  */
-    x = ((x & 0xf0) >> 4)
-      | ((x & 0x0f) << 4);
-    /* Assign the correct bit position.  */
-    x = ((x & 0x88) >> 3)
-      | ((x & 0x44) >> 1)
-      | ((x & 0x22) << 1)
-      | ((x & 0x11) << 3);
-    return x;
-#endif
-}
-
-/**
- * revbit16 - reverse the bits in a 16-bit value.
- * @x: The value to modify.
- */
-static inline uint16_t revbit16(uint16_t x)
-{
-#if __has_builtin(__builtin_bitreverse16)
-    return __builtin_bitreverse16(x);
-#else
-    /* Assign the correct byte position.  */
-    x = bswap16(x);
-    /* Assign the correct nibble position.  */
-    x = ((x & 0xf0f0) >> 4)
-      | ((x & 0x0f0f) << 4);
-    /* Assign the correct bit position.  */
-    x = ((x & 0x8888) >> 3)
-      | ((x & 0x4444) >> 1)
-      | ((x & 0x2222) << 1)
-      | ((x & 0x1111) << 3);
-    return x;
-#endif
 }
 
 /**
@@ -437,14 +321,6 @@ static inline uint64_t revbit64(uint64_t x)
       | ((x & 0x1111111111111111ull) << 3);
     return x;
 #endif
-}
-
-/**
- * Return the absolute value of a 64-bit integer as an unsigned 64-bit value
- */
-static inline uint64_t uabs64(int64_t v)
-{
-    return v < 0 ? -v : v;
 }
 
 /**
@@ -556,93 +432,6 @@ static inline bool usub64_overflow(uint64_t x, uint64_t y, uint64_t *ret)
 }
 
 /**
- * smul32_overflow - multiplication with overflow indication
- * @x, @y: Input multipliers
- * @ret: Output for product
- *
- * Computes *@ret = @x * @y, and returns true if and only if that
- * value has been truncated.
- */
-static inline bool smul32_overflow(int32_t x, int32_t y, int32_t *ret)
-{
-    return __builtin_mul_overflow(x, y, ret);
-}
-
-/**
- * smul64_overflow - multiplication with overflow indication
- * @x, @y: Input multipliers
- * @ret: Output for product
- *
- * Computes *@ret = @x * @y, and returns true if and only if that
- * value has been truncated.
- */
-static inline bool smul64_overflow(int64_t x, int64_t y, int64_t *ret)
-{
-    return __builtin_mul_overflow(x, y, ret);
-}
-
-/**
- * umul32_overflow - multiplication with overflow indication
- * @x, @y: Input multipliers
- * @ret: Output for product
- *
- * Computes *@ret = @x * @y, and returns true if and only if that
- * value has been truncated.
- */
-static inline bool umul32_overflow(uint32_t x, uint32_t y, uint32_t *ret)
-{
-    return __builtin_mul_overflow(x, y, ret);
-}
-
-/**
- * umul64_overflow - multiplication with overflow indication
- * @x, @y: Input multipliers
- * @ret: Output for product
- *
- * Computes *@ret = @x * @y, and returns true if and only if that
- * value has been truncated.
- */
-static inline bool umul64_overflow(uint64_t x, uint64_t y, uint64_t *ret)
-{
-    return __builtin_mul_overflow(x, y, ret);
-}
-
-/*
- * Unsigned 128x64 multiplication.
- * Returns true if the result got truncated to 128 bits.
- * Otherwise, returns false and the multiplication result via plow and phigh.
- */
-static inline bool mulu128(uint64_t *plow, uint64_t *phigh, uint64_t factor)
-{
-#if defined(CONFIG_INT128)
-    bool res;
-    __uint128_t r;
-    __uint128_t f = ((__uint128_t)*phigh << 64) | *plow;
-    res = __builtin_mul_overflow(f, factor, &r);
-
-    *plow = r;
-    *phigh = r >> 64;
-
-    return res;
-#else
-    uint64_t dhi = *phigh;
-    uint64_t dlo = *plow;
-    uint64_t ahi;
-    uint64_t blo, bhi;
-
-    if (dhi == 0) {
-        mulu64(plow, phigh, dlo, factor);
-        return false;
-    }
-
-    mulu64(plow, &ahi, dlo, factor);
-    mulu64(&blo, &bhi, dhi, factor);
-
-    return uadd64_overflow(ahi, blo, phigh) || bhi != 0;
-#endif
-}
-
-/**
  * uadd64_carry - addition with carry-in and carry-out
  * @x, @y: addends
  * @pcarry: in-out carry value
@@ -749,16 +538,6 @@ static inline uint64_t pow2ceil(uint64_t value)
         return !value;
     }
     return 0x8000000000000000ull >> (n - 1);
-}
-
-static inline uint32_t pow2roundup32(uint32_t x)
-{
-    x |= (x >> 1);
-    x |= (x >> 2);
-    x |= (x >> 4);
-    x |= (x >> 8);
-    x |= (x >> 16);
-    return x + 1;
 }
 
 /* From the GNU Multi Precision Library - longlong.h __udiv_qrnnd

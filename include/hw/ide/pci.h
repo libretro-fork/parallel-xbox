@@ -10,7 +10,6 @@
 #define BM_STATUS_INT    0x04
 
 #define BM_CMD_START     0x01
-#define BM_CMD_READ      0x08
 
 typedef struct BMDMAState {
     IDEDMA dma;

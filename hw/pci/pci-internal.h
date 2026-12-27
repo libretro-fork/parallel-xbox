@@ -3,13 +3,6 @@
 
 #include "qemu/queue.h"
 
-typedef struct {
-    uint16_t class;
-    const char *desc;
-    const char *fw_name;
-    uint16_t fw_ign_bits;
-} pci_class_desc;
-
 typedef QLIST_HEAD(, PCIHostState) PCIHostStateList;
 
 extern PCIHostStateList pci_host_bridges;

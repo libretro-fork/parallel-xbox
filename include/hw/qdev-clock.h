@@ -42,37 +42,6 @@ struct ClockPortInitElem {
     size_t offset;
 };
 
-#define clock_offset_value(devstate, field) \
-    (offsetof(devstate, field) + \
-     type_check(Clock *, typeof_field(devstate, field)))
-
-#define QDEV_CLOCK(out_not_in, devstate, field, cb, cbevents) {  \
-    .name = (stringify(field)), \
-    .is_output = out_not_in, \
-    .callback = cb, \
-    .callback_events = cbevents, \
-    .offset = clock_offset_value(devstate, field), \
-}
-
-/**
- * QDEV_CLOCK_(IN|OUT):
- * @devstate: structure type. @dev argument of qdev_init_clocks below must be
- * a pointer to that same type.
- * @field: a field in @_devstate (must be Clock*)
- * @callback: (for input only) callback (or NULL) to be called with the device
- * state as argument
- * @cbevents: (for input only) ClockEvent mask for when callback is called
- *
- * The name of the clock will be derived from @field
- */
-#define QDEV_CLOCK_IN(devstate, field, callback, cbevents)       \
-    QDEV_CLOCK(false, devstate, field, callback, cbevents)
-
-#define QDEV_CLOCK_OUT(devstate, field) \
-    QDEV_CLOCK(true, devstate, field, NULL, 0)
-
-#define QDEV_CLOCK_END { .name = NULL }
-
 typedef struct ClockPortInitElem ClockPortInitArray[];
 
 #endif /* QDEV_CLOCK_H */

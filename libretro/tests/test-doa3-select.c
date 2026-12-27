@@ -48,9 +48,9 @@ static MemoryRegion *address_space_translate(int *space, hwaddr physical,
         *length = 1;
     return &region;
 }
-static bool memory_region_is_ram(MemoryRegion *r) { return r->kind != 1; }
+static bool memory_region_is_ram(MemoryRegion *r) { return r->kind != 1 && r->kind != 3; }
 static bool memory_region_is_rom(MemoryRegion *r) { return r->kind == 2; }
-static bool memory_region_is_ram_device(MemoryRegion *r) { return r->kind == 3; }
+
 static uint8_t *memory_region_get_ram_ptr(MemoryRegion *r) { return memory; }
 static void memory_region_set_dirty(MemoryRegion *r, hwaddr offset, unsigned n)
 {

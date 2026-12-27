@@ -21,7 +21,6 @@ typedef struct ResettableClass ResettableClass;
 DECLARE_CLASS_CHECKERS(ResettableClass, RESETTABLE,
                        TYPE_RESETTABLE_INTERFACE)
 
-
 typedef struct ResettableState ResettableState;
 
 /**

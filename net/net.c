@@ -25,59 +25,19 @@
 #include "qemu/osdep.h"
 
 #include "net/net.h"
-#include "clients.h"
 #include "hub.h"
-#include "hw/qdev-properties.h"
-#include "net/slirp.h"
 #include "net/eth.h"
-#include "util.h"
-
-#include "monitor/monitor.h"
-#include "qemu/help_option.h"
-#include "qapi/qapi-commands-net.h"
-#include "qapi/qapi-visit-net.h"
-#include "qobject/qdict.h"
-#include "qapi/qmp/qerror.h"
+#include "qapi/error.h"
+#include "qemu/cutils.h"
+#include "qemu/ctype.h"
 #include "qemu/error-report.h"
 #include "qemu/sockets.h"
-#include "qemu/cutils.h"
-#include "qemu/config-file.h"
-#include "qemu/ctype.h"
-#include "qemu/id.h"
 #include "qemu/iov.h"
-#include "qemu/qemu-print.h"
 #include "qemu/main-loop.h"
-#include "qemu/option.h"
-#include "qemu/keyval.h"
-#include "qapi/error.h"
-#include "qapi/opts-visitor.h"
 #include "system/runstate.h"
-#include "net/colo-compare.h"
-#include "net/filter.h"
-#include "qapi/string-output-visitor.h"
-#include "qapi/qobject-input-visitor.h"
-#include "standard-headers/linux/virtio_net.h"
 
-static VMChangeStateEntry *net_change_state_entry;
-NetClientStateList net_clients;
-
-typedef struct NetdevQueueEntry {
-    Netdev *nd;
-    Location loc;
-    QSIMPLEQ_ENTRY(NetdevQueueEntry) entry;
-} NetdevQueueEntry;
-
-typedef QSIMPLEQ_HEAD(, NetdevQueueEntry) NetdevQueue;
-
-static NetdevQueue nd_queue = QSIMPLEQ_HEAD_INITIALIZER(nd_queue);
-
-static GHashTable *nic_model_help;
-
-static int nb_nics;
-static NICInfo nd_table[MAX_NICS];
-
-/***********************************************************/
-/* network device redirectors */
+static QTAILQ_HEAD(, NetClientState) net_clients =
+    QTAILQ_HEAD_INITIALIZER(net_clients);
 
 int convert_host_port(struct sockaddr_in *saddr, const char *host,
                       const char *port, Error **errp)
@@ -134,15 +94,6 @@ int parse_host_port(struct sockaddr_in *saddr, const char *str,
 out:
     g_strfreev(substrings);
     return ret;
-}
-
-void qemu_set_info_str(NetClientState *nc, const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    vsnprintf(nc->info_str, sizeof(nc->info_str), fmt, ap);
-    va_end(ap);
 }
 
 static int mac_table[256] = {0};
@@ -212,7 +163,7 @@ void qemu_macaddr_default_if_unset(MACAddr *macaddr)
 /**
  * Generate a name for net client
  *
- * Only net clients created with the legacy -net option and NICs need this.
+ * Only NICs need this.
  */
 static char *assign_name(NetClientState *nc1, const char *model)
 {
@@ -231,12 +182,7 @@ static char *assign_name(NetClientState *nc1, const char *model)
     return g_strdup_printf("%s.%d", model, id);
 }
 
-static void qemu_net_client_destructor(NetClientState *nc)
-{
-    g_free(nc);
-}
 static ssize_t qemu_deliver_packet_iov(NetClientState *sender,
-                                       unsigned flags,
                                        const struct iovec *iov,
                                        int iovcnt,
                                        void *opaque);
@@ -245,17 +191,11 @@ static void qemu_net_client_setup(NetClientState *nc,
                                   NetClientInfo *info,
                                   NetClientState *peer,
                                   const char *model,
-                                  const char *name,
-                                  NetClientDestructor *destructor,
-                                  bool is_datapath)
+                                  const char *name)
 {
     nc->info = info;
     nc->model = g_strdup(model);
-    if (name) {
-        nc->name = g_strdup(name);
-    } else {
-        nc->name = assign_name(nc, model);
-    }
+    nc->name = name ? g_strdup(name) : assign_name(nc, model);
 
     if (peer) {
         assert(!peer->peer);
@@ -265,9 +205,6 @@ static void qemu_net_client_setup(NetClientState *nc,
     QTAILQ_INSERT_TAIL(&net_clients, nc, next);
 
     nc->incoming_queue = qemu_new_net_queue(qemu_deliver_packet_iov, nc);
-    nc->destructor = destructor;
-    nc->is_datapath = is_datapath;
-    QTAILQ_INIT(&nc->filters);
 }
 
 NetClientState *qemu_new_net_client(NetClientInfo *info,
@@ -280,8 +217,7 @@ NetClientState *qemu_new_net_client(NetClientInfo *info,
     assert(info->size >= sizeof(NetClientState));
 
     nc = g_malloc0(info->size);
-    qemu_net_client_setup(nc, info, peer, model, name,
-                          qemu_net_client_destructor, true);
+    qemu_net_client_setup(nc, info, peer, model, name);
 
     return nc;
 }
@@ -293,159 +229,67 @@ NICState *qemu_new_nic(NetClientInfo *info,
                        MemReentrancyGuard *reentrancy_guard,
                        void *opaque)
 {
-    NetClientState **peers = conf->peers.ncs;
     NICState *nic;
-    int i, queues = MAX(1, conf->peers.queues);
 
     assert(info->type == NET_CLIENT_DRIVER_NIC);
     assert(info->size >= sizeof(NICState));
 
-    nic = g_malloc0(info->size + sizeof(NetClientState) * queues);
-    nic->ncs = (void *)nic + info->size;
+    nic = g_malloc0(info->size);
     nic->conf = conf;
-    nic->reentrancy_guard = reentrancy_guard,
+    nic->reentrancy_guard = reentrancy_guard;
     nic->opaque = opaque;
-
-    for (i = 0; i < queues; i++) {
-        qemu_net_client_setup(&nic->ncs[i], info, peers[i], model, name,
-                              NULL, true);
-        nic->ncs[i].queue_index = i;
-    }
+    qemu_net_client_setup(&nic->nc, info, conf->peer, model, name);
 
     return nic;
 }
 
-NetClientState *qemu_get_subqueue(NICState *nic, int queue_index)
-{
-    return nic->ncs + queue_index;
-}
-
 NetClientState *qemu_get_queue(NICState *nic)
 {
-    return qemu_get_subqueue(nic, 0);
+    return &nic->nc;
 }
 
 NICState *qemu_get_nic(NetClientState *nc)
 {
-    NetClientState *nc0 = nc - nc->queue_index;
-
-    return (NICState *)((void *)nc0 - nc->info->size);
+    return container_of(nc, NICState, nc);
 }
 
 void *qemu_get_nic_opaque(NetClientState *nc)
 {
-    NICState *nic = qemu_get_nic(nc);
-
-    return nic->opaque;
+    return qemu_get_nic(nc)->opaque;
 }
 
-static void qemu_cleanup_net_client(NetClientState *nc,
-                                    bool remove_from_net_clients)
+/* Takes a client out and frees it. A card is only ever a hub port's peer
+ * and hub ports of cards stay, so no backend outlives its card's use. */
+static void net_client_free(NetClientState *nc)
 {
-    if (remove_from_net_clients) {
-        QTAILQ_REMOVE(&net_clients, nc, next);
-    }
-
+    QTAILQ_REMOVE(&net_clients, nc, next);
     if (nc->info->cleanup) {
         nc->info->cleanup(nc);
     }
-}
-
-static void qemu_free_net_client(NetClientState *nc)
-{
-    if (nc->incoming_queue) {
-        qemu_del_net_queue(nc->incoming_queue);
-    }
+    qemu_del_net_queue(nc->incoming_queue);
     if (nc->peer) {
         nc->peer->peer = NULL;
     }
     g_free(nc->name);
     g_free(nc->model);
-    if (nc->destructor) {
-        nc->destructor(nc);
-    }
 }
 
 void qemu_del_net_client(NetClientState *nc)
 {
-    NetClientState *ncs[MAX_QUEUE_NUM];
-    int queues, i;
-    NetFilterState *nf, *next;
-
     assert(nc->info->type != NET_CLIENT_DRIVER_NIC);
 
-    /* If the NetClientState belongs to a multiqueue backend, we will change all
-     * other NetClientStates also.
-     */
-    queues = qemu_find_net_clients_except(nc->name, ncs,
-                                          NET_CLIENT_DRIVER_NIC,
-                                          MAX_QUEUE_NUM);
-    assert(queues != 0);
-
-    QTAILQ_FOREACH_SAFE(nf, &nc->filters, next, next) {
-        object_unparent(OBJECT(nf));
-    }
-
-    /*
-     * If there is a peer NIC, transfer ownership to it.  Delete the client
-     * from net_client list but do not cleanup nor free.  This way NIC can
-     * still access to members of the backend.
-     *
-     * The cleanup and free will be done when the NIC is free.
-     */
-    if (nc->peer && nc->peer->info->type == NET_CLIENT_DRIVER_NIC) {
-        NICState *nic = qemu_get_nic(nc->peer);
-        if (nic->peer_deleted) {
-            return;
-        }
-        nic->peer_deleted = true;
-
-        for (i = 0; i < queues; i++) {
-            ncs[i]->peer->link_down = true;
-            QTAILQ_REMOVE(&net_clients, ncs[i], next);
-        }
-
-        if (nc->peer->info->link_status_changed) {
-            nc->peer->info->link_status_changed(nc->peer);
-        }
-
-        return;
-    }
-
-    for (i = 0; i < queues; i++) {
-        qemu_cleanup_net_client(ncs[i], true);
-        qemu_free_net_client(ncs[i]);
-    }
+    net_client_free(nc);
+    g_free(nc);
 }
 
 void qemu_del_nic(NICState *nic)
 {
-    int i, queues = MAX(nic->conf->peers.queues, 1);
-
     qemu_macaddr_set_free(&nic->conf->macaddr);
-
-    for (i = 0; i < queues; i++) {
-        NetClientState *nc = qemu_get_subqueue(nic, i);
-        /*
-         * If this is a peer NIC and peer has already been deleted, clean it up
-         * and free it now.
-         */
-        if (nic->peer_deleted) {
-            qemu_cleanup_net_client(nc->peer, false);
-            qemu_free_net_client(nc->peer);
-        } else if (nc->peer) {
-            /* if there are RX packets pending, complete them */
-            qemu_purge_queued_packets(nc->peer);
-        }
+    if (nic->nc.peer) {
+        /* if there are RX packets pending, complete them */
+        qemu_purge_queued_packets(nic->nc.peer);
     }
-
-    for (i = queues - 1; i >= 0; i--) {
-        NetClientState *nc = qemu_get_subqueue(nic, i);
-
-        qemu_cleanup_net_client(nc, true);
-        qemu_free_net_client(nc);
-    }
-
+    net_client_free(&nic->nc);
     g_free(nic);
 }
 
@@ -473,54 +317,6 @@ int qemu_can_send_packet(NetClientState *sender)
     }
 
     return qemu_can_receive_packet(sender->peer);
-}
-
-static ssize_t filter_receive_iov(NetClientState *nc,
-                                  NetFilterDirection direction,
-                                  NetClientState *sender,
-                                  unsigned flags,
-                                  const struct iovec *iov,
-                                  int iovcnt,
-                                  NetPacketSent *sent_cb)
-{
-    ssize_t ret = 0;
-    NetFilterState *nf = NULL;
-
-    if (direction == NET_FILTER_DIRECTION_TX) {
-        QTAILQ_FOREACH(nf, &nc->filters, next) {
-            ret = qemu_netfilter_receive(nf, direction, sender, flags, iov,
-                                         iovcnt, sent_cb);
-            if (ret) {
-                return ret;
-            }
-        }
-    } else {
-        QTAILQ_FOREACH_REVERSE(nf, &nc->filters, next) {
-            ret = qemu_netfilter_receive(nf, direction, sender, flags, iov,
-                                         iovcnt, sent_cb);
-            if (ret) {
-                return ret;
-            }
-        }
-    }
-
-    return ret;
-}
-
-static ssize_t filter_receive(NetClientState *nc,
-                              NetFilterDirection direction,
-                              NetClientState *sender,
-                              unsigned flags,
-                              const uint8_t *data,
-                              size_t size,
-                              NetPacketSent *sent_cb)
-{
-    struct iovec iov = {
-        .iov_base = (void *)data,
-        .iov_len = size
-    };
-
-    return filter_receive_iov(nc, direction, sender, flags, &iov, 1, sent_cb);
 }
 
 void qemu_purge_queued_packets(NetClientState *nc)
@@ -557,47 +353,16 @@ void qemu_flush_queued_packets(NetClientState *nc)
     qemu_flush_or_purge_queued_packets(nc, false);
 }
 
-static ssize_t qemu_send_packet_async_with_flags(NetClientState *sender,
-                                                 unsigned flags,
-                                                 const uint8_t *buf, int size,
-                                                 NetPacketSent *sent_cb)
-{
-    NetQueue *queue;
-    int ret;
-
-#ifdef DEBUG_NET
-    printf("qemu_send_packet_async:\n");
-    qemu_hexdump(stdout, "net", buf, size);
-#endif
-
-    if (sender->link_down || !sender->peer) {
-        return size;
-    }
-
-    /* Let filters handle the packet first */
-    ret = filter_receive(sender, NET_FILTER_DIRECTION_TX,
-                         sender, flags, buf, size, sent_cb);
-    if (ret) {
-        return ret;
-    }
-
-    ret = filter_receive(sender->peer, NET_FILTER_DIRECTION_RX,
-                         sender, flags, buf, size, sent_cb);
-    if (ret) {
-        return ret;
-    }
-
-    queue = sender->peer->incoming_queue;
-
-    return qemu_net_queue_send(queue, sender, flags, buf, size, sent_cb);
-}
-
 ssize_t qemu_send_packet_async(NetClientState *sender,
                                const uint8_t *buf, int size,
                                NetPacketSent *sent_cb)
 {
-    return qemu_send_packet_async_with_flags(sender, QEMU_NET_PACKET_FLAG_NONE,
-                                             buf, size, sent_cb);
+    if (sender->link_down || !sender->peer) {
+        return size;
+    }
+
+    return qemu_net_queue_send(sender->peer->incoming_queue, sender, buf, size,
+                               sent_cb);
 }
 
 ssize_t qemu_send_packet(NetClientState *nc, const uint8_t *buf, int size)
@@ -606,7 +371,7 @@ ssize_t qemu_send_packet(NetClientState *nc, const uint8_t *buf, int size)
 }
 
 static ssize_t nc_sendv_compat(NetClientState *nc, const struct iovec *iov,
-                               int iovcnt, unsigned flags)
+                               int iovcnt)
 {
     uint8_t *buf = NULL;
     uint8_t *buffer;
@@ -633,7 +398,6 @@ static ssize_t nc_sendv_compat(NetClientState *nc, const struct iovec *iov,
 }
 
 static ssize_t qemu_deliver_packet_iov(NetClientState *sender,
-                                       unsigned flags,
                                        const struct iovec *iov,
                                        int iovcnt,
                                        void *opaque)
@@ -641,9 +405,6 @@ static ssize_t qemu_deliver_packet_iov(NetClientState *sender,
     MemReentrancyGuard *owned_reentrancy_guard;
     NetClientState *nc = opaque;
     int ret;
-    struct virtio_net_hdr_v1_hash vnet_hdr = { };
-    g_autofree struct iovec *iov_copy = NULL;
-
 
     if (nc->link_down) {
         return iov_size(iov, iovcnt);
@@ -661,19 +422,10 @@ static ssize_t qemu_deliver_packet_iov(NetClientState *sender,
         owned_reentrancy_guard->engaged_in_io = true;
     }
 
-    if ((flags & QEMU_NET_PACKET_FLAG_RAW) && nc->vnet_hdr_len) {
-        iov_copy = g_new(struct iovec, iovcnt + 1);
-        iov_copy[0].iov_base = &vnet_hdr;
-        iov_copy[0].iov_len =  nc->vnet_hdr_len;
-        memcpy(&iov_copy[1], iov, iovcnt * sizeof(*iov));
-        iov = iov_copy;
-        iovcnt++;
-    }
-
     if (nc->info->receive_iov) {
         ret = nc->info->receive_iov(nc, iov, iovcnt);
     } else {
-        ret = nc_sendv_compat(nc, iov, iovcnt, flags);
+        ret = nc_sendv_compat(nc, iov, iovcnt);
     }
 
     if (owned_reentrancy_guard) {
@@ -691,9 +443,7 @@ ssize_t qemu_sendv_packet_async(NetClientState *sender,
                                 const struct iovec *iov, int iovcnt,
                                 NetPacketSent *sent_cb)
 {
-    NetQueue *queue;
     size_t size = iov_size(iov, iovcnt);
-    int ret;
 
     if (size > NET_BUFSIZE) {
         return size;
@@ -703,23 +453,7 @@ ssize_t qemu_sendv_packet_async(NetClientState *sender,
         return size;
     }
 
-    /* Let filters handle the packet first */
-    ret = filter_receive_iov(sender, NET_FILTER_DIRECTION_TX, sender,
-                             QEMU_NET_PACKET_FLAG_NONE, iov, iovcnt, sent_cb);
-    if (ret) {
-        return ret;
-    }
-
-    ret = filter_receive_iov(sender->peer, NET_FILTER_DIRECTION_RX, sender,
-                             QEMU_NET_PACKET_FLAG_NONE, iov, iovcnt, sent_cb);
-    if (ret) {
-        return ret;
-    }
-
-    queue = sender->peer->incoming_queue;
-
-    return qemu_net_queue_send_iov(queue, sender,
-                                   QEMU_NET_PACKET_FLAG_NONE,
+    return qemu_net_queue_send_iov(sender->peer->incoming_queue, sender,
                                    iov, iovcnt, sent_cb);
 }
 
@@ -744,475 +478,28 @@ NetClientState *qemu_find_netdev(const char *id)
     return NULL;
 }
 
-int qemu_find_net_clients_except(const char *id, NetClientState **ncs,
-                                 NetClientDriver type, int max)
+void net_set_link(const char *name, bool up)
 {
     NetClientState *nc;
-    int ret = 0;
 
     QTAILQ_FOREACH(nc, &net_clients, next) {
-        if (nc->info->type == type) {
+        if (strcmp(nc->name, name)) {
             continue;
         }
-        if (!id || !strcmp(nc->name, id)) {
-            if (ret < max) {
-                ncs[ret] = nc;
-            }
-            ret++;
+        nc->link_down = !up;
+        if (nc->info->link_status_changed) {
+            nc->info->link_status_changed(nc);
         }
-    }
-
-    return ret;
-}
-
-static int nic_get_free_idx(void)
-{
-    int index;
-
-    for (index = 0; index < MAX_NICS; index++)
-        if (!nd_table[index].used)
-            return index;
-    return -1;
-}
-
-GPtrArray *qemu_get_nic_models(const char *device_type)
-{
-    GPtrArray *nic_models = g_ptr_array_new();
-    GSList *list = object_class_get_list_sorted(device_type, false);
-
-    while (list) {
-        DeviceClass *dc = OBJECT_CLASS_CHECK(DeviceClass, list->data,
-                                             TYPE_DEVICE);
-        GSList *next;
-        if (test_bit(DEVICE_CATEGORY_NETWORK, dc->categories) &&
-            dc->user_creatable) {
-            const char *name = object_class_get_name(list->data);
-            /*
-             * A network device might also be something else than a NIC, see
-             * e.g. the "rocker" device. Thus we have to look for the "netdev"
-             * property, too. Unfortunately, some devices like virtio-net only
-             * create this property during instance_init, so we have to create
-             * a temporary instance here to be able to check it.
-             */
-            Object *obj = object_new_with_class(OBJECT_CLASS(dc));
-            if (object_property_find(obj, "netdev")) {
-                g_ptr_array_add(nic_models, (gpointer)name);
-            }
-            object_unref(obj);
-        }
-        next = list->next;
-        g_slist_free_1(list);
-        list = next;
-    }
-    g_ptr_array_add(nic_models, NULL);
-
-    return nic_models;
-}
-
-static int net_init_nic(const Netdev *netdev, const char *name,
-                        NetClientState *peer, Error **errp)
-{
-    int idx;
-    NICInfo *nd;
-    const NetLegacyNicOptions *nic;
-
-    assert(netdev->type == NET_CLIENT_DRIVER_NIC);
-    nic = &netdev->u.nic;
-
-    idx = nic_get_free_idx();
-    if (idx == -1 || nb_nics >= MAX_NICS) {
-        error_setg(errp, "too many NICs");
-        return -1;
-    }
-
-    nd = &nd_table[idx];
-
-    memset(nd, 0, sizeof(*nd));
-
-    if (nic->netdev) {
-        nd->netdev = qemu_find_netdev(nic->netdev);
-        if (!nd->netdev) {
-            error_setg(errp, "netdev '%s' not found", nic->netdev);
-            return -1;
-        }
-    } else {
-        assert(peer);
-        nd->netdev = peer;
-    }
-    nd->name = g_strdup(name);
-    if (nic->model) {
-        nd->model = g_strdup(nic->model);
-    }
-    if (nic->addr) {
-        nd->devaddr = g_strdup(nic->addr);
-    }
-
-    if (nic->macaddr &&
-        net_parse_macaddr(nd->macaddr.a, nic->macaddr) < 0) {
-        error_setg(errp, "invalid syntax for ethernet address");
-        return -1;
-    }
-    if (nic->macaddr &&
-        is_multicast_ether_addr(nd->macaddr.a)) {
-        error_setg(errp,
-                   "NIC cannot have multicast MAC address (odd 1st byte)");
-        return -1;
-    }
-    qemu_macaddr_default_if_unset(&nd->macaddr);
-
-    if (nic->has_vectors) {
-        if (nic->vectors > 0x7ffffff) {
-            error_setg(errp, "invalid # of vectors: %"PRIu32, nic->vectors);
-            return -1;
-        }
-        nd->nvectors = nic->vectors;
-    } else {
-        nd->nvectors = DEV_NVECTORS_UNSPECIFIED;
-    }
-
-    nd->used = 1;
-    nb_nics++;
-
-    return idx;
-}
-
-static gboolean add_nic_result(gpointer key, gpointer value, gpointer user_data)
-{
-    GPtrArray *results = user_data;
-    GPtrArray *alias_list = value;
-    const char *model = key;
-    char *result;
-
-    if (!alias_list) {
-        result = g_strdup(model);
-    } else {
-        GString *result_str = g_string_new(model);
-        int i;
-
-        g_string_append(result_str, " (aka ");
-        for (i = 0; i < alias_list->len; i++) {
-            if (i) {
-                g_string_append(result_str, ", ");
-            }
-            g_string_append(result_str, alias_list->pdata[i]);
-        }
-        g_string_append(result_str, ")");
-        result = result_str->str;
-        g_string_free(result_str, false);
-        g_ptr_array_unref(alias_list);
-    }
-    g_ptr_array_add(results, result);
-    return true;
-}
-
-static int model_cmp(char **a, char **b)
-{
-    return strcmp(*a, *b);
-}
-
-static void show_nic_models(void)
-{
-    GPtrArray *results = g_ptr_array_new();
-    int i;
-
-    g_hash_table_foreach_remove(nic_model_help, add_nic_result, results);
-    g_ptr_array_sort(results, (GCompareFunc)model_cmp);
-
-    printf("Available NIC models for this configuration:\n");
-    for (i = 0 ; i < results->len; i++) {
-        printf("%s\n", (char *)results->pdata[i]);
-    }
-    g_hash_table_unref(nic_model_help);
-    nic_model_help = NULL;
-}
-
-static void add_nic_model_help(const char *model, const char *alias)
-{
-    GPtrArray *alias_list = NULL;
-
-    if (g_hash_table_lookup_extended(nic_model_help, model, NULL,
-                                     (gpointer *)&alias_list)) {
-        /* Already exists, no alias to add: return */
-        if (!alias) {
-            return;
-        }
-        if (alias_list) {
-            /* Check if this alias is already in the list. Add if not. */
-            if (!g_ptr_array_find_with_equal_func(alias_list, alias,
-                                                  g_str_equal, NULL)) {
-                g_ptr_array_add(alias_list, g_strdup(alias));
-            }
-            return;
-        }
-    }
-    /* Either this model wasn't in the list already, or a first alias added */
-    if (alias) {
-        alias_list = g_ptr_array_new();
-        g_ptr_array_set_free_func(alias_list, g_free);
-        g_ptr_array_add(alias_list, g_strdup(alias));
-    }
-    g_hash_table_replace(nic_model_help, g_strdup(model), alias_list);
-}
-
-NICInfo *qemu_find_nic_info(const char *typename, bool match_default,
-                            const char *alias)
-{
-    NICInfo *nd;
-    int i;
-
-    if (nic_model_help) {
-        add_nic_model_help(typename, alias);
-    }
-
-    for (i = 0; i < nb_nics; i++) {
-        nd = &nd_table[i];
-
-        if (!nd->used || nd->instantiated) {
-            continue;
-        }
-
-        if ((match_default && !nd->model) || !g_strcmp0(nd->model, typename)
-            || (alias && !g_strcmp0(nd->model, alias))) {
-            return nd;
-        }
-    }
-    return NULL;
-}
-
-static bool is_nic_model_help_option(const char *model)
-{
-    if (model && is_help_option(model)) {
-        /*
-         * Trigger the help output by instantiating the hash table which
-         * will gather tha available models as they get registered.
-         */
-        if (!nic_model_help) {
-            nic_model_help = g_hash_table_new_full(g_str_hash, g_str_equal,
-                                                   g_free, NULL);
-        }
-        return true;
-    }
-    return false;
-}
-
-/* "I have created a device. Please configure it if you can" */
-bool qemu_configure_nic_device(DeviceState *dev, bool match_default,
-                               const char *alias)
-{
-    NICInfo *nd = qemu_find_nic_info(object_get_typename(OBJECT(dev)),
-                                     match_default, alias);
-
-    if (nd) {
-        qdev_set_nic_properties(dev, nd);
-        return true;
-    }
-    return false;
-}
-
-static int (* const net_client_init_fun[NET_CLIENT_DRIVER__MAX])(
-    const Netdev *netdev,
-    const char *name,
-    NetClientState *peer, Error **errp) = {
-        [NET_CLIENT_DRIVER_NIC]       = net_init_nic,
-#ifdef CONFIG_SLIRP
-        [NET_CLIENT_DRIVER_USER]      = net_init_slirp,
-#endif
-        [NET_CLIENT_DRIVER_SOCKET]    = net_init_socket,
-        [NET_CLIENT_DRIVER_HUBPORT]   = net_init_hubport,
-        [NET_CLIENT_DRIVER_PCAP]      = net_init_pcap,
-};
-
-
-static int net_client_init1(const Netdev *netdev, bool is_netdev, Error **errp)
-{
-    NetClientState *peer = NULL;
-    NetClientState *nc;
-
-    if (is_netdev) {
-        if (netdev->type == NET_CLIENT_DRIVER_NIC ||
-            !net_client_init_fun[netdev->type]) {
-            error_setg(errp, "network backend '%s' is not compiled into this binary",
-                       NetClientDriver_str(netdev->type));
-            return -1;
-        }
-    } else {
-        if (netdev->type == NET_CLIENT_DRIVER_NONE) {
-            return 0; /* nothing to do */
-        }
-        if (netdev->type == NET_CLIENT_DRIVER_HUBPORT) {
-            error_setg(errp, "network backend '%s' is only supported with -netdev/-nic",
-                       NetClientDriver_str(netdev->type));
-            return -1;
-        }
-
-        if (!net_client_init_fun[netdev->type]) {
-            error_setg(errp, "network backend '%s' is not compiled into this binary",
-                       NetClientDriver_str(netdev->type));
-            return -1;
-        }
-
-        /* Do not add to a hub if it's a nic with a netdev= parameter. */
-        if (netdev->type != NET_CLIENT_DRIVER_NIC ||
-            !netdev->u.nic.netdev) {
-            peer = net_hub_add_port(0, NULL, NULL);
-        }
-    }
-
-    nc = qemu_find_netdev(netdev->id);
-    if (nc) {
-        error_setg(errp, "Duplicate ID '%s'", netdev->id);
-        return -1;
-    }
-
-    if (net_client_init_fun[netdev->type](netdev, netdev->id, peer, errp) < 0) {
-        /* FIXME drop when all init functions store an Error */
-        if (errp && !*errp) {
-            error_setg(errp, "Device '%s' could not be initialized",
-                       NetClientDriver_str(netdev->type));
-        }
-        return -1;
-    }
-
-    if (is_netdev) {
-        nc = qemu_find_netdev(netdev->id);
-        assert(nc);
-        nc->is_netdev = true;
-    }
-
-    return 0;
-}
-
-void show_netdevs(void)
-{
-    int idx;
-    const char *available_netdevs[] = {
-        "socket",
-        "hubport",
-#ifdef CONFIG_SLIRP
-        "user",
-#endif
-#ifdef CONFIG_POSIX
-        "vhost-user",
-#endif
-    };
-
-    qemu_printf("Available netdev backend types:\n");
-    for (idx = 0; idx < ARRAY_SIZE(available_netdevs); idx++) {
-        qemu_printf("%s\n", available_netdevs[idx]);
-    }
-}
-
-static int net_client_init(QemuOpts *opts, bool is_netdev, Error **errp)
-{
-    gchar **substrings = NULL;
-    Netdev *object = NULL;
-    int ret = -1;
-    Visitor *v = opts_visitor_new(opts);
-
-    /* Parse convenience option format ipv6-net=fec0::0[/64] */
-    const char *ip6_net = qemu_opt_get(opts, "ipv6-net");
-
-    if (ip6_net) {
-        char *prefix_addr;
-        unsigned long prefix_len = 64; /* Default 64bit prefix length. */
-
-        substrings = g_strsplit(ip6_net, "/", 2);
-        if (!substrings || !substrings[0]) {
-            error_setg(errp, QERR_INVALID_PARAMETER_VALUE, "ipv6-net",
-                       "a valid IPv6 prefix");
-            goto out;
-        }
-
-        prefix_addr = substrings[0];
-
-        /* Handle user-specified prefix length. */
-        if (substrings[1] &&
-            qemu_strtoul(substrings[1], NULL, 10, &prefix_len))
-        {
-            error_setg(errp,
-                       "parameter 'ipv6-net' expects a number after '/'");
-            goto out;
-        }
-
-        qemu_opt_set(opts, "ipv6-prefix", prefix_addr, &error_abort);
-        qemu_opt_set_number(opts, "ipv6-prefixlen", prefix_len,
-                            &error_abort);
-        qemu_opt_unset(opts, "ipv6-net");
-    }
-
-    /* Create an ID for -net if the user did not specify one */
-    if (!is_netdev && !qemu_opts_id(opts)) {
-        qemu_opts_set_id(opts, id_generate(ID_NET));
-    }
-
-    if (visit_type_Netdev(v, NULL, &object, errp)) {
-        ret = net_client_init1(object, is_netdev, errp);
-    }
-
-    qapi_free_Netdev(object);
-
-out:
-    g_strfreev(substrings);
-    visit_free(v);
-    return ret;
-}
-
-void netdev_add(QemuOpts *opts, Error **errp)
-{
-    net_client_init(opts, true, errp);
-}
-
-void net_client_set_link(NetClientState **ncs, int queues, bool up)
-{
-    NetClientState *nc;
-    int i;
-
-    nc = ncs[0];
-
-    for (i = 0; i < queues; i++) {
-        ncs[i]->link_down = !up;
-    }
-
-    if (nc->info->link_status_changed) {
-        nc->info->link_status_changed(nc);
-    }
-
-    if (nc->peer) {
-        /* Change peer link only if the peer is NIC and then notify peer.
-         * If the peer is a HUBPORT or a backend, we do not change the
-         * link status.
-         *
-         * This behavior is compatible with qemu hubs where there could be
-         * multiple clients that can still communicate with each other in
-         * disconnected mode. For now maintain this compatibility.
-         */
-        if (nc->peer->info->type == NET_CLIENT_DRIVER_NIC) {
-            for (i = 0; i < queues; i++) {
-                ncs[i]->peer->link_down = !up;
+        /* Of the peers only a card is told: the hub's other ports go on
+         * talking to each other */
+        if (nc->peer && nc->peer->info->type == NET_CLIENT_DRIVER_NIC) {
+            nc->peer->link_down = !up;
+            if (nc->peer->info->link_status_changed) {
+                nc->peer->info->link_status_changed(nc->peer);
             }
         }
-        if (nc->peer->info->link_status_changed) {
-            nc->peer->info->link_status_changed(nc->peer);
-        }
-    }
-}
-
-void qmp_set_link(const char *name, bool up, Error **errp)
-{
-    NetClientState *ncs[MAX_QUEUE_NUM];
-    int queues;
-
-    queues = qemu_find_net_clients_except(name, ncs,
-                                          NET_CLIENT_DRIVER__MAX,
-                                          MAX_QUEUE_NUM);
-
-    if (queues == 0) {
-        error_set(errp, ERROR_CLASS_DEVICE_NOT_FOUND,
-                  "Device '%s' not found", name);
         return;
     }
-
-    net_client_set_link(ncs, queues, up);
 }
 
 static void net_vm_change_state_handler(void *opaque, bool running,
@@ -1236,229 +523,16 @@ static void net_vm_change_state_handler(void *opaque, bool running,
     }
 }
 
-void net_check_clients(void)
-{
-    NetClientState *nc;
-    int i;
-
-    if (nic_model_help) {
-        show_nic_models();
-        exit(0);
-    }
-    net_hub_check_clients();
-
-    QTAILQ_FOREACH(nc, &net_clients, next) {
-        if (!nc->peer) {
-            warn_report("%s %s has no peer",
-                        nc->info->type == NET_CLIENT_DRIVER_NIC
-                        ? "nic" : "netdev",
-                        nc->name);
-        }
-    }
-
-    /* Check that all NICs requested via -net nic actually got created.
-     * NICs created via -device don't need to be checked here because
-     * they are always instantiated.
-     */
-    for (i = 0; i < MAX_NICS; i++) {
-        NICInfo *nd = &nd_table[i];
-        if (nd->used && !nd->instantiated) {
-            warn_report("requested NIC (%s, model %s) "
-                        "was not created (not supported by this machine?)",
-                        nd->name ? nd->name : "anonymous",
-                        nd->model ? nd->model : "unspecified");
-        }
-    }
-}
-
-static int net_init_client(void *dummy, QemuOpts *opts, Error **errp)
-{
-    const char *model = qemu_opt_get(opts, "model");
-
-    if (is_nic_model_help_option(model)) {
-        return 0;
-    }
-
-    return net_client_init(opts, false, errp);
-}
-
-static int net_init_netdev(void *dummy, QemuOpts *opts, Error **errp)
-{
-    const char *type = qemu_opt_get(opts, "type");
-
-    if (type && is_help_option(type)) {
-        show_netdevs();
-        exit(0);
-    }
-    return net_client_init(opts, true, errp);
-}
-
-/* For the convenience "--nic" parameter */
-static int net_param_nic(void *dummy, QemuOpts *opts, Error **errp)
-{
-    char *mac, *nd_id;
-    int idx, ret;
-    NICInfo *ni;
-    const char *type;
-
-    type = qemu_opt_get(opts, "type");
-    if (type) {
-        if (g_str_equal(type, "none")) {
-            return 0;    /* Nothing to do, default_net is cleared in vl.c */
-        }
-        if (is_help_option(type)) {
-            GPtrArray *nic_models = qemu_get_nic_models(TYPE_DEVICE);
-            int i;
-            show_netdevs();
-            printf("\n");
-            printf("Available NIC models "
-                   "(use -nic model=help for a filtered list):\n");
-            for (i = 0 ; nic_models->pdata[i]; i++) {
-                printf("%s\n", (char *)nic_models->pdata[i]);
-            }
-            g_ptr_array_free(nic_models, true);
-            exit(0);
-        }
-    }
-
-    idx = nic_get_free_idx();
-    if (idx == -1 || nb_nics >= MAX_NICS) {
-        error_setg(errp, "no more on-board/default NIC slots available");
-        return -1;
-    }
-
-    if (!type) {
-        qemu_opt_set(opts, "type", "user", &error_abort);
-    }
-
-    ni = &nd_table[idx];
-    memset(ni, 0, sizeof(*ni));
-    ni->model = qemu_opt_get_del(opts, "model");
-
-    if (is_nic_model_help_option(ni->model)) {
-        return 0;
-    }
-
-    /* Create an ID if the user did not specify one */
-    nd_id = g_strdup(qemu_opts_id(opts));
-    if (!nd_id) {
-        nd_id = id_generate(ID_NET);
-        qemu_opts_set_id(opts, nd_id);
-    }
-
-    /* Handle MAC address */
-    mac = qemu_opt_get_del(opts, "mac");
-    if (mac) {
-        ret = net_parse_macaddr(ni->macaddr.a, mac);
-        g_free(mac);
-        if (ret) {
-            error_setg(errp, "invalid syntax for ethernet address");
-            goto out;
-        }
-        if (is_multicast_ether_addr(ni->macaddr.a)) {
-            error_setg(errp, "NIC cannot have multicast MAC address");
-            ret = -1;
-            goto out;
-        }
-    }
-    qemu_macaddr_default_if_unset(&ni->macaddr);
-
-    ret = net_client_init(opts, true, errp);
-    if (ret == 0) {
-        ni->netdev = qemu_find_netdev(nd_id);
-        ni->used = true;
-        nb_nics++;
-    }
-
-out:
-    g_free(nd_id);
-    return ret;
-}
-
-static void netdev_init_modern(void)
-{
-    while (!QSIMPLEQ_EMPTY(&nd_queue)) {
-        NetdevQueueEntry *nd = QSIMPLEQ_FIRST(&nd_queue);
-
-        QSIMPLEQ_REMOVE_HEAD(&nd_queue, entry);
-        loc_push_restore(&nd->loc);
-        net_client_init1(nd->nd, true, &error_fatal);
-        loc_pop(&nd->loc);
-        qapi_free_Netdev(nd->nd);
-        g_free(nd);
-    }
-}
-
 void net_init_clients(void)
 {
-    net_change_state_entry =
-        qemu_add_vm_change_state_handler(net_vm_change_state_handler, NULL);
-
-    QTAILQ_INIT(&net_clients);
-
-    netdev_init_modern();
-
-    qemu_opts_foreach(qemu_find_opts("netdev"), net_init_netdev, NULL,
-                      &error_fatal);
-
-    qemu_opts_foreach(qemu_find_opts("nic"), net_param_nic, NULL,
-                      &error_fatal);
-
-    qemu_opts_foreach(qemu_find_opts("net"), net_init_client, NULL,
-                      &error_fatal);
+    qemu_add_vm_change_state_handler(net_vm_change_state_handler, NULL);
 }
 
-/* From FreeBSD */
-/* XXX: optimize */
-
-QemuOptsList qemu_netdev_opts = {
-    .name = "netdev",
-    .implied_opt_name = "type",
-    .head = QTAILQ_HEAD_INITIALIZER(qemu_netdev_opts.head),
-    .desc = {
-        /*
-         * no elements => accept any params
-         * validation will happen later
-         */
-        { /* end of list */ }
-    },
-};
-
-QemuOptsList qemu_nic_opts = {
-    .name = "nic",
-    .implied_opt_name = "type",
-    .head = QTAILQ_HEAD_INITIALIZER(qemu_nic_opts.head),
-    .desc = {
-        /*
-         * no elements => accept any params
-         * validation will happen later
-         */
-        { /* end of list */ }
-    },
-};
-
-QemuOptsList qemu_net_opts = {
-    .name = "net",
-    .implied_opt_name = "type",
-    .head = QTAILQ_HEAD_INITIALIZER(qemu_net_opts.head),
-    .desc = {
-        /*
-         * no elements => accept any params
-         * validation will happen later
-         */
-        { /* end of list */ }
-    },
-};
-
-void net_socket_rs_init(SocketReadState *rs,
-                        SocketReadStateFinalize *finalize,
-                        bool vnet_hdr)
+void net_socket_rs_init(SocketReadState *rs, SocketReadStateFinalize *finalize)
 {
     rs->state = 0;
-    rs->vnet_hdr = vnet_hdr;
     rs->index = 0;
     rs->packet_len = 0;
-    rs->vnet_hdr_len = 0;
     memset(rs->buf, 0, sizeof(rs->buf));
     rs->finalize = finalize;
 }
@@ -1475,8 +549,7 @@ int net_fill_rstate(SocketReadState *rs, const uint8_t *buf, int size)
     while (size > 0) {
         /* Reassemble a packet from the network.
          * 0 = getting length.
-         * 1 = getting vnet header length.
-         * 2 = getting data.
+         * 1 = getting data.
          */
         switch (rs->state) {
         case 0:
@@ -1492,31 +565,10 @@ int net_fill_rstate(SocketReadState *rs, const uint8_t *buf, int size)
                 /* got length */
                 rs->packet_len = ntohl(*(uint32_t *)rs->buf);
                 rs->index = 0;
-                if (rs->vnet_hdr) {
-                    rs->state = 1;
-                } else {
-                    rs->state = 2;
-                    rs->vnet_hdr_len = 0;
-                }
+                rs->state = 1;
             }
             break;
         case 1:
-            l = 4 - rs->index;
-            if (l > size) {
-                l = size;
-            }
-            memcpy(rs->buf + rs->index, buf, l);
-            buf += l;
-            size -= l;
-            rs->index += l;
-            if (rs->index == 4) {
-                /* got vnet header length */
-                rs->vnet_hdr_len = ntohl(*(uint32_t *)rs->buf);
-                rs->index = 0;
-                rs->state = 2;
-            }
-            break;
-        case 2:
             l = rs->packet_len - rs->index;
             if (l > size) {
                 l = size;
@@ -1524,8 +576,7 @@ int net_fill_rstate(SocketReadState *rs, const uint8_t *buf, int size)
             if (rs->index + l <= sizeof(rs->buf)) {
                 memcpy(rs->buf + rs->index, buf, l);
             } else {
-                fprintf(stderr, "serious error: oversized packet received,"
-                    "connection terminated.\n");
+                error_report("oversized packet received, connection terminated");
                 rs->index = rs->state = 0;
                 return -1;
             }

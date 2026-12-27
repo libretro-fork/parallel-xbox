@@ -24,18 +24,10 @@
 #include "xemu-settings.h"
 
 #include "qemu/osdep.h"
-#include "qapi/qapi-commands-net.h"
 #include "qemu/sockets.h"
-#include "hw/qdev-core.h"
-#include "hw/qdev-properties.h"
 #include "qapi/error.h"
-#include "monitor/qdev.h"
-#include "qobject/qdict.h"
-#include "qemu/option.h"
-#include "qemu/config-file.h"
 #include "net/net.h"
 #include "net/hub.h"
-#include "net/slirp.h"
 #include "qemu/timer.h"
 #include <libslirp.h>
 #include "xemu-notifications.h"
@@ -52,105 +44,62 @@ void xemu_net_enable(void)
         return;
     }
 
-    // Create the netdev
-    QDict *qdict;
-    if (g_config.net.backend == CONFIG_NET_BACKEND_NAT) {
-        qdict = qdict_new();
-        qdict_put_str(qdict, "id",   id);
-        qdict_put_str(qdict, "type", "user");
-    } else {
-        /* The core sets NAT or none (Network Backend); it has no UDP
-         * tunnel and no pcap bridge */
+    /* The core sets NAT or none (Network Backend); it has no UDP tunnel
+     * and no pcap bridge */
+    if (g_config.net.backend != CONFIG_NET_BACKEND_NAT) {
         return;
     }
 
-    QemuOpts *opts = qemu_opts_from_qdict(qemu_find_opts("netdev"), qdict, &error_abort);
-    qobject_unref(qdict);
-    netdev_add(opts, &local_err);
-    if (local_err) {
-        qemu_opts_del(opts);
-        // error_propagate(errp, local_err);
+    Slirp *s = net_init_slirp(id, &local_err);
+    if (!s) {
         xemu_queue_error_message(error_get_pretty(local_err));
         error_report_err(local_err);
         return;
     }
+    net_hub_add_port(0, id_hubport, qemu_find_netdev(id));
 
-    // Create the hubport
-    qdict = qdict_new();
-    qdict_put_str(qdict, "id",     id_hubport);
-    qdict_put_str(qdict, "type",   "hubport");
-    qdict_put_int(qdict, "hubid",  0);
-    qdict_put_str(qdict, "netdev", id);
-    opts = qemu_opts_from_qdict(qemu_find_opts("netdev"), qdict, &error_abort);
-    qobject_unref(qdict);
-    netdev_add(opts, &local_err);
-    if (local_err) {
-        qemu_opts_del(opts);
-        // error_propagate(errp, local_err);
-        xemu_queue_error_message(error_get_pretty(local_err));
-        error_report_err(local_err);
-        return;
-    }
+    struct in_addr host_addr = { .s_addr = INADDR_ANY };
+    struct in_addr guest_addr = { .s_addr = 0 };
+    inet_aton("10.0.2.15", &guest_addr);
 
-    if (g_config.net.backend == CONFIG_NET_BACKEND_NAT) {
-        void *s = slirp_get_state_from_netdev(id);
-        assert(s != NULL);
+    for (int i = 0; i < g_config.net.nat.forward_ports_count; i++) {
+        bool is_udp = g_config.net.nat.forward_ports[i].protocol ==
+                      CONFIG_NET_NAT_FORWARD_PORTS_PROTOCOL_UDP;
+        int host_port = g_config.net.nat.forward_ports[i].host;
+        int guest_port = g_config.net.nat.forward_ports[i].guest;
 
-        struct in_addr host_addr = { .s_addr = INADDR_ANY };
-        struct in_addr guest_addr = { .s_addr = 0 };
-        inet_aton("10.0.2.15", &guest_addr);
-
-        for (int i = 0; i < g_config.net.nat.forward_ports_count; i++) {
-            bool is_udp = g_config.net.nat.forward_ports[i].protocol ==
-                          CONFIG_NET_NAT_FORWARD_PORTS_PROTOCOL_UDP;
-            int host_port = g_config.net.nat.forward_ports[i].host;
-            int guest_port = g_config.net.nat.forward_ports[i].guest;
-
-            if (slirp_add_hostfwd(s, is_udp, host_addr, host_port, guest_addr,
-                                  guest_port) < 0) {
-                error_setg(&local_err,
-                           "Could not set host forwarding rule "
-                           "%d -> %d (%s)\n",
-                           host_port, guest_port, is_udp ? "udp" : "tcp");
-                xemu_queue_error_message(error_get_pretty(local_err));
-                break;
-            }
-
+        if (slirp_add_hostfwd(s, is_udp, host_addr, host_port, guest_addr,
+                              guest_port) < 0) {
+            error_setg(&local_err,
+                       "Could not set host forwarding rule "
+                       "%d -> %d (%s)\n",
+                       host_port, guest_port, is_udp ? "udp" : "tcp");
+            xemu_queue_error_message(error_get_pretty(local_err));
+            break;
         }
+
     }
 
     if (local_err) {
         xemu_net_disable();
     }
 
-    qmp_set_link("nvnet.0", true, NULL);
+    net_set_link("nvnet.0", true);
     g_config.net.enable = true;
 }
 
 static void remove_netdev(const char *name)
 {
-    NetClientState *nc;
-    QemuOpts *opts;
+    NetClientState *nc = qemu_find_netdev(name);
 
-    nc = qemu_find_netdev(name);
-    if (!nc) {
-        // error_set(errp, ERROR_CLASS_DEVICE_NOT_FOUND,
-        //           "Device '%s' not found", name);
-        return;
+    if (nc) {
+        qemu_del_net_client(nc);
     }
-
-    opts = qemu_opts_find(qemu_find_opts_err("netdev", NULL), name);
-    if (!opts) {
-        // error_setg(errp, "Device '%s' is not a netdev", name);
-        return;
-    }
-    qemu_opts_del(opts);
-    qemu_del_net_client(nc);
 }
 
 static void clear_slirp_port_forwards(void)
 {
-    void *s = slirp_get_state_from_netdev(id);
+    Slirp *s = net_slirp_find(id);
     if (!s) {
         return;
     }
@@ -174,16 +123,8 @@ void xemu_net_disable(void)
     remove_netdev(id);
     remove_netdev(id_hubport);
 
-    qmp_set_link("nvnet.0", false, NULL);
+    net_set_link("nvnet.0", false);
     g_config.net.enable = false;
-}
-
-int xemu_net_is_enabled(void)
-{
-    NetClientState *nc;
-    nc = qemu_find_netdev(id);
-    g_config.net.enable = (nc != NULL);
-    return g_config.net.enable;
 }
 
 /*
@@ -194,50 +135,18 @@ int xemu_net_is_enabled(void)
 
 static QEMUTimer *link_retry_timer;
 
-/* Makes the netdev the qdict describes, and drops the qdict. */
-static bool link_netdev_add(QDict *qdict, Error **errp)
-{
-    QemuOpts *opts = qemu_opts_from_qdict(qemu_find_opts("netdev"), qdict,
-                                          &error_abort);
-    Error *err = NULL;
-
-    qobject_unref(qdict);
-    netdev_add(opts, &err);
-    if (err) {
-        qemu_opts_del(opts);
-        error_propagate(errp, err);
-        return false;
-    }
-    return true;
-}
-
 /* One socket netdev and its port on hub 0. Returns false when the netdev
  * could not be made (a connection refused, a port already taken). */
-static bool link_add_socket(const char *name, const char *how, const char *where)
+static bool link_add_socket(const char *name, bool listen, const char *where)
 {
-    Error *local_err = NULL;
     char hub_name[64];
-    QDict *qdict = qdict_new();
 
-    qdict_put_str(qdict, "id", name);
-    qdict_put_str(qdict, "type", "socket");
-    qdict_put_str(qdict, how, where);
-    if (!link_netdev_add(qdict, NULL)) {
+    if (listen ? !net_init_socket_listen(name, where, NULL)
+               : !net_init_socket_connect(name, where, NULL)) {
         return false;
     }
-
     snprintf(hub_name, sizeof(hub_name), "%s-hub", name);
-    qdict = qdict_new();
-    qdict_put_str(qdict, "id", hub_name);
-    qdict_put_str(qdict, "type", "hubport");
-    qdict_put_int(qdict, "hubid", 0);
-    qdict_put_str(qdict, "netdev", name);
-    if (!link_netdev_add(qdict, &local_err)) {
-        xemu_queue_error_message(error_get_pretty(local_err));
-        error_report_err(local_err);
-        remove_netdev(name);
-        return false;
-    }
+    net_hub_add_port(0, hub_name, qemu_find_netdev(name));
     return true;
 }
 
@@ -262,7 +171,7 @@ static void link_connect_retry(void *opaque)
         }
         snprintf(where, sizeof(where), "%s:%d", g_config.chihiro.link.host,
                  g_config.chihiro.link.port + g_config.chihiro.link.cabinet);
-        link_add_socket("xemu-link", "connect", where);
+        link_add_socket("xemu-link", false, where);
     }
     timer_mod(link_retry_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 3000);
 }
@@ -293,7 +202,7 @@ void xemu_link_enable(void)
             }
             snprintf(name, sizeof(name), "xemu-link-%d", other);
             snprintf(where, sizeof(where), ":%d", port + other);
-            if (!link_add_socket(name, "listen", where)) {
+            if (!link_add_socket(name, true, where)) {
                 char msg[128];
                 snprintf(msg, sizeof(msg), "Cabinet link: cannot listen on port %d "
                          "for cabinet %d", port + other, other);

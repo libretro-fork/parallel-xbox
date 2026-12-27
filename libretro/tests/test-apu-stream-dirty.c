@@ -44,10 +44,9 @@ static DirtyMemoryBlocks owners[2][DIRTY_MEMORY_NUM];
 static struct {
     retro_atomic_ptr_t dirty_memory[DIRTY_MEMORY_NUM];
 } ram_list;
-static unsigned guard, enters, leaves, acquires, reads, rmws, fences, fallbacks,
-    notifications;
+static unsigned guard, enters, leaves, acquires, reads, rmws, fences, fallbacks;
 static unsigned seen_clients, expected_mask;
-static bool tracing, xen, publish_on_read, retire_pending;
+static bool tracing, publish_on_read, retire_pending;
 static unsigned retirements;
 static void install(unsigned bank);
 static unsigned page_count;
@@ -125,18 +124,6 @@ static unsigned long or_word(unsigned long *word, unsigned long bits)
 #undef bitmap_word_fetch_or
 #define bitmap_word_read(p) read_word(p)
 #define bitmap_word_fetch_or(p, v) or_word(p, v)
-static bool xen_enabled(void)
-{
-    return xen;
-}
-static void xen_hvm_modified_memory(ram_addr_t start, ram_addr_t length)
-{
-    (void)start;
-    (void)length;
-    assert(!guard);
-    if (tracing)
-        notifications++;
-}
 /* BITMAP FUNCTIONS */
 /* BASELINE */
 static void physical_memory_set_dirty_range(ram_addr_t start, ram_addr_t length,
@@ -179,7 +166,7 @@ static void install(unsigned bank)
 static void reset_trace(unsigned mask)
 {
     guard = enters = leaves = acquires = reads = rmws = fences = fallbacks =
-        notifications = mask_queries = seen_clients = 0;
+        mask_queries = seen_clients = 0;
     expected_mask = mask & DIRTY_CLIENTS_ALL;
 }
 static void compare_case(hwaddr start, hwaddr length, unsigned mask,
@@ -221,8 +208,7 @@ static void compare_case(hwaddr start, hwaddr length, unsigned mask,
     bool fast = !alias && selected >= 2 && length &&
                 length <= TARGET_PAGE_SIZE - (start & (TARGET_PAGE_SIZE - 1));
     assert(fallbacks == (unsigned)!fast);
-    assert(notifications == (unsigned)xen);
-    assert(enters == (unsigned)(expected_mask || xen));
+    assert(enters == (unsigned)!!(alias ? mask : expected_mask));
     assert(acquires == selected && seen_clients == expected_mask);
     if (!expected_mask)
         assert(fences == 0);
@@ -290,7 +276,6 @@ static void litmus(unsigned count)
 {
     pthread_t w, r;
     tracing = false;
-    xen = false;
     trials = count;
     install(0);
     assert(!pthread_create(&w, NULL, writer, NULL) &&
@@ -332,23 +317,21 @@ int main(int argc, char **argv)
                               DIRTY_MEMORY_BLOCK_SIZE * 4096ull,
                               (2 * DIRTY_MEMORY_BLOCK_SIZE - 1) * 4096ull };
     const hwaddr lengths[] = { 0, 1, 2, 4, 4096, 4097 };
-    for (unsigned z = 0; z < 2; z++)
-        for (unsigned pattern = 0; pattern < 4; pattern++)
-            for (unsigned m = 0; m < 256; m++)
-                for (unsigned i = 0; i < sizeof(starts) / sizeof(*starts); i++)
-                    for (unsigned n = 0; n < sizeof(lengths) / sizeof(*lengths);
-                         n++) {
+    for (unsigned pattern = 0; pattern < 4; pattern++)
+        for (unsigned m = 0; m < 256; m++)
+            for (unsigned i = 0; i < sizeof(starts) / sizeof(*starts); i++)
+                for (unsigned n = 0; n < sizeof(lengths) / sizeof(*lengths);
+                     n++) {
 #ifdef REAL_BLOCK_SIZE
-                        if (m != 0 && m != 1 && m != 3 && m != 63 && m != 128 &&
-                            m != 255)
-                            continue;
-                        if (pattern > 1 || i > 2 || n > 2)
-                            continue;
+                    if (m != 0 && m != 1 && m != 3 && m != 63 && m != 128 &&
+                        m != 255)
+                        continue;
+                    if (pattern > 1 || i > 2 || n > 2)
+                        continue;
 #endif
-                        xen = z;
-                        compare_case(starts[i], lengths[n], m, pattern, false,
-                                     false);
-                    }
+                    compare_case(starts[i], lengths[n], m, pattern, false,
+                                 false);
+                }
     for (unsigned m = 0; m < 256; m++)
         for (unsigned a = 0; a < 2; a++)
 #ifdef REAL_BLOCK_SIZE

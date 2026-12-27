@@ -1033,8 +1033,7 @@ void chihiro_netboard_attach_net(void)
     NetClientState *port = net_hub_add_port(0, "chihiro-netboard", NULL);
     memset(&nb.nic_conf, 0, sizeof(nb.nic_conf));
     memcpy(nb.nic_conf.macaddr.a, nb.eeprom.mem + 0x10, 6);
-    nb.nic_conf.peers.ncs[0] = port;
-    nb.nic_conf.peers.queues = 1;
+    nb.nic_conf.peer = port;
     nb.nic = qemu_new_nic(&nb_net_info, &nb.nic_conf, "chihiro-netboard",
                           "netboard", &nb.nic_guard, &nb);
     nb.tx_bh = qemu_bh_new(nb_tx_bh, NULL);

@@ -28,11 +28,6 @@ typedef enum OnOffAuto {
     ON_OFF_AUTO__MAX,
 } OnOffAuto;
 
-#define OnOffAuto_str(val) \
-    qapi_enum_lookup(&OnOffAuto_lookup, (val))
-
-extern const QEnumLookup OnOffAuto_lookup;
-
 typedef enum OnOffSplit {
     ON_OFF_SPLIT_ON,
     ON_OFF_SPLIT_OFF,
@@ -54,11 +49,6 @@ typedef enum OffAutoPCIBAR {
     OFF_AUTO_PCIBAR__MAX,
 } OffAutoPCIBAR;
 
-#define OffAutoPCIBAR_str(val) \
-    qapi_enum_lookup(&OffAutoPCIBAR_lookup, (val))
-
-extern const QEnumLookup OffAutoPCIBAR_lookup;
-
 typedef enum PCIELinkSpeed {
     PCIE_LINK_SPEED_2_5,
     PCIE_LINK_SPEED_5,
@@ -68,11 +58,6 @@ typedef enum PCIELinkSpeed {
     PCIE_LINK_SPEED_64,
     PCIE_LINK_SPEED__MAX,
 } PCIELinkSpeed;
-
-#define PCIELinkSpeed_str(val) \
-    qapi_enum_lookup(&PCIELinkSpeed_lookup, (val))
-
-extern const QEnumLookup PCIELinkSpeed_lookup;
 
 typedef enum PCIELinkWidth {
     PCIE_LINK_WIDTH_1,
@@ -85,11 +70,6 @@ typedef enum PCIELinkWidth {
     PCIE_LINK_WIDTH__MAX,
 } PCIELinkWidth;
 
-#define PCIELinkWidth_str(val) \
-    qapi_enum_lookup(&PCIELinkWidth_lookup, (val))
-
-extern const QEnumLookup PCIELinkWidth_lookup;
-
 typedef enum HostMemPolicy {
     HOST_MEM_POLICY_DEFAULT,
     HOST_MEM_POLICY_PREFERRED,
@@ -98,22 +78,12 @@ typedef enum HostMemPolicy {
     HOST_MEM_POLICY__MAX,
 } HostMemPolicy;
 
-#define HostMemPolicy_str(val) \
-    qapi_enum_lookup(&HostMemPolicy_lookup, (val))
-
-extern const QEnumLookup HostMemPolicy_lookup;
-
 typedef enum NetFilterDirection {
     NET_FILTER_DIRECTION_ALL,
     NET_FILTER_DIRECTION_RX,
     NET_FILTER_DIRECTION_TX,
     NET_FILTER_DIRECTION__MAX,
 } NetFilterDirection;
-
-#define NetFilterDirection_str(val) \
-    qapi_enum_lookup(&NetFilterDirection_lookup, (val))
-
-extern const QEnumLookup NetFilterDirection_lookup;
 
 typedef enum GrabToggleKeys {
     GRAB_TOGGLE_KEYS_CTRL_CTRL,
@@ -133,11 +103,6 @@ typedef enum EndianMode {
     ENDIAN_MODE_BIG,
     ENDIAN_MODE__MAX,
 } EndianMode;
-
-#define EndianMode_str(val) \
-    qapi_enum_lookup(&EndianMode_lookup, (val))
-
-extern const QEnumLookup EndianMode_lookup;
 
 struct StrOrNull {
     QType type;

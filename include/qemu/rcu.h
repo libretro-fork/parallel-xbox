@@ -23,7 +23,6 @@
  * IBM's contributions to this file may be relicensed under LGPLv2 or later.
  */
 
-
 #include "qemu/thread.h"
 #include "qemu/queue.h"
 #include <retro_atomic.h>
@@ -134,8 +133,6 @@ void rcu_register_thread(void);
 void rcu_unregister_thread(void);
 bool rcu_thread_registered(void);
 
-void rcu_disable_atfork(void);
-
 struct rcu_head;
 typedef void RCUCBFunc(struct rcu_head *head);
 
@@ -145,7 +142,6 @@ struct rcu_head {
 };
 
 void call_rcu1(struct rcu_head *head, RCUCBFunc *func);
-void drain_call_rcu(void);
 
 /* The operands of the minus operator must have the same type,
  * which must be the one that we specify in the cast.

@@ -43,7 +43,6 @@ typedef struct gamepad_mappings GamepadMappings;
 extern struct config g_config;
 
 // Override the default config file paths
-void xemu_settings_set_path(const char *path);
 
 // Get the path of the base settings dir
 const char *xemu_settings_get_base_path(void);
@@ -56,7 +55,6 @@ const char *xemu_settings_get_base_path(void);
  * first call. */
 bool xemu_media_is_xbox_disc(const char *path);
 bool xemu_chihiro_mode(void);
-void xemu_chihiro_mode_ask(bool chihiro);
 /* CHIHIRO (not upstream): the image the machine booted, kept at the first
  * xemu_chihiro_mode() call. Load Disc on a Chihiro only sets dvd_path for
  * the next launch. */
@@ -71,16 +69,13 @@ bool xemu_doge_mode(void);
 bool xemu_debug_mode(void);
 
 // Get path of the config file on disk
-const char *xemu_settings_get_path(void);
 
 // Get path of the default generated eeprom file on disk
 const char *xemu_settings_get_default_eeprom_path(void);
 
 // Get error message on failure to parse settings
-const char *xemu_settings_get_error_message(void);
 
 // Load config file from disk, or load defaults. Return true on success, false if an error occured.
-bool xemu_settings_load(void);
 
 // Save config file to disk
 void xemu_settings_save(void);
@@ -92,20 +87,14 @@ static inline void xemu_settings_set_string(const char **str, const char *new_st
     *str = strdup(new_str);
 }
 
-void add_net_nat_forward_ports(int host, int guest, CONFIG_NET_NAT_FORWARD_PORTS_PROTOCOL protocol);
-void remove_net_nat_forward_ports(unsigned int index);
 
 
 // Load gamepad mapping for controller with 'guid', setting the mapping pointer
 // to the config entry. Returns true if the mapping did not previously exist.
-bool xemu_settings_load_gamepad_mapping(const char *guid,
-                                        GamepadMappings **mapping);
 
 // Reset controller mapping to default settings.
-void xemu_settings_reset_controller_mapping(const char *guid);
 
 // Reset keyboard mappings to default settings.
-void xemu_settings_reset_keyboard_mapping(void);
 
 #ifdef __cplusplus
 }

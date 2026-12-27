@@ -77,7 +77,6 @@ void portio_list_init(PortioList *piolist,
     piolist->opaque = opaque;
     piolist->owner = owner;
     piolist->name = name;
-    piolist->flush_coalesced_mmio = false;
 }
 
 static const MemoryRegionPortio *find_portio(MemoryRegionPortioList *mrpio,
@@ -188,9 +187,6 @@ static void portio_list_add_1(PortioList *piolist,
     object_property_add_child(owner, name, OBJECT(&mrpio->mr));
     g_free(name);
 
-    if (piolist->flush_coalesced_mmio) {
-        memory_region_set_flush_coalesced(&mrpio->mr);
-    }
     memory_region_add_subregion(piolist->address_space,
                                 start + off_low, &mrpio->mr);
     piolist->regions[piolist->nr] = &mrpio->mr;

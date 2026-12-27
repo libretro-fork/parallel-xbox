@@ -39,9 +39,6 @@ extern ICountMode use_icount;
  */
 void icount_update(CPUState *cpu);
 
-/* get raw icount value */
-int64_t icount_get_raw(void);
-
 /* return the virtual CPU time in ns, based on the instruction counter. */
 int64_t icount_get(void);
 /* Convert instructions using the fixed Xbox rate, independent of host time. */

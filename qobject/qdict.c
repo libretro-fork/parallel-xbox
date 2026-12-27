@@ -65,16 +65,6 @@ static QDictEntry *alloc_entry(const char *key, QObject *value)
 }
 
 /**
- * qdict_entry_value(): Return qdict entry value
- *
- * Return weak reference.
- */
-QObject *qdict_entry_value(const QDictEntry *entry)
-{
-    return entry->value;
-}
-
-/**
  * qdict_entry_key(): Return qdict entry key
  *
  * Return a *pointer* to the string, it has to be duplicated before being
@@ -131,16 +121,6 @@ void qdict_put_obj(QDict *qdict, const char *key, QObject *value)
     }
 }
 
-void qdict_put_int(QDict *qdict, const char *key, int64_t value)
-{
-    qdict_put(qdict, key, qnum_from_int(value));
-}
-
-void qdict_put_str(QDict *qdict, const char *key, const char *value)
-{
-    qdict_put(qdict, key, qstring_from_str(value));
-}
-
 /**
  * qdict_get(): Lookup for a given 'key'
  *
@@ -153,40 +133,6 @@ QObject *qdict_get(const QDict *qdict, const char *key)
 
     entry = qdict_find(qdict, key, tdb_hash(key) % QDICT_BUCKET_MAX);
     return (entry == NULL ? NULL : entry->value);
-}
-
-/**
- * qdict_haskey(): Check if 'key' exists
- *
- * Return 1 if 'key' exists in the dict, 0 otherwise
- */
-int qdict_haskey(const QDict *qdict, const char *key)
-{
-    unsigned int bucket = tdb_hash(key) % QDICT_BUCKET_MAX;
-    return (qdict_find(qdict, key, bucket) == NULL ? 0 : 1);
-}
-
-/**
- * qdict_size(): Return the size of the dictionary
- */
-size_t qdict_size(const QDict *qdict)
-{
-    return qdict->size;
-}
-
-/**
- * qdict_get_try_str(): Try to get a pointer to the stored string
- * mapped by 'key'
- *
- * Return a pointer to the string mapped by 'key', if it is not present
- * in the dictionary or if the stored object is not of QString type
- * NULL will be returned.
- */
-const char *qdict_get_try_str(const QDict *qdict, const char *key)
-{
-    QString *qstr = qobject_to(QString, qdict_get(qdict, key));
-
-    return qstr ? qstring_get_str(qstr) : NULL;
 }
 
 static QDictEntry *qdict_next_entry(const QDict *qdict, int first_bucket)
@@ -227,27 +173,6 @@ const QDictEntry *qdict_next(const QDict *qdict, const QDictEntry *entry)
 }
 
 /**
- * qdict_clone_shallow(): Clones a given QDict. Its entries are not copied, but
- * another reference is added.
- */
-QDict *qdict_clone_shallow(const QDict *src)
-{
-    QDict *dest;
-    QDictEntry *entry;
-    int i;
-
-    dest = qdict_new();
-
-    for (i = 0; i < QDICT_BUCKET_MAX; i++) {
-        QLIST_FOREACH(entry, &src->table[i], next) {
-            qdict_put_obj(dest, entry->key, qobject_ref(entry->value));
-        }
-    }
-
-    return dest;
-}
-
-/**
  * qentry_destroy(): Free all the memory allocated by a QDictEntry
  */
 static void qentry_destroy(QDictEntry *e)
@@ -259,23 +184,6 @@ static void qentry_destroy(QDictEntry *e)
     qobject_unref(e->value);
     g_free(e->key);
     g_free(e);
-}
-
-/**
- * qdict_del(): Delete a 'key:value' pair from the dictionary
- *
- * This will destroy all data allocated by this entry.
- */
-void qdict_del(QDict *qdict, const char *key)
-{
-    QDictEntry *entry;
-
-    entry = qdict_find(qdict, key, tdb_hash(key) % QDICT_BUCKET_MAX);
-    if (entry) {
-        QLIST_REMOVE(entry, next);
-        qentry_destroy(entry);
-        qdict->size--;
-    }
 }
 
 /**

@@ -22,7 +22,4 @@ struct QemuCond {
     bool initialized;
 };
 
-
-
-
 #endif

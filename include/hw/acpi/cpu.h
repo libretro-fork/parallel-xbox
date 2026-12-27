@@ -15,45 +15,7 @@
 #include "qapi/qapi-types-acpi.h"
 #include "hw/qdev-core.h"
 #include "hw/acpi/acpi.h"
-#include "hw/acpi/aml-build.h"
 #include "hw/boards.h"
 #include "hw/hotplug.h"
-
-#define ACPI_CPU_HOTPLUG_REG_LEN 12
-
-typedef struct AcpiCpuStatus {
-    CPUState *cpu;
-    uint64_t arch_id;
-    bool is_inserting;
-    bool is_removing;
-    bool fw_remove;
-    uint32_t ost_event;
-    uint32_t ost_status;
-} AcpiCpuStatus;
-
-typedef struct CPUHotplugState {
-    MemoryRegion ctrl_reg;
-    uint32_t selector;
-    uint8_t command;
-    uint32_t dev_count;
-    AcpiCpuStatus *devs;
-} CPUHotplugState;
-
-
-
-typedef struct CPUHotplugFeatures {
-    bool acpi_1_compatible;
-    bool has_legacy_cphp;
-    bool fw_unplugs_cpu;
-    const char *smi_path;
-} CPUHotplugFeatures;
-
-typedef void (*build_madt_cpu_fn)(int uid, const CPUArchIdList *apic_ids,
-                                  GArray *entry, bool force_enabled);
-
-extern const VMStateDescription vmstate_cpu_hotplug;
-#define VMSTATE_CPU_HOTPLUG(cpuhp, state) \
-    VMSTATE_STRUCT(cpuhp, state, 1, \
-                   vmstate_cpu_hotplug, CPUHotplugState)
 
 #endif

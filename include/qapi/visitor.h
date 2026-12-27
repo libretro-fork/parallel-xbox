@@ -268,7 +268,6 @@ void visit_complete(Visitor *v, void *opaque);
  */
 void visit_free(Visitor *v);
 
-
 /*** Visiting structures ***/
 
 /*
@@ -326,7 +325,6 @@ bool visit_check_struct(Visitor *v, Error **errp);
  */
 void visit_end_struct(Visitor *v, void **obj);
 
-
 /*** Visiting lists ***/
 
 /*
@@ -356,8 +354,6 @@ void visit_end_struct(Visitor *v, void **obj);
  * same @list to clean up, even if intermediate visits fail.  See the
  * examples above.
  */
-bool visit_start_list(Visitor *v, const char *name, GenericList **list,
-                      size_t size, Error **errp);
 
 /*
  * Iterate over a GenericList during a non-virtual list visit.
@@ -373,7 +369,6 @@ bool visit_start_list(Visitor *v, const char *name, GenericList **list,
  * that function's name parameter set to NULL and obj set to the
  * address of @tail->value.
  */
-GenericList *visit_next_list(Visitor *v, GenericList *tail, size_t size);
 
 /*
  * Prepare for completing a list visit.
@@ -388,7 +383,6 @@ GenericList *visit_next_list(Visitor *v, GenericList *tail, size_t size);
  * last chance to report errors.  May be skipped on a cleanup path,
  * where there is no need to check for further errors.
  */
-bool visit_check_list(Visitor *v, Error **errp);
 
 /*
  * Complete a list visit started earlier.
@@ -400,8 +394,6 @@ bool visit_check_list(Visitor *v, Error **errp);
  * backend to release any resources.  Destroying the visitor early
  * with visit_free() behaves as if this was implicitly called.
  */
-void visit_end_list(Visitor *v, void **list);
-
 
 /*** Visiting alternates ***/
 
@@ -425,9 +417,6 @@ void visit_end_list(Visitor *v, void **list);
  * the same @obj to clean up, even if visiting the contents of the
  * alternate fails.
  */
-bool visit_start_alternate(Visitor *v, const char *name,
-                           GenericAlternate **obj, size_t size,
-                           Error **errp);
 
 /*
  * Finish visiting an alternate type.
@@ -440,8 +429,6 @@ bool visit_start_alternate(Visitor *v, const char *name,
  * with visit_free() behaves as if this was implicitly called.
  *
  */
-void visit_end_alternate(Visitor *v, void **obj);
-
 
 /*** Other helpers ***/
 
@@ -458,7 +445,6 @@ void visit_end_alternate(Visitor *v, void **obj);
  * leave it unchanged.  In either case, return *@present for
  * convenience.
  */
-bool visit_optional(Visitor *v, const char *name, bool *present);
 
 /*
  * Should we reject member @name due to policy?
@@ -470,8 +456,6 @@ bool visit_optional(Visitor *v, const char *name, bool *present);
  * visit_start_struct() and visit_end_struct(), since only objects
  * have deprecated members.
  */
-bool visit_policy_reject(Visitor *v, const char *name,
-                         uint64_t features, Error **errp);
 
 /*
  *
@@ -484,8 +468,6 @@ bool visit_policy_reject(Visitor *v, const char *name,
  * visit_start_struct() and visit_end_struct(), since only objects
  * have deprecated members.
  */
-bool visit_policy_skip(Visitor *v, const char *name,
-                       uint64_t features);
 
 /*
  * Set policy for handling deprecated management interfaces.
@@ -493,7 +475,6 @@ bool visit_policy_skip(Visitor *v, const char *name,
  * Intended use: call visit_set_policy(v, &compat_policy) when
  * visiting management interface input or output.
  */
-void visit_set_policy(Visitor *v, CompatPolicy *policy);
 
 /*
  * Visit an enum value.
@@ -519,18 +500,14 @@ void visit_set_policy(Visitor *v, CompatPolicy *policy);
  * that an input visitor's visit_type_str() must have no unwelcome
  * side effects.
  */
-bool visit_type_enum(Visitor *v, const char *name, int *obj,
-                     const QEnumLookup *lookup, Error **errp);
 
 /*
  * Check if visitor is an input visitor.
  */
-bool visit_is_input(Visitor *v);
 
 /*
  * Check if visitor is a dealloc visitor.
  */
-bool visit_is_dealloc(Visitor *v);
 
 /*** Visiting built-in types ***/
 
@@ -548,7 +525,6 @@ bool visit_is_dealloc(Visitor *v);
  *
  * Return true on success, false on failure.
  */
-bool visit_type_int(Visitor *v, const char *name, int64_t *obj, Error **errp);
 
 /*
  * Visit a uint8_t value.
@@ -583,14 +559,11 @@ bool visit_type_uint64(Visitor *v, const char *name, uint64_t *obj,
  * Visit an int8_t value.
  * Like visit_type_int(), except clamps the value to int8_t range.
  */
-bool visit_type_int8(Visitor *v, const char *name, int8_t *obj, Error **errp);
 
 /*
  * Visit an int16_t value.
  * Like visit_type_int(), except clamps the value to int16_t range.
  */
-bool visit_type_int16(Visitor *v, const char *name, int16_t *obj,
-                      Error **errp);
 
 /*
  * Visit an int32_t value.
@@ -603,8 +576,6 @@ bool visit_type_int32(Visitor *v, const char *name, int32_t *obj,
  * Visit an int64_t value.
  * Identical to visit_type_int().
  */
-bool visit_type_int64(Visitor *v, const char *name, int64_t *obj,
-                      Error **errp);
 
 /*
  * Visit a uint64_t value.
@@ -612,8 +583,6 @@ bool visit_type_int64(Visitor *v, const char *name, int64_t *obj,
  * recognize additional syntax, such as suffixes for easily scaling
  * values.
  */
-bool visit_type_size(Visitor *v, const char *name, uint64_t *obj,
-                     Error **errp);
 
 /*
  * Visit a boolean value.
@@ -669,8 +638,6 @@ bool visit_type_str(Visitor *v, const char *name, char **obj, Error **errp);
  *
  * Return true on success, false on failure.
  */
-bool visit_type_number(Visitor *v, const char *name, double *obj,
-                       Error **errp);
 
 /*
  * Visit an arbitrary value.
@@ -691,7 +658,6 @@ bool visit_type_number(Visitor *v, const char *name, double *obj,
  * E.g. the visitor returned by qobject_input_visitor_new_keyval()
  * can't create numbers or booleans, only strings.
  */
-bool visit_type_any(Visitor *v, const char *name, QObject **obj, Error **errp);
 
 /*
  * Visit a JSON null value.
@@ -707,7 +673,5 @@ bool visit_type_any(Visitor *v, const char *name, QObject **obj, Error **errp);
  *
  * Return true on success, false on failure.
  */
-bool visit_type_null(Visitor *v, const char *name, QNull **obj,
-                     Error **errp);
 
 #endif

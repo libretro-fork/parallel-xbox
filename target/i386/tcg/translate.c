@@ -35,8 +35,8 @@
 #include "exec/helper-gen.h"
 #include "helper-tcg.h"
 #include "decode-new.h"
-
 #include "exec/log.h"
+
 #include "ui/xemu-settings.h" /* CPU boost's setting, on every host */
 #include "qemu/cpu-boost.h"
 
@@ -139,16 +139,10 @@ static int g_use_hard_fpu;
 #define PREFIX_LOCK   0x04
 #define PREFIX_DATA   0x08
 #define PREFIX_ADR    0x10
-#define PREFIX_VEX    0x20
 #define PREFIX_REX    0x40
 
-#ifdef TARGET_X86_64
-# define ctztl  ctz64
-# define clztl  clz64
-#else
 # define ctztl  ctz32
 # define clztl  clz32
-#endif
 
 /* For a switch indexed by MODRM, match all memory operands for a given OP.  */
 #define CASE_MODRM_MEM_OP(OP) \
@@ -170,8 +164,6 @@ static TCGv cpu_eip;
 static TCGv_i32 cpu_cc_op;
 static TCGv cpu_regs[CPU_NB_REGS];
 static TCGv cpu_seg_base[6];
-static TCGv_i64 cpu_bndl[4];
-static TCGv_i64 cpu_bndu[4];
 static TCGv_i32 fpstt;
 static TCGv_f64 cpu_fpc[8];
 
@@ -195,17 +187,9 @@ typedef struct DisasContext {
 
     uint8_t cpl;   /* code priv level */
     uint8_t iopl;  /* i/o priv level */
-    uint8_t vex_l;  /* vex vector length */
-    uint8_t vex_v;  /* vex vvvv register, without 1's complement.  */
     uint8_t popl_esp_hack; /* for correct popl with esp base handling */
     uint8_t rip_offset; /* only used in x86_64, but left for simplicity */
 
-#ifdef TARGET_X86_64
-    uint8_t rex_r;
-    uint8_t rex_x;
-    uint8_t rex_b;
-#endif
-    bool vex_w; /* used by AVX even on 32-bit processors */
     bool jmp_opt; /* use direct block chaining for direct jumps */
     bool cc_op_dirty;
 
@@ -221,14 +205,6 @@ typedef struct DisasContext {
     bool cf_entry_used;
     int mem_index; /* select memory access functions */
     uint32_t flags; /* all execution flags */
-    int cpuid_features;
-    int cpuid_ext_features;
-    int cpuid_ext2_features;
-    int cpuid_ext3_features;
-    int cpuid_7_0_ebx_features;
-    int cpuid_7_0_ecx_features;
-    int cpuid_7_1_eax_features;
-    int cpuid_xsave_features;
 
     /* TCG local temps */
     TCGv cc_srcT;
@@ -303,36 +279,18 @@ typedef struct DisasContext {
 #define PE(S)     (((S)->flags & HF_PE_MASK) != 0)
 #define CPL(S)    ((S)->cpl)
 #define IOPL(S)   ((S)->iopl)
-#define SVME(S)   (((S)->flags & HF_SVME_MASK) != 0)
-#define GUEST(S)  (((S)->flags & HF_GUEST_MASK) != 0)
 #define VM86(S)   (((S)->flags & HF_VM_MASK) != 0)
 #define CODE32(S) (((S)->flags & HF_CS32_MASK) != 0)
 #define SS32(S)   (((S)->flags & HF_SS32_MASK) != 0)
 #define ADDSEG(S) (((S)->flags & HF_ADDSEG_MASK) != 0)
-#if !defined(TARGET_X86_64)
 #define CODE64(S) false
-#else
-#define CODE64(S) (((S)->flags & HF_CS64_MASK) != 0)
-#endif
-#if defined(TARGET_X86_64)
-#define LMA(S)    (((S)->flags & HF_LMA_MASK) != 0)
-#else
 #define LMA(S)    false
-#endif
 
-#ifdef TARGET_X86_64
-#define REX_PREFIX(S)  (((S)->prefix & PREFIX_REX) != 0)
-#define REX_W(S)       ((S)->vex_w)
-#define REX_R(S)       ((S)->rex_r + 0)
-#define REX_X(S)       ((S)->rex_x + 0)
-#define REX_B(S)       ((S)->rex_b + 0)
-#else
 #define REX_PREFIX(S)  false
 #define REX_W(S)       false
 #define REX_R(S)       0
 #define REX_X(S)       0
 #define REX_B(S)       0
-#endif
 
 /*
  * Many system-only helpers are not reachable for user-only.
@@ -471,15 +429,9 @@ static void gen_update_cc_op(DisasContext *s)
     }
 }
 
-#ifdef TARGET_X86_64
-
-#define NB_OP_SIZES 4
-
-#else /* !TARGET_X86_64 */
 
 #define NB_OP_SIZES 3
 
-#endif /* !TARGET_X86_64 */
 
 #if HOST_BIG_ENDIAN
 #define REG_B_OFFSET (sizeof(target_ulong) - 1)
@@ -556,12 +508,6 @@ static TCGv gen_op_deposit_reg_v(DisasContext *s, MemOp ot, int reg, TCGv dest, 
         dest = dest ? dest : cpu_regs[reg];
         tcg_gen_ext32u_tl(dest, t0);
         break;
-#ifdef TARGET_X86_64
-    case MO_64:
-        dest = dest ? dest : cpu_regs[reg];
-        tcg_gen_mov_tl(dest, t0);
-        break;
-#endif
     default:
         g_assert_not_reached();
     }
@@ -722,14 +668,6 @@ static void gen_lea_v_seg_dest(DisasContext *s, MemOp aflag, TCGv dest, TCGv a0,
                                int def_seg, int ovr_seg)
 {
     switch (aflag) {
-#ifdef TARGET_X86_64
-    case MO_64:
-        if (ovr_seg < 0) {
-            tcg_gen_mov_tl(dest, a0);
-            return;
-        }
-        break;
-#endif
     case MO_32:
         /* 32 bit address */
         if (ovr_seg < 0 && ADDSEG(s)) {
@@ -894,22 +832,10 @@ static void gen_helper_out_func(MemOp ot, TCGv_i32 v, TCGv_i32 n)
  * Validate that access to [port, port + 1<<ot) is allowed.
  * Raise #GP, or VMM exit if not.
  */
-static bool gen_check_io(DisasContext *s, MemOp ot, TCGv_i32 port,
-                         uint32_t svm_flags)
+static bool gen_check_io(DisasContext *s, MemOp ot, TCGv_i32 port)
 {
     if (PE(s) && (CPL(s) > IOPL(s) || VM86(s))) {
         gen_helper_check_io(tcg_env, port, tcg_constant_i32(1 << ot));
-    }
-    if (GUEST(s)) {
-        gen_update_cc_op(s);
-        gen_update_eip_cur(s);
-        if (s->prefix & (PREFIX_REPZ | PREFIX_REPNZ)) {
-            svm_flags |= SVM_IOIO_REP_MASK;
-        }
-        svm_flags |= 1 << (SVM_IOIO_SIZE_SHIFT + ot);
-        gen_helper_svm_check_io(tcg_env, port,
-                                tcg_constant_i32(svm_flags),
-                                cur_insn_len_i32(s));
     }
     return true;
 }
@@ -1623,12 +1549,6 @@ static void do_gen_rep(DisasContext *s, MemOp ot, TCGv dshift,
      * extend here if needed and not do any expensive deposit operations later.
      */
     tcg_gen_subi_tl(cx_next, cpu_regs[R_ECX], 1);
-#ifdef TARGET_X86_64
-    if (s->aflag == MO_32) {
-        tcg_gen_ext32u_tl(cx_next, cx_next);
-        cx_mask = ~0;
-    }
-#endif
 
     /*
      * The last iteration is handled outside the loop, so that cx_next
@@ -2336,22 +2256,6 @@ static TCGv gen_shiftd_rm_T1(DisasContext *s, MemOp ot,
          * otherwise fall through default case.
          */
     case MO_32:
-#ifdef TARGET_X86_64
-        /* Concatenate the two 32-bit values and use a 64-bit shift.  */
-        tcg_gen_subi_tl(tmp, count, 1);
-        if (is_right) {
-            tcg_gen_concat_tl_i64(s->T0, s->T0, s->T1);
-            tcg_gen_shr_i64(cc_src, s->T0, tmp);
-            tcg_gen_shr_i64(s->T0, s->T0, count);
-        } else {
-            tcg_gen_concat_tl_i64(s->T0, s->T1, s->T0);
-            tcg_gen_shl_i64(cc_src, s->T0, tmp);
-            tcg_gen_shl_i64(s->T0, s->T0, count);
-            tcg_gen_shri_i64(cc_src, cc_src, 32);
-            tcg_gen_shri_i64(s->T0, s->T0, 32);
-        }
-        break;
-#endif
     default:
         hishift = tcg_temp_new();
         tcg_gen_subi_tl(tmp, count, 1);
@@ -2430,17 +2334,11 @@ static inline uint32_t x86_ldl_code(CPUX86State *env, DisasContext *s)
     return translator_ldl(env, &s->base, advance_pc(env, s, 4));
 }
 
-#ifdef TARGET_X86_64
-static inline uint64_t x86_ldq_code(CPUX86State *env, DisasContext *s)
-{
-    return translator_ldq(env, &s->base, advance_pc(env, s, 8));
-}
-#endif
 
 /* Decompose an address.  */
 
 static AddressParts gen_lea_modrm_0(CPUX86State *env, DisasContext *s,
-                                    int modrm, bool is_vsib)
+                                    int modrm)
 {
     int def_seg, base, index, scale, mod, rm;
     target_long disp;
@@ -2469,7 +2367,7 @@ static AddressParts gen_lea_modrm_0(CPUX86State *env, DisasContext *s,
             int code = x86_ldub_code(env, s);
             scale = (code >> 6) & 3;
             index = ((code >> 3) & 7) | REX_X(s);
-            if (index == 4 && !is_vsib) {
+            if (index == 4) {
                 index = -1;  /* no index */
             }
             base = (code & 7) | REX_B(s);
@@ -2563,11 +2461,11 @@ static AddressParts gen_lea_modrm_0(CPUX86State *env, DisasContext *s,
 }
 
 /* Compute the address, with a minimum number of TCG ops.  */
-static TCGv gen_lea_modrm_1(DisasContext *s, AddressParts a, bool is_vsib)
+static TCGv gen_lea_modrm_1(DisasContext *s, AddressParts a)
 {
     TCGv ea = NULL;
 
-    if (a.index >= 0 && !is_vsib) {
+    if (a.index >= 0) {
         if (a.scale == 0) {
             ea = cpu_regs[a.index];
         } else {
@@ -2595,23 +2493,6 @@ static TCGv gen_lea_modrm_1(DisasContext *s, AddressParts a, bool is_vsib)
     }
 
     return ea;
-}
-
-/* Used for BNDCL, BNDCU, BNDCN.  */
-static void gen_bndck(DisasContext *s, X86DecodedInsn *decode,
-                      TCGCond cond, TCGv_i64 bndv)
-{
-    TCGv ea = gen_lea_modrm_1(s, decode->mem, false);
-    TCGv_i32 t32 = tcg_temp_new_i32();
-    TCGv_i64 t64 = tcg_temp_new_i64();
-
-    tcg_gen_extu_tl_i64(t64, ea);
-    if (!CODE64(s)) {
-        tcg_gen_ext32u_i64(t64, t64);
-    }
-    tcg_gen_setcond_i64(cond, t64, t64, bndv);
-    tcg_gen_extrl_i64_i32(t32, t64);
-    gen_helper_bndck(tcg_env, t32);
 }
 
 /* generate modrm load of memory or register. */
@@ -2660,11 +2541,6 @@ static target_ulong insn_get_addr(CPUX86State *env, DisasContext *s, MemOp ot)
     case MO_32:
         ret = x86_ldl_code(env, s);
         break;
-#ifdef TARGET_X86_64
-    case MO_64:
-        ret = x86_ldq_code(env, s);
-        break;
-#endif
     default:
         g_assert_not_reached();
     }
@@ -2683,9 +2559,6 @@ static inline uint32_t insn_get(CPUX86State *env, DisasContext *s, MemOp ot)
         ret = x86_lduw_code(env, s);
         break;
     case MO_32:
-#ifdef TARGET_X86_64
-    case MO_64:
-#endif
         ret = x86_ldl_code(env, s);
         break;
     default:
@@ -2708,11 +2581,6 @@ static target_long insn_get_signed(CPUX86State *env, DisasContext *s, MemOp ot)
     case MO_32:
         ret = (int32_t) x86_ldl_code(env, s);
         break;
-#ifdef TARGET_X86_64
-    case MO_64:
-        ret = x86_ldq_code(env, s);
-        break;
-#endif
     default:
         g_assert_not_reached();
     }
@@ -2819,15 +2687,6 @@ static void gen_far_jmp(DisasContext *s)
         gen_op_jmp_v(s, s->T0);
     }
     s->base.is_jmp = DISAS_JUMP_FAR;
-}
-
-static void gen_svm_check_intercept(DisasContext *s, uint32_t type)
-{
-    /* no SVM activated; fast case */
-    if (likely(!GUEST(s))) {
-        return;
-    }
-    gen_helper_svm_check_intercept(tcg_env, tcg_constant_i32(type));
 }
 
 static inline void gen_stack_update(DisasContext *s, int addend)
@@ -2994,19 +2853,6 @@ static void gen_interrupt(DisasContext *s, uint8_t intno)
     gen_helper_raise_interrupt(tcg_env, tcg_constant_i32(intno),
                                cur_insn_len_i32(s));
     s->base.is_jmp = DISAS_NORETURN;
-}
-
-/* Clear BND registers during legacy branches.  */
-static void gen_bnd_jmp(DisasContext *s)
-{
-    /* Clear the registers only if BND prefix is missing, MPX is enabled,
-       and if the BNDREGs are known to be in use (non-zero) already.
-       The helper itself will check BNDPRESERVE at runtime.  */
-    if ((s->prefix & PREFIX_REPNZ) == 0
-        && (s->flags & HF_MPX_EN_MASK) != 0
-        && (s->flags & HF_MPX_IU_MASK) != 0) {
-        gen_helper_bnd_jmp(tcg_env);
-    }
 }
 
 /*
@@ -3191,9 +3037,7 @@ static inline void gen_stq_env_A0(DisasContext *s, int offset)
 
 static inline void gen_ldo_env_A0(DisasContext *s, int offset, bool align)
 {
-    MemOp atom = (s->cpuid_ext_features & CPUID_EXT_AVX
-                  ? MO_ATOM_IFALIGN : MO_ATOM_IFALIGN_PAIR);
-    MemOp mop = MO_128 | MO_LE | atom | (align ? MO_ALIGN_16 : 0);
+    MemOp mop = MO_128 | MO_LE | MO_ATOM_IFALIGN_PAIR | (align ? MO_ALIGN_16 : 0);
     int mem_index = s->mem_index;
     TCGv_i128 t = tcg_temp_new_i128();
 
@@ -3203,44 +3047,12 @@ static inline void gen_ldo_env_A0(DisasContext *s, int offset, bool align)
 
 static inline void gen_sto_env_A0(DisasContext *s, int offset, bool align)
 {
-    MemOp atom = (s->cpuid_ext_features & CPUID_EXT_AVX
-                  ? MO_ATOM_IFALIGN : MO_ATOM_IFALIGN_PAIR);
-    MemOp mop = MO_128 | MO_LE | atom | (align ? MO_ALIGN_16 : 0);
+    MemOp mop = MO_128 | MO_LE | MO_ATOM_IFALIGN_PAIR | (align ? MO_ALIGN_16 : 0);
     int mem_index = s->mem_index;
     TCGv_i128 t = tcg_temp_new_i128();
 
     tcg_gen_ld_i128(t, tcg_env, offset);
     tcg_gen_qemu_st_i128(t, s->A0, mem_index, mop);
-}
-
-static void gen_ldy_env_A0(DisasContext *s, int offset, bool align)
-{
-    MemOp mop = MO_128 | MO_LE | MO_ATOM_IFALIGN_PAIR;
-    int mem_index = s->mem_index;
-    TCGv_i128 t0 = tcg_temp_new_i128();
-    TCGv_i128 t1 = tcg_temp_new_i128();
-    TCGv a0_hi = tcg_temp_new();
-
-    tcg_gen_qemu_ld_i128(t0, s->A0, mem_index, mop | (align ? MO_ALIGN_32 : 0));
-    tcg_gen_addi_tl(a0_hi, s->A0, 16);
-    tcg_gen_qemu_ld_i128(t1, a0_hi, mem_index, mop);
-
-    tcg_gen_st_i128(t0, tcg_env, offset + offsetof(YMMReg, YMM_X(0)));
-    tcg_gen_st_i128(t1, tcg_env, offset + offsetof(YMMReg, YMM_X(1)));
-}
-
-static void gen_sty_env_A0(DisasContext *s, int offset, bool align)
-{
-    MemOp mop = MO_128 | MO_LE | MO_ATOM_IFALIGN_PAIR;
-    int mem_index = s->mem_index;
-    TCGv_i128 t = tcg_temp_new_i128();
-    TCGv a0_hi = tcg_temp_new();
-
-    tcg_gen_ld_i128(t, tcg_env, offset + offsetof(YMMReg, YMM_X(0)));
-    tcg_gen_qemu_st_i128(t, s->A0, mem_index, mop | (align ? MO_ALIGN_32 : 0));
-    tcg_gen_addi_tl(a0_hi, s->A0, 16);
-    tcg_gen_ld_i128(t, tcg_env, offset + offsetof(YMMReg, YMM_X(1)));
-    tcg_gen_qemu_st_i128(t, a0_hi, mem_index, mop);
 }
 
 #include "emit.c.inc"
@@ -3270,15 +3082,11 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
         /* Flat 32-bit linear addresses are also FDP offsets. Keep an
          * instruction-owned A0 so later address calculations cannot change
          * the deferred FDP. Nothing below may write it after the LEA. */
-#ifndef TARGET_X86_64
         bool own_a0 = s->aflag == MO_32 && s->override < 0 && !ADDSEG(s);
-#else
-        const bool own_a0 = false;
-#endif
         if (own_a0) {
             s->A0 = tcg_temp_new();
         }
-        ea = gen_lea_modrm_1(s, decode->mem, false);
+        ea = gen_lea_modrm_1(s, decode->mem);
         if (own_a0) {
             gen_lea_v_seg(s, ea, decode->mem.def_seg, s->override);
             last_addr = s->A0;
@@ -3707,18 +3515,12 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             }
             break;
         case 0x1d: /* fucomi */
-            if (!(s->cpuid_features & CPUID_CMOV)) {
-                goto illegal_op;
-            }
             gen_update_cc_op(s);
             gen_fmov_FT0_STN(s, opreg);
             gen_helper_fucomi_ST0_FT0(tcg_env);
             assume_cc_op(s, CC_OP_EFLAGS);
             break;
         case 0x1e: /* fcomi */
-            if (!(s->cpuid_features & CPUID_CMOV)) {
-                goto illegal_op;
-            }
             gen_update_cc_op(s);
             gen_fmov_FT0_STN(s, opreg);
             gen_helper_fcomi_ST0_FT0(tcg_env);
@@ -3774,9 +3576,6 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             }
             break;
         case 0x3d: /* fucomip */
-            if (!(s->cpuid_features & CPUID_CMOV)) {
-                goto illegal_op;
-            }
             gen_update_cc_op(s);
             gen_fmov_FT0_STN(s, opreg);
             gen_helper_fucomi_ST0_FT0(tcg_env);
@@ -3784,9 +3583,6 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             assume_cc_op(s, CC_OP_EFLAGS);
             break;
         case 0x3e: /* fcomip */
-            if (!(s->cpuid_features & CPUID_CMOV)) {
-                goto illegal_op;
-            }
             gen_update_cc_op(s);
             gen_fmov_FT0_STN(s, opreg);
             gen_helper_fcomi_ST0_FT0(tcg_env);
@@ -3805,9 +3601,6 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                     (JCC_P << 1),
                 };
 
-                if (!(s->cpuid_features & CPUID_CMOV)) {
-                    goto illegal_op;
-                }
                 op1 = fcmov_cc[op & 3] | (((op >> 3) & 1) ^ 1);
                 if (gen_fcmov_soft(s, op1, opreg)) {
                     break;
@@ -3848,48 +3641,14 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
 {
-    int prefixes = s->prefix;
     MemOp dflag = s->dflag;
     int b = decode->b + 0x100;
     int modrm = s->modrm;
     MemOp ot;
-    int reg, mod, op;
+    int mod, op;
 
     /* now check op code */
     switch (b) {
-    case 0x1c7: /* RDSEED, RDPID with f3 prefix */
-        mod = (modrm >> 6) & 3;
-        switch ((modrm >> 3) & 7) {
-        case 7:
-            if (mod != 3 ||
-                (s->prefix & PREFIX_REPNZ)) {
-                goto illegal_op;
-            }
-            if (s->prefix & PREFIX_REPZ) {
-                /* RDPID is absent from the fixed Xbox Pentium III. */
-                goto illegal_op;
-            } else {
-                if (!(s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_RDSEED)) {
-                    goto illegal_op;
-                }
-                goto do_rdrand;
-            }
-
-        case 6: /* RDRAND */
-            if (mod != 3 ||
-                (s->prefix & (PREFIX_REPZ | PREFIX_REPNZ)) ||
-                !(s->cpuid_ext_features & CPUID_EXT_RDRAND)) {
-                goto illegal_op;
-            }
-        do_rdrand:
-            /* Neither random instruction exists on the fixed Xbox CPU. */
-            goto illegal_op;
-
-        default:
-            goto illegal_op;
-        }
-        break;
-
     case 0x100:
         mod = (modrm >> 6) & 3;
         op = (modrm >> 3) & 7;
@@ -3900,7 +3659,6 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (s->flags & HF_UMIP_MASK && !check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_LDTR_READ);
             tcg_gen_ld32u_tl(s->T0, tcg_env,
                              offsetof(CPUX86State, ldt.selector));
             ot = mod == 3 ? dflag : MO_16;
@@ -3910,7 +3668,6 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (!PE(s) || VM86(s))
                 goto illegal_op;
             if (check_cpl0(s)) {
-                gen_svm_check_intercept(s, SVM_EXIT_LDTR_WRITE);
                 gen_ld_modrm(s, decode, MO_16);
                 tcg_gen_trunc_tl_i32(s->tmp2_i32, s->T0);
                 gen_helper_lldt(tcg_env, s->tmp2_i32);
@@ -3922,7 +3679,6 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (s->flags & HF_UMIP_MASK && !check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_TR_READ);
             tcg_gen_ld32u_tl(s->T0, tcg_env,
                              offsetof(CPUX86State, tr.selector));
             ot = mod == 3 ? dflag : MO_16;
@@ -3932,7 +3688,6 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (!PE(s) || VM86(s))
                 goto illegal_op;
             if (check_cpl0(s)) {
-                gen_svm_check_intercept(s, SVM_EXIT_TR_WRITE);
                 gen_ld_modrm(s, decode, MO_16);
                 tcg_gen_trunc_tl_i32(s->tmp2_i32, s->T0);
                 gen_helper_ltr(tcg_env, s->tmp2_i32);
@@ -3962,7 +3717,6 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (s->flags & HF_UMIP_MASK && !check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_GDTR_READ);
             gen_lea_modrm(s, decode);
             tcg_gen_ld32u_tl(s->T0,
                              tcg_env, offsetof(CPUX86State, gdt.limit));
@@ -3976,49 +3730,10 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             gen_op_st_v(s, CODE64(s) + MO_32, s->T0, s->A0);
             break;
 
-        case 0xc8: /* monitor */
-            if (!(s->cpuid_ext_features & CPUID_EXT_MONITOR) || CPL(s) != 0) {
-                goto illegal_op;
-            }
-            gen_update_cc_op(s);
-            gen_update_eip_cur(s);
-            gen_lea_v_seg(s, cpu_regs[R_EAX], R_DS, s->override);
-            gen_helper_monitor(tcg_env, s->A0);
-            break;
-
-        case 0xc9: /* mwait */
-            if (!(s->cpuid_ext_features & CPUID_EXT_MONITOR) || CPL(s) != 0) {
-                goto illegal_op;
-            }
-            gen_update_cc_op(s);
-            gen_update_eip_cur(s);
-            gen_helper_mwait(tcg_env, cur_insn_len_i32(s));
-            s->base.is_jmp = DISAS_NORETURN;
-            break;
-
-        case 0xca: /* clac */
-            if (!(s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_SMAP)
-                || CPL(s) != 0) {
-                goto illegal_op;
-            }
-            gen_reset_eflags(s, AC_MASK);
-            s->base.is_jmp = DISAS_EOB_NEXT;
-            break;
-
-        case 0xcb: /* stac */
-            if (!(s->cpuid_7_0_ebx_features & CPUID_7_0_EBX_SMAP)
-                || CPL(s) != 0) {
-                goto illegal_op;
-            }
-            gen_set_eflags(s, AC_MASK);
-            s->base.is_jmp = DISAS_EOB_NEXT;
-            break;
-
         CASE_MODRM_MEM_OP(1): /* sidt */
             if (s->flags & HF_UMIP_MASK && !check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_IDTR_READ);
             gen_lea_modrm(s, decode);
             tcg_gen_ld32u_tl(s->T0, tcg_env, offsetof(CPUX86State, idt.limit));
             gen_op_st_v(s, MO_16, s->T0, s->A0);
@@ -4031,142 +3746,10 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             gen_op_st_v(s, CODE64(s) + MO_32, s->T0, s->A0);
             break;
 
-        case 0xd0: /* xgetbv */
-            if ((s->cpuid_ext_features & CPUID_EXT_XSAVE) == 0
-                || (s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
-                goto illegal_op;
-            }
-            tcg_gen_trunc_tl_i32(s->tmp2_i32, cpu_regs[R_ECX]);
-            gen_helper_xgetbv(s->tmp1_i64, tcg_env, s->tmp2_i32);
-            tcg_gen_extr_i64_tl(cpu_regs[R_EAX], cpu_regs[R_EDX], s->tmp1_i64);
-            break;
-
-        case 0xd1: /* xsetbv */
-            if ((s->cpuid_ext_features & CPUID_EXT_XSAVE) == 0
-                || (s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
-                goto illegal_op;
-            }
-            gen_svm_check_intercept(s, SVM_EXIT_XSETBV);
-            if (!check_cpl0(s)) {
-                break;
-            }
-            tcg_gen_concat_tl_i64(s->tmp1_i64, cpu_regs[R_EAX],
-                                  cpu_regs[R_EDX]);
-            tcg_gen_trunc_tl_i32(s->tmp2_i32, cpu_regs[R_ECX]);
-            gen_helper_xsetbv(tcg_env, s->tmp2_i32, s->tmp1_i64);
-            /* End TB because translation flags may change.  */
-            s->base.is_jmp = DISAS_EOB_NEXT;
-            break;
-
-        case 0xd8: /* VMRUN */
-            if (!SVME(s) || !PE(s)) {
-                goto illegal_op;
-            }
-            if (!check_cpl0(s)) {
-                break;
-            }
-            gen_update_cc_op(s);
-            gen_update_eip_cur(s);
-            /*
-             * Reloads INHIBIT_IRQ mask as well as TF and RF with guest state.
-             * The usual gen_eob() handling is performed on vmexit after
-             * host state is reloaded.
-             */
-            gen_helper_vmrun(tcg_env, tcg_constant_i32(s->aflag - 1),
-                             cur_insn_len_i32(s));
-            tcg_gen_exit_tb(NULL, 0);
-            s->base.is_jmp = DISAS_NORETURN;
-            break;
-
-        case 0xd9: /* VMMCALL */
-            if (!SVME(s)) {
-                goto illegal_op;
-            }
-            gen_update_cc_op(s);
-            gen_update_eip_cur(s);
-            gen_helper_vmmcall(tcg_env);
-            break;
-
-        case 0xda: /* VMLOAD */
-            if (!SVME(s) || !PE(s)) {
-                goto illegal_op;
-            }
-            if (!check_cpl0(s)) {
-                break;
-            }
-            gen_update_cc_op(s);
-            gen_update_eip_cur(s);
-            gen_helper_vmload(tcg_env, tcg_constant_i32(s->aflag - 1));
-            break;
-
-        case 0xdb: /* VMSAVE */
-            if (!SVME(s) || !PE(s)) {
-                goto illegal_op;
-            }
-            if (!check_cpl0(s)) {
-                break;
-            }
-            gen_update_cc_op(s);
-            gen_update_eip_cur(s);
-            gen_helper_vmsave(tcg_env, tcg_constant_i32(s->aflag - 1));
-            break;
-
-        case 0xdc: /* STGI */
-            if ((!SVME(s) && !(s->cpuid_ext3_features & CPUID_EXT3_SKINIT))
-                || !PE(s)) {
-                goto illegal_op;
-            }
-            if (!check_cpl0(s)) {
-                break;
-            }
-            gen_update_cc_op(s);
-            gen_helper_stgi(tcg_env);
-            s->base.is_jmp = DISAS_EOB_NEXT;
-            break;
-
-        case 0xdd: /* CLGI */
-            if (!SVME(s) || !PE(s)) {
-                goto illegal_op;
-            }
-            if (!check_cpl0(s)) {
-                break;
-            }
-            gen_update_cc_op(s);
-            gen_update_eip_cur(s);
-            gen_helper_clgi(tcg_env);
-            break;
-
-        case 0xde: /* SKINIT */
-            if ((!SVME(s) && !(s->cpuid_ext3_features & CPUID_EXT3_SKINIT))
-                || !PE(s)) {
-                goto illegal_op;
-            }
-            gen_svm_check_intercept(s, SVM_EXIT_SKINIT);
-            /* If not intercepted, not implemented -- raise #UD. */
-            goto illegal_op;
-
-        case 0xdf: /* INVLPGA */
-            if (!SVME(s) || !PE(s)) {
-                goto illegal_op;
-            }
-            if (!check_cpl0(s)) {
-                break;
-            }
-            gen_svm_check_intercept(s, SVM_EXIT_INVLPGA);
-            if (s->aflag == MO_64) {
-                tcg_gen_mov_tl(s->A0, cpu_regs[R_EAX]);
-            } else {
-                tcg_gen_ext32u_tl(s->A0, cpu_regs[R_EAX]);
-            }
-            gen_helper_flush_page(tcg_env, s->A0);
-            s->base.is_jmp = DISAS_EOB_NEXT;
-            break;
-
         CASE_MODRM_MEM_OP(2): /* lgdt */
             if (!check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_GDTR_WRITE);
             gen_lea_modrm(s, decode);
             gen_op_ld_v(s, MO_16, s->T1, s->A0);
             gen_add_A0_im(s, 2);
@@ -4182,7 +3765,6 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (!check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_IDTR_WRITE);
             gen_lea_modrm(s, decode);
             gen_op_ld_v(s, MO_16, s->T1, s->A0);
             gen_add_A0_im(s, 2);
@@ -4198,7 +3780,6 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (s->flags & HF_UMIP_MASK && !check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_READ_CR0);
             tcg_gen_ld_tl(s->T0, tcg_env, offsetof(CPUX86State, cr[0]));
             /*
              * In 32-bit mode, the higher 16 bits of the destination
@@ -4209,29 +3790,10 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             ot = (mod != 3 ? MO_16 : s->dflag);
             gen_st_modrm(s, decode, ot);
             break;
-        case 0xee: /* rdpkru */
-            if (s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ)) {
-                goto illegal_op;
-            }
-            tcg_gen_trunc_tl_i32(s->tmp2_i32, cpu_regs[R_ECX]);
-            gen_helper_rdpkru(s->tmp1_i64, tcg_env, s->tmp2_i32);
-            tcg_gen_extr_i64_tl(cpu_regs[R_EAX], cpu_regs[R_EDX], s->tmp1_i64);
-            break;
-        case 0xef: /* wrpkru */
-            if (s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ)) {
-                goto illegal_op;
-            }
-            tcg_gen_concat_tl_i64(s->tmp1_i64, cpu_regs[R_EAX],
-                                  cpu_regs[R_EDX]);
-            tcg_gen_trunc_tl_i32(s->tmp2_i32, cpu_regs[R_ECX]);
-            gen_helper_wrpkru(tcg_env, s->tmp2_i32, s->tmp1_i64);
-            break;
-
         CASE_MODRM_OP(6): /* lmsw */
             if (!check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_WRITE_CR0);
             gen_ld_modrm(s, decode, MO_16);
             /*
              * Only the 4 lower bits of CR0 are modified.
@@ -4249,217 +3811,16 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
             if (!check_cpl0(s)) {
                 break;
             }
-            gen_svm_check_intercept(s, SVM_EXIT_INVLPG);
             gen_lea_modrm(s, decode);
             gen_helper_flush_page(tcg_env, s->A0);
             s->base.is_jmp = DISAS_EOB_NEXT;
             break;
-
-        case 0xf8: /* swapgs */
-#ifdef TARGET_X86_64
-            if (CODE64(s)) {
-                if (check_cpl0(s)) {
-                    tcg_gen_mov_tl(s->T0, cpu_seg_base[R_GS]);
-                    tcg_gen_ld_tl(cpu_seg_base[R_GS], tcg_env,
-                                  offsetof(CPUX86State, kernelgsbase));
-                    tcg_gen_st_tl(s->T0, tcg_env,
-                                  offsetof(CPUX86State, kernelgsbase));
-                }
-                break;
-            }
-#endif
-            goto illegal_op;
-
-        case 0xf9: /* rdtscp */
-            /* RDTSCP is absent too; ordinary RDTSC remains supported. */
-            goto illegal_op;
 
         default:
             goto illegal_op;
         }
         break;
 
-    case 0x11a:
-        if (s->flags & HF_MPX_EN_MASK) {
-            mod = (modrm >> 6) & 3;
-            reg = ((modrm >> 3) & 7) | REX_R(s);
-            if (prefixes & PREFIX_REPZ) {
-                /* bndcl */
-                if (reg >= 4
-                    || s->aflag == MO_16) {
-                    goto illegal_op;
-                }
-                gen_bndck(s, decode, TCG_COND_LTU, cpu_bndl[reg]);
-            } else if (prefixes & PREFIX_REPNZ) {
-                /* bndcu */
-                if (reg >= 4
-                    || s->aflag == MO_16) {
-                    goto illegal_op;
-                }
-                TCGv_i64 notu = tcg_temp_new_i64();
-                tcg_gen_not_i64(notu, cpu_bndu[reg]);
-                gen_bndck(s, decode, TCG_COND_GTU, notu);
-            } else if (prefixes & PREFIX_DATA) {
-                /* bndmov -- from reg/mem */
-                if (reg >= 4 || s->aflag == MO_16) {
-                    goto illegal_op;
-                }
-                if (mod == 3) {
-                    int reg2 = (modrm & 7) | REX_B(s);
-                    if (reg2 >= 4) {
-                        goto illegal_op;
-                    }
-                    if (s->flags & HF_MPX_IU_MASK) {
-                        tcg_gen_mov_i64(cpu_bndl[reg], cpu_bndl[reg2]);
-                        tcg_gen_mov_i64(cpu_bndu[reg], cpu_bndu[reg2]);
-                    }
-                } else {
-                    gen_lea_modrm(s, decode);
-                    if (CODE64(s)) {
-                        tcg_gen_qemu_ld_i64(cpu_bndl[reg], s->A0,
-                                            s->mem_index, MO_LEUQ);
-                        tcg_gen_addi_tl(s->A0, s->A0, 8);
-                        tcg_gen_qemu_ld_i64(cpu_bndu[reg], s->A0,
-                                            s->mem_index, MO_LEUQ);
-                    } else {
-                        tcg_gen_qemu_ld_i64(cpu_bndl[reg], s->A0,
-                                            s->mem_index, MO_LEUL);
-                        tcg_gen_addi_tl(s->A0, s->A0, 4);
-                        tcg_gen_qemu_ld_i64(cpu_bndu[reg], s->A0,
-                                            s->mem_index, MO_LEUL);
-                    }
-                    /* bnd registers are now in-use */
-                    gen_set_hflag(s, HF_MPX_IU_MASK);
-                }
-            } else if (mod != 3) {
-                /* bndldx */
-                AddressParts a = decode->mem;
-                if (reg >= 4
-                    || s->aflag == MO_16
-                    || a.base < -1) {
-                    goto illegal_op;
-                }
-                if (a.base >= 0) {
-                    tcg_gen_addi_tl(s->A0, cpu_regs[a.base], a.disp);
-                } else {
-                    tcg_gen_movi_tl(s->A0, 0);
-                }
-                gen_lea_v_seg(s, s->A0, a.def_seg, s->override);
-                if (a.index >= 0) {
-                    tcg_gen_mov_tl(s->T0, cpu_regs[a.index]);
-                } else {
-                    tcg_gen_movi_tl(s->T0, 0);
-                }
-                if (CODE64(s)) {
-                    gen_helper_bndldx64(cpu_bndl[reg], tcg_env, s->A0, s->T0);
-                    tcg_gen_ld_i64(cpu_bndu[reg], tcg_env,
-                                   offsetof(CPUX86State, mmx_t0.MMX_Q(0)));
-                } else {
-                    gen_helper_bndldx32(cpu_bndu[reg], tcg_env, s->A0, s->T0);
-                    tcg_gen_ext32u_i64(cpu_bndl[reg], cpu_bndu[reg]);
-                    tcg_gen_shri_i64(cpu_bndu[reg], cpu_bndu[reg], 32);
-                }
-                gen_set_hflag(s, HF_MPX_IU_MASK);
-            }
-        }
-        break;
-    case 0x11b:
-        if (s->flags & HF_MPX_EN_MASK) {
-            mod = (modrm >> 6) & 3;
-            reg = ((modrm >> 3) & 7) | REX_R(s);
-            if (mod != 3 && (prefixes & PREFIX_REPZ)) {
-                /* bndmk */
-                if (reg >= 4
-                    || s->aflag == MO_16) {
-                    goto illegal_op;
-                }
-                AddressParts a = decode->mem;
-                if (a.base >= 0) {
-                    tcg_gen_extu_tl_i64(cpu_bndl[reg], cpu_regs[a.base]);
-                    if (!CODE64(s)) {
-                        tcg_gen_ext32u_i64(cpu_bndl[reg], cpu_bndl[reg]);
-                    }
-                } else if (a.base == -1) {
-                    /* no base register has lower bound of 0 */
-                    tcg_gen_movi_i64(cpu_bndl[reg], 0);
-                } else {
-                    /* rip-relative generates #ud */
-                    goto illegal_op;
-                }
-                tcg_gen_not_tl(s->A0, gen_lea_modrm_1(s, decode->mem, false));
-                if (!CODE64(s)) {
-                    tcg_gen_ext32u_tl(s->A0, s->A0);
-                }
-                tcg_gen_extu_tl_i64(cpu_bndu[reg], s->A0);
-                /* bnd registers are now in-use */
-                gen_set_hflag(s, HF_MPX_IU_MASK);
-                break;
-            } else if (prefixes & PREFIX_REPNZ) {
-                /* bndcn */
-                if (reg >= 4
-                    || s->aflag == MO_16) {
-                    goto illegal_op;
-                }
-                gen_bndck(s, decode, TCG_COND_GTU, cpu_bndu[reg]);
-            } else if (prefixes & PREFIX_DATA) {
-                /* bndmov -- to reg/mem */
-                if (reg >= 4 || s->aflag == MO_16) {
-                    goto illegal_op;
-                }
-                if (mod == 3) {
-                    int reg2 = (modrm & 7) | REX_B(s);
-                    if (reg2 >= 4) {
-                        goto illegal_op;
-                    }
-                    if (s->flags & HF_MPX_IU_MASK) {
-                        tcg_gen_mov_i64(cpu_bndl[reg2], cpu_bndl[reg]);
-                        tcg_gen_mov_i64(cpu_bndu[reg2], cpu_bndu[reg]);
-                    }
-                } else {
-                    gen_lea_modrm(s, decode);
-                    if (CODE64(s)) {
-                        tcg_gen_qemu_st_i64(cpu_bndl[reg], s->A0,
-                                            s->mem_index, MO_LEUQ);
-                        tcg_gen_addi_tl(s->A0, s->A0, 8);
-                        tcg_gen_qemu_st_i64(cpu_bndu[reg], s->A0,
-                                            s->mem_index, MO_LEUQ);
-                    } else {
-                        tcg_gen_qemu_st_i64(cpu_bndl[reg], s->A0,
-                                            s->mem_index, MO_LEUL);
-                        tcg_gen_addi_tl(s->A0, s->A0, 4);
-                        tcg_gen_qemu_st_i64(cpu_bndu[reg], s->A0,
-                                            s->mem_index, MO_LEUL);
-                    }
-                }
-            } else if (mod != 3) {
-                /* bndstx */
-                AddressParts a = decode->mem;
-                if (reg >= 4
-                    || s->aflag == MO_16
-                    || a.base < -1) {
-                    goto illegal_op;
-                }
-                if (a.base >= 0) {
-                    tcg_gen_addi_tl(s->A0, cpu_regs[a.base], a.disp);
-                } else {
-                    tcg_gen_movi_tl(s->A0, 0);
-                }
-                gen_lea_v_seg(s, s->A0, a.def_seg, s->override);
-                if (a.index >= 0) {
-                    tcg_gen_mov_tl(s->T0, cpu_regs[a.index]);
-                } else {
-                    tcg_gen_movi_tl(s->T0, 0);
-                }
-                if (CODE64(s)) {
-                    gen_helper_bndstx64(tcg_env, s->A0, s->T0,
-                                        cpu_bndl[reg], cpu_bndu[reg]);
-                } else {
-                    gen_helper_bndstx32(tcg_env, s->A0, s->T0,
-                                        cpu_bndl[reg], cpu_bndu[reg]);
-                }
-            }
-        }
-        break;
     default:
         g_assert_not_reached();
     }
@@ -4492,15 +3853,6 @@ void tcg_x86_init(void)
                                  offsetof(CPUX86State, segs[i].base));
     }
 
-    for (i = 0; i < 4; ++i) {
-        cpu_bndl[i]
-            = tcg_global_mem_new_i64(tcg_env,
-                                     offsetof(CPUX86State, bnd_regs[i].lb));
-        cpu_bndu[i]
-            = tcg_global_mem_new_i64(tcg_env,
-                                     offsetof(CPUX86State, bnd_regs[i].ub));
-    }
-
     fpstt = tcg_global_mem_new_i32(tcg_env,
                                    offsetof(CPUX86State, fpstt));
     for (i = 0; i < 8; i++) {
@@ -4517,7 +3869,6 @@ void tcg_x86_init(void)
 static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
 {
     DisasContext *dc = container_of(dcbase, DisasContext, base);
-    CPUX86State *env = cpu_env(cpu);
     uint32_t flags = dc->base.tb->flags;
     uint32_t cflags = tb_cflags(dc->base.tb);
     int cpl = (flags >> HF_CPL_SHIFT) & 3;
@@ -4542,21 +3893,11 @@ static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
     g_assert(SS32(dc) == ((flags & HF_SS32_MASK) != 0));
     g_assert(LMA(dc) == ((flags & HF_LMA_MASK) != 0));
     g_assert(ADDSEG(dc) == ((flags & HF_ADDSEG_MASK) != 0));
-    g_assert(SVME(dc) == ((flags & HF_SVME_MASK) != 0));
-    g_assert(GUEST(dc) == ((flags & HF_GUEST_MASK) != 0));
 
     dc->cc_op = CC_OP_DYNAMIC;
     dc->cc_op_dirty = false;
     /* select memory access functions */
     dc->mem_index = cpu_mmu_index(cpu, false);
-    dc->cpuid_features = env->features[FEAT_1_EDX];
-    dc->cpuid_ext_features = env->features[FEAT_1_ECX];
-    dc->cpuid_ext2_features = env->features[FEAT_8000_0001_EDX];
-    dc->cpuid_ext3_features = env->features[FEAT_8000_0001_ECX];
-    dc->cpuid_7_0_ebx_features = env->features[FEAT_7_0_EBX];
-    dc->cpuid_7_0_ecx_features = env->features[FEAT_7_0_ECX];
-    dc->cpuid_7_1_eax_features = env->features[FEAT_7_1_EAX];
-    dc->cpuid_xsave_features = env->features[FEAT_XSAVE];
     dc->jmp_opt = !((cflags & CF_NO_GOTO_TB) ||
                     (flags & (HF_RF_MASK | HF_TF_MASK | HF_INHIBIT_IRQ_MASK)));
 

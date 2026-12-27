@@ -61,7 +61,6 @@ static void call_rcu_thread(void *opaque);
 #define qemu_event_init(event, value) ((void)(event), (void)(value))
 static unsigned rcu_call_ready_event;
 #ifndef _WIN32
-static int atfork_depth = 1;
 static retro_atomic_int_t rcu_callback_worker_claimed;
 #endif
 static void test_before_gp_prepare(void);

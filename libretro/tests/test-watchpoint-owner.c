@@ -53,7 +53,6 @@ typedef struct BQLLockAuto BQLLockAuto;
 /* GUARDS */
 static void auto_cleanup(BQLLockAuto **lock){if(*lock)bql_auto_unlock(*lock);}
 #define BQL_LOCK_GUARD() BQLLockAuto *guard __attribute__((cleanup(auto_cleanup)))=bql_auto_lock(__FILE__,__LINE__)
-static bool tcg_enabled(void){return true;}
 static void cpu_interrupt(CPUState *cpu,int mask){assert(held);assert(mask==CPU_INTERRUPT_DEBUG);cpu->interrupt_request|=mask;interrupts++;}
 static void tb_check_watchpoint(CPUState *cpu,uintptr_t ra){assert(cpu->watchpoint_hit);assert(ra==0x1234 || ra==0);restores++;}
 static unsigned curr_cflags(CPUState *cpu){(void)cpu;return 0x400;}

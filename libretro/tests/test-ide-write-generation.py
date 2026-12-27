@@ -10,7 +10,7 @@ def function(path,name):
  return s[lo:hi]
 parts=[function('block/libretro-disk.c',n) for n in ['blk_note_guest_write','blk_get_guest_write_generation']]+[function('ui/libretro-state.c','lr_state_hdd_writes'),function('hw/ide/core.c','ide_sector_write_cb')]
 s=(r/'hw/ide/core.c').read_text(encoding='utf-8');dma=s[s.index('static void ide_dma_cb(void *opaque, int ret)\n{'):];dma=dma[:dma.index('\nstatic void ide_sector_start_dma')];assert 'if (s->dma_cmd == IDE_DMA_WRITE) {\n        blk_note_guest_write(s->blk);' in dma
-for path in ['hw/ide/core.c','hw/ide/atapi.c','hw/block/block.c','block/libretro-disk.c','ui/libretro-state.c']:
+for path in ['hw/ide/core.c','hw/ide/atapi.c','block/libretro-disk.c','ui/libretro-state.c']:
  text=(r/path).read_text(encoding='utf-8');assert not re.search(r'block_acct|blk_get_stats|BlockAcct',text),path
 code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */','\n'.join(parts))
 with tempfile.TemporaryDirectory(prefix='ide-write-generation-') as tmp:

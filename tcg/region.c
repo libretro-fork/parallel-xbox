@@ -32,6 +32,7 @@
 #include "tcg/tcg.h"
 #include "exec/translation-block.h"
 #include "tcg-internal.h"
+#include "qemu/error-report.h"
 #include "host/cpuinfo.h"
 
 /*

@@ -24,94 +24,38 @@
 
 #include "qemu/osdep.h"
 #include "qemu/log.h"
-#include "net/slirp.h"
-
-
 #include "net/eth.h"
 #include "net/net.h"
-#include "clients.h"
-#include "hub.h"
-#include "monitor/monitor.h"
 #include "qemu/error-report.h"
 #include "qemu/sockets.h"
+#include "qemu/main-loop.h"
+#include "qemu/timer.h"
 #include <libslirp.h>
-#include "chardev/char-fe.h"
-#include "system/system.h"
-#include "qemu/cutils.h"
 #include "qapi/error.h"
-#include "qobject/qdict.h"
-#include "util.h"
 #include "migration/register.h"
 #include "migration/vmstate.h"
 #include "migration/qemu-file-types.h"
 
-static int get_str_sep(char *buf, int buf_size, const char **pp, int sep)
-{
-    const char *p, *p1;
-    int len;
-    p = *pp;
-    p1 = strchr(p, sep);
-    if (!p1)
-        return -1;
-    len = p1 - p;
-    p1++;
-    if (buf_size > 0) {
-        if (len > buf_size - 1)
-            len = buf_size - 1;
-        memcpy(buf, p, len);
-        buf[len] = '\0';
-    }
-    *pp = p1;
-    return 0;
-}
-
 /* slirp network adapter */
-
-#define SLIRP_CFG_HOSTFWD 1
-
-struct slirp_config_str {
-    struct slirp_config_str *next;
-    int flags;
-    char str[1024];
-};
-
-struct GuestFwd {
-    CharFrontend hd;
-    struct in_addr server;
-    int port;
-    Slirp *slirp;
-};
 
 typedef struct SlirpState {
     NetClientState nc;
-    QTAILQ_ENTRY(SlirpState) entry;
     Slirp *slirp;
     Notifier poll_notifier;
-    Notifier exit_notifier;
-    GSList *fwd;
 } SlirpState;
-
-static struct slirp_config_str *slirp_configs;
-static QTAILQ_HEAD(, SlirpState) slirp_stacks =
-    QTAILQ_HEAD_INITIALIZER(slirp_stacks);
-
-static int slirp_hostfwd(SlirpState *s, const char *redir_str, Error **errp);
-static int slirp_guestfwd(SlirpState *s, const char *config_str, Error **errp);
-
-static inline void slirp_smb_cleanup(SlirpState *s) { }
 
 static ssize_t net_slirp_send_packet(const void *pkt, size_t pkt_len,
                                      void *opaque)
 {
     SlirpState *s = opaque;
     uint8_t min_pkt[ETH_ZLEN];
-    size_t min_pktsz = sizeof(min_pkt);
 
-    if (net_peer_needs_padding(&s->nc)) {
-        if (eth_pad_short_frame(min_pkt, &min_pktsz, pkt, pkt_len)) {
-            pkt = min_pkt;
-            pkt_len = min_pktsz;
-        }
+    if (pkt_len < ETH_ZLEN) {
+        /* pad to minimum Ethernet frame length */
+        memcpy(min_pkt, pkt, pkt_len);
+        memset(&min_pkt[pkt_len], 0, ETH_ZLEN - pkt_len);
+        pkt = min_pkt;
+        pkt_len = ETH_ZLEN;
     }
 
     return qemu_send_packet(&s->nc, pkt, pkt_len);
@@ -126,33 +70,13 @@ static ssize_t net_slirp_receive(NetClientState *nc, const uint8_t *buf, size_t 
     return size;
 }
 
-static void slirp_smb_exit(Notifier *n, void *data)
-{
-    SlirpState *s = container_of(n, SlirpState, exit_notifier);
-    slirp_smb_cleanup(s);
-}
-
-static void slirp_free_fwd(gpointer data)
-{
-    struct GuestFwd *fwd = data;
-
-    qemu_chr_fe_deinit(&fwd->hd, true);
-    g_free(data);
-}
-
 static void net_slirp_cleanup(NetClientState *nc)
 {
     SlirpState *s = DO_UPCAST(SlirpState, nc, nc);
 
-    g_slist_free_full(s->fwd, slirp_free_fwd);
     main_loop_poll_remove_notifier(&s->poll_notifier);
     unregister_savevm(NULL, "slirp", s->slirp);
     slirp_cleanup(s->slirp);
-    if (s->exit_notifier.notify) {
-        qemu_remove_exit_notifier(&s->exit_notifier);
-    }
-    slirp_smb_cleanup(s);
-    QTAILQ_REMOVE(&slirp_stacks, s, entry);
 }
 
 static NetClientInfo net_slirp_info = {
@@ -415,241 +339,43 @@ static SaveVMHandlers savevm_slirp_state = {
     .load_state = net_slirp_state_load,
 };
 
-static int net_slirp_init(NetClientState *peer, const char *model,
-                          const char *name, int restricted,
-                          bool ipv4, const char *vnetwork, const char *vhost,
-                          bool ipv6, const char *vprefix6, int vprefix6_len,
-                          const char *vhost6,
-                          const char *vhostname, const char *tftp_export,
-                          const char *bootfile, const char *vdhcp_start,
-                          const char *vnameserver, const char *vnameserver6,
-                          const char *smb_export, const char *vsmbserver,
-                          const char **dnssearch, const char *vdomainname,
-                          const char *tftp_server_name,
-                          Error **errp)
+/* QEMU's -netdev user with nothing set: 10.0.2.0/24 with the host at .2, a
+ * DNS server at .3 and the DHCP range from .15, and IPv6 on fec0::/64 */
+Slirp *net_init_slirp(const char *name, Error **errp)
 {
-    /* default settings according to historic slirp */
-    struct in_addr net  = { .s_addr = htonl(0x0a000200) }; /* 10.0.2.0 */
-    struct in_addr mask = { .s_addr = htonl(0xffffff00) }; /* 255.255.255.0 */
-    struct in_addr host = { .s_addr = htonl(0x0a000202) }; /* 10.0.2.2 */
-    struct in_addr dhcp = { .s_addr = htonl(0x0a00020f) }; /* 10.0.2.15 */
-    struct in_addr dns  = { .s_addr = htonl(0x0a000203) }; /* 10.0.2.3 */
-    struct in6_addr ip6_prefix;
-    struct in6_addr ip6_host;
-    struct in6_addr ip6_dns;
     SlirpConfig cfg = { 0 };
     NetClientState *nc;
     SlirpState *s;
-    char buf[20];
-    uint32_t addr;
-    int shift;
-    char *end;
-    struct slirp_config_str *config;
 
-    if (!ipv4 && (vnetwork || vhost || vnameserver)) {
-        error_setg(errp, "IPv4 disabled but netmask/host/dns provided");
-        return -1;
+    if (qemu_find_netdev(name)) {
+        error_setg(errp, "Duplicate ID '%s'", name);
+        return NULL;
     }
-
-    if (!ipv6 && (vprefix6 || vhost6 || vnameserver6)) {
-        error_setg(errp, "IPv6 disabled but prefix/host6/dns6 provided");
-        return -1;
-    }
-
-    if (!ipv4 && !ipv6) {
-        /* It doesn't make sense to disable both */
-        error_setg(errp, "IPv4 and IPv6 disabled");
-        return -1;
-    }
-
-    if (vnetwork) {
-        if (get_str_sep(buf, sizeof(buf), &vnetwork, '/') < 0) {
-            if (!inet_aton(vnetwork, &net)) {
-                error_setg(errp, "Failed to parse netmask");
-                return -1;
-            }
-            addr = ntohl(net.s_addr);
-            if (!(addr & 0x80000000)) {
-                mask.s_addr = htonl(0xff000000); /* class A */
-            } else if ((addr & 0xfff00000) == 0xac100000) {
-                mask.s_addr = htonl(0xfff00000); /* priv. 172.16.0.0/12 */
-            } else if ((addr & 0xc0000000) == 0x80000000) {
-                mask.s_addr = htonl(0xffff0000); /* class B */
-            } else if ((addr & 0xffff0000) == 0xc0a80000) {
-                mask.s_addr = htonl(0xffff0000); /* priv. 192.168.0.0/16 */
-            } else if ((addr & 0xffff0000) == 0xc6120000) {
-                mask.s_addr = htonl(0xfffe0000); /* tests 198.18.0.0/15 */
-            } else if ((addr & 0xe0000000) == 0xe0000000) {
-                mask.s_addr = htonl(0xffffff00); /* class C */
-            } else {
-                mask.s_addr = htonl(0xfffffff0); /* multicast/reserved */
-            }
-        } else {
-            if (!inet_aton(buf, &net)) {
-                error_setg(errp, "Failed to parse netmask");
-                return -1;
-            }
-            shift = strtol(vnetwork, &end, 10);
-            if (*end != '\0') {
-                if (!inet_aton(vnetwork, &mask)) {
-                    error_setg(errp,
-                               "Failed to parse netmask (trailing chars)");
-                    return -1;
-                }
-            } else if (shift < 4 || shift > 32) {
-                error_setg(errp,
-                           "Invalid netmask provided (must be in range 4-32)");
-                return -1;
-            } else {
-                mask.s_addr = htonl(0xffffffff << (32 - shift));
-            }
-        }
-        net.s_addr &= mask.s_addr;
-        host.s_addr = net.s_addr | (htonl(0x0202) & ~mask.s_addr);
-        dhcp.s_addr = net.s_addr | (htonl(0x020f) & ~mask.s_addr);
-        dns.s_addr  = net.s_addr | (htonl(0x0203) & ~mask.s_addr);
-    }
-
-    if (vhost && !inet_aton(vhost, &host)) {
-        error_setg(errp, "Failed to parse host");
-        return -1;
-    }
-    if ((host.s_addr & mask.s_addr) != net.s_addr) {
-        error_setg(errp, "Host doesn't belong to network");
-        return -1;
-    }
-
-    if (vnameserver && !inet_aton(vnameserver, &dns)) {
-        error_setg(errp, "Failed to parse DNS");
-        return -1;
-    }
-    if (restricted && (dns.s_addr & mask.s_addr) != net.s_addr) {
-        error_setg(errp, "DNS doesn't belong to network");
-        return -1;
-    }
-    if (dns.s_addr == host.s_addr) {
-        error_setg(errp, "DNS must be different from host");
-        return -1;
-    }
-
-    if (vdhcp_start && !inet_aton(vdhcp_start, &dhcp)) {
-        error_setg(errp, "Failed to parse DHCP start address");
-        return -1;
-    }
-    if ((dhcp.s_addr & mask.s_addr) != net.s_addr) {
-        error_setg(errp, "DHCP doesn't belong to network");
-        return -1;
-    }
-    if (dhcp.s_addr == host.s_addr || dhcp.s_addr == dns.s_addr) {
-        error_setg(errp, "DHCP must be different from host and DNS");
-        return -1;
-    }
-
-
-    if (!vprefix6) {
-        vprefix6 = "fec0::";
-    }
-    if (!inet_pton(AF_INET6, vprefix6, &ip6_prefix)) {
-        error_setg(errp, "Failed to parse IPv6 prefix");
-        return -1;
-    }
-
-    if (!vprefix6_len) {
-        vprefix6_len = 64;
-    }
-    if (vprefix6_len < 0 || vprefix6_len > 126) {
-        error_setg(errp,
-                   "Invalid IPv6 prefix provided "
-                   "(IPv6 prefix length must be between 0 and 126)");
-        return -1;
-    }
-
-    if (vhost6) {
-        if (!inet_pton(AF_INET6, vhost6, &ip6_host)) {
-            error_setg(errp, "Failed to parse IPv6 host");
-            return -1;
-        }
-        if (!in6_equal_net(&ip6_prefix, &ip6_host, vprefix6_len)) {
-            error_setg(errp, "IPv6 Host doesn't belong to network");
-            return -1;
-        }
-    } else {
-        ip6_host = ip6_prefix;
-        ip6_host.s6_addr[15] |= 2;
-    }
-
-    if (vnameserver6) {
-        if (!inet_pton(AF_INET6, vnameserver6, &ip6_dns)) {
-            error_setg(errp, "Failed to parse IPv6 DNS");
-            return -1;
-        }
-        if (restricted && !in6_equal_net(&ip6_prefix, &ip6_dns, vprefix6_len)) {
-            error_setg(errp, "IPv6 DNS doesn't belong to network");
-            return -1;
-        }
-    } else {
-        ip6_dns = ip6_prefix;
-        ip6_dns.s6_addr[15] |= 3;
-    }
-
-    if (vdomainname && !*vdomainname) {
-        error_setg(errp, "'domainname' parameter cannot be empty");
-        return -1;
-    }
-
-    if (vdomainname && strlen(vdomainname) > 255) {
-        error_setg(errp, "'domainname' parameter cannot exceed 255 bytes");
-        return -1;
-    }
-
-    if (vhostname && strlen(vhostname) > 255) {
-        error_setg(errp, "'vhostname' parameter cannot exceed 255 bytes");
-        return -1;
-    }
-
-    if (tftp_server_name && strlen(tftp_server_name) > 255) {
-        error_setg(errp, "'tftp-server-name' parameter cannot exceed 255 bytes");
-        return -1;
-    }
-
-    nc = qemu_new_net_client(&net_slirp_info, peer, model, name);
-
-    qemu_set_info_str(nc, "net=%s,restrict=%s", inet_ntoa(net),
-                      restricted ? "on" : "off");
-
+    nc = qemu_new_net_client(&net_slirp_info, NULL, "user", name);
     s = DO_UPCAST(SlirpState, nc, nc);
 
     cfg.version =
          SLIRP_CHECK_VERSION(4, 9, 0) ? 6 :
          SLIRP_CHECK_VERSION(4, 7, 0) ? 4 : 1;
-    cfg.restricted = restricted;
-    cfg.in_enabled = ipv4;
-    cfg.vnetwork = net;
-    cfg.vnetmask = mask;
-    cfg.vhost = host;
-    cfg.in6_enabled = ipv6;
-    cfg.vprefix_addr6 = ip6_prefix;
-    cfg.vprefix_len = vprefix6_len;
-    cfg.vhost6 = ip6_host;
-    cfg.vhostname = vhostname;
-    cfg.tftp_server_name = tftp_server_name;
-    cfg.tftp_path = tftp_export;
-    cfg.bootfile = bootfile;
-    cfg.vdhcp_start = dhcp;
-    cfg.vnameserver = dns;
-    cfg.vnameserver6 = ip6_dns;
-    cfg.vdnssearch = dnssearch;
-    cfg.vdomainname = vdomainname;
+    cfg.in_enabled = true;
+    cfg.vnetwork.s_addr = htonl(0x0a000200);
+    cfg.vnetmask.s_addr = htonl(0xffffff00);
+    cfg.vhost.s_addr = htonl(0x0a000202);
+    cfg.vnameserver.s_addr = htonl(0x0a000203);
+    cfg.vdhcp_start.s_addr = htonl(0x0a00020f);
+    cfg.in6_enabled = true;
+    cfg.vprefix_addr6.s6_addr[0] = 0xfe;
+    cfg.vprefix_addr6.s6_addr[1] = 0xc0;
+    cfg.vprefix_len = 64;
+    cfg.vhost6 = cfg.vprefix_addr6;
+    cfg.vhost6.s6_addr[15] = 2;
+    cfg.vnameserver6 = cfg.vprefix_addr6;
+    cfg.vnameserver6.s6_addr[15] = 3;
     s->slirp = slirp_new(&cfg, &slirp_cb, s);
-    QTAILQ_INSERT_TAIL(&slirp_stacks, s, entry);
 
     /*
-     * Make sure the current bitstream version of slirp is 4, to avoid
-     * QEMU migration incompatibilities, if upstream slirp bumped the
-     * version.
-     *
-     * FIXME: use bitfields of features? teach libslirp to save with
-     * specific version?
+     * Make sure the current bitstream version of slirp is 4: the version is
+     * in the saved states.
      */
     g_assert(slirp_state_version() == 4);
     register_savevm_live("slirp", VMSTATE_INSTANCE_ID_ANY,
@@ -657,396 +383,15 @@ static int net_slirp_init(NetClientState *peer, const char *model,
 
     s->poll_notifier.notify = net_slirp_poll_notify;
     main_loop_poll_add_notifier(&s->poll_notifier);
-
-    for (config = slirp_configs; config; config = config->next) {
-        if (config->flags & SLIRP_CFG_HOSTFWD) {
-            if (slirp_hostfwd(s, config->str, errp) < 0) {
-                goto error;
-            }
-        } else {
-            if (slirp_guestfwd(s, config->str, errp) < 0) {
-                goto error;
-            }
-        }
-    }
-
-    s->exit_notifier.notify = slirp_smb_exit;
-    qemu_add_exit_notifier(&s->exit_notifier);
-    return 0;
-
-error:
-    qemu_del_net_client(nc);
-    return -1;
-}
-
-static SlirpState *slirp_lookup(const char *id)
-{
-    if (id) {
-        NetClientState *nc = qemu_find_netdev(id);
-        if (!nc || strcmp(nc->model, "user")) {
-            return NULL;
-        }
-        return DO_UPCAST(SlirpState, nc, nc);
-    }
-    return QTAILQ_FIRST(&slirp_stacks);
-}
-
-void *slirp_get_state_from_netdev(const char *id)
-{
-    SlirpState *s = slirp_lookup(id);
-    if (!s) return NULL;
     return s->slirp;
 }
 
-static int slirp_hostfwd(SlirpState *s, const char *redir_str, Error **errp)
+Slirp *net_slirp_find(const char *name)
 {
-    union {
-        struct sockaddr_in in;
-#if !defined(WIN32) && SLIRP_CHECK_VERSION(4, 7, 0)
-        struct sockaddr_un un;
-#endif
-    } host_addr = {0};
+    NetClientState *nc = qemu_find_netdev(name);
 
-    struct sockaddr_in guest_addr = {
-        .sin_family = AF_INET,
-        .sin_addr = {
-            .s_addr = 0,
-        },
-    };
-    int err;
-    int host_port, guest_port;
-    const char *p;
-    char buf[256];
-    int is_udp = 0;
-#if !defined(WIN32) && SLIRP_CHECK_VERSION(4, 7, 0)
-    int is_unix = 0;
-#endif
-    const char *end;
-    const char *fail_reason = "Unknown reason";
-    socklen_t host_addr_size;
-
-    p = redir_str;
-    if (!p || get_str_sep(buf, sizeof(buf), &p, ':') < 0) {
-        fail_reason = "No : separators";
-        goto fail_syntax;
-    }
-    if (!strcmp(buf, "tcp") || buf[0] == '\0') {
-        is_udp = 0;
-    } else if (!strcmp(buf, "udp")) {
-        is_udp = 1;
-    }
-#if !defined(WIN32) && SLIRP_CHECK_VERSION(4, 7, 0)
-    else if (!strcmp(buf, "unix")) {
-        is_unix = 1;
-    }
-#endif
-    else {
-        fail_reason = "Bad protocol name";
-        goto fail_syntax;
-    }
-
-#if !defined(WIN32) && SLIRP_CHECK_VERSION(4, 7, 0)
-    if (is_unix) {
-        if (get_str_sep(buf, sizeof(buf), &p, '-') < 0) {
-            fail_reason = "Missing - separator";
-            goto fail_syntax;
-        }
-        if (buf[0] == '\0') {
-            fail_reason = "Missing unix socket path";
-            goto fail_syntax;
-        }
-        if (buf[0] != '/') {
-            fail_reason = "unix socket path must be absolute";
-            goto fail_syntax;
-        }
-
-        size_t path_len = strlen(buf);
-        if (path_len > sizeof(host_addr.un.sun_path) - 1) {
-            fail_reason = "Unix socket path is too long";
-            goto fail_syntax;
-        }
-
-        struct stat st;
-        if (stat(buf, &st) == 0) {
-            if (!S_ISSOCK(st.st_mode)) {
-                fail_reason = "file exists and it's not unix socket";
-                goto fail_syntax;
-            }
-
-            if (unlink(buf) < 0) {
-                error_setg_errno(errp, errno, "Failed to unlink '%s'", buf);
-                goto fail_syntax;
-            }
-        }
-        host_addr.un.sun_family = AF_UNIX;
-        memcpy(host_addr.un.sun_path, buf, path_len);
-        host_addr_size = sizeof(host_addr.un);
-    } else
-#endif
-    {
-        host_addr.in.sin_family = AF_INET;
-        host_addr.in.sin_addr.s_addr = INADDR_ANY;
-
-        if (get_str_sep(buf, sizeof(buf), &p, ':') < 0) {
-            fail_reason = "Missing : separator";
-            goto fail_syntax;
-        }
-
-        if (buf[0] != '\0' && !inet_aton(buf, &host_addr.in.sin_addr)) {
-            fail_reason = "Bad host address";
-            goto fail_syntax;
-        }
-
-        if (get_str_sep(buf, sizeof(buf), &p, '-') < 0) {
-            fail_reason = "Bad host port separator";
-            goto fail_syntax;
-        }
-
-        err = qemu_strtoi(buf, &end, 0, &host_port);
-        if (err || host_port < 0 || host_port > 65535) {
-            fail_reason = "Bad host port";
-            goto fail_syntax;
-        }
-
-        host_addr.in.sin_port = htons(host_port);
-        host_addr_size = sizeof(host_addr.in);
-    }
-
-    if (get_str_sep(buf, sizeof(buf), &p, ':') < 0) {
-        fail_reason = "Missing guest address";
-        goto fail_syntax;
-    }
-    if (buf[0] != '\0' && !inet_aton(buf, &guest_addr.sin_addr)) {
-        fail_reason = "Bad guest address";
-        goto fail_syntax;
-    }
-
-    err = qemu_strtoi(p, &end, 0, &guest_port);
-    if (err || guest_port < 1 || guest_port > 65535) {
-        fail_reason = "Bad guest port";
-        goto fail_syntax;
-    }
-    guest_addr.sin_port = htons(guest_port);
-
-#if SLIRP_CHECK_VERSION(4, 5, 0)
-    err = slirp_add_hostxfwd(s->slirp,
-            (struct sockaddr *) &host_addr, host_addr_size,
-            (struct sockaddr *) &guest_addr, sizeof(guest_addr),
-            is_udp ? SLIRP_HOSTFWD_UDP : 0);
-#else
-    (void) host_addr_size;
-    err = slirp_add_hostfwd(s->slirp, is_udp,
-            host_addr.in.sin_addr, host_port,
-            guest_addr.sin_addr, guest_port);
-#endif
-
-    if (err < 0) {
-        error_setg(errp, "Could not set up host forwarding rule '%s'",
-                   redir_str);
-        return -1;
-    }
-    return 0;
-
- fail_syntax:
-    error_setg(errp, "Invalid host forwarding rule '%s' (%s)", redir_str,
-               fail_reason);
-    return -1;
-}
-
-
-static int guestfwd_can_read(void *opaque)
-{
-    struct GuestFwd *fwd = opaque;
-    return slirp_socket_can_recv(fwd->slirp, fwd->server, fwd->port);
-}
-
-static void guestfwd_read(void *opaque, const uint8_t *buf, int size)
-{
-    struct GuestFwd *fwd = opaque;
-    slirp_socket_recv(fwd->slirp, fwd->server, fwd->port, buf, size);
-}
-
-static ssize_t guestfwd_write(const void *buf, size_t len, void *chr)
-{
-    return qemu_chr_fe_write_all(chr, buf, len);
-}
-
-static int slirp_guestfwd(SlirpState *s, const char *config_str, Error **errp)
-{
-    /* TODO: IPv6 */
-    struct in_addr server = { .s_addr = 0 };
-    struct GuestFwd *fwd;
-    const char *p;
-    char buf[128];
-    char *end;
-    int port;
-
-    p = config_str;
-    if (get_str_sep(buf, sizeof(buf), &p, ':') < 0) {
-        goto fail_syntax;
-    }
-    if (strcmp(buf, "tcp") && buf[0] != '\0') {
-        goto fail_syntax;
-    }
-    if (get_str_sep(buf, sizeof(buf), &p, ':') < 0) {
-        goto fail_syntax;
-    }
-    if (buf[0] != '\0' && !inet_aton(buf, &server)) {
-        goto fail_syntax;
-    }
-    if (get_str_sep(buf, sizeof(buf), &p, '-') < 0) {
-        goto fail_syntax;
-    }
-    port = strtol(buf, &end, 10);
-    if (*end != '\0' || port < 1 || port > 65535) {
-        goto fail_syntax;
-    }
-
-    snprintf(buf, sizeof(buf), "guestfwd.tcp.%d", port);
-
-    if (g_str_has_prefix(p, "cmd:")) {
-        if (slirp_add_exec(s->slirp, &p[4], &server, port) < 0) {
-            error_setg(errp, "Conflicting/invalid host:port in guest "
-                       "forwarding rule '%s'", config_str);
-            return -1;
-        }
-    } else {
-        Error *err = NULL;
-        /*
-         * FIXME: sure we want to support implicit
-         * muxed monitors here?
-         */
-        Chardev *chr = qemu_chr_new(buf, p, NULL);
-
-        if (!chr) {
-            error_setg(errp, "Could not open guest forwarding device '%s'",
-                       buf);
-            return -1;
-        }
-
-        fwd = g_new(struct GuestFwd, 1);
-        qemu_chr_fe_init(&fwd->hd, chr, &err);
-        if (err) {
-            error_propagate(errp, err);
-            object_unparent(OBJECT(chr));
-            g_free(fwd);
-            return -1;
-        }
-
-        if (slirp_add_guestfwd(s->slirp, guestfwd_write, &fwd->hd,
-                               &server, port) < 0) {
-            error_setg(errp, "Conflicting/invalid host:port in guest "
-                       "forwarding rule '%s'", config_str);
-            qemu_chr_fe_deinit(&fwd->hd, true);
-            g_free(fwd);
-            return -1;
-        }
-        fwd->server = server;
-        fwd->port = port;
-        fwd->slirp = s->slirp;
-
-        qemu_chr_fe_set_handlers(&fwd->hd, guestfwd_can_read, guestfwd_read,
-                                 NULL, NULL, fwd, NULL, true);
-        s->fwd = g_slist_append(s->fwd, fwd);
-    }
-    return 0;
-
- fail_syntax:
-    error_setg(errp, "Invalid guest forwarding rule '%s'", config_str);
-    return -1;
-}
-
-static void
-net_init_slirp_configs(const StringList *fwd, int flags)
-{
-    while (fwd) {
-        struct slirp_config_str *config;
-
-        config = g_malloc0(sizeof(*config));
-        pstrcpy(config->str, sizeof(config->str), fwd->value->str);
-        config->flags = flags;
-        config->next = slirp_configs;
-        slirp_configs = config;
-
-        fwd = fwd->next;
-    }
-}
-
-static const char **slirp_dnssearch(const StringList *dnsname)
-{
-    const StringList *c = dnsname;
-    size_t i = 0, num_opts = 0;
-    const char **ret;
-
-    while (c) {
-        num_opts++;
-        c = c->next;
-    }
-
-    if (num_opts == 0) {
+    if (!nc || nc->info != &net_slirp_info) {
         return NULL;
     }
-
-    ret = g_malloc((num_opts + 1) * sizeof(*ret));
-    c = dnsname;
-    while (c) {
-        ret[i++] = c->value->str;
-        c = c->next;
-    }
-    ret[i] = NULL;
-    return ret;
-}
-
-int net_init_slirp(const Netdev *netdev, const char *name,
-                   NetClientState *peer, Error **errp)
-{
-    struct slirp_config_str *config;
-    char *vnet;
-    int ret;
-    const NetdevUserOptions *user;
-    const char **dnssearch;
-    bool ipv4 = true, ipv6 = true;
-
-    assert(netdev->type == NET_CLIENT_DRIVER_USER);
-    user = &netdev->u.user;
-
-    if ((user->has_ipv6 && user->ipv6 && !user->has_ipv4) ||
-        (user->has_ipv4 && !user->ipv4)) {
-        ipv4 = 0;
-    }
-    if ((user->has_ipv4 && user->ipv4 && !user->has_ipv6) ||
-        (user->has_ipv6 && !user->ipv6)) {
-        ipv6 = 0;
-    }
-
-    vnet = user->net ? g_strdup(user->net) :
-           user->ip  ? g_strdup_printf("%s/24", user->ip) :
-           NULL;
-
-    dnssearch = slirp_dnssearch(user->dnssearch);
-
-    /* all optional fields are initialized to "all bits zero" */
-
-    net_init_slirp_configs(user->hostfwd, SLIRP_CFG_HOSTFWD);
-    net_init_slirp_configs(user->guestfwd, 0);
-
-    ret = net_slirp_init(peer, "user", name, user->q_restrict,
-                         ipv4, vnet, user->host,
-                         ipv6, user->ipv6_prefix, user->ipv6_prefixlen,
-                         user->ipv6_host, user->hostname, user->tftp,
-                         user->bootfile, user->dhcpstart,
-                         user->dns, user->ipv6_dns, user->smb,
-                         user->smbserver, dnssearch, user->domainname,
-                         user->tftp_server_name, errp);
-
-    while (slirp_configs) {
-        config = slirp_configs;
-        slirp_configs = config->next;
-        g_free(config);
-    }
-
-    g_free(vnet);
-    g_free(dnssearch);
-
-    return ret;
+    return DO_UPCAST(SlirpState, nc, nc)->slirp;
 }

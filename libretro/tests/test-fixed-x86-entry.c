@@ -22,7 +22,6 @@ typedef struct {CPUX86State env;bool halted;} CPUState;
 #define cpu_env(cpu) (&(cpu)->env)
 #define CC_SRC env->cc_src
 #define CC_OP env->cc_op
-static bool tcg_enabled(void){return true;}
 static uint32_t cpu_cc_compute_all(CPUX86State *env){return (env->cc_op==CC_OP_EFLAGS?env->cc_src:(env->cc_src^env->cc_dst^env->cc_src2))&CC_MASK;}
 static CPUState *current_cpu;
 #define SET_current_cpu(cpu) (current_cpu=(cpu))

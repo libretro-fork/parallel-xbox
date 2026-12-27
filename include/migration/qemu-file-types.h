@@ -30,21 +30,12 @@ int qemu_file_get_error(QEMUFile *f);
 void qemu_put_buffer(QEMUFile *f, const uint8_t *buf, size_t size);
 void qemu_put_byte(QEMUFile *f, int v);
 
-#define qemu_put_sbyte qemu_put_byte
-
 void qemu_put_be16(QEMUFile *f, unsigned int v);
 void qemu_put_be32(QEMUFile *f, unsigned int v);
 void qemu_put_be64(QEMUFile *f, uint64_t v);
 size_t qemu_get_buffer(QEMUFile *f, uint8_t *buf, size_t size);
 
 int qemu_get_byte(QEMUFile *f);
-
-static inline unsigned int qemu_get_ubyte(QEMUFile *f)
-{
-    return (unsigned int)qemu_get_byte(f);
-}
-
-#define qemu_get_sbyte qemu_get_byte
 
 unsigned int qemu_get_be16(QEMUFile *f);
 unsigned int qemu_get_be32(QEMUFile *f);
@@ -90,12 +81,6 @@ static inline void qemu_get_8s(QEMUFile *f, uint8_t *pv)
     *pv = qemu_get_byte(f);
 }
 
-/* Signed versions for type safety */
-static inline void qemu_put_sbe16(QEMUFile *f, int v)
-{
-    qemu_put_be16(f, (unsigned int)v);
-}
-
 static inline void qemu_put_sbe32(QEMUFile *f, int v)
 {
     qemu_put_be32(f, (unsigned int)v);
@@ -104,11 +89,6 @@ static inline void qemu_put_sbe32(QEMUFile *f, int v)
 static inline void qemu_put_sbe64(QEMUFile *f, int64_t v)
 {
     qemu_put_be64(f, (uint64_t)v);
-}
-
-static inline int qemu_get_sbe16(QEMUFile *f)
-{
-    return (int)qemu_get_be16(f);
 }
 
 static inline int qemu_get_sbe32(QEMUFile *f)
@@ -162,17 +142,5 @@ static inline void qemu_get_sbe64s(QEMUFile *f, int64_t *pv)
 }
 
 size_t qemu_get_counted_string(QEMUFile *f, char buf[256]);
-
-/**
- * migration_rate_exceeded: Check if we have exceeded rate for this interval
- *
- * Checks if we have already transferred more data that we are allowed
- * in the current interval.
- *
- * @f: QEMUFile used for main migration channel
- *
- * Returns if we should stop sending data for this interval.
- */
-bool migration_rate_exceeded(QEMUFile *f);
 
 #endif

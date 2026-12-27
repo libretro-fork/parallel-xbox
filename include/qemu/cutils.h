@@ -8,7 +8,6 @@
  * Return an IEC binary prefix (Ki, Mi, etc.) corresponding
  * to the given exponent of 2.
  */
-const char *iec_binary_prefix(unsigned int exp2);
 
 /**
  * pstrcpy:
@@ -101,33 +100,10 @@ static inline const char *qemu_strchrnul(const char *s, int c)
 const char *qemu_strchrnul(const char *s, int c);
 #endif
 time_t mktimegm(struct tm *tm);
-int qemu_parse_fd(const char *param);
-int qemu_strtoi(const char *nptr, const char **endptr, int base,
-                int *result);
 int qemu_strtoui(const char *nptr, const char **endptr, int base,
                  unsigned int *result);
 int qemu_strtol(const char *nptr, const char **endptr, int base,
                 long *result);
-int qemu_strtoul(const char *nptr, const char **endptr, int base,
-                 unsigned long *result);
-int qemu_strtoi64(const char *nptr, const char **endptr, int base,
-                  int64_t *result);
-int qemu_strtou64(const char *nptr, const char **endptr, int base,
-                  uint64_t *result);
-int qemu_strtod(const char *nptr, const char **endptr, double *result);
-int qemu_strtod_finite(const char *nptr, const char **endptr, double *result);
-
-int parse_uint(const char *s, const char **endptr, int base, uint64_t *value);
-int parse_uint_full(const char *s, int base, uint64_t *value);
-
-int qemu_strtosz(const char *nptr, const char **end, uint64_t *result);
-int qemu_strtosz_MiB(const char *nptr, const char **end, uint64_t *result);
-int qemu_strtosz_metric(const char *nptr, const char **end, uint64_t *result);
-
-char *size_to_str(uint64_t val);
-
-/* used to print char* safely */
-#define STR_OR_NULL(str) ((str) ? (str) : "null")
 
 /*
  * Check if a buffer is all zeroes.
@@ -166,7 +142,6 @@ static inline bool buffer_is_zero(const void *buf, size_t len)
  * Input is limited to 14-bit numbers
  */
 
-
 /**
  * qemu_pstrcmp0:
  * @str1: a non-NULL pointer to a C string (*str1 can be NULL)
@@ -177,12 +152,10 @@ static inline bool buffer_is_zero(const void *buf, size_t len)
  * Returns: an integer less than, equal to, or greater than zero, if
  * *str1 is <, == or > than *str2.
  */
-int qemu_pstrcmp0(const char **str1, const char **str2);
 
 /* Find program directory, and save it for later usage with
  * get_relocated_path().
  * Try OS specific API first, if not working, parse from argv0. */
-void qemu_init_exec_dir(const char *argv0);
 
 /**
  * get_relocated_path:
@@ -206,11 +179,5 @@ void qemu_init_exec_dir(const char *argv0);
  *
  * The returned string should be freed by the caller.
  */
-char *get_relocated_path(const char *dir);
-
-static inline const char *yes_no(bool b)
-{
-     return b ? "yes" : "no";
-}
 
 #endif

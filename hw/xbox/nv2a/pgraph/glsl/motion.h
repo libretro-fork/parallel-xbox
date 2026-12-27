@@ -5,8 +5,8 @@
  */
 #ifndef HW_XBOX_NV2A_PGRAPH_GLSL_MOTION_H
 #define HW_XBOX_NV2A_PGRAPH_GLSL_MOTION_H
-
 #include "qemu/mstring.h"
+
 
 enum {
     PGRAPH_MOTION_VERTEX,

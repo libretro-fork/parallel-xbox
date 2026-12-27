@@ -121,8 +121,6 @@ ssize_t iov_send_recv_with_flags(int sockfd, int sockflags,
  */
 ssize_t iov_send_recv(int sockfd, const struct iovec *iov, unsigned iov_cnt,
                       size_t offset, size_t bytes, bool do_send);
-#define iov_recv(sockfd, iov, iov_cnt, offset, bytes) \
-  iov_send_recv(sockfd, iov, iov_cnt, offset, bytes, false)
 #define iov_send(sockfd, iov, iov_cnt, offset, bytes) \
   iov_send_recv(sockfd, iov, iov_cnt, offset, bytes, true)
 
@@ -143,8 +141,6 @@ unsigned iov_copy(struct iovec *dst_iov, unsigned int dst_iov_cnt,
  * The number of bytes actually discarded is returned.  This number may be
  * smaller than requested if the vector is too small.
  */
-size_t iov_discard_front(struct iovec **iov, unsigned int *iov_cnt,
-                         size_t bytes);
 size_t iov_discard_back(struct iovec *iov, unsigned int *iov_cnt,
                         size_t bytes);
 
@@ -158,8 +154,6 @@ typedef struct {
  * Undoable versions of iov_discard_front() and iov_discard_back(). Use
  * iov_discard_undo() to reset to the state before the discard operations.
  */
-size_t iov_discard_front_undoable(struct iovec **iov, unsigned int *iov_cnt,
-                                  size_t bytes, IOVDiscardUndo *undo);
 size_t iov_discard_back_undoable(struct iovec *iov, unsigned int *iov_cnt,
                                  size_t bytes, IOVDiscardUndo *undo);
 

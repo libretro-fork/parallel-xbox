@@ -55,11 +55,8 @@
 #include "qemu/main-loop.h"
 #include "qemu/memalign.h"
 #include "qemu/queue.h"
-#include "qemu/job.h"
 #include "block/aio.h"
 #include "block/block.h"
-#include "block/block_int-io.h"
-#include "block/snapshot.h"
 #include "block/libretro-disk.h"
 #include "block/libretro-disk-deferred.h"
 #include "block/libretro-disk-view.h"
@@ -73,8 +70,6 @@
 #include "hw/core/cpu.h"
 #include "system/libretro-vcpu.h"
 #include "system/memory.h"
-#include "migration/misc.h"
-#include "migration/migration.h"
 
 #include <libretro.h>
 
@@ -142,7 +137,6 @@ struct BlockBackend {
     LRMedium m;
     bool wce;
     bool error_logged;
-    BlockdevOnError on_read_error, on_write_error;
     retro_atomic_64_t guest_write_generation;
     int in_flight;
     int refcnt;
@@ -715,8 +709,6 @@ static BlockBackend *lr_disk_alloc(void)
     retro_atomic_store_relaxed_64(&blk->guest_write_generation, 0);
     blk->refcnt = 1;
     blk->wce = true;
-    blk->on_read_error = BLOCKDEV_ON_ERROR_REPORT;
-    blk->on_write_error = BLOCKDEV_ON_ERROR_ENOSPC;
     for (int i = 0; i < LR_DISK_REQS; i++) {
         blk->req[i].blk = blk;
         blk->req[i].common.aiocb_info = &lr_disk_aiocb_info;
@@ -1199,17 +1191,6 @@ int bdrv_flush_all(void)
 
 static void lr_disk_close_chd(BlockBackend *blk);
 
-void bdrv_close_all(void)
-{
-    BlockBackend *blk;
-
-    lr_disk_close_async_media();
-    bdrv_drain_all();
-    QTAILQ_FOREACH(blk, &lr_disks, link) {
-        lr_medium_close(&blk->m);
-    }
-}
-
 /* Content shutdown: device retirement first, then join its storage owner.
  * A reset/state load only abandons requests and keeps the source alive. */
 static void lr_disk_close_chd(BlockBackend *blk)
@@ -1246,10 +1227,6 @@ void lr_disk_sync_all(void)
     }
 }
 
-void bdrv_init_with_whitelist(void)
-{
-}
-
 /* the whole request now, as the devices' set-up and the core ask */
 int blk_pread(BlockBackend *blk, int64_t offset, int64_t bytes, void *buf,
               BdrvRequestFlags flags)
@@ -1258,26 +1235,6 @@ int blk_pread(BlockBackend *blk, int64_t offset, int64_t bytes, void *buf,
 
     qemu_iovec_init_buf(&qiov, buf, bytes);
     return lr_disk_rw(blk, offset, &qiov, false);
-}
-
-int blk_pwrite(BlockBackend *blk, int64_t offset, int64_t bytes,
-               const void *buf, BdrvRequestFlags flags)
-{
-    QEMUIOVector qiov;
-
-    qemu_iovec_init_buf(&qiov, (void *)buf, bytes);
-    return lr_disk_rw(blk, offset, &qiov, true);
-}
-
-int blk_pwrite_zeroes(BlockBackend *blk, int64_t offset, int64_t bytes,
-                      BdrvRequestFlags flags)
-{
-    return lr_disk_zero(blk, offset, bytes);
-}
-
-int blk_flush(BlockBackend *blk)
-{
-    return 0;
 }
 
 void *blk_blockalign(BlockBackend *blk, size_t size)
@@ -1304,20 +1261,8 @@ BlockBackend *blk_by_name(const char *name)
     return NULL;
 }
 
-BlockBackend *blk_by_dev(void *dev)
-{
-    BlockBackend *blk;
-
-    QTAILQ_FOREACH(blk, &lr_disks, link) {
-        if (blk->dev == dev) {
-            return blk;
-        }
-    }
-    return NULL;
-}
-
 /* an empty drive the IDE makes itself (a CD drive with no -drive) */
-BlockBackend *blk_new(AioContext *ctx, uint64_t perm, uint64_t shared_perm)
+BlockBackend *blk_new(void)
 {
     return lr_disk_alloc();
 }
@@ -1345,15 +1290,6 @@ int blk_attach_dev(BlockBackend *blk, DeviceState *dev)
     return 0;
 }
 
-void blk_detach_dev(BlockBackend *blk, DeviceState *dev)
-{
-    assert(blk->dev == dev);
-    blk->dev = NULL;
-    blk->dev_ops = NULL;
-    blk->dev_opaque = NULL;
-    blk_unref(blk);
-}
-
 void blk_set_dev_ops(BlockBackend *blk, const BlockDevOps *ops, void *opaque)
 {
     blk->dev_ops = ops;
@@ -1368,12 +1304,6 @@ bool blk_dev_is_tray_open(BlockBackend *blk)
 DriveInfo *blk_legacy_dinfo(BlockBackend *blk)
 {
     return blk->dinfo;
-}
-
-DriveInfo *blk_set_legacy_dinfo(BlockBackend *blk, DriveInfo *dinfo)
-{
-    assert(!blk->dinfo);
-    return blk->dinfo = dinfo;
 }
 
 BlockBackend *blk_by_legacy_dinfo(DriveInfo *dinfo)
@@ -1418,22 +1348,6 @@ bool blk_is_writable(BlockBackend *blk)
     return blk->m.writable;
 }
 
-bool blk_supports_write_perm(BlockBackend *blk)
-{
-    return blk->m.kind == LR_MEDIUM_NONE || blk->m.writable;
-}
-
-int blk_set_perm(BlockBackend *blk, uint64_t perm, uint64_t shared_perm,
-                 Error **errp)
-{
-    if ((perm & BLK_PERM_WRITE) && blk->m.kind != LR_MEDIUM_NONE &&
-        !blk->m.writable) {
-        error_setg(errp, "%s is read only", blk_name(blk));
-        return -EPERM;
-    }
-    return 0;
-}
-
 int64_t blk_getlength(BlockBackend *blk)
 {
     return blk->m.kind == LR_MEDIUM_NONE ? -ENOMEDIUM : blk->m.length;
@@ -1443,11 +1357,6 @@ void blk_get_geometry(BlockBackend *blk, uint64_t *nb_sectors_ptr)
 {
     *nb_sectors_ptr = blk->m.kind == LR_MEDIUM_NONE ? 0 :
                       (uint64_t)blk->m.length >> BDRV_SECTOR_BITS;
-}
-
-int blk_probe_blocksizes(BlockBackend *blk, BlockSizes *bsz)
-{
-    return -ENOTSUP;
 }
 
 int blk_probe_geometry(BlockBackend *blk, HDGeometry *geo)
@@ -1465,37 +1374,13 @@ void blk_set_enable_write_cache(BlockBackend *blk, bool wce)
     blk->wce = wce;
 }
 
-void blk_set_on_error(BlockBackend *blk, BlockdevOnError on_read_error,
-                      BlockdevOnError on_write_error)
-{
-    blk->on_read_error = on_read_error;
-    blk->on_write_error = on_write_error;
-}
-
-BlockdevOnError blk_get_on_error(BlockBackend *blk, bool is_read)
-{
-    return is_read ? blk->on_read_error : blk->on_write_error;
-}
-
-BlockErrorAction blk_get_error_action(BlockBackend *blk, bool is_read,
-                                      int error)
-{
-    return blk_get_on_error(blk, is_read) == BLOCKDEV_ON_ERROR_IGNORE ?
-           BLOCK_ERROR_ACTION_IGNORE : BLOCK_ERROR_ACTION_REPORT;
-}
-
-void blk_error_action(BlockBackend *blk, BlockErrorAction action,
-                      bool is_read, int error)
+void blk_report_error(BlockBackend *blk, bool is_read, int error)
 {
     if (!blk->error_logged) {
         blk->error_logged = true;
         error_report("%s: %s failed: %s", blk_name(blk),
                      is_read ? "a read" : "a write", strerror(error));
     }
-}
-
-void blk_iostatus_enable(BlockBackend *blk)
-{
 }
 
 /* Save states only need to detect completed guest writes since their save.
@@ -1510,11 +1395,6 @@ uint64_t blk_get_guest_write_generation(BlockBackend *blk)
     return (uint64_t)retro_atomic_load_relaxed_64(&blk->guest_write_generation);
 }
 
-AioContext *blk_get_aio_context(BlockBackend *blk)
-{
-    return qemu_get_aio_context();
-}
-
 /* the host's drive's lock and eject: an image has none */
 void blk_lock_medium(BlockBackend *blk, bool locked)
 {
@@ -1524,195 +1404,4 @@ void blk_eject(BlockBackend *blk, bool eject_flag)
 {
 }
 
-/* No block nodes: a drive is its medium. The drive property's paths for
- * nodes (hw/core/qdev-properties-system.c) find none. */
-BlockDriverState *blk_bs(BlockBackend *blk)
-{
-    return NULL;
-}
-
-BlockDriverState *bdrv_lookup_bs(const char *device, const char *node_name,
-                                 Error **errp)
-{
-    error_setg(errp, "no block node '%s'", node_name ? node_name : device);
-    return NULL;
-}
-
-const char *bdrv_get_node_name(const BlockDriverState *bs)
-{
-    return "";
-}
-
-AioContext *bdrv_get_aio_context(BlockDriverState *bs)
-{
-    return qemu_get_aio_context();
-}
-
-int blk_insert_bs(BlockBackend *blk, BlockDriverState *bs, Error **errp)
-{
-    error_setg(errp, "no block nodes in the core");
-    return -ENOTSUP;
-}
-
-int blk_replace_bs(BlockBackend *blk, BlockDriverState *new_bs, Error **errp)
-{
-    error_setg(errp, "no block nodes in the core");
-    return -ENOTSUP;
-}
-
-void blockdev_auto_del(BlockBackend *blk)
-{
-}
-
-/* every byte data: what hw/block/block.c's read of a whole backend asks */
-int bdrv_block_status(BlockDriverState *bs, int64_t offset, int64_t bytes,
-                      int64_t *pnum, int64_t *map, BlockDriverState **file)
-{
-    *pnum = bytes;
-    return BDRV_BLOCK_DATA;
-}
-
-/* The core makes its drives itself (system/vl.c); -drive is refused */
-void override_max_devs(BlockInterfaceType type, int max_devs)
-{
-}
-
-void drive_check_orphaned(void)
-{
-}
-
-QemuOpts *drive_add(BlockInterfaceType type, int index, const char *file,
-                    const char *optstr)
-{
-    error_report("-drive and its kin are not taken by the libretro core");
-    return NULL;
-}
-
-DriveInfo *drive_new(QemuOpts *all_opts, BlockInterfaceType block_default_type,
-                     Error **errp)
-{
-    error_setg(errp, "-drive is not taken by the libretro core");
-    return NULL;
-}
-
 /* ---- what the rest of QEMU asks of a block layer ------------------------ */
-
-/* Snapshots in the disks (savevm, loadvm): the core's states are its own
- * (ui/libretro-state.c), and its images keep none */
-bool bdrv_all_can_snapshot(bool has_devices, strList *devices, Error **errp)
-{
-    error_setg(errp, "the libretro core keeps no snapshots in its disks");
-    return false;
-}
-
-int bdrv_all_delete_snapshot(const char *name, bool has_devices,
-                             strList *devices, Error **errp)
-{
-    return 0;
-}
-
-int bdrv_all_goto_snapshot(const char *name, bool has_devices,
-                           strList *devices, Error **errp)
-{
-    error_setg(errp, "the libretro core keeps no snapshots in its disks");
-    return -ENOTSUP;
-}
-
-int bdrv_all_has_snapshot(const char *name, bool has_devices,
-                          strList *devices, Error **errp)
-{
-    return 0;
-}
-
-int bdrv_all_create_snapshot(QEMUSnapshotInfo *sn, BlockDriverState *vm_state_bs,
-                             uint64_t vm_state_size, bool has_devices,
-                             strList *devices, Error **errp)
-{
-    error_setg(errp, "the libretro core keeps no snapshots in its disks");
-    return -ENOTSUP;
-}
-
-BlockDriverState *bdrv_all_find_vmstate_bs(const char *vmstate_bs,
-                                           bool has_devices, strList *devices,
-                                           Error **errp)
-{
-    error_setg(errp, "the libretro core keeps no snapshots in its disks");
-    return NULL;
-}
-
-int bdrv_snapshot_find(BlockDriverState *bs, QEMUSnapshotInfo *sn_info,
-                       const char *name)
-{
-    return -ENOENT;
-}
-
-int bdrv_snapshot_list(BlockDriverState *bs, QEMUSnapshotInfo **psn_info)
-{
-    *psn_info = NULL;
-    return 0;
-}
-
-/* Migration: the images are never handed to another process */
-bool migration_block_activate(Error **errp)
-{
-    return true;
-}
-
-bool migration_block_inactivate(void)
-{
-    return true;
-}
-
-void dirty_bitmap_mig_init(void)
-{
-}
-
-void dirty_bitmap_mig_before_vm_start(void)
-{
-}
-
-void dirty_bitmap_mig_cancel_outgoing(void)
-{
-}
-
-void dirty_bitmap_mig_cancel_incoming(void)
-{
-}
-
-bool check_dirty_bitmap_mig_alias_map(const BitmapMigrationNodeAliasList *bbm,
-                                      Error **errp)
-{
-    if (bbm) {
-        error_setg(errp, "the libretro core has no dirty bitmaps to migrate");
-        return false;
-    }
-    return true;
-}
-
-/* Jobs (the block jobs, QMP's snapshot-save and -load): none run */
-void *job_create(const char *job_id, const JobDriver *driver, JobTxn *txn,
-                 AioContext *ctx, int flags, BlockCompletionFunc *cb,
-                 void *opaque, Error **errp)
-{
-    error_setg(errp, "the libretro core runs no jobs");
-    return NULL;
-}
-
-void job_start(Job *job)
-{
-    abort();
-}
-
-void job_progress_update(Job *job, uint64_t done)
-{
-    abort();
-}
-
-void job_progress_set_remaining(Job *job, uint64_t remaining)
-{
-    abort();
-}
-
-void job_cancel_sync_all(void)
-{
-}

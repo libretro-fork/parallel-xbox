@@ -6,9 +6,8 @@
 #include "qemu/error-report.h"
 #include "system/address-spaces.h"
 #include "system/cpus.h"
-#include "system/hw_accel.h"
 #include "cpu.h"
-#include "hw/i386/pc.h"
+#include "hw/i386/x86.h"
 #include "hw/xbox/xbox.h"
 #include "mcpx_boot.h"
 
@@ -46,7 +45,6 @@ void xbox_mcpx_hle_reset(MachineState *machine)
     uint32_t entry;
     unsigned steps;
 
-    cpu_synchronize_state(CPU(cpu));
     x86_cpu_set_a20(cpu, 1);
     /* Flat protected-mode segments. The data-only GDT is in the HLE
      * overlay, and remains available until 2BL hides the boot ROM.

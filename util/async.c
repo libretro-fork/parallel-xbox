@@ -29,7 +29,6 @@
 #include "block/aio.h"
 #include "qemu/main-loop.h"
 #include "qemu/rcu_queue.h"
-#include "block/raw-aio.h"
 #include "qemu/thread-local.h"
 #include "exec/icount.h"
 #include "trace.h"
@@ -232,13 +231,6 @@ void qemu_bh_schedule_idle(QEMUBH *bh)
 void qemu_bh_schedule(QEMUBH *bh)
 {
     aio_bh_enqueue(bh, BH_SCHEDULED);
-}
-
-/* This func is async.
- */
-void qemu_bh_cancel(QEMUBH *bh)
-{
-    retro_atomic_fetch_and_int(&bh->flags, ~BH_SCHEDULED);
 }
 
 /* This func is async.The bottom half will do the delete action at the finial

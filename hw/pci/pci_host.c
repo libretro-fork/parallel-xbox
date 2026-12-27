@@ -22,7 +22,6 @@
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_bridge.h"
 #include "hw/pci/pci_host.h"
-#include "hw/qdev-properties.h"
 #include "qemu/module.h"
 #include "hw/pci/pci_bus.h"
 #include "migration/vmstate.h"
@@ -54,75 +53,6 @@ static inline PCIDevice *pci_dev_find_by_addr(PCIBus *bus, uint32_t addr)
     return pci_find_device(bus, bus_num, devfn);
 }
 
-static void pci_adjust_config_limit(PCIBus *bus, uint32_t *limit)
-{
-    if ((*limit > PCI_CONFIG_SPACE_SIZE) &&
-        !pci_bus_allows_extended_config_space(bus)) {
-        *limit = PCI_CONFIG_SPACE_SIZE;
-    }
-}
-
-static bool is_pci_dev_ejected(PCIDevice *pci_dev)
-{
-    /*
-     * device unplug was requested and the guest acked it,
-     * so we stop responding config accesses even if the
-     * device is not deleted (failover flow)
-     */
-    return pci_dev && pci_dev->partially_hotplugged &&
-           !pci_dev->qdev.pending_deleted_event;
-}
-
-void pci_host_config_write_common(PCIDevice *pci_dev, uint32_t addr,
-                                  uint32_t limit, uint32_t val, uint32_t len)
-{
-    pci_adjust_config_limit(pci_get_bus(pci_dev), &limit);
-    if (limit <= addr) {
-        return;
-    }
-
-    assert(len <= 4);
-    /* non-zero functions are only exposed when function 0 is present,
-     * allowing direct removal of unexposed functions.
-     */
-    if ((pci_dev->qdev.hotplugged && !pci_get_function_0(pci_dev)) ||
-        !pci_dev->enabled || is_pci_dev_ejected(pci_dev)) {
-        return;
-    }
-
-    trace_pci_cfg_write(pci_dev->name, pci_dev_bus_num(pci_dev),
-                        PCI_SLOT(pci_dev->devfn),
-                        PCI_FUNC(pci_dev->devfn), addr, val);
-    pci_dev->config_write(pci_dev, addr, val, MIN(len, limit - addr));
-}
-
-uint32_t pci_host_config_read_common(PCIDevice *pci_dev, uint32_t addr,
-                                     uint32_t limit, uint32_t len)
-{
-    uint32_t ret;
-
-    pci_adjust_config_limit(pci_get_bus(pci_dev), &limit);
-    if (limit <= addr) {
-        return ~0x0;
-    }
-
-    assert(len <= 4);
-    /* non-zero functions are only exposed when function 0 is present,
-     * allowing direct removal of unexposed functions.
-     */
-    if ((pci_dev->qdev.hotplugged && !pci_get_function_0(pci_dev)) ||
-        !pci_dev->enabled || is_pci_dev_ejected(pci_dev)) {
-        return ~0x0;
-    }
-
-    ret = pci_dev->config_read(pci_dev, addr, MIN(len, limit - addr));
-    trace_pci_cfg_read(pci_dev->name, pci_dev_bus_num(pci_dev),
-                       PCI_SLOT(pci_dev->devfn),
-                       PCI_FUNC(pci_dev->devfn), addr, ret);
-
-    return ret;
-}
-
 void pci_data_write(PCIBus *s, uint32_t addr, uint32_t val, unsigned len)
 {
     PCIDevice *pci_dev = pci_dev_find_by_addr(s, addr);
@@ -135,8 +65,9 @@ void pci_data_write(PCIBus *s, uint32_t addr, uint32_t val, unsigned len)
         return;
     }
 
-    pci_host_config_write_common(pci_dev, config_addr, PCI_CONFIG_SPACE_SIZE,
-                                 val, len);
+    assert(len <= 4);
+    pci_dev->config_write(pci_dev, config_addr, val,
+                          MIN(len, PCI_CONFIG_SPACE_SIZE - config_addr));
 }
 
 uint32_t pci_data_read(PCIBus *s, uint32_t addr, unsigned len)
@@ -151,8 +82,9 @@ uint32_t pci_data_read(PCIBus *s, uint32_t addr, unsigned len)
         return ~0x0;
     }
 
-    return pci_host_config_read_common(pci_dev, config_addr,
-                                       PCI_CONFIG_SPACE_SIZE, len);
+    assert(len <= 4);
+    return pci_dev->config_read(pci_dev, config_addr,
+                                MIN(len, PCI_CONFIG_SPACE_SIZE - config_addr));
 }
 
 static void pci_host_config_write(void *opaque, hwaddr addr,
@@ -205,27 +137,14 @@ const MemoryRegionOps pci_host_conf_le_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
-const MemoryRegionOps pci_host_conf_be_ops = {
-    .read = pci_host_config_read,
-    .write = pci_host_config_write,
-    .endianness = DEVICE_BIG_ENDIAN,
-};
-
 const MemoryRegionOps pci_host_data_le_ops = {
     .read = pci_host_data_read,
     .write = pci_host_data_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
-static bool pci_host_needed(void *opaque)
-{
-    PCIHostState *s = opaque;
-    return s->mig_enabled;
-}
-
 const VMStateDescription vmstate_pcihost = {
     .name = "PCIHost",
-    .needed = pci_host_needed,
     .version_id = 1,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
@@ -234,16 +153,9 @@ const VMStateDescription vmstate_pcihost = {
     }
 };
 
-static const Property pci_host_properties_common[] = {
-    DEFINE_PROP_BOOL("x-config-reg-migration-enabled", PCIHostState,
-                     mig_enabled, true),
-    DEFINE_PROP_BOOL(PCI_HOST_BYPASS_IOMMU, PCIHostState, bypass_iommu, false),
-};
-
 static void pci_host_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
-    device_class_set_props(dc, pci_host_properties_common);
     dc->vmsd = &vmstate_pcihost;
 }
 

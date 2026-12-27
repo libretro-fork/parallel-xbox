@@ -34,13 +34,6 @@
 #include "cc_helper_template.h.inc"
 #undef SHIFT
 
-#ifdef TARGET_X86_64
-
-#define SHIFT 3
-#include "cc_helper_template.h.inc"
-#undef SHIFT
-
-#endif
 
 static target_ulong compute_all_adcx(target_ulong dst, target_ulong src1,
                                      target_ulong src2)
@@ -176,32 +169,6 @@ target_ulong helper_cc_compute_all(target_ulong dst, target_ulong src1,
     case CC_OP_ADCOX:
         return compute_all_adcox(dst, src1, src2);
 
-#ifdef TARGET_X86_64
-    case CC_OP_MULQ:
-        return compute_all_mulq(dst, src1);
-    case CC_OP_ADDQ:
-        return compute_all_addq(dst, src1);
-    case CC_OP_ADCQ:
-        return compute_all_adcq(dst, src1, src2);
-    case CC_OP_SUBQ:
-        return compute_all_subq(dst, src1);
-    case CC_OP_SBBQ:
-        return compute_all_sbbq(dst, src1, src2);
-    case CC_OP_LOGICQ:
-        return compute_all_logicq(dst, src1);
-    case CC_OP_INCQ:
-        return compute_all_incq(dst, src1);
-    case CC_OP_DECQ:
-        return compute_all_decq(dst, src1);
-    case CC_OP_SHLQ:
-        return compute_all_shlq(dst, src1);
-    case CC_OP_SARQ:
-        return compute_all_sarq(dst, src1);
-    case CC_OP_BMILGQ:
-        return compute_all_bmilgq(dst, src1);
-    case CC_OP_BLSIQ:
-        return compute_all_blsiq(dst, src1);
-#endif
     }
 }
 
@@ -299,22 +266,6 @@ target_ulong helper_cc_compute_c(target_ulong dst, target_ulong src1,
     case CC_OP_BLSIL:
         return compute_c_blsil(dst, src1);
 
-#ifdef TARGET_X86_64
-    case CC_OP_ADDQ:
-        return compute_c_addq(dst, src1);
-    case CC_OP_ADCQ:
-        return compute_c_adcq(dst, src1, src2);
-    case CC_OP_SUBQ:
-        return compute_c_subq(dst, src1);
-    case CC_OP_SBBQ:
-        return compute_c_sbbq(dst, src1, src2);
-    case CC_OP_SHLQ:
-        return compute_c_shlq(dst, src1);
-    case CC_OP_BMILGQ:
-        return compute_c_bmilgq(dst, src1);
-    case CC_OP_BLSIQ:
-        return compute_c_blsiq(dst, src1);
-#endif
     }
 }
 

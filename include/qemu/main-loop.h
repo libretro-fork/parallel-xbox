@@ -27,17 +27,6 @@
 
 #include "block/aio.h"
 #include "qom/object.h"
-#include "system/event-loop-base.h"
-
-#define SIG_IPI SIGUSR1
-
-#define TYPE_MAIN_LOOP  "main-loop"
-OBJECT_DECLARE_TYPE(MainLoop, MainLoopClass, MAIN_LOOP)
-
-struct MainLoop {
-    EventLoopBase parent_obj;
-};
-typedef struct MainLoop MainLoop;
 
 /**
  * qemu_init_main_loop: Set up the process so that it can run the main loop.
@@ -111,7 +100,6 @@ typedef int PollingFunc(void *opaque);
  * immediate completion of main_loop_wait.
  * @opaque: A pointer-size value that is passed to @func.
  */
-int qemu_add_polling_cb(PollingFunc *func, void *opaque);
 
 /**
  * qemu_del_polling_cb: Unregister a Windows-specific polling callback
@@ -122,7 +110,6 @@ int qemu_add_polling_cb(PollingFunc *func, void *opaque);
  * @func: The function that was passed to qemu_add_polling_cb.
  * @opaque: A pointer-size value that was passed to qemu_add_polling_cb.
  */
-void qemu_del_polling_cb(PollingFunc *func, void *opaque);
 
 /* Wait objects handling */
 typedef void WaitObjectFunc(void *opaque);
@@ -142,7 +129,6 @@ typedef void WaitObjectFunc(void *opaque);
  * @func: A function to be called when @handle is in a signaled state.
  * @opaque: A pointer-size value that is passed to @func.
  */
-int qemu_add_wait_object(HANDLE handle, WaitObjectFunc *func, void *opaque);
 
 /**
  * qemu_del_wait_object: Unregister a callback for a Windows handle
@@ -153,7 +139,6 @@ int qemu_add_wait_object(HANDLE handle, WaitObjectFunc *func, void *opaque);
  * @func: The function that was passed to qemu_add_wait_object.
  * @opaque: A pointer-size value that was passed to qemu_add_wait_object.
  */
-void qemu_del_wait_object(HANDLE handle, WaitObjectFunc *func, void *opaque);
 #endif
 
 /* async I/O support */
@@ -208,17 +193,8 @@ void qemu_set_fd_handler(int fd,
                          IOHandler *fd_write,
                          void *opaque);
 
-
 GSource *iohandler_get_g_source(void);
 AioContext *iohandler_get_aio_context(void);
-
-/**
- * rust_bql_mock_lock:
- *
- * Called from Rust doctests to make bql_lock() return true.
- * Do not touch.
- */
-void rust_bql_mock_lock(void);
 
 /**
  * bql_locked: Return lock status of the Big QEMU Lock (BQL)
@@ -252,70 +228,6 @@ bool mutex_is_bql(QemuMutex *mutex);
  * NOTE: this should normally only be invoked when the status changed.
  */
 void bql_update_status(bool locked);
-
-/**
- * bql_block: Allow/deny releasing the BQL
- *
- * The Big QEMU Lock (BQL) is used to provide interior mutability to
- * Rust code, but this only works if other threads cannot run while
- * the Rust code has an active borrow.  This is because C code in
- * other threads could come in and mutate data under the Rust code's
- * feet.
- *
- * @increase: Whether to increase or decrease the blocking counter.
- *            Releasing the BQL while the counter is nonzero triggers
- *            an assertion failure.
- */
-void bql_block_unlock(bool increase);
-
-/**
- * qemu_in_main_thread: return whether it's possible to safely access
- * the global state of the block layer.
- *
- * Global state of the block layer is not accessible from I/O threads
- * or worker threads; only from threads that "own" the default
- * AioContext that qemu_get_aio_context() returns.  For tests, block
- * layer tools and qemu-storage-daemon there is a designated thread that
- * runs the event loop for qemu_get_aio_context(), and that is the
- * main thread.
- *
- * For emulators, however, any thread that holds the BQL can act
- * as the block layer main thread; this will be any of the actual
- * main thread, the vCPU threads or the RCU thread.
- *
- * For clarity, do not use this function outside the block layer.
- */
-bool qemu_in_main_thread(void);
-
-/*
- * Mark and check that the function is part of the Global State API.
- * Please refer to include/block/block-global-state.h for more
- * information about GS API.
- */
-#define GLOBAL_STATE_CODE()                                         \
-    do {                                                            \
-        assert(qemu_in_main_thread());                              \
-    } while (0)
-
-/*
- * Mark and check that the function is part of the I/O API.
- * Please refer to include/block/block-io.h for more
- * information about IO API.
- */
-#define IO_CODE()                                                   \
-    do {                                                            \
-        /* nop */                                                   \
-    } while (0)
-
-/*
- * Mark and check that the function is part of the "I/O OR GS" API.
- * Please refer to include/block/block-io.h for more
- * information about "IO or GS" API.
- */
-#define IO_OR_GS_CODE()                                             \
-    do {                                                            \
-        /* nop */                                                   \
-    } while (0)
 
 /**
  * bql_lock: Lock the Big QEMU Lock (BQL).
@@ -400,6 +312,5 @@ typedef struct MainLoopPoll {
 
 void main_loop_poll_add_notifier(Notifier *notify);
 void main_loop_poll_remove_notifier(Notifier *notify);
-
 
 #endif

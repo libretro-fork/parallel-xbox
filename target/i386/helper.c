@@ -24,57 +24,13 @@
 #include "exec/translation-block.h"
 #include "exec/target_page.h"
 #include "system/runstate.h"
-#include "system/hw_accel.h"
 #include "system/memory.h"
-#include "monitor/monitor.h"
 #include "libretro/dsp-ownership.h"
-#include "kvm/kvm_i386.h"
 #include "qemu/log.h"
 #ifdef CONFIG_TCG
 #include "tcg/insn-start-words.h"
 #include "target/i386/direct/xd.h"
 #endif
-
-void cpu_sync_avx_hflag(CPUX86State *env)
-{
-    if ((env->cr[4] & CR4_OSXSAVE_MASK)
-        && (env->xcr0 & (XSTATE_SSE_MASK | XSTATE_YMM_MASK))
-            == (XSTATE_SSE_MASK | XSTATE_YMM_MASK)) {
-        env->hflags |= HF_AVX_EN_MASK;
-    } else{
-        env->hflags &= ~HF_AVX_EN_MASK;
-    }
-}
-
-void cpu_sync_bndcs_hflags(CPUX86State *env)
-{
-    uint32_t hflags = env->hflags;
-    uint32_t hflags2 = env->hflags2;
-    uint32_t bndcsr;
-
-    if ((hflags & HF_CPL_MASK) == 3) {
-        bndcsr = env->bndcs_regs.cfgu;
-    } else {
-        bndcsr = env->msr_bndcfgs;
-    }
-
-    if ((env->cr[4] & CR4_OSXSAVE_MASK)
-        && (env->xcr0 & XSTATE_BNDCSR_MASK)
-        && (bndcsr & BNDCFG_ENABLE)) {
-        hflags |= HF_MPX_EN_MASK;
-    } else {
-        hflags &= ~HF_MPX_EN_MASK;
-    }
-
-    if (bndcsr & BNDCFG_BNDPRESERVE) {
-        hflags2 |= HF2_MPX_PR_MASK;
-    } else {
-        hflags2 &= ~HF2_MPX_PR_MASK;
-    }
-
-    env->hflags = hflags;
-    env->hflags2 = hflags2;
-}
 
 /***********************************************************/
 /* x86 mmu */
@@ -111,23 +67,6 @@ void cpu_x86_update_cr0(CPUX86State *env, uint32_t new_cr0)
         tlb_flush_guest(CPU(cpu));
     }
 
-#ifdef TARGET_X86_64
-    if (!(env->cr[0] & CR0_PG_MASK) && (new_cr0 & CR0_PG_MASK) &&
-        (env->efer & MSR_EFER_LME)) {
-        /* enter in long mode */
-        /* XXX: generate an exception */
-        if (!(env->cr[4] & CR4_PAE_MASK))
-            return;
-        env->efer |= MSR_EFER_LMA;
-        env->hflags |= HF_LMA_MASK;
-    } else if ((env->cr[0] & CR0_PG_MASK) && !(new_cr0 & CR0_PG_MASK) &&
-               (env->efer & MSR_EFER_LMA)) {
-        /* exit long mode */
-        env->efer &= ~MSR_EFER_LMA;
-        env->hflags &= ~(HF_LMA_MASK | HF_CS64_MASK);
-        env->eip &= 0xffffffff;
-    }
-#endif
     env->cr[0] = new_cr0 | CR0_ET_MASK;
 
     /* update PE flag in hidden flags */
@@ -166,51 +105,19 @@ void cpu_x86_update_cr4(CPUX86State *env, uint32_t new_cr4)
     printf("CR4 update: %08x -> %08x\n", (uint32_t)env->cr[4], new_cr4);
 #endif
     if ((new_cr4 ^ env->cr[4]) &
-        (CR4_PGE_MASK | CR4_PAE_MASK | CR4_PSE_MASK |
-         CR4_SMEP_MASK | CR4_SMAP_MASK | CR4_LA57_MASK)) {
+        (CR4_PGE_MASK | CR4_PAE_MASK | CR4_PSE_MASK)) {
         tlb_flush_guest(env_cpu(env));
     }
 
-    /* Clear bits we're going to recompute.  */
-    hflags = env->hflags & ~(HF_OSFXSR_MASK | HF_SMAP_MASK | HF_UMIP_MASK);
-
-    /* SSE handling */
-    if (!(env->features[FEAT_1_EDX] & CPUID_SSE)) {
-        new_cr4 &= ~CR4_OSFXSR_MASK;
-    }
+    new_cr4 &= ~(uint32_t)CR4_RESERVED_MASK;
+    hflags = env->hflags & ~HF_OSFXSR_MASK;
     if (new_cr4 & CR4_OSFXSR_MASK) {
         hflags |= HF_OSFXSR_MASK;
-    }
-
-    if (!(env->features[FEAT_7_0_EBX] & CPUID_7_0_EBX_SMAP)) {
-        new_cr4 &= ~CR4_SMAP_MASK;
-    }
-    if (new_cr4 & CR4_SMAP_MASK) {
-        hflags |= HF_SMAP_MASK;
-    }
-    if (!(env->features[FEAT_7_0_ECX] & CPUID_7_0_ECX_UMIP)) {
-        new_cr4 &= ~CR4_UMIP_MASK;
-    }
-    if (new_cr4 & CR4_UMIP_MASK) {
-        hflags |= HF_UMIP_MASK;
-    }
-
-    if (!(env->features[FEAT_7_0_ECX] & CPUID_7_0_ECX_PKU)) {
-        new_cr4 &= ~CR4_PKE_MASK;
-    }
-    if (!(env->features[FEAT_7_0_ECX] & CPUID_7_0_ECX_PKS)) {
-        new_cr4 &= ~CR4_PKS_MASK;
-    }
-
-    if (!(env->features[FEAT_7_1_EAX] & CPUID_7_1_EAX_LAM)) {
-        new_cr4 &= ~CR4_LAM_SUP_MASK;
     }
 
     env->cr[4] = new_cr4;
     env->hflags = hflags;
 
-    cpu_sync_bndcs_hflags(env);
-    cpu_sync_avx_hflag(env);
 #if XD_AVAILABLE
     xd_tlb_revalidate(env_cpu(env));
 #endif
@@ -296,50 +203,6 @@ hwaddr x86_cpu_get_phys_page_attrs_debug(CPUState *cs, vaddr addr,
         target_ulong pdpe_addr;
         uint64_t pde, pdpe;
 
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_LMA_MASK) {
-            bool la57 = env->cr[4] & CR4_LA57_MASK;
-            uint64_t pml5e_addr, pml5e;
-            uint64_t pml4e_addr, pml4e;
-            int32_t sext;
-
-            /* test virtual address sign extension */
-            sext = la57 ? (int64_t)addr >> 56 : (int64_t)addr >> 47;
-            if (sext != 0 && sext != -1) {
-                return -1;
-            }
-
-            if (la57) {
-                pml5e_addr = ((env->cr[3] & ~0xfff) +
-                        (((addr >> 48) & 0x1ff) << 3)) & a20_mask;
-                pml5e = x86_ldq_phys(cs, pml5e_addr);
-                if (!(pml5e & PG_PRESENT_MASK)) {
-                    return -1;
-                }
-            } else {
-                pml5e = env->cr[3];
-            }
-
-            pml4e_addr = ((pml5e & PG_ADDRESS_MASK) +
-                    (((addr >> 39) & 0x1ff) << 3)) & a20_mask;
-            pml4e = x86_ldq_phys(cs, pml4e_addr);
-            if (!(pml4e & PG_PRESENT_MASK)) {
-                return -1;
-            }
-            pdpe_addr = ((pml4e & PG_ADDRESS_MASK) +
-                         (((addr >> 30) & 0x1ff) << 3)) & a20_mask;
-            pdpe = x86_ldq_phys(cs, pdpe_addr);
-            if (!(pdpe & PG_PRESENT_MASK)) {
-                return -1;
-            }
-            if (pdpe & PG_PSE_MASK) {
-                page_size = 1024 * 1024 * 1024;
-                pte = pdpe;
-                goto out;
-            }
-
-        } else
-#endif
         {
             pdpe_addr = ((env->cr[3] & ~0x1f) + ((addr >> 27) & 0x18)) &
                 a20_mask;
@@ -391,79 +254,9 @@ hwaddr x86_cpu_get_phys_page_attrs_debug(CPUState *cs, vaddr addr,
         pte = pte & a20_mask;
     }
 
-#ifdef TARGET_X86_64
-out:
-#endif
     pte &= PG_ADDRESS_MASK & ~(page_size - 1);
     page_offset = (addr & TARGET_PAGE_MASK) & (page_size - 1);
     return pte | page_offset;
-}
-
-static inline target_ulong get_memio_eip(CPUX86State *env)
-{
-#ifdef CONFIG_TCG
-    uint64_t data[INSN_START_WORDS];
-    CPUState *cs = env_cpu(env);
-
-    if (!cpu_unwind_state_data(cs, cs->mem_io_pc, data)) {
-        return env->eip;
-    }
-
-    /* Per x86_restore_state_to_opc. */
-    if (tcg_cflags_has(cs, CF_PCREL)) {
-        return (env->eip & TARGET_PAGE_MASK) | data[0];
-    } else {
-        return data[0] - env->segs[R_CS].base;
-    }
-#else
-    qemu_build_not_reached();
-#endif
-}
-
-void cpu_report_tpr_access(CPUX86State *env, TPRAccess access)
-{
-    X86CPU *cpu = env_archcpu(env);
-    CPUState *cs = env_cpu(env);
-
-    if (kvm_enabled() || whpx_enabled() || nvmm_enabled()) {
-        env->tpr_access_type = access;
-
-        cpu_interrupt(cs, CPU_INTERRUPT_TPR);
-    } else if (tcg_enabled()) {
-        target_ulong eip = get_memio_eip(env);
-
-        apic_handle_tpr_access_report(cpu->apic_state, eip, access);
-    }
-}
-
-int cpu_x86_get_descr_debug(CPUX86State *env, unsigned int selector,
-                            target_ulong *base, unsigned int *limit,
-                            unsigned int *flags)
-{
-    CPUState *cs = env_cpu(env);
-    SegmentCache *dt;
-    target_ulong ptr;
-    uint32_t e1, e2;
-    int index;
-
-    if (selector & 0x4)
-        dt = &env->ldt;
-    else
-        dt = &env->gdt;
-    index = selector & ~7;
-    ptr = dt->base + index;
-    if ((index + 7) > dt->limit
-        || cpu_memory_rw_debug(cs, ptr, (uint8_t *)&e1, sizeof(e1), 0) != 0
-        || cpu_memory_rw_debug(cs, ptr+4, (uint8_t *)&e2, sizeof(e2), 0) != 0)
-        return 0;
-
-    *base = ((e1 >> 16) | ((e2 & 0xff) << 16) | (e2 & 0xff000000));
-    *limit = (e1 & 0xffff) | (e2 & 0x000f0000);
-    if (e2 & DESC_G_MASK)
-        *limit = (*limit << 12) | 0xfff;
-    *flags = e2;
-
-    return 1;
 }
 
 void do_cpu_init(X86CPU *cpu)
@@ -483,12 +276,8 @@ void do_cpu_init(X86CPU *cpu)
            offsetof(CPUX86State, start_init_save));
     g_free(save);
 
-    if (kvm_enabled()) {
-        kvm_arch_do_init_vcpu(cpu);
-    }
     apic_init_reset(cpu->apic_state);
 }
-
 
 void do_cpu_sipi(X86CPU *cpu)
 {
@@ -497,38 +286,6 @@ void do_cpu_sipi(X86CPU *cpu)
         return;
     }
     apic_sipi(cpu->apic_state);
-}
-
-void cpu_load_efer(CPUX86State *env, uint64_t val)
-{
-    env->efer = val;
-    env->hflags &= ~(HF_LMA_MASK | HF_SVME_MASK);
-    if (env->efer & MSR_EFER_LMA) {
-        env->hflags |= HF_LMA_MASK;
-    }
-    if (env->efer & MSR_EFER_SVME) {
-        env->hflags |= HF_SVME_MASK;
-    }
-}
-
-uint8_t x86_ldub_phys(CPUState *cs, hwaddr addr)
-{
-    X86CPU *cpu = X86_CPU(cs);
-    CPUX86State *env = &cpu->env;
-    MemTxAttrs attrs = cpu_get_mem_attrs(env);
-    AddressSpace *as = cpu_addressspace(cs, attrs);
-
-    return address_space_ldub(as, addr, attrs, NULL);
-}
-
-uint32_t x86_lduw_phys(CPUState *cs, hwaddr addr)
-{
-    X86CPU *cpu = X86_CPU(cs);
-    CPUX86State *env = &cpu->env;
-    MemTxAttrs attrs = cpu_get_mem_attrs(env);
-    AddressSpace *as = cpu_addressspace(cs, attrs);
-
-    return address_space_lduw(as, addr, attrs, NULL);
 }
 
 uint32_t x86_ldl_phys(CPUState *cs, hwaddr addr)
@@ -551,16 +308,6 @@ uint64_t x86_ldq_phys(CPUState *cs, hwaddr addr)
     return address_space_ldq(as, addr, attrs, NULL);
 }
 
-void x86_stb_phys(CPUState *cs, hwaddr addr, uint8_t val)
-{
-    X86CPU *cpu = X86_CPU(cs);
-    CPUX86State *env = &cpu->env;
-    MemTxAttrs attrs = cpu_get_mem_attrs(env);
-    AddressSpace *as = cpu_addressspace(cs, attrs);
-
-    address_space_stb(as, addr, val, attrs, NULL);
-}
-
 void x86_stl_phys(CPUState *cs, hwaddr addr, uint32_t val)
 {
     X86CPU *cpu = X86_CPU(cs);
@@ -569,14 +316,4 @@ void x86_stl_phys(CPUState *cs, hwaddr addr, uint32_t val)
     AddressSpace *as = cpu_addressspace(cs, attrs);
 
     address_space_stl(as, addr, val, attrs, NULL);
-}
-
-void x86_stq_phys(CPUState *cs, hwaddr addr, uint64_t val)
-{
-    X86CPU *cpu = X86_CPU(cs);
-    CPUX86State *env = &cpu->env;
-    MemTxAttrs attrs = cpu_get_mem_attrs(env);
-    AddressSpace *as = cpu_addressspace(cs, attrs);
-
-    address_space_stq(as, addr, val, attrs, NULL);
 }

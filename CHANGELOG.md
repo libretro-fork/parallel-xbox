@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The parts of QEMU that no Xbox has are out: of the processor everything after the Pentium III (AVX, x86-64, virtualisation, x2APIC), PCI Express, IOMMUs, memory hotplug, other accelerators, plugins and debuggers, option parsing and JSON, and what only served those. That is over 100,000 lines and about 400 of QEMU's files, and a megabyte of the core. The processor's identification is a fixed Pentium III's, as it was in effect. Savestates of older versions load, and a test keeps their sections as they are.
 - Tests: the texture quality scenarios count the guest's frames, not the frontend's. On a busy machine with a software GPU the guest is behind at 4x, and the test looked before the picture was there.
 - Tests: the harness for Direct3D 12 no longer crashes in one run of thirty. vkd3d can leave a queue asleep that waits for another's fence; after ten seconds the harness let go of memory that was still to be written. It wakes the queue now, and a frame of the core's that does not come fails the run.
 - Direct3D 12, Dead or Alive 3: the CPU's work and the GPU's overlap, as on Vulkan: the next frame is drawn while the console's GPU would wait to show the last one (`docs/draw-ahead.md`). Where the GPU is not what a frame waits for it takes about a fifth less time. The pictures are the same to the pixel.

@@ -30,7 +30,6 @@
 #include "qemu/error-report.h"
 #include "system/cpus.h"
 #include "qemu/main-loop.h"
-#include "qemu/option.h"
 #include "system/runstate.h"
 #include "hw/core/cpu.h"
 #include "system/cpu-timers.h"

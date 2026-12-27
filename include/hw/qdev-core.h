@@ -6,7 +6,6 @@
 #include "qemu/rcu.h"
 #include "qemu/rcu_queue.h"
 #include "qom/object.h"
-#include "hw/hotplug.h"
 #include "hw/resettable.h"
 
 /**
@@ -211,7 +210,6 @@ typedef struct {
     bool engaged_in_io;
 } MemReentrancyGuard;
 
-
 typedef QLIST_HEAD(, NamedGPIOList) NamedGPIOListHead;
 typedef QLIST_HEAD(, NamedClockList) NamedClockListHead;
 typedef QLIST_HEAD(, BusState) BusStateHead;
@@ -332,7 +330,6 @@ struct BusClass {
      * with OF spec http://forthworks.com/standards/of1275.pdf. Individual bus
      * bindings can be found at http://playground.sun.com/1275/bindings/.
      */
-    char *(*get_fw_dev_path)(DeviceState *dev);
 
     /*
      * Return whether the device can be added to @bus,
@@ -358,8 +355,6 @@ typedef struct BusChild {
     QTAILQ_RCU_ENTRY(BusChild) sibling;
 } BusChild;
 
-#define QDEV_HOTPLUG_HANDLER_PROPERTY "hotplug-handler"
-
 typedef QTAILQ_RCU_HEAD(, BusChild) BusChildHead;
 typedef QLIST_ENTRY(BusState) BusStateEntry;
 
@@ -368,7 +363,6 @@ typedef QLIST_ENTRY(BusState) BusStateEntry;
  * @obj: parent object
  * @parent: parent Device
  * @name: name of bus
- * @hotplug_handler: link to a hotplug handler associated with bus.
  * @max_index: max number of child buses
  * @realized: is the bus itself realized?
  * @full: is the bus full?
@@ -380,7 +374,6 @@ struct BusState {
     /* public: */
     DeviceState *parent;
     char *name;
-    HotplugHandler *hotplug_handler;
     int max_index;
     bool realized;
     bool full;
@@ -400,33 +393,6 @@ struct BusState {
      */
     ResettableState reset;
 };
-
-/**
- * typedef GlobalProperty - a global property type
- *
- * @used: Set to true if property was used when initializing a device.
- * @optional: If set to true, GlobalProperty will be skipped without errors
- *            if the property doesn't exist.
- *
- * An error is fatal for non-hotplugged devices, when the global is applied.
- */
-typedef struct GlobalProperty {
-    const char *driver;
-    const char *property;
-    const char *value;
-    bool used;
-    bool optional;
-} GlobalProperty;
-
-static inline void
-compat_props_add(GPtrArray *arr,
-                 GlobalProperty props[], size_t nelem)
-{
-    int i;
-    for (i = 0; i < nelem; i++) {
-        g_ptr_array_add(arr, (void *)&props[i]);
-    }
-}
 
 /*** Board API.  This should go away once we have a machine config file.  ***/
 
@@ -514,6 +480,14 @@ bool qdev_realize(DeviceState *dev, BusState *bus, Error **errp);
 bool qdev_realize_and_unref(DeviceState *dev, BusState *bus, Error **errp);
 
 /**
+ * qdev_plug: put a device made with qdev_new, its properties set, on the
+ * first free bus of its type and realize it (QEMU's -device and device_add).
+ * @dev: the device; the caller's reference is taken
+ * @id: its id, or NULL
+ */
+bool qdev_plug(DeviceState *dev, const char *id, Error **errp);
+
+/**
  * qdev_unrealize: Unrealize a device
  * @dev: device to unrealize
  *
@@ -535,23 +509,6 @@ bool qdev_realize_and_unref(DeviceState *dev, BusState *bus, Error **errp);
 void qdev_unrealize(DeviceState *dev);
 void qdev_set_legacy_instance_id(DeviceState *dev, int alias_id,
                                  int required_for_version);
-HotplugHandler *qdev_get_bus_hotplug_handler(DeviceState *dev);
-HotplugHandler *qdev_get_machine_hotplug_handler(DeviceState *dev);
-bool qdev_hotplug_allowed(DeviceState *dev, BusState *bus, Error **errp);
-
-/**
- * qdev_get_hotplug_handler() - Get handler responsible for device wiring
- * @dev: the device we want the HOTPLUG_HANDLER for.
- *
- * Note: in case @dev has a parent bus, it will be returned as handler unless
- * machine handler overrides it.
- *
- * Return: pointer to object that implements TYPE_HOTPLUG_HANDLER interface
- * or NULL if there aren't any.
- */
-HotplugHandler *qdev_get_hotplug_handler(DeviceState *dev);
-void qdev_simple_device_unplug_cb(HotplugHandler *hotplug_dev,
-                                  DeviceState *dev, Error **errp);
 void qdev_machine_creation_done(void);
 
 /**
@@ -772,12 +729,6 @@ BusState *qdev_get_parent_bus(const DeviceState *dev);
 
 /*** BUS API. ***/
 
-DeviceState *qdev_find_recursive(BusState *bus, const char *id);
-
-/* Returns 0 to walk children, > 0 to skip walk, < 0 to terminate walk. */
-typedef int (qbus_walkerfn)(BusState *bus, void *opaque);
-typedef int (qdev_walkerfn)(DeviceState *dev, void *opaque);
-
 void qbus_init(void *bus, size_t size, const char *typename,
                DeviceState *parent, const char *name);
 BusState *qbus_new(const char *typename, DeviceState *parent, const char *name);
@@ -804,7 +755,6 @@ void bus_cold_reset(BusState *bus);
 
 /* This should go away once we get rid of the NULL bus hack */
 BusState *sysbus_get_default(void);
-
 
 /**
  * device_class_set_props(): add a set of properties to an device
@@ -890,8 +840,6 @@ void device_class_set_parent_unrealize(DeviceClass *dc,
 
 const VMStateDescription *qdev_get_vmsd(DeviceState *dev);
 
-const char *qdev_fw_name(DeviceState *dev);
-
 void qdev_assert_realized_properly(void);
 Object *qdev_get_machine(void);
 
@@ -917,7 +865,6 @@ Object *machine_get_container(const char *name);
  *
  * Use g_free() to free it.
  */
-char *qdev_get_human_name(DeviceState *dev);
 
 /* FIXME: make this a link<> */
 bool qdev_set_parent_bus(DeviceState *dev, BusState *bus, Error **errp);
@@ -925,61 +872,6 @@ bool qdev_set_parent_bus(DeviceState *dev, BusState *bus, Error **errp);
 extern bool qdev_hot_removed;
 
 char *qdev_get_dev_path(DeviceState *dev);
-
-void qbus_set_hotplug_handler(BusState *bus, Object *handler);
-void qbus_set_bus_hotplug_handler(BusState *bus);
-
-static inline bool qbus_is_hotpluggable(BusState *bus)
-{
-    HotplugHandler *plug_handler = bus->hotplug_handler;
-    bool ret = !!plug_handler;
-
-    if (plug_handler) {
-        HotplugHandlerClass *hdc;
-
-        hdc = HOTPLUG_HANDLER_GET_CLASS(plug_handler);
-        if (hdc->is_hotpluggable_bus) {
-            ret = hdc->is_hotpluggable_bus(plug_handler, bus);
-        }
-    }
-    return ret;
-}
-
-/**
- * qbus_mark_full: Mark this bus as full, so no more devices can be attached
- * @bus: Bus to mark as full
- *
- * By default, QEMU will allow devices to be plugged into a bus up
- * to the bus class's device count limit. Calling this function
- * marks a particular bus as full, so that no more devices can be
- * plugged into it. In particular this means that the bus will not
- * be considered as a candidate for plugging in devices created by
- * the user on the commandline or via the monitor.
- * If a machine has multiple buses of a given type, such as I2C,
- * where some of those buses in the real hardware are used only for
- * internal devices and some are exposed via expansion ports, you
- * can use this function to mark the internal-only buses as full
- * after you have created all their internal devices. Then user
- * created devices will appear on the expansion-port bus where
- * guest software expects them.
- */
-static inline void qbus_mark_full(BusState *bus)
-{
-    bus->full = true;
-}
-
-/**
- * qdev_should_hide_device() - check if device should be hidden
- *
- * @opts: options QDict
- * @from_json: true if @opts entries are typed, false for all strings
- * @errp: pointer to error object
- *
- * When a device is added via qdev_device_add() this will be called.
- *
- * Return: if the device should be added now or not.
- */
-bool qdev_should_hide_device(const QDict *opts, bool from_json, Error **errp);
 
 typedef enum MachineInitPhase {
     /* current_machine is NULL.  */

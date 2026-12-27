@@ -21,7 +21,7 @@
 #include "qemu/osdep.h"
 #include "hw/hw.h"
 #include "hw/irq.h"
-#include "hw/i386/pc.h"
+#include "hw/i386/x86.h"
 #include "hw/pci/pci.h"
 #include "qemu/timer.h"
 #include "system/system.h"

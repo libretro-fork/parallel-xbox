@@ -22,15 +22,15 @@ typedef struct {uint64_t guard[2];MMXReg regs[9];uint64_t status[4];} CPUX86Stat
 typedef uint64_t *TCGv_i64;
 typedef int MemOp;
 enum {MO_8,MO_16,MO_32,MO_64};
-enum {PREFIX_DATA=1,PREFIX_VEX=2,X86_OP_MMX=3,X86_OP_SSE=4,X86_SPECIAL_MMX=5};
+enum {PREFIX_DATA=1,X86_OP_MMX=3,X86_OP_SSE=4,X86_SPECIAL_MMX=5};
 typedef struct {int offset,unit,ot;} X86DecodedOp;
 typedef struct {X86DecodedOp op[3];struct {int special;} e;} X86DecodedInsn;
-typedef struct {unsigned prefix,vex_l;} DisasContext;
+typedef struct {unsigned prefix;} DisasContext;
 typedef void (*SSEFunc_0_eppp)(CPUX86State *,MMXReg *,MMXReg *,MMXReg *);
 static CPUX86State machine;
 static CPUX86State *tcg_env=&machine;
 static uint64_t temps[16];
-static unsigned ntemp,loads,stores,fallback,illegal;
+static unsigned ntemp,loads,stores,fallback;
 static TCGv_i64 tcg_temp_new_i64(void) {assert(ntemp<16);return &temps[ntemp++];}
 static void tcg_gen_ld_i64(TCGv_i64 d,void *env,int ofs) {memcpy(d,(char *)env+ofs,8);loads++;}
 static void tcg_gen_st_i64(TCGv_i64 s,void *env,int ofs) {memcpy((char *)env+ofs,s,8);stores++;}
@@ -47,12 +47,10 @@ static int xmm_offset(int ot) {return 0;}
 #define OP_PTR0 ((MMXReg *)((char *)tcg_env+decode->op[0].offset))
 #define OP_PTR1 ((MMXReg *)((char *)tcg_env+decode->op[1].offset))
 #define OP_PTR2 ((MMXReg *)((char *)tcg_env+decode->op[2].offset))
-static void gen_illegal_opcode(DisasContext *s) {illegal++;}
 /* DISPATCH */
 #define FALLBACK(name) \
 static void gen_helper_##name##_mmx(CPUX86State *e,MMXReg *d,MMXReg *a,MMXReg *b) {fallback=1;helper_##name##_mmx(e,d,a,b);} \
-static void gen_helper_##name##_xmm(CPUX86State *e,MMXReg *d,MMXReg *a,MMXReg *b) {fallback=2;} \
-static void gen_helper_##name##_ymm(CPUX86State *e,MMXReg *d,MMXReg *a,MMXReg *b) {fallback=3;}
+static void gen_helper_##name##_xmm(CPUX86State *e,MMXReg *d,MMXReg *a,MMXReg *b) {fallback=2;}
 FALLBACK(punpcklbw) FALLBACK(punpcklwd) FALLBACK(punpckldq)
 FALLBACK(punpckhbw) FALLBACK(punpckhwd) FALLBACK(punpckhdq) FALLBACK(pmulhw)
 /* GENERATORS */
@@ -75,21 +73,20 @@ int main(void) {
             X86DecodedInsn decode={.e.special=X86_SPECIAL_MMX};
             unsigned indexes[]={dest,first,second};
             for(unsigned i=0;i<3;i++) decode.op[i]=(X86DecodedOp){.offset=offsetof(CPUX86State,regs)+8*indexes[i],.unit=X86_OP_MMX,.ot=MO_64};
-            DisasContext s={0};ntemp=loads=stores=fallback=illegal=0;
+            DisasContext s={0};ntemp=loads=stores=fallback=0;
             gens[op](&s,&decode);
             assert(!memcmp(&machine,&expected,sizeof(machine)));
-            assert(loads==2 && stores==1 && !fallback && !illegal);
+            assert(loads==2 && stores==1 && !fallback);
             machine=before;cases++;
         }
     }
-    for(unsigned prefix=1;prefix<4;prefix++) for(unsigned wide=0;wide<2;wide++) for(unsigned op=0;op<7;op++) {
+    for(unsigned op=0;op<7;op++) {
         X86DecodedInsn decode={.e.special=X86_SPECIAL_MMX};
-        DisasContext s={.prefix=prefix,.vex_l=wide};
-        CPUX86State before=machine;ntemp=loads=stores=fallback=illegal=0;
+        DisasContext s={.prefix=PREFIX_DATA};
+        CPUX86State before=machine;ntemp=loads=stores=fallback=0;
         gens[op](&s,&decode);
         assert(!memcmp(&before,&machine,sizeof(machine)) && !loads && !stores);
-        if(prefix==PREFIX_VEX) assert(illegal==1 && !fallback);
-        else assert(!illegal && fallback==(wide?3:2));
+        assert(fallback==2);
     }
-    printf("PASS: %u production MMX generator/helper comparisons; signed edges, aliases, memory scratch, unchanged state, SSE/VEX dispatch\n",cases);
+    printf("PASS: %u production MMX generator/helper comparisons; signed edges, aliases, memory scratch, unchanged state, SSE dispatch\n",cases);
 }

@@ -30,14 +30,6 @@ void qlist_unref(QList *q);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(QList, qlist_unref)
 
-#define qlist_append(qlist, obj) \
-        qlist_append_obj(qlist, QOBJECT(obj))
-
-#define QLIST_FOREACH_ENTRY(qlist, var)                 \
-        for ((var) = QTAILQ_FIRST(&(qlist)->head);      \
-             (var);                                     \
-             (var) = QTAILQ_NEXT((var), next))
-
 static inline QObject *qlist_entry_obj(const QListEntry *entry)
 {
     return entry->value;
@@ -45,7 +37,6 @@ static inline QObject *qlist_entry_obj(const QListEntry *entry)
 
 QList *qlist_new(void);
 void qlist_append_obj(QList *qlist, QObject *obj);
-int qlist_empty(const QList *qlist);
 
 static inline const QListEntry *qlist_first(const QList *qlist)
 {

@@ -67,7 +67,6 @@ static bool icount_enabled(void){return use_icount;}
 static int64_t icount_round(int64_t ns){return ns/2;}
 static void icount_prepare_for_run(CPUState *cpu,int64_t budget){assert(cpu==current_cpu&&held);last_budget=budget;}
 static void icount_process_data(CPUState *cpu){assert(cpu==current_cpu&&held);processed++;}
-static void cpu_handle_guest_debug(CPUState *cpu){(void)cpu;assert(held&&!current_cpu);debugged++;}
 static void cpu_handle_debug_exception(CPUState *cpu){(void)cpu;assert(held);debugged++;}
 static bool cpu_test_interrupt(CPUState *cpu,int mask){return cpu->interrupt_request&mask;}
 static void cpu_reset_interrupt(CPUState *cpu,int mask){cpu->interrupt_request&=~mask;}
@@ -97,14 +96,14 @@ static void qemu_irq_raise(int irq){assert(held&&irq==1);ferr_count++;}
 int main(void){
  TCGCPUOps ops={handle_exception,handle_reset,handle_irq};CPUClass cc={&ops};static CPUState cpu;cpu.runnable=true;cpu.cc=&cc;
  volatile unsigned cases=0;
- for(unsigned clock=0;clock<2;clock++)for(unsigned run=0;run<100;run++){
-  use_icount=clock;cpu.thread_kicked=1;mode=0;run_result=0;
+ for(unsigned run=0;run<100;run++){
+  use_icount=true;cpu.thread_kicked=1;mode=0;run_result=0;
   unsigned locks=acquisitions,unlocks=releases,before=processed;
   assert(lr_vcpu_run_slice(&cpu,100)==0 && held&&!current_cpu&&!cpu.thread_kicked);
-  assert(acquisitions==locks&&releases==unlocks&&processed==before+clock);
-  if(clock)assert(last_budget==50);
+  assert(acquisitions==locks&&releases==unlocks&&processed==before+1);
+  assert(last_budget==50);
   mode=1;assert(!lr_vcpu_run_slice(&cpu,1)&&held&&!current_cpu);
-  if(clock)assert(last_budget==1);
+  assert(last_budget==1);
   assert(acquisitions==locks&&releases==unlocks);
   mode=2;assert(!lr_vcpu_run_slice(&cpu,2)&&held&&!current_cpu);
   assert(acquisitions==locks+1&&releases==unlocks+1);cases+=3;
@@ -112,7 +111,7 @@ int main(void){
  unsigned before=executions;cpu.stop=true;assert(lr_vcpu_run_slice(&cpu,10)==EXCP_HALTED&&cpu.stopped&&!cpu.stop&&held&&executions==before);
  cpu.stopped=false;cpu.runnable=false;assert(lr_vcpu_run_slice(&cpu,10)==EXCP_HALTED&&executions==before);
  cpu.work=1;mode=0;assert(!lr_vcpu_run_slice(&cpu,10)&&work_done==1&&held&&!current_cpu);
- run_result=EXCP_DEBUG;before=debugged;assert(lr_vcpu_run_slice(&cpu,10)==EXCP_DEBUG&&debugged==before+1&&held);
+ run_result=EXCP_DEBUG;assert(lr_vcpu_run_slice(&cpu,10)==EXCP_DEBUG&&held);
  current_cpu=&cpu;
  for(unsigned step=0;step<2;step++){
   cpu.singlestep_enabled=step;cpu.exception_index=14;int ret=-1;before=interrupts;

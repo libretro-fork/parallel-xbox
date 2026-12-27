@@ -26,168 +26,20 @@
 #include "qemu/osdep.h"
 #include "system/tcg.h"
 #include "tcg/startup.h"
-#include "qapi/error.h"
-#include "qemu/accel.h"
-#include "qapi/qapi-builtin-visit.h"
-#include "qemu/units.h"
-#include "qemu/target-info.h"
-#include "hw/boards.h"
-#include "exec/tb-flush.h"
-#include "system/runstate.h"
-#include "accel/accel-ops.h"
-#include "accel/accel-cpu-ops.h"
-#include "accel/tcg/cpu-ops.h"
 #include "internal-common.h"
 
-
-struct TCGState {
-    AccelState parent_obj;
-
-    bool one_insn_per_tb;
-    int splitwx_enabled;
-    unsigned long tb_size;
-};
-typedef struct TCGState TCGState;
-
-#define TYPE_TCG_ACCEL ACCEL_CLASS_NAME("tcg")
-
-DECLARE_INSTANCE_CHECKER(TCGState, TCG_STATE,
-                         TYPE_TCG_ACCEL)
-
-
-static void tcg_accel_instance_init(Object *obj)
+void tcg_accel_init(void)
 {
-    TCGState *s = TCG_STATE(obj);
-
-    /* If debugging enabled, default "auto on", otherwise off. */
-    s->splitwx_enabled = 0;
-}
-
-retro_atomic_int_t one_insn_per_tb;
-
-static int tcg_init_machine(AccelState *as, MachineState *ms)
-{
-    TCGState *s = TCG_STATE(as);
-    /* The Xbox has one CPU, driven by the serialized libretro runloop. */
-    g_assert(ms->smp.max_cpus == 1);
-
     /* No flush of every translation when a state is loaded: the load drops
      * those of the pages it changes (migration/ram-libretro.c), the way a
      * guest write does */
-
-    tcg_allowed = true;
-
     page_init();
     tb_htable_init();
-    tcg_init(s->tb_size * MiB, s->splitwx_enabled, 1);
+    tcg_init(0, 0, 1);
 
-#if defined(CONFIG_SOFTMMU)
     /*
      * There's no guest base to take into account, so go ahead and
      * initialize the prologue now.
      */
     tcg_prologue_init();
-#endif
-
-
-    return 0;
 }
-
-static void tcg_get_tb_size(Object *obj, Visitor *v,
-                            const char *name, void *opaque,
-                            Error **errp)
-{
-    TCGState *s = TCG_STATE(obj);
-    uint32_t value = s->tb_size;
-
-    visit_type_uint32(v, name, &value, errp);
-}
-
-static void tcg_set_tb_size(Object *obj, Visitor *v,
-                            const char *name, void *opaque,
-                            Error **errp)
-{
-    TCGState *s = TCG_STATE(obj);
-    uint32_t value;
-
-    if (!visit_type_uint32(v, name, &value, errp)) {
-        return;
-    }
-
-    s->tb_size = value;
-}
-
-static bool tcg_get_splitwx(Object *obj, Error **errp)
-{
-    TCGState *s = TCG_STATE(obj);
-    return s->splitwx_enabled;
-}
-
-static void tcg_set_splitwx(Object *obj, bool value, Error **errp)
-{
-    TCGState *s = TCG_STATE(obj);
-    s->splitwx_enabled = value;
-}
-
-static bool tcg_get_one_insn_per_tb(Object *obj, Error **errp)
-{
-    TCGState *s = TCG_STATE(obj);
-    return s->one_insn_per_tb;
-}
-
-static void tcg_set_one_insn_per_tb(Object *obj, bool value, Error **errp)
-{
-    TCGState *s = TCG_STATE(obj);
-    s->one_insn_per_tb = value;
-    /* Set the global also: this changes the behaviour */
-    retro_atomic_store_relaxed_int(&one_insn_per_tb, value);
-}
-
-static int tcg_gdbstub_supported_sstep_flags(AccelState *as)
-{
-    return SSTEP_ENABLE | SSTEP_NOIRQ | SSTEP_NOTIMER;
-}
-
-static void tcg_accel_class_init(ObjectClass *oc, const void *data)
-{
-    AccelClass *ac = ACCEL_CLASS(oc);
-    ac->name = "tcg";
-    ac->init_machine = tcg_init_machine;
-    ac->cpu_common_realize = tcg_exec_realizefn;
-    ac->cpu_common_unrealize = tcg_exec_unrealizefn;
-    ac->allowed = &tcg_allowed;
-    ac->gdbstub_supported_sstep_flags = tcg_gdbstub_supported_sstep_flags;
-
-    object_class_property_add(oc, "tb-size", "int",
-        tcg_get_tb_size, tcg_set_tb_size,
-        NULL, NULL);
-    object_class_property_set_description(oc, "tb-size",
-        "TCG translation block cache size");
-
-    object_class_property_add_bool(oc, "split-wx",
-        tcg_get_splitwx, tcg_set_splitwx);
-    object_class_property_set_description(oc, "split-wx",
-        "Map jit pages into separate RW and RX regions");
-
-    object_class_property_add_bool(oc, "one-insn-per-tb",
-                                   tcg_get_one_insn_per_tb,
-                                   tcg_set_one_insn_per_tb);
-    object_class_property_set_description(oc, "one-insn-per-tb",
-        "Only put one guest insn in each translation block");
-}
-
-static const TypeInfo tcg_accel_type = {
-    .name = TYPE_TCG_ACCEL,
-    .parent = TYPE_ACCEL,
-    .instance_init = tcg_accel_instance_init,
-    .class_init = tcg_accel_class_init,
-    .instance_size = sizeof(TCGState),
-};
-module_obj(TYPE_TCG_ACCEL);
-
-static void register_accel_types(void)
-{
-    type_register_static(&tcg_accel_type);
-}
-
-type_init(register_accel_types);

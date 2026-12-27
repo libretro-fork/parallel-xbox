@@ -11,11 +11,9 @@
  */
 
 #include "qemu/osdep.h"
-#include "migration.h"
 #include "migration/vmstate.h"
 #include "savevm.h"
 #include "qapi/error.h"
-#include "qobject/json-writer.h"
 #include "qemu-file.h"
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
@@ -359,142 +357,6 @@ int vmstate_load_state(QEMUFile *f, const VMStateDescription *vmsd,
     return ret;
 }
 
-static int vmfield_name_num(const VMStateField *start,
-                            const VMStateField *search)
-{
-    const VMStateField *field;
-    int found = 0;
-
-    for (field = start; field->name; field++) {
-        if (!strcmp(field->name, search->name)) {
-            if (field == search) {
-                return found;
-            }
-            found++;
-        }
-    }
-
-    return -1;
-}
-
-static bool vmfield_name_is_unique(const VMStateField *start,
-                                   const VMStateField *search)
-{
-    const VMStateField *field;
-    int found = 0;
-
-    for (field = start; field->name; field++) {
-        if (!strcmp(field->name, search->name)) {
-            found++;
-            /* name found more than once, so it's not unique */
-            if (found > 1) {
-                return false;
-            }
-        }
-    }
-
-    return true;
-}
-
-static const char *vmfield_get_type_name(const VMStateField *field)
-{
-    const char *type = "unknown";
-
-    if (field->flags & VMS_STRUCT) {
-        type = "struct";
-    } else if (field->flags & VMS_VSTRUCT) {
-        type = "vstruct";
-    } else if (field->info->name) {
-        type = field->info->name;
-    }
-
-    return type;
-}
-
-static bool vmsd_can_compress(const VMStateField *field)
-{
-    if (field->field_exists) {
-        /* Dynamically existing fields mess up compression */
-        return false;
-    }
-
-    if (field->flags & VMS_STRUCT) {
-        const VMStateField *sfield = field->vmsd->fields;
-        while (sfield->name) {
-            if (!vmsd_can_compress(sfield)) {
-                /* Child elements can't compress, so can't we */
-                return false;
-            }
-            sfield++;
-        }
-
-        if (field->vmsd->subsections) {
-            /* Subsections may come and go, better don't compress */
-            return false;
-        }
-    }
-
-    return true;
-}
-
-static void vmsd_desc_field_start(const VMStateDescription *vmsd,
-                                  JSONWriter *vmdesc,
-                                  const VMStateField *field, int i, int max)
-{
-    char *name, *old_name;
-    bool is_array = max > 1;
-    bool can_compress = vmsd_can_compress(field);
-
-    if (!vmdesc) {
-        return;
-    }
-
-    name = g_strdup(field->name);
-
-    /* Field name is not unique, need to make it unique */
-    if (!vmfield_name_is_unique(vmsd->fields, field)) {
-        int num = vmfield_name_num(vmsd->fields, field);
-        old_name = name;
-        name = g_strdup_printf("%s[%d]", name, num);
-        g_free(old_name);
-    }
-
-    json_writer_start_object(vmdesc, NULL);
-    json_writer_str(vmdesc, "name", name);
-    if (is_array) {
-        if (can_compress) {
-            json_writer_int64(vmdesc, "array_len", max);
-        } else {
-            json_writer_int64(vmdesc, "index", i);
-        }
-    }
-    json_writer_str(vmdesc, "type", vmfield_get_type_name(field));
-
-    if (field->flags & VMS_STRUCT) {
-        json_writer_start_object(vmdesc, "struct");
-    }
-
-    g_free(name);
-}
-
-static void vmsd_desc_field_end(const VMStateDescription *vmsd,
-                                JSONWriter *vmdesc,
-                                const VMStateField *field, size_t size)
-{
-    if (!vmdesc) {
-        return;
-    }
-
-    if (field->flags & VMS_STRUCT) {
-        /* We printed a struct in between, close its child object */
-        json_writer_end_object(vmdesc);
-    }
-
-    json_writer_int64(vmdesc, "size", size);
-    json_writer_end_object(vmdesc);
-}
-
-
 bool vmstate_section_needed(const VMStateDescription *vmsd, void *opaque)
 {
     if (vmsd->needed && !vmsd->needed(opaque)) {
@@ -536,20 +398,11 @@ int vmstate_save_state_v(QEMUFile *f, const VMStateDescription *vmsd,
         }
     }
 
-    if (vmdesc) {
-        json_writer_str(vmdesc, "vmsd_name", vmsd->name);
-        json_writer_int64(vmdesc, "version", version_id);
-        json_writer_start_array(vmdesc, "fields");
-    }
-
     while (field->name) {
         if (vmstate_field_exists(vmsd, field, opaque, version_id)) {
             void *first_elem = opaque + field->offset;
             int i, n_elems = vmstate_n_elems(opaque, field);
             int size = vmstate_size(opaque, field);
-            uint64_t old_offset = 0, written_bytes;
-            JSONWriter *vmdesc_loop = vmdesc;
-            bool is_prev_null = false;
 
             trace_vmstate_save_state_loop(vmsd->name, field->name, n_elems);
             if (field->flags & VMS_POINTER) {
@@ -557,25 +410,15 @@ int vmstate_save_state_v(QEMUFile *f, const VMStateDescription *vmsd,
                 assert(first_elem || !n_elems || !size);
             }
 
-            if (vmstate_scalar_array(field, n_elems, size) &&
-                (!vmdesc_loop || vmsd_can_compress(field))) {
-                vmsd_desc_field_start(vmsd, vmdesc_loop, field, 0, n_elems);
+            if (vmstate_scalar_array(field, n_elems, size)) {
                 vmstate_save_scalar_array(f, first_elem, n_elems, size);
-                /* Compressed array descriptions describe one element. */
-                vmsd_desc_field_end(vmsd, vmdesc_loop, field, size);
                 n_elems = 0;
             }
             for (i = 0; i < n_elems; i++) {
                 void *curr_elem = first_elem + size * i;
                 const VMStateField *inner_field;
                 bool is_null;
-                int max_elems = n_elems - i;
 
-                /* the field's size, for the JSON description alone: it
-                 * walks the iovecs, which was twice per element */
-                if (vmdesc) {
-                    old_offset = qemu_file_transferred(f);
-                }
                 if (field->flags & VMS_ARRAY_OF_POINTER) {
                     assert(curr_elem);
                     curr_elem = *(void **)curr_elem;
@@ -594,53 +437,17 @@ int vmstate_save_state_v(QEMUFile *f, const VMStateDescription *vmsd,
                     is_null = false;
                 }
 
-                /*
-                 * This logic only matters when dumping VM Desc.
-                 *
-                 * Due to the fake nullptr handling above, if there's mixed
-                 * null/non-null data, it doesn't make sense to emit a
-                 * compressed array representation spanning the entire array
-                 * because the field types will be different (e.g. struct
-                 * vs. nullptr). Search ahead for the next null/non-null element
-                 * and start a new compressed array if found.
-                 */
-                if (vmdesc && (field->flags & VMS_ARRAY_OF_POINTER) &&
-                    is_null != is_prev_null) {
-
-                    is_prev_null = is_null;
-                    vmdesc_loop = vmdesc;
-
-                    for (int j = i + 1; j < n_elems; j++) {
-                        void *elem = *(void **)(first_elem + size * j);
-                        bool elem_is_null = !elem && size;
-
-                        if (is_null != elem_is_null) {
-                            max_elems = j - i;
-                            break;
-                        }
-                    }
-                }
-
-                vmsd_desc_field_start(vmsd, vmdesc_loop, inner_field,
-                                      i, max_elems);
-
                 if (inner_field->flags & VMS_STRUCT) {
                     ret = vmstate_save_state(f, inner_field->vmsd,
-                                             curr_elem, vmdesc_loop, errp);
+                                             curr_elem, vmdesc, errp);
                 } else if (inner_field->flags & VMS_VSTRUCT) {
                     ret = vmstate_save_state_v(f, inner_field->vmsd,
-                                               curr_elem, vmdesc_loop,
+                                               curr_elem, vmdesc,
                                                inner_field->struct_version_id,
                                                errp);
                 } else {
                     ret = inner_field->info->put(f, curr_elem, size,
-                                                 inner_field, vmdesc_loop);
-                }
-
-                if (vmdesc) {
-                    written_bytes = qemu_file_transferred(f) - old_offset;
-                    vmsd_desc_field_end(vmsd, vmdesc_loop, inner_field,
-                                        written_bytes);
+                                                 inner_field, vmdesc);
                 }
 
                 /* If we used a fake temp field.. free it now */
@@ -657,10 +464,6 @@ int vmstate_save_state_v(QEMUFile *f, const VMStateDescription *vmsd,
                     return ret;
                 }
 
-                /* Compressed arrays only care about the first element */
-                if (vmdesc_loop && vmsd_can_compress(field)) {
-                    vmdesc_loop = NULL;
-                }
             }
         } else {
             if (field->flags & VMS_MUST_EXIST) {
@@ -672,10 +475,6 @@ int vmstate_save_state_v(QEMUFile *f, const VMStateDescription *vmsd,
         field++;
     }
     assert(field->flags == VMS_END);
-
-    if (vmdesc) {
-        json_writer_end_array(vmdesc);
-    }
 
     ret = vmstate_subsection_save(f, vmsd, opaque, vmdesc, errp);
 
@@ -765,7 +564,6 @@ static int vmstate_subsection_save(QEMUFile *f, const VMStateDescription *vmsd,
                                    Error **errp)
 {
     const VMStateDescription * const *sub = vmsd->subsections;
-    bool vmdesc_has_subsections = false;
     int ret = 0;
 
     trace_vmstate_subsection_save_top(vmsd->name);
@@ -775,16 +573,6 @@ static int vmstate_subsection_save(QEMUFile *f, const VMStateDescription *vmsd,
             uint8_t len;
 
             trace_vmstate_subsection_save_loop(vmsd->name, vmsdsub->name);
-            if (vmdesc) {
-                /* Only create subsection array when we have any */
-                if (!vmdesc_has_subsections) {
-                    json_writer_start_array(vmdesc, "subsections");
-                    vmdesc_has_subsections = true;
-                }
-
-                json_writer_start_object(vmdesc, NULL);
-            }
-
             qemu_put_byte(f, QEMU_VM_SUBSECTION);
             len = strlen(vmsdsub->name);
             qemu_put_byte(f, len);
@@ -794,16 +582,8 @@ static int vmstate_subsection_save(QEMUFile *f, const VMStateDescription *vmsd,
             if (ret) {
                 return ret;
             }
-
-            if (vmdesc) {
-                json_writer_end_object(vmdesc);
-            }
         }
         sub++;
-    }
-
-    if (vmdesc_has_subsections) {
-        json_writer_end_array(vmdesc);
     }
 
     return ret;

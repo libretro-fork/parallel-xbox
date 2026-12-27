@@ -18,19 +18,18 @@
  */
 
 #include "qemu/osdep.h"
+#include "accel/tcg/iommu.h"
 #include "exec/page-vary.h"
 #include "hw/core/cpu.h"
 #include "qapi/error.h"
 
 #include "qemu/cutils.h"
 #include "qemu/cacheflush.h"
-#include "qemu/hbitmap.h"
 #include "qemu/madvise.h"
 #include "qemu/lockable.h"
 
 #ifdef CONFIG_TCG
 #include "accel/tcg/cpu-ops.h"
-#include "accel/tcg/iommu.h"
 #endif /* CONFIG_TCG */
 
 #include "exec/cputlb.h"
@@ -40,25 +39,17 @@
 #include "hw/qdev-core.h"
 #include "hw/qdev-properties.h"
 #include "hw/boards.h"
-#include "system/xen.h"
-#include "system/kvm.h"
 #include "system/tcg.h"
-#include "system/qtest.h"
 #include "system/physmem.h"
 #include "system/ramblock.h"
 #include "qemu/timer.h"
-#include "qemu/config-file.h"
 #include "qemu/error-report.h"
-#include "qemu/qemu-print.h"
 #include "qemu/log.h"
 #include "qemu/memalign.h"
 #include "qemu/memfd.h"
 #include "system/memory.h"
 #include "system/ioport.h"
 #include "system/dma.h"
-#include "system/hostmem.h"
-#include "system/hw_accel.h"
-#include "system/xen-mapcache.h"
 #include "trace.h"
 
 #ifdef CONFIG_FALLOCATE_PUNCH_HOLE
@@ -71,21 +62,12 @@
 
 #include "system/ram_addr.h"
 
-#include "qemu/pmem.h"
-
-#include "qapi/qapi-types-migration.h"
-#include "migration/blocker.h"
-#include "migration/cpr.h"
-#include "migration/options.h"
 #include "migration/vmstate.h"
 
 #include "qemu/range.h"
 #ifndef _WIN32
 #include "qemu/mmap-alloc.h"
 #endif
-
-#include "monitor/monitor.h"
-
 
 #include "memory-internal.h"
 #include "target/i386/direct/xd.h"
@@ -160,7 +142,6 @@ static void io_mem_init(void);
 static void memory_map_init(void);
 static void tcg_log_global_after_sync(MemoryListener *listener);
 static void tcg_commit(MemoryListener *listener);
-static bool ram_is_cpr_compatible(RAMBlock *rb);
 
 /**
  * CPUAddressSpace: all the information a CPU needs about an AddressSpace
@@ -397,145 +378,11 @@ address_space_translate_internal(AddressSpaceDispatch *d, hwaddr addr, hwaddr *x
     return section;
 }
 
-/**
- * address_space_translate_iommu - translate an address through an IOMMU
- * memory region and then through the target address space.
- *
- * @iommu_mr: the IOMMU memory region that we start the translation from
- * @addr: the address to be translated through the MMU
- * @xlat: the translated address offset within the destination memory region.
- *        It cannot be %NULL.
- * @plen_out: valid read/write length of the translated address. It
- *            cannot be %NULL.
- * @page_mask_out: page mask for the translated address. This
- *            should only be meaningful for IOMMU translated
- *            addresses, since there may be huge pages that this bit
- *            would tell. It can be %NULL if we don't care about it.
- * @is_write: whether the translation operation is for write
- * @is_mmio: whether this can be MMIO, set true if it can
- * @target_as: the address space targeted by the IOMMU
- * @attrs: transaction attributes
- *
- * This function is called from RCU critical section.  It is the common
- * part of flatview_do_translate and address_space_translate_cached.
- */
-static MemoryRegionSection address_space_translate_iommu(IOMMUMemoryRegion *iommu_mr,
-                                                         hwaddr *xlat,
-                                                         hwaddr *plen_out,
-                                                         hwaddr *page_mask_out,
-                                                         bool is_write,
-                                                         bool is_mmio,
-                                                         AddressSpace **target_as,
-                                                         MemTxAttrs attrs)
-{
-    MemoryRegionSection *section;
-    hwaddr page_mask = (hwaddr)-1;
-
-    do {
-        hwaddr addr = *xlat;
-        IOMMUMemoryRegionClass *imrc = memory_region_get_iommu_class_nocheck(iommu_mr);
-        int iommu_idx = 0;
-        IOMMUTLBEntry iotlb;
-
-        if (imrc->attrs_to_index) {
-            iommu_idx = imrc->attrs_to_index(iommu_mr, attrs);
-        }
-
-        iotlb = imrc->translate(iommu_mr, addr, is_write ?
-                                IOMMU_WO : IOMMU_RO, iommu_idx);
-
-        if (!(iotlb.perm & (1 << is_write))) {
-            goto unassigned;
-        }
-
-        addr = ((iotlb.translated_addr & ~iotlb.addr_mask)
-                | (addr & iotlb.addr_mask));
-        page_mask &= iotlb.addr_mask;
-        *plen_out = MIN(*plen_out, (addr | iotlb.addr_mask) - addr + 1);
-        *target_as = iotlb.target_as;
-
-        section = address_space_translate_internal(
-                address_space_to_dispatch(iotlb.target_as), addr, xlat,
-                plen_out, is_mmio);
-
-        iommu_mr = memory_region_get_iommu(section->mr);
-    } while (unlikely(iommu_mr));
-
-    if (page_mask_out) {
-        *page_mask_out = page_mask;
-    }
-    return *section;
-
-unassigned:
-    return (MemoryRegionSection) { .mr = &io_mem_unassigned };
-}
-
-/**
- * flatview_do_translate - translate an address in FlatView
- *
- * @fv: the flat view that we want to translate on
- * @addr: the address to be translated in above address space
- * @xlat: the translated address offset within memory region. It
- *        cannot be @NULL.
- * @plen_out: valid read/write length of the translated address. It
- *            can be @NULL when we don't care about it.
- * @page_mask_out: page mask for the translated address. This
- *            should only be meaningful for IOMMU translated
- *            addresses, since there may be huge pages that this bit
- *            would tell. It can be @NULL if we don't care about it.
- * @is_write: whether the translation operation is for write
- * @is_mmio: whether this can be MMIO, set true if it can
- * @target_as: the address space targeted by the IOMMU
- * @attrs: memory transaction attributes
- *
- * This function is called from RCU critical section
- */
-static MemoryRegionSection flatview_do_translate(FlatView *fv,
-                                                 hwaddr addr,
-                                                 hwaddr *xlat,
-                                                 hwaddr *plen_out,
-                                                 hwaddr *page_mask_out,
-                                                 bool is_write,
-                                                 bool is_mmio,
-                                                 AddressSpace **target_as,
-                                                 MemTxAttrs attrs)
-{
-    MemoryRegionSection *section;
-    IOMMUMemoryRegion *iommu_mr;
-    hwaddr plen = (hwaddr)(-1);
-
-    if (!plen_out) {
-        plen_out = &plen;
-    }
-
-    section = address_space_translate_internal(
-            flatview_to_dispatch(fv), addr, xlat,
-            plen_out, is_mmio);
-
-    iommu_mr = memory_region_get_iommu(section->mr);
-    if (unlikely(iommu_mr)) {
-        return address_space_translate_iommu(iommu_mr, xlat,
-                                             plen_out, page_mask_out,
-                                             is_write, is_mmio,
-                                             target_as, attrs);
-    }
-    if (page_mask_out) {
-        /* Not behind an IOMMU, use default page size. */
-        *page_mask_out = ~TARGET_PAGE_MASK;
-    }
-
-    return *section;
-}
-
 /* Called from RCU critical section */
 MemoryRegion *flatview_translate(FlatView *fv, hwaddr addr, hwaddr *xlat,
                                  hwaddr *plen, bool is_write,
                                  MemTxAttrs attrs)
 {
-    MemoryRegion *mr;
-    MemoryRegionSection section;
-    AddressSpace *as = NULL;
-
     if (addr < fv->lr_ram_size) {
         /* main memory: what the dispatch tree's section for the view's
          * first range would say */
@@ -544,110 +391,11 @@ MemoryRegion *flatview_translate(FlatView *fv, hwaddr addr, hwaddr *xlat,
         return fv->lr_ram_mr;
     }
     /* This can be MMIO, so setup MMIO bit. */
-    section = flatview_do_translate(fv, addr, xlat, plen, NULL,
-                                    is_write, true, &as, attrs);
-    mr = section.mr;
-
-    if (xen_enabled() && memory_access_is_direct(mr, is_write, attrs)) {
-        hwaddr page = ((addr & TARGET_PAGE_MASK) + TARGET_PAGE_SIZE) - addr;
-        *plen = MIN(page, *plen);
-    }
-
-    return mr;
+    return address_space_translate_internal(flatview_to_dispatch(fv), addr,
+                                            xlat, plen, true)->mr;
 }
 
 #ifdef CONFIG_TCG
-
-typedef struct TCGIOMMUNotifier {
-    IOMMUNotifier n;
-    MemoryRegion *mr;
-    CPUState *cpu;
-    int iommu_idx;
-    bool active;
-} TCGIOMMUNotifier;
-
-static void tcg_iommu_unmap_notify(IOMMUNotifier *n, IOMMUTLBEntry *iotlb)
-{
-    TCGIOMMUNotifier *notifier = container_of(n, TCGIOMMUNotifier, n);
-
-    if (!notifier->active) {
-        return;
-    }
-    tlb_flush(notifier->cpu);
-    notifier->active = false;
-    /* We leave the notifier struct on the list to avoid reallocating it later.
-     * Generally the number of IOMMUs a CPU deals with will be small.
-     * In any case we can't unregister the iommu notifier from a notify
-     * callback.
-     */
-}
-
-static void tcg_register_iommu_notifier(CPUState *cpu,
-                                        IOMMUMemoryRegion *iommu_mr,
-                                        int iommu_idx)
-{
-    /* Make sure this CPU has an IOMMU notifier registered for this
-     * IOMMU/IOMMU index combination, so that we can flush its TLB
-     * when the IOMMU tells us the mappings we've cached have changed.
-     */
-    MemoryRegion *mr = MEMORY_REGION(iommu_mr);
-    TCGIOMMUNotifier *notifier = NULL;
-    int i;
-
-    for (i = 0; i < cpu->iommu_notifiers->len; i++) {
-        notifier = g_array_index(cpu->iommu_notifiers, TCGIOMMUNotifier *, i);
-        if (notifier->mr == mr && notifier->iommu_idx == iommu_idx) {
-            break;
-        }
-    }
-    if (i == cpu->iommu_notifiers->len) {
-        /* Not found, add a new entry at the end of the array */
-        cpu->iommu_notifiers = g_array_set_size(cpu->iommu_notifiers, i + 1);
-        notifier = g_new0(TCGIOMMUNotifier, 1);
-        g_array_index(cpu->iommu_notifiers, TCGIOMMUNotifier *, i) = notifier;
-
-        notifier->mr = mr;
-        notifier->iommu_idx = iommu_idx;
-        notifier->cpu = cpu;
-        /* Rather than trying to register interest in the specific part
-         * of the iommu's address space that we've accessed and then
-         * expand it later as subsequent accesses touch more of it, we
-         * just register interest in the whole thing, on the assumption
-         * that iommu reconfiguration will be rare.
-         */
-        iommu_notifier_init(&notifier->n,
-                            tcg_iommu_unmap_notify,
-                            IOMMU_NOTIFIER_UNMAP,
-                            0,
-                            HWADDR_MAX,
-                            iommu_idx);
-        memory_region_register_iommu_notifier(notifier->mr, &notifier->n,
-                                              &error_fatal);
-    }
-
-    if (!notifier->active) {
-        notifier->active = true;
-    }
-}
-
-void tcg_iommu_free_notifier_list(CPUState *cpu)
-{
-    /* Destroy the CPU's notifier list */
-    int i;
-    TCGIOMMUNotifier *notifier;
-
-    for (i = 0; i < cpu->iommu_notifiers->len; i++) {
-        notifier = g_array_index(cpu->iommu_notifiers, TCGIOMMUNotifier *, i);
-        memory_region_unregister_iommu_notifier(notifier->mr, &notifier->n);
-        g_free(notifier);
-    }
-    g_array_free(cpu->iommu_notifiers, true);
-}
-
-void tcg_iommu_init_notifier_list(CPUState *cpu)
-{
-    cpu->iommu_notifiers = g_array_new(false, true, sizeof(TCGIOMMUNotifier *));
-}
 
 /* Called from RCU critical section */
 MemoryRegionSection *
@@ -655,66 +403,9 @@ address_space_translate_for_iotlb(CPUState *cpu, int asidx, hwaddr orig_addr,
                                   hwaddr *xlat, hwaddr *plen,
                                   MemTxAttrs attrs, int *prot)
 {
-    MemoryRegionSection *section;
-    IOMMUMemoryRegion *iommu_mr;
-    IOMMUMemoryRegionClass *imrc;
-    IOMMUTLBEntry iotlb;
-    int iommu_idx;
-    hwaddr addr = orig_addr;
-    AddressSpaceDispatch *d = address_space_to_dispatch(cpu->cpu_ases[asidx].as);
-
-    for (;;) {
-        section = address_space_translate_internal(d, addr, &addr, plen, false);
-
-        iommu_mr = memory_region_get_iommu(section->mr);
-        if (!iommu_mr) {
-            break;
-        }
-
-        imrc = memory_region_get_iommu_class_nocheck(iommu_mr);
-
-        iommu_idx = imrc->attrs_to_index(iommu_mr, attrs);
-        tcg_register_iommu_notifier(cpu, iommu_mr, iommu_idx);
-        /* We need all the permissions, so pass IOMMU_NONE so the IOMMU
-         * doesn't short-cut its translation table walk.
-         */
-        iotlb = imrc->translate(iommu_mr, addr, IOMMU_NONE, iommu_idx);
-        addr = ((iotlb.translated_addr & ~iotlb.addr_mask)
-                | (addr & iotlb.addr_mask));
-        /* Update the caller's prot bits to remove permissions the IOMMU
-         * is giving us a failure response for. If we get down to no
-         * permissions left at all we can give up now.
-         */
-        if (!(iotlb.perm & IOMMU_RO)) {
-            *prot &= ~(PAGE_READ | PAGE_EXEC);
-        }
-        if (!(iotlb.perm & IOMMU_WO)) {
-            *prot &= ~PAGE_WRITE;
-        }
-
-        if (!*prot) {
-            goto translate_fail;
-        }
-
-        d = flatview_to_dispatch(address_space_to_flatview(iotlb.target_as));
-    }
-
-    assert(!memory_region_is_iommu(section->mr));
-    *xlat = addr;
-    return section;
-
-translate_fail:
-    /*
-     * We should be given a page-aligned address -- certainly
-     * tlb_set_page_with_attrs() does so.  The page offset of xlat
-     * is used to index sections[], and PHYS_SECTION_UNASSIGNED = 0.
-     * The page portion of xlat will be logged by memory_region_access_valid()
-     * when this memory access is rejected, so use the original untranslated
-     * physical address.
-     */
-    assert((orig_addr & ~TARGET_PAGE_MASK) == 0);
-    *xlat = orig_addr;
-    return &d->map.sections[PHYS_SECTION_UNASSIGNED];
+    return address_space_translate_internal(
+        address_space_to_dispatch(cpu->cpu_ases[asidx].as), orig_addr, xlat,
+        plen, false);
 }
 
 MemoryRegionSection *iotlb_to_section(CPUState *cpu,
@@ -771,12 +462,10 @@ void cpu_address_space_init(CPUState *cpu, int asidx,
     newas = &cpu->cpu_ases[asidx];
     newas->cpu = cpu;
     newas->as = as;
-    if (tcg_enabled()) {
-        newas->tcg_as_listener.log_global_after_sync = tcg_log_global_after_sync;
-        newas->tcg_as_listener.commit = tcg_commit;
-        newas->tcg_as_listener.name = "tcg";
-        memory_listener_register(&newas->tcg_as_listener, as);
-    }
+    newas->tcg_as_listener.log_global_after_sync = tcg_log_global_after_sync;
+    newas->tcg_as_listener.commit = tcg_commit;
+    newas->tcg_as_listener.name = "tcg";
+    memory_listener_register(&newas->tcg_as_listener, as);
 }
 
 void cpu_destroy_address_spaces(CPUState *cpu)
@@ -795,9 +484,7 @@ void cpu_destroy_address_spaces(CPUState *cpu)
             /* This index was never initialized; no deinit needed */
             continue;
         }
-        if (tcg_enabled()) {
-            memory_listener_unregister(&cpuas->tcg_as_listener);
-        }
+        memory_listener_unregister(&cpuas->tcg_as_listener);
         g_clear_pointer(&cpuas->as, address_space_destroy_free);
     }
 
@@ -809,7 +496,6 @@ AddressSpace *cpu_get_address_space(CPUState *cpu, int asidx)
     /* Return the AddressSpace corresponding to the specified index */
     return cpu->cpu_ases[asidx].as;
 }
-
 
 #include "libretro/dsp-ownership.h"
 
@@ -961,7 +647,6 @@ void mem_check_access_callback_ramaddr(CPUState *cpu,
     }
 }
 
-
 /* Called from RCU critical section */
 static RAMBlock *qemu_get_ram_block(ram_addr_t addr)
 {
@@ -1008,7 +693,6 @@ void tlb_reset_dirty_range_all(ram_addr_t start, ram_addr_t length)
     RAMBlock *block;
     ram_addr_t end;
 
-    assert(tcg_enabled());
     end = TARGET_PAGE_ALIGN(start + length);
     start &= TARGET_PAGE_MASK;
 
@@ -1023,9 +707,7 @@ void tlb_reset_dirty_range_all(ram_addr_t start, ram_addr_t length)
 
 void physical_memory_dirty_bits_cleared(ram_addr_t start, ram_addr_t length)
 {
-    if (tcg_enabled()) {
-        tlb_reset_dirty_range_all(start, length);
-    }
+    tlb_reset_dirty_range_all(start, length);
 }
 
 bool physical_memory_get_dirty_flag(ram_addr_t addr, unsigned client)
@@ -1172,7 +854,7 @@ void physical_memory_set_dirty_range(ram_addr_t start, ram_addr_t length,
     unsigned long idx, offset, base;
     int i;
 
-    if (!mask && !xen_enabled()) {
+    if (!mask) {
         return;
     }
 
@@ -1226,9 +908,6 @@ void physical_memory_set_dirty_range(ram_addr_t start, ram_addr_t length,
         }
     }
 
-    if (xen_enabled()) {
-        xen_hvm_modified_memory(start, length);
-    }
 }
 
 /* APU scatter/gather writes normally finish within one physical page. */
@@ -1262,9 +941,6 @@ void physical_memory_set_stream_dirty(ram_addr_t start, ram_addr_t length,
                 set_bit_atomic(offset, blocks->blocks[idx]);
             }
         }
-    }
-    if (xen_enabled()) {
-        xen_hvm_modified_memory(start, length);
     }
 }
 
@@ -1398,15 +1074,8 @@ bool physical_memory_test_and_clear_dirty_ranges(ram_addr_t start,
     return dirty;
 }
 
-static void physical_memory_clear_dirty_range(ram_addr_t addr, ram_addr_t length)
-{
-    physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_MIGRATION);
-    physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_VGA);
-    physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_CODE);
-    physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_NV2A);
-    physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_NV2A_TEX);
-    physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_NV2A_PVIDEO);
-}
+/* log2 of the bits in a long: a snapshot covers whole words of the bitmap */
+#define BITS_PER_LEVEL (BITS_PER_LONG == 32 ? 5 : 6)
 
 DirtyBitmapSnapshot *physical_memory_snapshot_and_clear_dirty
     (MemoryRegion *mr, hwaddr offset, hwaddr length, unsigned client)
@@ -1559,7 +1228,6 @@ static void register_subpage(FlatView *fv, MemoryRegionSection *section)
                      phys_section_add(&d->map, section));
 }
 
-
 static void register_multipage(FlatView *fv,
                                MemoryRegionSection *section)
 {
@@ -1618,12 +1286,6 @@ void flatview_add_to_dispatch(FlatView *fv, MemoryRegionSection *section)
     register_subpage(fv, &remain);
 }
 
-void qemu_flush_coalesced_mmio_buffer(void)
-{
-    if (kvm_enabled())
-        kvm_flush_coalesced_mmio_buffer();
-}
-
 void qemu_mutex_lock_ramlist(void)
 {
     qemu_mutex_lock(&ram_list.mutex);
@@ -1633,132 +1295,6 @@ void qemu_mutex_unlock_ramlist(void)
 {
     qemu_mutex_unlock(&ram_list.mutex);
 }
-
-#if defined(CONFIG_POSIX) && !defined(EMSCRIPTEN)
-static int64_t get_file_size(int fd)
-{
-    int64_t size;
-#if defined(__linux__)
-    struct stat st;
-
-    if (fstat(fd, &st) < 0) {
-        return -errno;
-    }
-
-    /* Special handling for devdax character devices */
-    if (S_ISCHR(st.st_mode)) {
-        g_autofree char *subsystem_path = NULL;
-        g_autofree char *subsystem = NULL;
-
-        subsystem_path = g_strdup_printf("/sys/dev/char/%d:%d/subsystem",
-                                         major(st.st_rdev), minor(st.st_rdev));
-        subsystem = g_file_read_link(subsystem_path, NULL);
-
-        if (subsystem && g_str_has_suffix(subsystem, "/dax")) {
-            g_autofree char *size_path = NULL;
-            g_autofree char *size_str = NULL;
-
-            size_path = g_strdup_printf("/sys/dev/char/%d:%d/size",
-                                    major(st.st_rdev), minor(st.st_rdev));
-
-            if (g_file_get_contents(size_path, &size_str, NULL, NULL)) {
-                return g_ascii_strtoll(size_str, NULL, 0);
-            }
-        }
-    }
-#endif /* defined(__linux__) */
-
-    /* st.st_size may be zero for special files yet lseek(2) works */
-    size = lseek(fd, 0, SEEK_END);
-    if (size < 0) {
-        return -errno;
-    }
-    return size;
-}
-
-static int64_t get_file_align(int fd)
-{
-    int64_t align = -1;
-
-    return align;
-}
-
-static void *file_ram_alloc(RAMBlock *block,
-                            ram_addr_t memory,
-                            int fd,
-                            bool truncate,
-                            off_t offset,
-                            Error **errp)
-{
-    uint32_t qemu_map_flags;
-    void *area;
-
-    block->page_size = qemu_fd_getpagesize(fd);
-    if (block->mr->align % block->page_size) {
-        error_setg(errp, "alignment 0x%" PRIx64
-                   " must be multiples of page size 0x%zx",
-                   block->mr->align, block->page_size);
-        return NULL;
-    } else if (block->mr->align && !is_power_of_2(block->mr->align)) {
-        error_setg(errp, "alignment 0x%" PRIx64
-                   " must be a power of two", block->mr->align);
-        return NULL;
-    } else if (offset % block->page_size) {
-        error_setg(errp, "offset 0x%" PRIx64
-                   " must be multiples of page size 0x%zx",
-                   offset, block->page_size);
-        return NULL;
-    }
-    block->mr->align = MAX(block->page_size, block->mr->align);
-#if defined(__s390x__)
-    if (kvm_enabled()) {
-        block->mr->align = MAX(block->mr->align, QEMU_VMALLOC_ALIGN);
-    }
-#endif
-
-    if (memory < block->page_size) {
-        error_setg(errp, "memory size 0x" RAM_ADDR_FMT " must be equal to "
-                   "or larger than page size 0x%zx",
-                   memory, block->page_size);
-        return NULL;
-    }
-
-    memory = ROUND_UP(memory, block->page_size);
-
-    /*
-     * ftruncate is not supported by hugetlbfs in older
-     * hosts, so don't bother bailing out on errors.
-     * If anything goes wrong with it under other filesystems,
-     * mmap will fail.
-     *
-     * Do not truncate the non-empty backend file to avoid corrupting
-     * the existing data in the file. Disabling shrinking is not
-     * enough. For example, the current vNVDIMM implementation stores
-     * the guest NVDIMM labels at the end of the backend file. If the
-     * backend file is later extended, QEMU will not be able to find
-     * those labels. Therefore, extending the non-empty backend file
-     * is disabled as well.
-     */
-    if (truncate && ftruncate(fd, offset + memory)) {
-        perror("ftruncate");
-    }
-
-    qemu_map_flags = (block->flags & RAM_READONLY) ? QEMU_MAP_READONLY : 0;
-    qemu_map_flags |= (block->flags & RAM_SHARED) ? QEMU_MAP_SHARED : 0;
-    qemu_map_flags |= (block->flags & RAM_PMEM) ? QEMU_MAP_SYNC : 0;
-    qemu_map_flags |= (block->flags & RAM_NORESERVE) ? QEMU_MAP_NORESERVE : 0;
-    area = qemu_ram_mmap(fd, memory, block->mr->align, qemu_map_flags, offset);
-    if (area == MAP_FAILED) {
-        error_setg_errno(errp, errno,
-                         "unable to map backing store for guest RAM");
-        return NULL;
-    }
-
-    block->fd = fd;
-    block->fd_offset = offset;
-    return area;
-}
-#endif
 
 /* Allocate space within the ram_addr_t space that governs the
  * dirty bitmaps.
@@ -1816,34 +1352,9 @@ static ram_addr_t find_ram_offset(ram_addr_t size)
     return offset;
 }
 
-static void qemu_ram_setup_dump(void *addr, ram_addr_t size)
-{
-    int ret;
-
-    /* Use MADV_DONTDUMP, if user doesn't want the guest memory in the core */
-    if (!machine_dump_guest_core(current_machine)) {
-        ret = qemu_madvise(addr, size, QEMU_MADV_DONTDUMP);
-        if (ret) {
-            perror("qemu_madvise");
-            fprintf(stderr, "madvise doesn't support MADV_DONTDUMP, "
-                            "but dump-guest-core=off specified\n");
-        }
-    }
-}
-
 ram_addr_t qemu_ram_get_used_length(RAMBlock *rb)
 {
     return rb->used_length;
-}
-
-bool qemu_ram_is_shared(RAMBlock *rb)
-{
-    return rb->flags & RAM_SHARED;
-}
-
-bool qemu_ram_is_noreserve(RAMBlock *rb)
-{
-    return rb->flags & RAM_NORESERVE;
 }
 
 bool qemu_ram_is_migratable(RAMBlock *rb)
@@ -1889,109 +1400,6 @@ void qemu_ram_set_idstr(RAMBlock *new_block, const char *name, DeviceState *dev)
     }
 }
 
-/* Called with the BQL held.  */
-void qemu_ram_unset_idstr(RAMBlock *block)
-{
-    /* FIXME: arch_init.c assumes that this is not called throughout
-     * migration.  Ignore the problem since hot-unplug during migration
-     * does not work anyway.
-     */
-    if (block) {
-        memset(block->idstr, 0, sizeof(block->idstr));
-    }
-}
-
-static char *cpr_name(MemoryRegion *mr)
-{
-    const char *mr_name = memory_region_name(mr);
-    g_autofree char *id = mr->dev ? qdev_get_dev_path(mr->dev) : NULL;
-
-    if (id) {
-        return g_strdup_printf("%s/%s", id, mr_name);
-    } else {
-        return g_strdup(mr_name);
-    }
-}
-
-size_t qemu_ram_pagesize(RAMBlock *rb)
-{
-    return rb->page_size;
-}
-
-static int memory_try_enable_merging(void *addr, size_t len)
-{
-    if (!machine_mem_merge(current_machine)) {
-        /* disabled by the user */
-        return 0;
-    }
-
-    return qemu_madvise(addr, len, QEMU_MADV_MERGEABLE);
-}
-
-/*
- * Resizing RAM while migrating can result in the migration being canceled.
- * Care has to be taken if the guest might have already detected the memory.
- *
- * As memory core doesn't know how is memory accessed, it is up to
- * resize callback to update device state and/or add assertions to detect
- * misuse, if necessary.
- */
-int qemu_ram_resize(RAMBlock *block, ram_addr_t newsize, Error **errp)
-{
-    const ram_addr_t oldsize = block->used_length;
-    const ram_addr_t unaligned_size = newsize;
-
-    assert(block);
-
-    newsize = TARGET_PAGE_ALIGN(newsize);
-    newsize = REAL_HOST_PAGE_ALIGN(newsize);
-
-    if (block->used_length == newsize) {
-        /*
-         * We don't have to resize the ram block (which only knows aligned
-         * sizes), however, we have to notify if the unaligned size changed.
-         */
-        if (unaligned_size != memory_region_size(block->mr)) {
-            memory_region_set_size(block->mr, unaligned_size);
-            if (block->resized) {
-                block->resized(block->idstr, unaligned_size, block->host);
-            }
-        }
-        return 0;
-    }
-
-    if (!(block->flags & RAM_RESIZEABLE)) {
-        error_setg_errno(errp, EINVAL,
-                         "Size mismatch: %s: 0x" RAM_ADDR_FMT
-                         " != 0x" RAM_ADDR_FMT, block->idstr,
-                         newsize, block->used_length);
-        return -EINVAL;
-    }
-
-    if (block->max_length < newsize) {
-        error_setg_errno(errp, EINVAL,
-                         "Size too large: %s: 0x" RAM_ADDR_FMT
-                         " > 0x" RAM_ADDR_FMT, block->idstr,
-                         newsize, block->max_length);
-        return -EINVAL;
-    }
-
-    /* Notify before modifying the ram block and touching the bitmaps. */
-    if (block->host) {
-        ram_block_notify_resize(block->host, oldsize, newsize);
-    }
-
-    physical_memory_clear_dirty_range(block->offset, block->used_length);
-    block->used_length = newsize;
-    physical_memory_set_dirty_range(block->offset, block->used_length,
-                                        DIRTY_CLIENTS_ALL);
-    memory_region_set_size(block->mr, unaligned_size);
-    if (block->resized) {
-        block->resized(block->idstr, unaligned_size, block->host);
-    }
-    return 0;
-}
-
 /* Called with ram_list.mutex held */
 static void dirty_memory_extend(ram_addr_t new_ram_size)
 {
@@ -2035,51 +1443,29 @@ static void dirty_memory_extend(ram_addr_t new_ram_size)
 
 static void ram_block_add(RAMBlock *new_block, Error **errp)
 {
-    const bool noreserve = qemu_ram_is_noreserve(new_block);
-    const bool shared = qemu_ram_is_shared(new_block);
     RAMBlock *block;
     RAMBlock *last_block = NULL;
-    bool free_on_error = false;
     ram_addr_t ram_size;
-    Error *err = NULL;
 
     qemu_mutex_lock_ramlist();
     new_block->offset = find_ram_offset(new_block->max_length);
 
     if (!new_block->host) {
-        if (xen_enabled()) {
-            xen_ram_alloc(new_block->offset, new_block->max_length,
-                          new_block->mr, &err);
-            if (err) {
-                error_propagate(errp, err);
-                qemu_mutex_unlock_ramlist();
-                return;
-            }
-        } else {
 #if XD_AVAILABLE
-            /* the direct CPU core maps RAM a second time: its own kind */
-            new_block->host = xd_ram_block_alloc(new_block->max_length);
-            if (!new_block->host)
+        /* the direct CPU core maps RAM a second time: its own kind */
+        new_block->host = xd_ram_block_alloc(new_block->max_length);
+        if (!new_block->host)
 #endif
-            new_block->host = qemu_anon_ram_alloc(new_block->max_length,
-                                                  &new_block->mr->align,
-                                                  shared, noreserve);
-            if (!new_block->host) {
-                error_setg_errno(errp, errno,
-                                 "cannot set up guest memory '%s'",
-                                 memory_region_name(new_block->mr));
-                qemu_mutex_unlock_ramlist();
-                return;
-            }
-            memory_try_enable_merging(new_block->host, new_block->max_length);
-            free_on_error = true;
+        new_block->host = qemu_anon_ram_alloc(new_block->max_length,
+                                              &new_block->mr->align,
+                                              false, false);
+        if (!new_block->host) {
+            error_setg_errno(errp, errno,
+                             "cannot set up guest memory '%s'",
+                             memory_region_name(new_block->mr));
+            qemu_mutex_unlock_ramlist();
+            return;
         }
-    }
-
-    if (new_block->flags & RAM_GUEST_MEMFD) {
-        /* This core uses TCG and has no private-memory/KVM backend. */
-        error_setg(errp, "private guest memory is unsupported by the Xbox core");
-        goto out_free;
     }
 
     ram_size = (new_block->offset + new_block->max_length) >> TARGET_PAGE_BITS;
@@ -2113,225 +1499,27 @@ static void ram_block_add(RAMBlock *new_block, Error **errp)
                                         DIRTY_CLIENTS_ALL);
 
     if (new_block->host) {
-        qemu_ram_setup_dump(new_block->host, new_block->max_length);
         qemu_madvise(new_block->host, new_block->max_length, QEMU_MADV_HUGEPAGE);
-        /*
-         * MADV_DONTFORK is also needed by KVM in absence of synchronous MMU
-         * Configure it unless the machine is a qtest server, in which case
-         * KVM is not used and it may be forked (eg for fuzzing purposes).
-         */
-        if (!qtest_enabled()) {
-            qemu_madvise(new_block->host, new_block->max_length,
-                         QEMU_MADV_DONTFORK);
-        }
-        ram_block_notify_add(new_block->host, new_block->used_length,
-                             new_block->max_length);
-    }
-    return;
-
-out_free:
-    if (free_on_error) {
-#if XD_AVAILABLE
-        if (!xd_ram_block_free(new_block->host, new_block->max_length))
-#endif
-        qemu_anon_ram_free(new_block->host, new_block->max_length);
-        new_block->host = NULL;
+        qemu_madvise(new_block->host, new_block->max_length,
+                     QEMU_MADV_DONTFORK);
     }
 }
 
-#if defined(CONFIG_POSIX) && !defined(EMSCRIPTEN)
-RAMBlock *qemu_ram_alloc_from_fd(ram_addr_t size, ram_addr_t max_size,
-                                 qemu_ram_resize_cb resized, MemoryRegion *mr,
-                                 uint32_t ram_flags, int fd, off_t offset,
-                                 bool grow,
-                                 Error **errp)
-{
-    ERRP_GUARD();
-    RAMBlock *new_block;
-    Error *local_err = NULL;
-    int64_t file_size, file_align, share_flags;
-
-    share_flags = ram_flags & (RAM_PRIVATE | RAM_SHARED);
-    assert(share_flags != (RAM_SHARED | RAM_PRIVATE));
-    ram_flags &= ~RAM_PRIVATE;
-
-    /* Just support these ram flags by now. */
-    assert((ram_flags & ~(RAM_SHARED | RAM_PMEM | RAM_NORESERVE |
-                          RAM_PROTECTED | RAM_NAMED_FILE | RAM_READONLY |
-                          RAM_READONLY_FD | RAM_GUEST_MEMFD |
-                          RAM_RESIZEABLE)) == 0);
-    assert(max_size >= size);
-
-    if (xen_enabled()) {
-        error_setg(errp, "-mem-path not supported with Xen");
-        return NULL;
-    }
-
-    if (kvm_enabled() && !kvm_has_sync_mmu()) {
-        error_setg(errp,
-                   "host lacks kvm mmu notifiers, -mem-path unsupported");
-        return NULL;
-    }
-
-    size = TARGET_PAGE_ALIGN(size);
-    size = REAL_HOST_PAGE_ALIGN(size);
-    max_size = TARGET_PAGE_ALIGN(max_size);
-    max_size = REAL_HOST_PAGE_ALIGN(max_size);
-
-    file_size = get_file_size(fd);
-    if (file_size && file_size < offset + max_size && !grow) {
-        error_setg(errp, "%s backing store size 0x%" PRIx64
-                   " is too small for 'size' option 0x" RAM_ADDR_FMT
-                   " plus 'offset' option 0x%" PRIx64,
-                   memory_region_name(mr), file_size, max_size,
-                   (uint64_t)offset);
-        return NULL;
-    }
-
-    file_align = get_file_align(fd);
-    if (file_align > 0 && file_align > mr->align) {
-        error_setg(errp, "backing store align 0x%" PRIx64
-                   " is larger than 'align' option 0x%" PRIx64,
-                   file_align, mr->align);
-        return NULL;
-    }
-
-    new_block = g_malloc0(sizeof(*new_block));
-    new_block->mr = mr;
-    new_block->used_length = size;
-    new_block->max_length = max_size;
-    new_block->resized = resized;
-    new_block->flags = ram_flags;
-    new_block->guest_memfd = -1;
-    new_block->host = file_ram_alloc(new_block, max_size, fd,
-                                     file_size < offset + max_size,
-                                     offset, errp);
-    if (!new_block->host) {
-        g_free(new_block);
-        return NULL;
-    }
-
-    ram_block_add(new_block, &local_err);
-    if (local_err) {
-        g_free(new_block);
-        error_propagate(errp, local_err);
-        return NULL;
-    }
-    return new_block;
-
-}
-
-
-#endif
-
-#ifdef CONFIG_POSIX
-/*
- * Create MAP_SHARED RAMBlocks by mmap'ing a file descriptor, so it can be
- * shared with another process if CPR is being used.  Use memfd if available
- * because it has no size limits, else use POSIX shm.
- */
-static int qemu_ram_get_shared_fd(const char *name, bool *reused, Error **errp)
-{
-    int fd = cpr_find_fd(name, 0);
-
-    if (fd >= 0) {
-        *reused = true;
-        return fd;
-    }
-
-    if (qemu_memfd_check(0)) {
-        fd = qemu_memfd_create(name, 0, 0, 0, 0, errp);
-    } else {
-        fd = qemu_shm_alloc(0, errp);
-    }
-
-    if (fd >= 0) {
-        cpr_save_fd(name, 0, fd);
-    }
-    *reused = false;
-    return fd;
-}
-#endif
-
-static
-RAMBlock *qemu_ram_alloc_internal(ram_addr_t size, ram_addr_t max_size,
-                                  qemu_ram_resize_cb resized,
-                                  void *host, uint32_t ram_flags,
-                                  MemoryRegion *mr, Error **errp)
+RAMBlock *qemu_ram_alloc(ram_addr_t size, MemoryRegion *mr, Error **errp)
 {
     RAMBlock *new_block;
     Error *local_err = NULL;
-    int align, share_flags;
-
-    share_flags = ram_flags & (RAM_PRIVATE | RAM_SHARED);
-    assert(share_flags != (RAM_SHARED | RAM_PRIVATE));
-    ram_flags &= ~RAM_PRIVATE;
-
-    assert((ram_flags & ~(RAM_SHARED | RAM_RESIZEABLE | RAM_PREALLOC |
-                          RAM_NORESERVE | RAM_GUEST_MEMFD)) == 0);
-    assert(!host ^ (ram_flags & RAM_PREALLOC));
-    assert(max_size >= size);
-
-    /* ignore RAM_SHARED for Windows and emscripten*/
-#if defined(CONFIG_POSIX) && !defined(EMSCRIPTEN)
-    if (!host) {
-        if (!share_flags && current_machine->aux_ram_share) {
-            ram_flags |= RAM_SHARED;
-        }
-        if (ram_flags & RAM_SHARED) {
-            bool reused;
-            g_autofree char *name = cpr_name(mr);
-            int fd = qemu_ram_get_shared_fd(name, &reused, errp);
-
-            if (fd < 0) {
-                return NULL;
-            }
-
-            /* Use same alignment as qemu_anon_ram_alloc */
-            mr->align = QEMU_VMALLOC_ALIGN;
-
-            /*
-             * This can fail if the shm mount size is too small, or alloc from
-             * fd is not supported, but previous QEMU versions that called
-             * qemu_anon_ram_alloc for anonymous shared memory could have
-             * succeeded.  Quietly fail and fall back.
-             *
-             * After cpr-transfer, new QEMU could create a memory region
-             * with a larger max size than old, so pass reused to grow the
-             * region if necessary.  The extra space will be usable after a
-             * guest reset.
-             */
-            new_block = qemu_ram_alloc_from_fd(size, max_size, resized, mr,
-                                               ram_flags, fd, 0, reused, NULL);
-            if (new_block) {
-                trace_qemu_ram_alloc_shared(name, new_block->used_length,
-                                            new_block->max_length, fd,
-                                            new_block->host);
-                return new_block;
-            }
-
-            cpr_delete_fd(name, 0);
-            close(fd);
-            /* fall back to anon allocation */
-        }
-    }
-#endif
+    int align;
 
     align = qemu_real_host_page_size();
     align = MAX(align, TARGET_PAGE_SIZE);
     size = ROUND_UP(size, align);
-    max_size = ROUND_UP(max_size, align);
 
     new_block = g_malloc0(sizeof(*new_block));
     new_block->mr = mr;
-    new_block->resized = resized;
     new_block->used_length = size;
-    new_block->max_length = max_size;
-    new_block->fd = -1;
-    new_block->guest_memfd = -1;
+    new_block->max_length = size;
     new_block->page_size = qemu_real_host_page_size();
-    new_block->host = host;
-    new_block->flags = ram_flags;
     ram_block_add(new_block, &local_err);
     if (local_err) {
         g_free(new_block);
@@ -2341,56 +1529,22 @@ RAMBlock *qemu_ram_alloc_internal(ram_addr_t size, ram_addr_t max_size,
     return new_block;
 }
 
-RAMBlock *qemu_ram_alloc(ram_addr_t size, uint32_t ram_flags,
-                         MemoryRegion *mr, Error **errp)
-{
-    assert((ram_flags & ~(RAM_SHARED | RAM_NORESERVE | RAM_GUEST_MEMFD |
-                          RAM_PRIVATE)) == 0);
-    return qemu_ram_alloc_internal(size, size, NULL, NULL, ram_flags, mr, errp);
-}
-
 static void reclaim_ramblock(RAMBlock *block)
 {
-    if (block->flags & RAM_PREALLOC) {
-        ;
-    } else if (xen_enabled()) {
-        xen_invalidate_map_cache_entry(block->host);
-#if !defined(_WIN32) && !defined(EMSCRIPTEN)
-    } else if (block->fd >= 0) {
-        qemu_ram_munmap(block->fd, block->host, block->max_length);
-        close(block->fd);
-#endif
-    } else {
 #if XD_AVAILABLE
-        if (!xd_ram_block_free(block->host, block->max_length))
+    if (!xd_ram_block_free(block->host, block->max_length))
 #endif
-        qemu_anon_ram_free(block->host, block->max_length);
-    }
-
-    if (block->guest_memfd >= 0) {
-        ram_block_attributes_destroy(block->attributes);
-        close(block->guest_memfd);
-    }
-
+    qemu_anon_ram_free(block->host, block->max_length);
     g_free(block);
 }
 
 void qemu_ram_free(RAMBlock *block)
 {
-    g_autofree char *name = NULL;
-
     if (!block) {
         return;
     }
 
-    if (block->host) {
-        ram_block_notify_remove(block->host, block->used_length,
-                                block->max_length);
-    }
-
     qemu_mutex_lock_ramlist();
-    name = cpr_name(block->mr);
-    cpr_delete_fd(name, 0);
     QLIST_REMOVE_RCU(block, next);
     retro_atomic_store_relaxed_ptr(&ram_list.mru_block, NULL);
     /* Write list before version */
@@ -2400,137 +1554,19 @@ void qemu_ram_free(RAMBlock *block)
     qemu_mutex_unlock_ramlist();
 }
 
-#ifndef _WIN32
-/* Simply remap the given VM memory location from start to start+length */
-static int qemu_ram_remap_mmap(RAMBlock *block, uint64_t start, size_t length)
-{
-    int flags, prot;
-    void *area;
-    void *host_startaddr = block->host + start;
-
-    assert(block->fd < 0);
-    flags = MAP_FIXED | MAP_ANONYMOUS;
-    flags |= block->flags & RAM_SHARED ? MAP_SHARED : MAP_PRIVATE;
-    flags |= block->flags & RAM_NORESERVE ? MAP_NORESERVE : 0;
-    prot = PROT_READ;
-    prot |= block->flags & RAM_READONLY ? 0 : PROT_WRITE;
-    area = mmap(host_startaddr, length, prot, flags, -1, 0);
-    return area != host_startaddr ? -errno : 0;
-}
-
 /*
- * qemu_ram_remap - remap a single RAM page
- *
- * @addr: address in ram_addr_t address space.
- *
- * This function will try remapping a single page of guest RAM identified by
- * @addr, essentially discarding memory to recover from previously poisoned
- * memory (MCE). The page size depends on the RAMBlock (i.e., hugetlb). @addr
- * does not have to point at the start of the page.
- *
- * This function is only to be used during system resets; it will kill the
- * VM if remapping failed.
- */
-void qemu_ram_remap(ram_addr_t addr)
-{
-    RAMBlock *block;
-    uint64_t offset;
-    void *vaddr;
-    size_t page_size;
-
-    RAMBLOCK_FOREACH(block) {
-        offset = addr - block->offset;
-        if (offset < block->max_length) {
-            /* Respect the pagesize of our RAMBlock */
-            page_size = qemu_ram_pagesize(block);
-            offset = QEMU_ALIGN_DOWN(offset, page_size);
-
-            vaddr = ramblock_ptr(block, offset);
-            if (block->flags & RAM_PREALLOC) {
-                ;
-            } else if (xen_enabled()) {
-                abort();
-            } else {
-                if (ram_block_discard_range(block, offset, page_size) != 0) {
-                    /*
-                     * Fall back to using mmap() only for anonymous mapping,
-                     * as if a backing file is associated we may not be able
-                     * to recover the memory in all cases.
-                     * So don't take the risk of using only mmap and fail now.
-                     */
-                    if (block->fd >= 0) {
-                        error_report("Could not remap RAM %s:%" PRIx64 "+%"
-                                     PRIx64 " +%zx", block->idstr, offset,
-                                     block->fd_offset, page_size);
-                        exit(1);
-                    }
-                    if (qemu_ram_remap_mmap(block, offset, page_size) != 0) {
-                        error_report("Could not remap RAM %s:%" PRIx64 " +%zx",
-                                     block->idstr, offset, page_size);
-                        exit(1);
-                    }
-                }
-                memory_try_enable_merging(vaddr, page_size);
-                qemu_ram_setup_dump(vaddr, page_size);
-            }
-
-            break;
-        }
-    }
-}
-#endif /* !_WIN32 */
-
-/*
- * Return a host pointer to guest's ram.
- * For Xen, foreign mappings get created if they don't already exist.
- *
- * @block: block for the RAM to lookup (optional and may be NULL).
- * @addr: address within the memory region.
- * @size: pointer to requested size (optional and may be NULL).
- *        size may get modified and return a value smaller than
- *        what was requested.
- * @lock: wether to lock the mapping in xen-mapcache until invalidated.
- * @is_write: hint wether to map RW or RO in the xen-mapcache.
- *            (optional and may always be set to true).
+ * Return a host pointer to guest's ram, and cut *size down to what the block
+ * holds from there.
  *
  * Called within RCU critical section.
  */
 static void *qemu_ram_ptr_length(RAMBlock *block, ram_addr_t addr,
-                                 hwaddr *size, bool lock,
-                                 bool is_write)
+                                 hwaddr *size)
 {
-    hwaddr len = 0;
-
-    if (size && *size == 0) {
+    if (*size == 0) {
         return NULL;
     }
-
-    if (block == NULL) {
-        block = qemu_get_ram_block(addr);
-        addr -= block->offset;
-    }
-    if (size) {
-        *size = MIN(*size, block->max_length - addr);
-        len = *size;
-    }
-
-    if (xen_enabled() && block->host == NULL) {
-        /* We need to check if the requested address is in the RAM
-         * because we don't want to map the entire memory in QEMU.
-         * In that case just map the requested area.
-         */
-        if (xen_mr_is_memory(block->mr)) {
-            return xen_map_cache(block->mr, block->offset + addr,
-                                 len, block->offset,
-                                 lock, lock, is_write);
-        }
-
-        block->host = xen_map_cache(block->mr, block->offset,
-                                    block->max_length,
-                                    block->offset,
-                                    1, lock, is_write);
-    }
-
+    *size = MIN(*size, block->max_length - addr);
     return ramblock_ptr(block, addr);
 }
 
@@ -2544,7 +1580,11 @@ static void *qemu_ram_ptr_length(RAMBlock *block, ram_addr_t addr,
  */
 void *qemu_map_ram_ptr(RAMBlock *ram_block, ram_addr_t addr)
 {
-    return qemu_ram_ptr_length(ram_block, addr, NULL, false, true);
+    if (ram_block == NULL) {
+        ram_block = qemu_get_ram_block(addr);
+        addr -= ram_block->offset;
+    }
+    return ramblock_ptr(ram_block, addr);
 }
 
 RAMBlock *qemu_ram_block_from_host(void *ptr, bool round_offset,
@@ -2552,21 +1592,6 @@ RAMBlock *qemu_ram_block_from_host(void *ptr, bool round_offset,
 {
     RAMBlock *block;
     uint8_t *host = ptr;
-
-    if (xen_enabled()) {
-        ram_addr_t ram_addr;
-        RCU_READ_LOCK_GUARD();
-        ram_addr = xen_ram_addr_from_mapcache(ptr);
-        if (ram_addr == RAM_ADDR_INVALID) {
-            return NULL;
-        }
-
-        block = qemu_get_ram_block(ram_addr);
-        if (block) {
-            *offset = ram_addr - block->offset;
-        }
-        return block;
-    }
 
     RCU_READ_LOCK_GUARD();
     block = retro_atomic_load_acquire_ptr(&ram_list.mru_block);
@@ -2829,7 +1854,6 @@ static void tcg_commit(MemoryListener *listener)
     CPUAddressSpace *cpuas;
     CPUState *cpu;
 
-    assert(tcg_enabled());
     /* since each CPU stores ram addresses in its TLB cache, we must
        reset the modified entries */
     cpuas = container_of(listener, CPUAddressSpace, tcg_as_listener);
@@ -2892,7 +1916,6 @@ static void invalidate_and_set_dirty(MemoryRegion *mr, hwaddr addr,
             physical_memory_range_includes_clean(addr, length, dirty_log_mask);
     }
     if (dirty_log_mask & (1 << DIRTY_MEMORY_CODE)) {
-        assert(tcg_enabled());
         tb_invalidate_phys_range(NULL, addr, addr + length - 1);
         dirty_log_mask &= ~(1 << DIRTY_MEMORY_CODE);
     }
@@ -2933,9 +1956,6 @@ bool prepare_mmio_access(MemoryRegion *mr)
     if (!bql_locked() && !mr->lockless_io) {
         bql_lock();
         release_lock = true;
-    }
-    if (mr->flush_coalesced_mmio) {
-        qemu_flush_coalesced_mmio_buffer();
     }
 
     return release_lock;
@@ -3009,8 +2029,7 @@ static MemTxResult flatview_write_continue_step(MemTxAttrs attrs,
         return result;
     } else {
         /* RAM case */
-        uint8_t *ram_ptr = qemu_ram_ptr_length(mr->ram_block, mr_addr, l,
-                                               false, true);
+        uint8_t *ram_ptr = qemu_ram_ptr_length(mr->ram_block, mr_addr, l);
 
         lr_dsp_ownership_ram(memory_region_get_ram_addr(mr)+mr_addr,*l);
         memmove(ram_ptr, buf, *l);
@@ -3108,8 +2127,7 @@ static MemTxResult flatview_read_continue_step(MemTxAttrs attrs, uint8_t *buf,
         return result;
     } else {
         /* RAM case */
-        uint8_t *ram_ptr = qemu_ram_ptr_length(mr->ram_block, mr_addr, l,
-                                               false, false);
+        uint8_t *ram_ptr = qemu_ram_ptr_length(mr->ram_block, mr_addr, l);
 
         lr_dsp_ownership_read(memory_region_get_ram_addr(mr)+mr_addr,*l);
         memcpy(buf, ram_ptr, *l);
@@ -3131,7 +2149,6 @@ MemTxResult flatview_read_continue(FlatView *fv, hwaddr addr,
     ram_addr_t ram_addr = mr_addr + memory_region_get_ram_addr(mr);
     mem_check_access_callback_ramaddr(cpu, ram_addr, len, BP_MEM_READ);
 
-    fuzz_dma_read_cb(addr, len, mr);
     for (;;) {
         result |= flatview_read_continue_step(attrs, buf, len, mr_addr, &l, mr);
 
@@ -3265,36 +2282,6 @@ MemTxResult address_space_write_rom(AddressSpace *as, hwaddr addr,
     return MEMTX_OK;
 }
 
-void address_space_flush_icache_range(AddressSpace *as, hwaddr addr, hwaddr len)
-{
-    /*
-     * This function should do the same thing as an icache flush that was
-     * triggered from within the guest. For TCG we are always cache coherent,
-     * so there is no need to flush anything. For KVM / Xen we need to flush
-     * the host's instruction cache at least.
-     */
-    if (tcg_enabled()) {
-        return;
-    }
-
-    RCU_READ_LOCK_GUARD();
-    while (len > 0) {
-        hwaddr addr1, l = len;
-        MemoryRegion *mr = address_space_translate(as, addr, &addr1, &l, true,
-                                                   MEMTXATTRS_UNSPECIFIED);
-
-        if (!memory_region_supports_direct_access(mr)) {
-            l = memory_access_size(mr, l, addr1);
-        } else {
-            /* ROM/RAM case */
-            void *ram_ptr = qemu_map_ram_ptr(mr->ram_block, addr1);
-            flush_idcache_range((uintptr_t)ram_ptr, (uintptr_t)ram_ptr, l);
-        }
-        len -= l;
-        addr += l;
-    }
-}
-
 /*
  * A magic value stored in the first 8 bytes of the bounce buffer struct. Used
  * to detect illegal pointers passed to address_space_unmap.
@@ -3420,17 +2407,6 @@ static bool flatview_access_valid(FlatView *fv, hwaddr addr, hwaddr len,
     return true;
 }
 
-bool address_space_is_io(AddressSpace *as, hwaddr addr)
-{
-    MemoryRegion *mr;
-
-    RCU_READ_LOCK_GUARD();
-    mr = address_space_translate(as, addr, &addr, NULL, false,
-                                 MEMTXATTRS_UNSPECIFIED);
-
-    return !(memory_region_is_ram(mr) || memory_region_is_romd(mr));
-}
-
 static hwaddr
 flatview_extend_translation(FlatView *fv, hwaddr addr,
                             hwaddr target_len,
@@ -3532,7 +2508,7 @@ static void *address_space_map_internal(AddressSpace *as,
         return NULL;
     }
     memory_region_ref(mr);
-    void *ptr = qemu_ram_ptr_length(mr->ram_block, xlat, plen, true, is_write);
+    void *ptr = qemu_ram_ptr_length(mr->ram_block, xlat, plen);
     if (!ptr || (direct_only && *plen != len)) {
         memory_region_unref(mr);
         *plen = 0;
@@ -3540,7 +2516,6 @@ static void *address_space_map_internal(AddressSpace *as,
     }
     /* Hold the lifetime, not merely the mapping callback. */
     lr_dsp_bus_borrow();
-    fuzz_dma_read_cb(addr, *plen, mr);
     /* Direct DMA must observe the same GPU/CPU ownership transitions as
      * flatview_read/write before the caller accesses the borrowed RAM.
      * Unmap's dirty tracking is too late to settle an old GPU writeback. */
@@ -3579,14 +2554,10 @@ void address_space_unmap(AddressSpace *as, void *buffer, hwaddr len,
         if (is_write) {
             invalidate_and_set_dirty(mr, addr1, access_len);
         }
-        if (xen_enabled()) {
-            xen_invalidate_map_cache_entry(buffer);
-        }
         lr_dsp_bus_return();
         memory_region_unref(mr);
         return;
     }
-
 
     BounceBuffer *bounce = container_of(buffer, BounceBuffer, buffer);
     assert(bounce->magic == BOUNCE_BUFFER_MAGIC);
@@ -3613,44 +2584,6 @@ void address_space_unmap(AddressSpace *as, void *buffer, hwaddr len,
 #define RCU_READ_UNLOCK(...)     rcu_read_unlock()
 #include "memory_ldst.c.inc"
 
-/* Called from RCU critical section.  This function has the same
- * semantics as address_space_translate, but it only works on a
- * predefined range of a MemoryRegion that was mapped with
- * address_space_cache_init.
- */
-static inline MemoryRegion *address_space_translate_cached(
-    MemoryRegionCache *cache, hwaddr addr, hwaddr *xlat,
-    hwaddr *plen, bool is_write, MemTxAttrs attrs)
-{
-    MemoryRegionSection section;
-    MemoryRegion *mr;
-    IOMMUMemoryRegion *iommu_mr;
-    AddressSpace *target_as;
-
-    assert(!cache->ptr);
-    *xlat = addr + cache->xlat;
-
-    mr = cache->mrs.mr;
-    iommu_mr = memory_region_get_iommu(mr);
-    if (!iommu_mr) {
-        /* MMIO region.  */
-        return mr;
-    }
-
-    section = address_space_translate_iommu(iommu_mr, xlat, plen,
-                                            NULL, is_write, true,
-                                            &target_as, attrs);
-    return section.mr;
-}
-
-#define ARG1_DECL                MemoryRegionCache *cache
-#define ARG1                     cache
-#define SUFFIX                   _cached_slow
-#define TRANSLATE(...)           address_space_translate_cached(cache, __VA_ARGS__)
-#define RCU_READ_LOCK()          ((void)0)
-#define RCU_READ_UNLOCK()        ((void)0)
-#include "memory_ldst.c.inc"
-
 /* virtual memory access for debug (includes writing to ROM) */
 int cpu_memory_rw_debug(CPUState *cpu, vaddr addr,
                         void *ptr, size_t len, bool is_write)
@@ -3659,7 +2592,6 @@ int cpu_memory_rw_debug(CPUState *cpu, vaddr addr,
     vaddr l, page;
     uint8_t *buf = ptr;
 
-    cpu_synchronize_state(cpu);
     while (len > 0) {
         int asidx;
         MemTxAttrs attrs;
@@ -3702,184 +2634,5 @@ int qemu_ram_foreach_block(RAMBlockIterFunc func, void *opaque)
     return ret;
 }
 
-/*
- * Unmap pages of memory from offset to offset+length such that
- * they a) read as 0, b) Trigger whatever fault mechanism
- * the OS provides for postcopy.
- * The pages must be unmapped by the end of the function.
- * Returns: 0 on success, none-0 on failure
- *
- */
-int ram_block_discard_range(RAMBlock *rb, uint64_t offset, size_t length)
-{
-    int ret = -1;
-
-    uint8_t *host_startaddr = rb->host + offset;
-
-    if (!QEMU_PTR_IS_ALIGNED(host_startaddr, rb->page_size)) {
-        error_report("%s: Unaligned start address: %p",
-                     __func__, host_startaddr);
-        goto err;
-    }
-
-    if ((offset + length) <= rb->max_length) {
-        bool need_madvise, need_fallocate;
-        if (!QEMU_IS_ALIGNED(length, rb->page_size)) {
-            error_report("%s: Unaligned length: %zx", __func__, length);
-            goto err;
-        }
-
-        errno = ENOTSUP; /* If we are missing MADVISE etc */
-
-        /* The logic here is messy;
-         *    madvise DONTNEED fails for hugepages
-         *    fallocate works on hugepages and shmem
-         *    shared anonymous memory requires madvise REMOVE
-         */
-        need_madvise = (rb->page_size == qemu_real_host_page_size());
-        need_fallocate = rb->fd != -1;
-        if (need_fallocate) {
-            /* For a file, this causes the area of the file to be zero'd
-             * if read, and for hugetlbfs also causes it to be unmapped
-             * so a userfault will trigger.
-             */
-#ifdef CONFIG_FALLOCATE_PUNCH_HOLE
-            /*
-             * fallocate() will fail with readonly files. Let's print a
-             * proper error message.
-             */
-            if (rb->flags & RAM_READONLY_FD) {
-                error_report("%s: Discarding RAM with readonly files is not"
-                             " supported", __func__);
-                goto err;
-
-            }
-            /*
-             * We'll discard data from the actual file, even though we only
-             * have a MAP_PRIVATE mapping, possibly messing with other
-             * MAP_PRIVATE/MAP_SHARED mappings. There is no easy way to
-             * change that behavior whithout violating the promised
-             * semantics of ram_block_discard_range().
-             *
-             * Only warn, because it works as long as nobody else uses that
-             * file.
-             */
-            if (!qemu_ram_is_shared(rb)) {
-                warn_report_once("%s: Discarding RAM"
-                                 " in private file mappings is possibly"
-                                 " dangerous, because it will modify the"
-                                 " underlying file and will affect other"
-                                 " users of the file", __func__);
-            }
-
-            ret = fallocate(rb->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
-                            offset + rb->fd_offset, length);
-            if (ret) {
-                ret = -errno;
-                error_report("%s: Failed to fallocate %s:%" PRIx64 "+%" PRIx64
-                             " +%zx (%d)", __func__, rb->idstr, offset,
-                             rb->fd_offset, length, ret);
-                goto err;
-            }
-#else
-            ret = -ENOSYS;
-            error_report("%s: fallocate not available/file"
-                         "%s:%" PRIx64 "+%" PRIx64 " +%zx (%d)", __func__,
-                         rb->idstr, offset, rb->fd_offset, length, ret);
-            goto err;
-#endif
-        }
-        if (need_madvise) {
-            /* For normal RAM this causes it to be unmapped,
-             * for shared memory it causes the local mapping to disappear
-             * and to fall back on the file contents (which we just
-             * fallocate'd away).
-             */
-#if defined(CONFIG_MADVISE)
-            if (qemu_ram_is_shared(rb) && rb->fd < 0) {
-                ret = madvise(host_startaddr, length, QEMU_MADV_REMOVE);
-            } else {
-                ret = madvise(host_startaddr, length, QEMU_MADV_DONTNEED);
-            }
-            if (ret) {
-                ret = -errno;
-                error_report("%s: Failed to discard range "
-                             "%s:%" PRIx64 " +%zx (%d)",
-                             __func__, rb->idstr, offset, length, ret);
-                goto err;
-            }
-#else
-            ret = -ENOSYS;
-            error_report("%s: MADVISE not available %s:%" PRIx64 " +%zx (%d)",
-                         __func__, rb->idstr, offset, length, ret);
-            goto err;
-#endif
-        }
-        trace_ram_block_discard_range(rb->idstr, host_startaddr, length,
-                                      need_madvise, need_fallocate, ret);
-    } else {
-        error_report("%s: Overrun block '%s' (%" PRIu64 "/%zx/" RAM_ADDR_FMT")",
-                     __func__, rb->idstr, offset, length, rb->max_length);
-    }
-
-err:
-    return ret;
-}
-
 #define MR_SIZE(size) (int128_nz(size) ? (hwaddr)int128_get64( \
                            int128_sub((size), int128_one())) : 0)
-
-/*
- * Return true if ram is compatible with CPR.  Do not exclude rom,
- * because the rom file could change in new QEMU.
- */
-static bool ram_is_cpr_compatible(RAMBlock *rb)
-{
-    MemoryRegion *mr = rb->mr;
-
-    if (!mr || !memory_region_is_ram(mr)) {
-        return true;
-    }
-
-    /* Ram device is remapped in new QEMU */
-    if (memory_region_is_ram_device(mr)) {
-        return true;
-    }
-
-    /*
-     * A file descriptor is passed to new QEMU and remapped, or its backing
-     * file is reopened and mapped.  It must be shared to avoid COW.
-     */
-    if (rb->fd >= 0 && qemu_ram_is_shared(rb)) {
-        return true;
-    }
-
-    return false;
-}
-
-/*
- * Add a blocker for each volatile ram block.  This function should only be
- * called after we know that the block is migratable.  Non-migratable blocks
- * are either re-created in new QEMU, or are handled specially, or are covered
- * by a device-level CPR blocker.
- */
-void ram_block_add_cpr_blocker(RAMBlock *rb, Error **errp)
-{
-    assert(qemu_ram_is_migratable(rb));
-
-    if (ram_is_cpr_compatible(rb)) {
-        return;
-    }
-
-    error_setg(&rb->cpr_blocker,
-               "Memory region %s is not compatible with CPR. share=on is "
-               "required for memory-backend objects, and aux-ram-share=on is "
-               "required.", memory_region_name(rb->mr));
-    migrate_add_blocker_modes(&rb->cpr_blocker, BIT(MIG_MODE_CPR_TRANSFER),
-                              errp);
-}
-
-void ram_block_del_cpr_blocker(RAMBlock *rb)
-{
-    migrate_del_blocker(&rb->cpr_blocker);
-}

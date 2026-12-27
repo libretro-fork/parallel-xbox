@@ -10,11 +10,11 @@
 #ifndef SYSTEM_TCG_H
 #define SYSTEM_TCG_H
 
-#ifdef CONFIG_TCG
-extern bool tcg_allowed;
-#define tcg_enabled() (tcg_allowed)
-#else
-#define tcg_enabled() 0
-#endif
+/* The CPU's accesses to memory go through the core's own TLB: they can be
+ * watched. (KVM's could not; the GPU code says what that would need.) */
+#define tcg_enabled() true
+
+/* The recompiler's own setup, before the machine's CPU is made */
+void tcg_accel_init(void);
 
 #endif

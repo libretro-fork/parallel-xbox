@@ -47,11 +47,6 @@ typedef void ClockCallback(void *opaque, ClockEvent event);
  */
 #define CLOCK_PERIOD_1SEC (1000000000llu << 32)
 
-/*
- * macro helpers to convert to hertz / nanosecond
- */
-#define CLOCK_PERIOD_FROM_NS(ns) ((ns) * (CLOCK_PERIOD_1SEC / 1000000000llu))
-#define CLOCK_PERIOD_FROM_HZ(hz) (((hz) != 0) ? CLOCK_PERIOD_1SEC / (hz) : 0u)
 #define CLOCK_PERIOD_TO_HZ(per) (((per) != 0) ? CLOCK_PERIOD_1SEC / (per) : 0u)
 
 /**
@@ -66,7 +61,6 @@ typedef void ClockCallback(void *opaque, ClockEvent event);
  * @children: list of clocks connected to this one (it is their source)
  * @sibling: structure used to form a clock list
  */
-
 
 struct Clock {
     /*< private >*/
@@ -90,20 +84,6 @@ struct Clock {
     QLIST_HEAD(, Clock) children;
     QLIST_ENTRY(Clock) sibling;
 };
-
-/*
- * vmstate description entry to be added in device vmsd.
- */
-extern const VMStateDescription vmstate_clock;
-#define VMSTATE_CLOCK(field, state) \
-    VMSTATE_CLOCK_V(field, state, 0)
-#define VMSTATE_CLOCK_V(field, state, version) \
-    VMSTATE_STRUCT_POINTER_V(field, state, version, vmstate_clock, Clock)
-#define VMSTATE_ARRAY_CLOCK(field, state, num) \
-    VMSTATE_ARRAY_CLOCK_V(field, state, num, 0)
-#define VMSTATE_ARRAY_CLOCK_V(field, state, num, version)          \
-    VMSTATE_ARRAY_OF_POINTER_TO_STRUCT(field, state, num, version, \
-                                       vmstate_clock, Clock)
 
 /**
  * clock_setup_canonical_path:
@@ -129,21 +109,6 @@ void clock_set_callback(Clock *clk, ClockCallback *cb,
                         void *opaque, unsigned int events);
 
 /**
- * clock_has_source:
- * @clk: the clock
- *
- * Returns true if the clock has a source clock connected to it.
- * This is useful for devices which have input clocks which must
- * be connected by the board/SoC code which creates them. The
- * device code can use this to check in its realize method that
- * the clock has been connected.
- */
-static inline bool clock_has_source(const Clock *clk)
-{
-    return clk->source != NULL;
-}
-
-/**
  * clock_set:
  * @clk: the clock to initialize.
  * @value: the clock's value, 0 means unclocked
@@ -153,157 +118,5 @@ static inline bool clock_has_source(const Clock *clk)
  * @return: true if the clock is changed.
  */
 bool clock_set(Clock *clk, uint64_t value);
-
-static inline bool clock_set_hz(Clock *clk, unsigned hz)
-{
-    return clock_set(clk, CLOCK_PERIOD_FROM_HZ(hz));
-}
-
-static inline bool clock_set_ns(Clock *clk, unsigned ns)
-{
-    return clock_set(clk, CLOCK_PERIOD_FROM_NS(ns));
-}
-
-/**
- * clock_propagate:
- * @clk: the clock
- *
- * Propagate the clock period that has been previously configured using
- * @clock_set(). This will update recursively all connected clocks.
- * It is an error to call this function on a clock which has a source.
- * Note: this function must not be called during device initialization
- * or migration.
- */
-void clock_propagate(Clock *clk);
-
-/**
- * clock_update:
- * @clk: the clock to update.
- * @value: the new clock's value, 0 means unclocked
- *
- * Update the @clk to the new @value. All connected clocks will be informed
- * of this update. This is equivalent to call @clock_set() then
- * @clock_propagate().
- */
-static inline void clock_update(Clock *clk, uint64_t value)
-{
-    if (clock_set(clk, value)) {
-        clock_propagate(clk);
-    }
-}
-
-static inline void clock_update_hz(Clock *clk, unsigned hz)
-{
-    clock_update(clk, CLOCK_PERIOD_FROM_HZ(hz));
-}
-
-static inline void clock_update_ns(Clock *clk, unsigned ns)
-{
-    clock_update(clk, CLOCK_PERIOD_FROM_NS(ns));
-}
-
-/**
- * clock_get:
- * @clk: the clk to fetch the clock
- *
- * @return: the current period.
- */
-static inline uint64_t clock_get(const Clock *clk)
-{
-    return clk->period;
-}
-
-static inline unsigned clock_get_hz(Clock *clk)
-{
-    return CLOCK_PERIOD_TO_HZ(clock_get(clk));
-}
-
-/**
- * clock_ticks_to_ns:
- * @clk: the clock to query
- * @ticks: number of ticks
- *
- * Returns the length of time in nanoseconds for this clock
- * to tick @ticks times. Because a clock can have a period
- * which is not a whole number of nanoseconds, it is important
- * to use this function when calculating things like timer
- * expiry deadlines, rather than attempting to obtain a "period
- * in nanoseconds" value and then multiplying that by a number
- * of ticks.
- *
- * The result could in theory be too large to fit in a 64-bit
- * value if the number of ticks and the clock period are both
- * large; to avoid overflow the result will be saturated to INT64_MAX
- * (because this is the largest valid input to the QEMUTimer APIs).
- * Since INT64_MAX nanoseconds is almost 300 years, anything with
- * an expiry later than that is in the "will never happen" category
- * and callers can reasonably not special-case the saturated result.
- */
-static inline uint64_t clock_ticks_to_ns(const Clock *clk, uint64_t ticks)
-{
-    uint64_t ns_low, ns_high;
-
-    /*
-     * clk->period is the period in units of 2^-32 ns, so
-     * (clk->period * ticks) is the required length of time in those
-     * units, and we can convert to nanoseconds by multiplying by
-     * 2^32, which is the same as shifting the 128-bit multiplication
-     * result right by 32.
-     */
-    mulu64(&ns_low, &ns_high, clk->period, ticks);
-    if (ns_high & MAKE_64BIT_MASK(31, 33)) {
-        return INT64_MAX;
-    }
-    return ns_low >> 32 | ns_high << 32;
-}
-
-/**
- * clock_ns_to_ticks:
- * @clk: the clock to query
- * @ns: duration in nanoseconds
- *
- * Returns the number of ticks this clock would make in the given
- * number of nanoseconds. Because a clock can have a period which
- * is not a whole number of nanoseconds, it is important to use this
- * function rather than attempting to obtain a "period in nanoseconds"
- * value and then dividing the duration by that value.
- *
- * If the clock is stopped (ie it has period zero), returns 0.
- *
- * For some inputs the result could overflow a 64-bit value (because
- * the clock's period is short and the duration is long). In these
- * cases we truncate the result to a 64-bit value. This is on the
- * assumption that generally the result is going to be used to report
- * a 32-bit or 64-bit guest register value, so wrapping either cannot
- * happen or is the desired behaviour.
- */
-static inline uint64_t clock_ns_to_ticks(const Clock *clk, uint64_t ns)
-{
-    /*
-     * ticks = duration_in_ns / period_in_ns
-     *       = ns / (period / 2^32)
-     *       = (ns * 2^32) / period
-     * The hi, lo inputs to divu128() are (ns << 32) as a 128 bit value.
-     */
-    uint64_t lo = ns << 32;
-    uint64_t hi = ns >> 32;
-    if (clk->period == 0) {
-        return 0;
-    }
-
-    divu128(&lo, &hi, clk->period);
-    return lo;
-}
-
-/**
- * clock_is_enabled:
- * @clk: a clock
- *
- * @return: true if the clock is running.
- */
-static inline bool clock_is_enabled(const Clock *clk)
-{
-    return clock_get(clk) != 0;
-}
 
 #endif /* QEMU_HW_CLOCK_H */

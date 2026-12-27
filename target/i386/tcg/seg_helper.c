@@ -29,27 +29,12 @@
 #include "seg_helper.h"
 #include "access.h"
 #include "tcg-cpu.h"
-#include "qemu/plugin.h"
 
-#ifdef TARGET_X86_64
-#define SET_ESP(val, sp_mask)                                   \
-    do {                                                        \
-        if ((sp_mask) == 0xffff) {                              \
-            env->regs[R_ESP] = (env->regs[R_ESP] & ~0xffff) |   \
-                ((val) & 0xffff);                               \
-        } else if ((sp_mask) == 0xffffffffLL) {                 \
-            env->regs[R_ESP] = (uint32_t)(val);                 \
-        } else {                                                \
-            env->regs[R_ESP] = (val);                           \
-        }                                                       \
-    } while (0)
-#else
 #define SET_ESP(val, sp_mask)                                   \
     do {                                                        \
         env->regs[R_ESP] = (env->regs[R_ESP] & ~(sp_mask)) |    \
             ((val) & (sp_mask));                                \
     } while (0)
-#endif
 
 /* XXX: use mmu_index to have proper DPL support */
 typedef struct StackAccess
@@ -635,11 +620,6 @@ static void switch_tss(CPUX86State *env, int tss_selector,
 
 static inline unsigned int get_sp_mask(unsigned int e2)
 {
-#ifdef TARGET_X86_64
-    if (e2 & DESC_L_MASK) {
-        return 0;
-    } else
-#endif
     if (e2 & DESC_B_MASK) {
         return 0xffffffff;
     } else {
@@ -898,244 +878,6 @@ static void do_interrupt_protected(CPUX86State *env, int intno, int is_int,
     env->eip = offset;
 }
 
-#ifdef TARGET_X86_64
-
-static void pushq(StackAccess *sa, uint64_t val)
-{
-    sa->sp -= 8;
-    cpu_stq_mmuidx_ra(sa->env, sa->sp, val, sa->mmu_index, sa->ra);
-}
-
-static uint64_t popq(StackAccess *sa)
-{
-    uint64_t ret = cpu_ldq_mmuidx_ra(sa->env, sa->sp, sa->mmu_index, sa->ra);
-    sa->sp += 8;
-    return ret;
-}
-
-static inline target_ulong get_rsp_from_tss(CPUX86State *env, int level)
-{
-    X86CPU *cpu = env_archcpu(env);
-    int index, pg_mode;
-    target_ulong rsp;
-    int32_t sext;
-
-#if 0
-    printf("TR: base=" TARGET_FMT_lx " limit=%x\n",
-           env->tr.base, env->tr.limit);
-#endif
-
-    if (!(env->tr.flags & DESC_P_MASK)) {
-        cpu_abort(CPU(cpu), "invalid tss");
-    }
-    index = 8 * level + 4;
-    if ((index + 7) > env->tr.limit) {
-        raise_exception_err(env, EXCP0A_TSS, env->tr.selector & 0xfffc);
-    }
-
-    rsp = cpu_ldq_kernel(env, env->tr.base + index);
-
-    /* test virtual address sign extension */
-    pg_mode = get_pg_mode(env);
-    sext = (int64_t)rsp >> (pg_mode & PG_MODE_LA57 ? 56 : 47);
-    if (sext != 0 && sext != -1) {
-        raise_exception_err(env, EXCP0C_STACK, 0);
-    }
-
-    return rsp;
-}
-
-/* 64 bit interrupt */
-static void do_interrupt64(CPUX86State *env, int intno, int is_int,
-                           int error_code, target_ulong next_eip, int is_hw)
-{
-    SegmentCache *dt;
-    target_ulong ptr;
-    int type, dpl, selector, cpl, ist;
-    int has_error_code, new_stack;
-    uint32_t e1, e2, e3, eflags;
-    target_ulong old_eip, offset;
-    bool set_rf;
-    StackAccess sa;
-
-    has_error_code = 0;
-    if (!is_int && !is_hw) {
-        has_error_code = exception_has_error_code(intno);
-    }
-    if (is_int) {
-        old_eip = next_eip;
-        set_rf = false;
-    } else {
-        old_eip = env->eip;
-        set_rf = exception_is_fault(intno);
-    }
-
-    dt = &env->idt;
-    if (intno * 16 + 15 > dt->limit) {
-        raise_exception_err(env, EXCP0D_GPF, intno * 8 + 2);
-    }
-    ptr = dt->base + intno * 16;
-    e1 = cpu_ldl_kernel(env, ptr);
-    e2 = cpu_ldl_kernel(env, ptr + 4);
-    e3 = cpu_ldl_kernel(env, ptr + 8);
-    /* check gate type */
-    type = (e2 >> DESC_TYPE_SHIFT) & 0x1f;
-    switch (type) {
-    case 14: /* 386 interrupt gate */
-    case 15: /* 386 trap gate */
-        break;
-    default:
-        raise_exception_err(env, EXCP0D_GPF, intno * 8 + 2);
-        break;
-    }
-    dpl = (e2 >> DESC_DPL_SHIFT) & 3;
-    cpl = env->hflags & HF_CPL_MASK;
-    /* check privilege if software int */
-    if (is_int && dpl < cpl) {
-        raise_exception_err(env, EXCP0D_GPF, intno * 8 + 2);
-    }
-    /* check valid bit */
-    if (!(e2 & DESC_P_MASK)) {
-        raise_exception_err(env, EXCP0B_NOSEG, intno * 8 + 2);
-    }
-    selector = e1 >> 16;
-    offset = ((target_ulong)e3 << 32) | (e2 & 0xffff0000) | (e1 & 0x0000ffff);
-    ist = e2 & 7;
-    if ((selector & 0xfffc) == 0) {
-        raise_exception_err(env, EXCP0D_GPF, 0);
-    }
-
-    if (load_segment(env, &e1, &e2, selector) != 0) {
-        raise_exception_err(env, EXCP0D_GPF, selector & 0xfffc);
-    }
-    if (!(e2 & DESC_S_MASK) || !(e2 & (DESC_CS_MASK))) {
-        raise_exception_err(env, EXCP0D_GPF, selector & 0xfffc);
-    }
-    dpl = (e2 >> DESC_DPL_SHIFT) & 3;
-    if (dpl > cpl) {
-        raise_exception_err(env, EXCP0D_GPF, selector & 0xfffc);
-    }
-    if (!(e2 & DESC_P_MASK)) {
-        raise_exception_err(env, EXCP0B_NOSEG, selector & 0xfffc);
-    }
-    if (!(e2 & DESC_L_MASK) || (e2 & DESC_B_MASK)) {
-        raise_exception_err(env, EXCP0D_GPF, selector & 0xfffc);
-    }
-    if (e2 & DESC_C_MASK) {
-        dpl = cpl;
-    }
-
-    sa.env = env;
-    sa.ra = 0;
-    sa.mmu_index = x86_mmu_index_pl(env, dpl);
-    sa.sp_mask = -1;
-    sa.ss_base = 0;
-    if (dpl < cpl || ist != 0) {
-        /* to inner privilege */
-        new_stack = 1;
-        sa.sp = get_rsp_from_tss(env, ist != 0 ? ist + 3 : dpl);
-    } else {
-        /* to same privilege */
-        if (env->eflags & VM_MASK) {
-            raise_exception_err(env, EXCP0D_GPF, selector & 0xfffc);
-        }
-        new_stack = 0;
-        sa.sp = env->regs[R_ESP];
-    }
-    sa.sp &= ~0xfLL; /* align stack */
-
-    /* See do_interrupt_protected.  */
-    eflags = cpu_compute_eflags(env);
-    if (set_rf) {
-        eflags |= RF_MASK;
-    }
-
-    pushq(&sa, env->segs[R_SS].selector);
-    pushq(&sa, env->regs[R_ESP]);
-    pushq(&sa, eflags);
-    pushq(&sa, env->segs[R_CS].selector);
-    pushq(&sa, old_eip);
-    if (has_error_code) {
-        pushq(&sa, error_code);
-    }
-
-    /* interrupt gate clear IF mask */
-    if ((type & 1) == 0) {
-        env->eflags &= ~IF_MASK;
-    }
-    env->eflags &= ~(TF_MASK | VM_MASK | RF_MASK | NT_MASK);
-
-    if (new_stack) {
-        uint32_t ss = 0 | dpl; /* SS = NULL selector with RPL = new CPL */
-        cpu_x86_load_seg_cache(env, R_SS, ss, 0, 0, dpl << DESC_DPL_SHIFT);
-    }
-    env->regs[R_ESP] = sa.sp;
-
-    selector = (selector & ~3) | dpl;
-    cpu_x86_load_seg_cache(env, R_CS, selector,
-                   get_seg_base(e1, e2),
-                   get_seg_limit(e1, e2),
-                   e2);
-    env->eip = offset;
-}
-#endif /* TARGET_X86_64 */
-
-void helper_sysret(CPUX86State *env, int dflag)
-{
-    int cpl, selector;
-
-    if (!(env->efer & MSR_EFER_SCE)) {
-        raise_exception_err_ra(env, EXCP06_ILLOP, 0, GETPC());
-    }
-    cpl = env->hflags & HF_CPL_MASK;
-    if (!(env->cr[0] & CR0_PE_MASK) || cpl != 0) {
-        raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
-    }
-    selector = (env->star >> 48) & 0xffff;
-#ifdef TARGET_X86_64
-    if (env->hflags & HF_LMA_MASK) {
-        cpu_load_eflags(env, (uint32_t)(env->regs[11]), TF_MASK | AC_MASK
-                        | ID_MASK | IF_MASK | IOPL_MASK | VM_MASK | RF_MASK |
-                        NT_MASK);
-        if (dflag == 2) {
-            cpu_x86_load_seg_cache(env, R_CS, (selector + 16) | 3,
-                                   0, 0xffffffff,
-                                   DESC_G_MASK | DESC_P_MASK |
-                                   DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
-                                   DESC_CS_MASK | DESC_R_MASK | DESC_A_MASK |
-                                   DESC_L_MASK);
-            env->eip = env->regs[R_ECX];
-        } else {
-            cpu_x86_load_seg_cache(env, R_CS, selector | 3,
-                                   0, 0xffffffff,
-                                   DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                                   DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
-                                   DESC_CS_MASK | DESC_R_MASK | DESC_A_MASK);
-            env->eip = (uint32_t)env->regs[R_ECX];
-        }
-        cpu_x86_load_seg_cache(env, R_SS, (selector + 8) | 3,
-                               0, 0xffffffff,
-                               DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                               DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
-                               DESC_W_MASK | DESC_A_MASK);
-    } else
-#endif
-    {
-        env->eflags |= IF_MASK;
-        cpu_x86_load_seg_cache(env, R_CS, selector | 3,
-                               0, 0xffffffff,
-                               DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                               DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
-                               DESC_CS_MASK | DESC_R_MASK | DESC_A_MASK);
-        env->eip = (uint32_t)env->regs[R_ECX];
-        cpu_x86_load_seg_cache(env, R_SS, (selector + 8) | 3,
-                               0, 0xffffffff,
-                               DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                               DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
-                               DESC_W_MASK | DESC_A_MASK);
-    }
-}
-
 /* real mode interrupt */
 static void do_interrupt_real(CPUX86State *env, int intno, int is_int,
                               int error_code, unsigned int next_eip)
@@ -1191,7 +933,6 @@ void do_interrupt_all(X86CPU *cpu, int intno, int is_int,
                       int error_code, target_ulong next_eip, int is_hw)
 {
     CPUX86State *env = &cpu->env;
-    uint64_t last_pc = env->eip + env->segs[R_CS].base;
 
     if (qemu_loglevel_mask(CPU_LOG_INT)) {
         if ((env->cr[0] & CR0_PE_MASK)) {
@@ -1228,37 +969,13 @@ void do_interrupt_all(X86CPU *cpu, int intno, int is_int,
         }
     }
     if (env->cr[0] & CR0_PE_MASK) {
-        if (env->hflags & HF_GUEST_MASK) {
-            handle_even_inj(env, intno, is_int, error_code, is_hw, 0);
-        }
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_LMA_MASK) {
-            do_interrupt64(env, intno, is_int, error_code, next_eip, is_hw);
-        } else
-#endif
         {
             do_interrupt_protected(env, intno, is_int, error_code, next_eip,
                                    is_hw);
         }
     } else {
-        if (env->hflags & HF_GUEST_MASK) {
-            handle_even_inj(env, intno, is_int, error_code, is_hw, 1);
-        }
         do_interrupt_real(env, intno, is_int, error_code, next_eip);
     }
-
-    if (env->hflags & HF_GUEST_MASK) {
-        CPUState *cs = CPU(cpu);
-        uint32_t event_inj = x86_ldl_phys(cs, env->vm_vmcb +
-                                      offsetof(struct vmcb,
-                                               control.event_inj));
-
-        x86_stl_phys(cs,
-                 env->vm_vmcb + offsetof(struct vmcb, control.event_inj),
-                 event_inj & ~SVM_EVTINJ_VALID);
-    }
-
-    qemu_plugin_vcpu_interrupt_cb(CPU(cpu), last_pc);
 }
 
 void do_interrupt_x86_hardirq(CPUX86State *env, int intno, int is_hw)
@@ -1284,11 +1001,6 @@ void helper_lldt(CPUX86State *env, int selector)
         }
         dt = &env->gdt;
         index = selector & ~7;
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_LMA_MASK) {
-            entry_limit = 15;
-        } else
-#endif
         {
             entry_limit = 7;
         }
@@ -1304,15 +1016,6 @@ void helper_lldt(CPUX86State *env, int selector)
         if (!(e2 & DESC_P_MASK)) {
             raise_exception_err_ra(env, EXCP0B_NOSEG, selector & 0xfffc, GETPC());
         }
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_LMA_MASK) {
-            uint32_t e3;
-
-            e3 = cpu_ldl_kernel_ra(env, ptr + 8, GETPC());
-            load_seg_cache_raw_dt(&env->ldt, e1, e2);
-            env->ldt.base |= (target_ulong)e3 << 32;
-        } else
-#endif
         {
             load_seg_cache_raw_dt(&env->ldt, e1, e2);
         }
@@ -1339,11 +1042,6 @@ void helper_ltr(CPUX86State *env, int selector)
         }
         dt = &env->gdt;
         index = selector & ~7;
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_LMA_MASK) {
-            entry_limit = 15;
-        } else
-#endif
         {
             entry_limit = 7;
         }
@@ -1361,19 +1059,6 @@ void helper_ltr(CPUX86State *env, int selector)
         if (!(e2 & DESC_P_MASK)) {
             raise_exception_err_ra(env, EXCP0B_NOSEG, selector & 0xfffc, GETPC());
         }
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_LMA_MASK) {
-            uint32_t e3, e4;
-
-            e3 = cpu_ldl_kernel_ra(env, ptr + 8, GETPC());
-            e4 = cpu_ldl_kernel_ra(env, ptr + 12, GETPC());
-            if ((e4 >> DESC_TYPE_SHIFT) & 0xf) {
-                raise_exception_err_ra(env, EXCP0D_GPF, selector & 0xfffc, GETPC());
-            }
-            load_seg_cache_raw_dt(&env->tr, e1, e2);
-            env->tr.base |= (target_ulong)e3 << 32;
-        } else
-#endif
         {
             load_seg_cache_raw_dt(&env->tr, e1, e2);
         }
@@ -1397,9 +1082,6 @@ void helper_load_seg(CPUX86State *env, int seg_reg, int selector)
     if ((selector & 0xfffc) == 0) {
         /* null selector case */
         if (seg_reg == R_SS
-#ifdef TARGET_X86_64
-            && (!(env->hflags & HF_CS64_MASK) || cpl == 3)
-#endif
             ) {
             raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
         }
@@ -1523,13 +1205,6 @@ void helper_ljmp_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
         cpl = env->hflags & HF_CPL_MASK;
         type = (e2 >> DESC_TYPE_SHIFT) & 0xf;
 
-#ifdef TARGET_X86_64
-        if (env->efer & MSR_EFER_LMA) {
-            if (type != 12) {
-                raise_exception_err_ra(env, EXCP0D_GPF, new_cs & 0xfffc, GETPC());
-            }
-        }
-#endif
         switch (type) {
         case 1: /* 286 TSS */
         case 9: /* 386 TSS */
@@ -1554,21 +1229,6 @@ void helper_ljmp_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
                 new_eip |= (e2 & 0xffff0000);
             }
 
-#ifdef TARGET_X86_64
-            if (env->efer & MSR_EFER_LMA) {
-                /* load the upper 8 bytes of the 64-bit call gate */
-                if (load_segment_ra(env, &e1, &e2, new_cs + 8, GETPC())) {
-                    raise_exception_err_ra(env, EXCP0D_GPF, new_cs & 0xfffc,
-                                           GETPC());
-                }
-                type = (e2 >> DESC_TYPE_SHIFT) & 0x1f;
-                if (type != 0) {
-                    raise_exception_err_ra(env, EXCP0D_GPF, new_cs & 0xfffc,
-                                           GETPC());
-                }
-                new_eip |= ((target_ulong)e1) << 32;
-            }
-#endif
 
             if (load_segment_ra(env, &e1, &e2, gate_cs, GETPC()) != 0) {
                 raise_exception_err_ra(env, EXCP0D_GPF, gate_cs & 0xfffc, GETPC());
@@ -1583,16 +1243,6 @@ void helper_ljmp_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
                 (!(e2 & DESC_C_MASK) && (dpl != cpl))) {
                 raise_exception_err_ra(env, EXCP0D_GPF, gate_cs & 0xfffc, GETPC());
             }
-#ifdef TARGET_X86_64
-            if (env->efer & MSR_EFER_LMA) {
-                if (!(e2 & DESC_L_MASK)) {
-                    raise_exception_err_ra(env, EXCP0D_GPF, gate_cs & 0xfffc, GETPC());
-                }
-                if (e2 & DESC_B_MASK) {
-                    raise_exception_err_ra(env, EXCP0D_GPF, gate_cs & 0xfffc, GETPC());
-                }
-            }
-#endif
             if (!(e2 & DESC_P_MASK)) {
                 raise_exception_err_ra(env, EXCP0D_GPF, gate_cs & 0xfffc, GETPC());
             }
@@ -1690,23 +1340,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
         }
 
         sa.mmu_index = x86_mmu_index_pl(env, cpl);
-#ifdef TARGET_X86_64
-        /* XXX: check 16/32 bit cases in long mode */
-        if (shift == 2) {
-            /* 64 bit case */
-            sa.sp = env->regs[R_ESP];
-            sa.sp_mask = -1;
-            sa.ss_base = 0;
-            pushq(&sa, env->segs[R_CS].selector);
-            pushq(&sa, next_eip);
-            /* from this point, not restartable */
-            env->regs[R_ESP] = sa.sp;
-            cpu_x86_load_seg_cache(env, R_CS, (new_cs & 0xfffc) | cpl,
-                                   get_seg_base(e1, e2),
-                                   get_seg_limit(e1, e2), e2);
-            env->eip = new_eip;
-        } else
-#endif
         {
             sa.sp = env->regs[R_ESP];
             sa.sp_mask = get_sp_mask(env->segs[R_SS].flags);
@@ -1735,13 +1368,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
         dpl = (e2 >> DESC_DPL_SHIFT) & 3;
         rpl = new_cs & 3;
 
-#ifdef TARGET_X86_64
-        if (env->efer & MSR_EFER_LMA) {
-            if (type != 12) {
-                raise_exception_err_ra(env, EXCP0D_GPF, new_cs & 0xfffc, GETPC());
-            }
-        }
-#endif
 
         switch (type) {
         case 1: /* available 286 TSS */
@@ -1772,21 +1398,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
         selector = e1 >> 16;
         param_count = e2 & 0x1f;
         offset = (e2 & 0xffff0000) | (e1 & 0x0000ffff);
-#ifdef TARGET_X86_64
-        if (env->efer & MSR_EFER_LMA) {
-            /* load the upper 8 bytes of the 64-bit call gate */
-            if (load_segment_ra(env, &e1, &e2, new_cs + 8, GETPC())) {
-                raise_exception_err_ra(env, EXCP0D_GPF, new_cs & 0xfffc,
-                                       GETPC());
-            }
-            type = (e2 >> DESC_TYPE_SHIFT) & 0x1f;
-            if (type != 0) {
-                raise_exception_err_ra(env, EXCP0D_GPF, new_cs & 0xfffc,
-                                       GETPC());
-            }
-            offset |= ((target_ulong)e1) << 32;
-        }
-#endif
         if ((selector & 0xfffc) == 0) {
             raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
         }
@@ -1801,17 +1412,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
         if (dpl > cpl) {
             raise_exception_err_ra(env, EXCP0D_GPF, selector & 0xfffc, GETPC());
         }
-#ifdef TARGET_X86_64
-        if (env->efer & MSR_EFER_LMA) {
-            if (!(e2 & DESC_L_MASK)) {
-                raise_exception_err_ra(env, EXCP0D_GPF, selector & 0xfffc, GETPC());
-            }
-            if (e2 & DESC_B_MASK) {
-                raise_exception_err_ra(env, EXCP0D_GPF, selector & 0xfffc, GETPC());
-            }
-            shift++;
-        }
-#endif
         if (!(e2 & DESC_P_MASK)) {
             raise_exception_err_ra(env, EXCP0B_NOSEG, selector & 0xfffc, GETPC());
         }
@@ -1819,17 +1419,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
         if (!(e2 & DESC_C_MASK) && dpl < cpl) {
             /* to inner privilege */
             sa.mmu_index = x86_mmu_index_pl(env, dpl);
-#ifdef TARGET_X86_64
-            if (shift == 2) {
-                ss = dpl;  /* SS = NULL selector with RPL = new CPL */
-                new_stack = 1;
-                sa.sp = get_rsp_from_tss(env, dpl);
-                sa.sp_mask = -1;
-                sa.ss_base = 0;  /* SS base is always zero in IA-32e mode */
-                LOG_PCALL("new ss:rsp=%04x:%016llx env->regs[R_ESP]="
-                          TARGET_FMT_lx "\n", ss, sa.sp, env->regs[R_ESP]);
-            } else
-#endif
             {
                 uint32_t sp32;
                 get_ss_esp_from_tss(env, &ss, &sp32, dpl, GETPC());
@@ -1867,14 +1456,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
             old_sp_mask = get_sp_mask(env->segs[R_SS].flags);
             old_ssp = env->segs[R_SS].base;
 
-#ifdef TARGET_X86_64
-            if (shift == 2) {
-                /* XXX: verify if new stack address is canonical */
-                pushq(&sa, env->segs[R_SS].selector);
-                pushq(&sa, env->regs[R_ESP]);
-                /* parameters aren't supported for 64-bit call gates */
-            } else
-#endif
             if (shift == 1) {
                 pushl(&sa, env->segs[R_SS].selector);
                 pushl(&sa, env->regs[R_ESP]);
@@ -1905,12 +1486,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
             new_stack = 0;
         }
 
-#ifdef TARGET_X86_64
-        if (shift == 2) {
-            pushq(&sa, env->segs[R_CS].selector);
-            pushq(&sa, next_eip);
-        } else
-#endif
         if (shift == 1) {
             pushl(&sa, env->segs[R_CS].selector);
             pushl(&sa, next_eip);
@@ -1922,11 +1497,6 @@ void helper_lcall_protected(CPUX86State *env, int new_cs, target_ulong new_eip,
         /* from this point, not restartable */
 
         if (new_stack) {
-#ifdef TARGET_X86_64
-            if (shift == 2) {
-                cpu_x86_load_seg_cache(env, R_SS, ss, 0, 0, 0);
-            } else
-#endif
             {
                 ss = (ss & ~3) | dpl;
                 cpu_x86_load_seg_cache(env, R_SS, ss,
@@ -2033,26 +1603,12 @@ static inline void helper_ret_protected(CPUX86State *env, int shift,
     sa.ra = retaddr;
     sa.mmu_index = x86_mmu_index_pl(env, cpl);
 
-#ifdef TARGET_X86_64
-    if (shift == 2) {
-        sa.sp_mask = -1;
-    } else
-#endif
     {
         sa.sp_mask = get_sp_mask(env->segs[R_SS].flags);
     }
     sa.sp = env->regs[R_ESP];
     sa.ss_base = env->segs[R_SS].base;
     new_eflags = 0; /* avoid warning */
-#ifdef TARGET_X86_64
-    if (shift == 2) {
-        new_eip = popq(&sa);
-        new_cs = popq(&sa) & 0xffff;
-        if (is_iret) {
-            new_eflags = popq(&sa);
-        }
-    } else
-#endif
     {
         if (shift == 1) {
             /* 32 bits */
@@ -2114,12 +1670,6 @@ static inline void helper_ret_protected(CPUX86State *env, int shift,
                        e2);
     } else {
         /* return to different privilege level */
-#ifdef TARGET_X86_64
-        if (shift == 2) {
-            new_esp = popq(&sa);
-            new_ss = popq(&sa) & 0xffff;
-        } else
-#endif
         {
             if (shift == 1) {
                 /* 32 bits */
@@ -2134,18 +1684,6 @@ static inline void helper_ret_protected(CPUX86State *env, int shift,
         LOG_PCALL("new ss:esp=%04x:" TARGET_FMT_lx "\n",
                   new_ss, new_esp);
         if ((new_ss & 0xfffc) == 0) {
-#ifdef TARGET_X86_64
-            /* NULL ss is allowed in long mode if cpl != 3 */
-            /* XXX: test CS64? */
-            if ((env->hflags & HF_LMA_MASK) && rpl != 3) {
-                cpu_x86_load_seg_cache(env, R_SS, new_ss,
-                                       0, 0xffffffff,
-                                       DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                                       DESC_S_MASK | (rpl << DESC_DPL_SHIFT) |
-                                       DESC_W_MASK | DESC_A_MASK);
-                ss_e2 = DESC_B_MASK; /* XXX: should not be needed? */
-            } else
-#endif
             {
                 raise_exception_err_ra(env, EXCP0D_GPF, 0, retaddr);
             }
@@ -2179,11 +1717,6 @@ static inline void helper_ret_protected(CPUX86State *env, int shift,
                        get_seg_limit(e1, e2),
                        e2);
         sa.sp = new_esp;
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_CS64_MASK) {
-            sa.sp_mask = -1;
-        } else
-#endif
         {
             sa.sp_mask = get_sp_mask(ss_e2);
         }
@@ -2245,11 +1778,6 @@ void helper_iret_protected(CPUX86State *env, int shift, int next_eip)
 
     /* specific case for TSS */
     if (env->eflags & NT_MASK) {
-#ifdef TARGET_X86_64
-        if (env->hflags & HF_LMA_MASK) {
-            raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
-        }
-#endif
         tss_selector = cpu_lduw_kernel_ra(env, env->tr.base + 0, GETPC());
         if (tss_selector & 4) {
             raise_exception_err_ra(env, EXCP0A_TSS, tss_selector & 0xfffc, GETPC());
@@ -2282,16 +1810,6 @@ void helper_sysenter(CPUX86State *env)
     }
     env->eflags &= ~(VM_MASK | IF_MASK | RF_MASK);
 
-#ifdef TARGET_X86_64
-    if (env->hflags & HF_LMA_MASK) {
-        cpu_x86_load_seg_cache(env, R_CS, env->sysenter_cs & 0xfffc,
-                               0, 0xffffffff,
-                               DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                               DESC_S_MASK |
-                               DESC_CS_MASK | DESC_R_MASK | DESC_A_MASK |
-                               DESC_L_MASK);
-    } else
-#endif
     {
         cpu_x86_load_seg_cache(env, R_CS, env->sysenter_cs & 0xfffc,
                                0, 0xffffffff,
@@ -2316,21 +1834,6 @@ void helper_sysexit(CPUX86State *env, int dflag)
     if (env->sysenter_cs == 0 || cpl != 0) {
         raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
     }
-#ifdef TARGET_X86_64
-    if (dflag == 2) {
-        cpu_x86_load_seg_cache(env, R_CS, ((env->sysenter_cs + 32) & 0xfffc) |
-                               3, 0, 0xffffffff,
-                               DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                               DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
-                               DESC_CS_MASK | DESC_R_MASK | DESC_A_MASK |
-                               DESC_L_MASK);
-        cpu_x86_load_seg_cache(env, R_SS, ((env->sysenter_cs + 40) & 0xfffc) |
-                               3, 0, 0xffffffff,
-                               DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
-                               DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
-                               DESC_W_MASK | DESC_A_MASK);
-    } else
-#endif
     {
         cpu_x86_load_seg_cache(env, R_CS, ((env->sysenter_cs + 16) & 0xfffc) |
                                3, 0, 0xffffffff,

@@ -22,7 +22,6 @@ typedef int64_t (*LRQcow2ReadFunc)(void *opaque, uint64_t off, void *buf,
                                    size_t len);
 
 /* whether head (the image's first bytes) starts a qcow2 image */
-bool lr_qcow2_is_image(const void *head, size_t len);
 
 /*
  * The disk the image holds into dst, an empty file: dst ends up the disk's

@@ -29,25 +29,7 @@
 #define QEMU_VM_COMMAND              0x08
 #define QEMU_VM_SECTION_FOOTER       0x7e
 
-#define QEMU_VM_PING_PACKAGED_LOADED 0x42
-
-bool qemu_savevm_state_blocked(Error **errp);
-int qemu_savevm_state_prepare(Error **errp);
-int qemu_savevm_state_setup(QEMUFile *f, Error **errp);
-void qemu_savevm_state_header(QEMUFile *f);
-int qemu_savevm_state_iterate(QEMUFile *f, bool postcopy);
-void qemu_savevm_state_cleanup(void);
-int qemu_savevm_state_complete_precopy(QEMUFile *f, bool iterable_only);
-int qemu_savevm_state_complete_precopy_iterable(QEMUFile *f, bool in_postcopy);
-void qemu_savevm_maybe_send_switchover_start(QEMUFile *f);
-
-
 int qemu_loadvm_state(QEMUFile *f, Error **errp);
 int qemu_savevm_state_libretro(QEMUFile *f, Error **errp);
-void qemu_loadvm_state_cleanup(MigrationIncomingState *mis);
-int qemu_loadvm_state_main(QEMUFile *f, MigrationIncomingState *mis,
-                           Error **errp);
-int qemu_savevm_state_complete_precopy_non_iterable(QEMUFile *f,
-        bool in_postcopy);
 
 #endif

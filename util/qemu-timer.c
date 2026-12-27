@@ -377,11 +377,6 @@ void timer_mod(QEMUTimer *ts, int64_t expire_time)
     timer_mod_ns(ts, expire_time * ts->scale);
 }
 
-void timer_mod_anticipate(QEMUTimer *ts, int64_t expire_time)
-{
-    timer_mod_anticipate_ns(ts, expire_time * ts->scale);
-}
-
 bool timer_pending(const QEMUTimer *ts)
 {
     timer_assert_owner();

@@ -139,14 +139,9 @@ python3 "$here/test-rtc-virtual-clock.py" "$here/../.." "$cc"
 python3 "$here/test-no-guest-wall-clock.py" "$here/../.."
 python3 "$here/test-frontend-service-clock.py" "$here/../.." "$cc"
 python3 "$here/test-clockless-thread-waits.py" "$here/../.." "$cc"
-python3 "$here/test-usb-capture-clock.py" "$here/../.." "$cc"
 python3 "$here/test-clockless-aio-scheduling.py" "$here/../.." "$cc"
-python3 "$here/test-character-clockless-retry.py" "$here/../.." "$cc"
 python3 "$here/test-pfifo-notification-wait.py" "$here/../.." "$cc"
 python3 "$here/test-gl-work-quota.py" "$here/../.." "$cc"
-${cc} -O2 -std=gnu11 -Wall -Wextra -Werror -I"$here/../../include" \
-    "$here/test-log-timestamp.c" -o "$work/bin/logtimestamp"
-"$work/bin/logtimestamp"
 python3 "$here/test-signed-g8b8-state.py" "$here/../.." "$cc"
 python3 "$here/test-g8b8-sampler-views.py" "$here/../.." "$cc"
 python3 "$here/test-vk-sampler-shape.py" "$here/../.." "$cc"
@@ -161,12 +156,10 @@ python3 "$here/test-eventcount-lock-free-init.py" "$here/../.." "$cc"
 python3 "$here/test-ide-restart.py" "$here/../.." "$cc"
 python3 "$here/test-ide-trim.py" "$here/../.." "$cc"
 python3 "$here/test-ide-write-generation.py" "$here/../.." "$cc"
-python3 "$here/test-null-chardev.py" "$here/../.." "$cc"
 python3 "$here/test-block-completion.py" "$here/../.." "$cc"
 python3 "$here/test-block-discard.py" "$here/../.." "$cc"
 python3 "$here/test-backport-compat.py" "$here/../.." "$cc"
 python3 "$here/test-win32-raw-socket.py" "$here/../.." "$cc"
-python3 "$here/test-win-path-root.py" "$here/../.." "$cc"
 python3 "$here/test-aio-handler-lifetime.py" "$here/../.." "$cc"
 python3 "$here/test-posix-aio-source.py" "$here/../.." "$cc"
 python3 "$here/test-conexant-counter.py" "$here/../.." "$cc"
@@ -2581,7 +2574,8 @@ done
 set +e
 timeout 300 $h "$core" "$work/sysg" $gpu --vulkan --opt xemu_renderer=vulkan \
   --opt xemu_memory=64 --opt xemu_surface_scale=2 \
-  --opt xemu_force_texture_lod0=enabled --frames 3960 --strict \
+  --opt xemu_force_texture_lod0=enabled \
+  --guest-frames 0x30000c --frames 3960 --strict \
   --save 3825 --load 3870 --verify-load \
   --pixel 3830 --pixel 3860 --pixel 3875 --pixel 3910 \
   >"$work/gpu-quality-state.txt"
@@ -3210,6 +3204,8 @@ fi
 # process and in another one (the busy ROM's RAM changes every frame).
 t "save, load: busy guest" $h "$(path "$core")" "$(path "$work/sysb")" $vp --frames 400 --strict \
   --save 200 --load 399 --verify-load --state-out "$(path "$work/busy.state")"
+t "the sections of the state are those of older ones" \
+  python3 "$here/test-state-sections.py" "$work/busy.state"
 t "load in another process" $h "$(path "$core")" "$(path "$work/sysb")" $vp --frames 100 --strict \
   --load 50 --state-in "$(path "$work/busy.state")" --verify-load
 

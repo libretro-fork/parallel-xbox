@@ -3,35 +3,26 @@
 #include "hw/usb.h"
 #include "qapi/error.h"
 #include "qapi/qapi-commands-machine.h"
-#include "qapi/type-helpers.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
 #include "system/system.h"
 #include "migration/vmstate.h"
-#include "monitor/monitor.h"
 #include "trace.h"
 #include "qemu/cutils.h"
 
 static char *usb_get_dev_path(DeviceState *dev);
-static char *usb_get_fw_dev_path(DeviceState *qdev);
 static void usb_qdev_unrealize(DeviceState *qdev);
 
 static const Property usb_props[] = {
     DEFINE_PROP_STRING("port", USBDevice, port_path),
     DEFINE_PROP_STRING("serial", USBDevice, serial),
-    DEFINE_PROP_BIT("msos-desc", USBDevice, flags,
-                    USB_DEV_FLAG_MSOS_DESC_ENABLE, true),
-    DEFINE_PROP_STRING("pcap", USBDevice, pcap_filename),
 };
 
 static void usb_bus_class_init(ObjectClass *klass, const void *data)
 {
     BusClass *k = BUS_CLASS(klass);
-    HotplugHandlerClass *hc = HOTPLUG_HANDLER_CLASS(klass);
 
     k->get_dev_path = usb_get_dev_path;
-    k->get_fw_dev_path = usb_get_fw_dev_path;
-    hc->unplug = qdev_simple_device_unplug_cb;
 }
 
 static const TypeInfo usb_bus_info = {
@@ -39,10 +30,6 @@ static const TypeInfo usb_bus_info = {
     .parent = TYPE_BUS,
     .instance_size = sizeof(USBBus),
     .class_init = usb_bus_class_init,
-    .interfaces = (const InterfaceInfo[]) {
-        { TYPE_HOTPLUG_HANDLER },
-        { }
-    }
 };
 
 static int next_usb_bus = 0;
@@ -81,7 +68,6 @@ void usb_bus_new(USBBus *bus, size_t bus_size,
                  USBBusOps *ops, DeviceState *host)
 {
     qbus_init(bus, bus_size, TYPE_USB_BUS, host, NULL);
-    qbus_set_bus_hotplug_handler(BUS(bus));
     bus->ops = ops;
     bus->busnr = next_usb_bus++;
     QTAILQ_INIT(&bus->free);
@@ -236,17 +222,6 @@ static void usb_qdev_realize(DeviceState *qdev, Error **errp)
             return;
         }
     }
-
-    if (dev->pcap_filename) {
-        int fd = qemu_create(dev->pcap_filename,
-                             O_WRONLY | O_TRUNC | O_BINARY, 0666, errp);
-        if (fd < 0) {
-            usb_qdev_unrealize(qdev);
-            return;
-        }
-        dev->pcap = fdopen(fd, "wb");
-        usb_pcap_init(dev->pcap);
-    }
 }
 
 static void usb_qdev_unrealize(DeviceState *qdev)
@@ -272,15 +247,6 @@ static void usb_qdev_unrealize(DeviceState *qdev)
         usb_release_port(dev);
     }
 }
-
-typedef struct LegacyUSBFactory
-{
-    const char *name;
-    const char *usbdevice_name;
-    USBDevice *(*usbdevice_init)(void);
-} LegacyUSBFactory;
-
-static GSList *legacy_usb_factory;
 
 static void usb_fill_port(USBPort *port, void *opaque, int index,
                           USBPortOps *ops, int speedmask)
@@ -510,82 +476,6 @@ static char *usb_get_dev_path(DeviceState *qdev)
     } else {
         return g_strdup(dev->port->path);
     }
-}
-
-static char *usb_get_fw_dev_path(DeviceState *qdev)
-{
-    USBDevice *dev = USB_DEVICE(qdev);
-    char *fw_path, *in;
-    ssize_t pos = 0, fw_len;
-    long nr;
-
-    fw_len = 32 + strlen(dev->port->path) * 6;
-    fw_path = g_malloc(fw_len);
-    in = dev->port->path;
-    while (fw_len - pos > 0) {
-        nr = strtol(in, &in, 10);
-        if (in[0] == '.') {
-            /* some hub between root port and device */
-            pos += snprintf(fw_path + pos, fw_len - pos, "hub@%lx/", nr);
-            in++;
-        } else {
-            /* the device itself */
-            snprintf(fw_path + pos, fw_len - pos, "%s@%lx",
-                     qdev_fw_name(qdev), nr);
-            break;
-        }
-    }
-    return fw_path;
-}
-
-/* handle legacy -usbdevice cmd line option */
-USBDevice *usbdevice_create(const char *driver)
-{
-    USBBus *bus = QTAILQ_FIRST(&busses);
-    LegacyUSBFactory *f = NULL;
-    Error *err = NULL;
-    GSList *i;
-    USBDevice *dev;
-
-    if (strchr(driver, ':')) {
-        error_report("usbdevice parameters are not supported anymore");
-        return NULL;
-    }
-
-    for (i = legacy_usb_factory; i; i = i->next) {
-        f = i->data;
-        if (strcmp(f->usbdevice_name, driver) == 0) {
-            break;
-        }
-    }
-    if (i == NULL) {
-#if 0
-        /* no error because some drivers are not converted (yet) */
-        error_report("usbdevice %s not found", driver);
-#endif
-        return NULL;
-    }
-
-    if (!bus) {
-        error_report("Error: no usb bus to attach usbdevice %s, "
-                     "please try -machine usb=on and check that "
-                     "the machine model supports USB", driver);
-        return NULL;
-    }
-
-    dev = f->usbdevice_init ? f->usbdevice_init()
-                            : USB_DEVICE(qdev_new(f->name));
-    if (!dev) {
-        error_report("Failed to create USB device '%s'", f->name);
-        return NULL;
-    }
-    if (!usb_realize_and_unref(dev, bus, &err)) {
-        error_reportf_err(err, "Failed to initialize USB device '%s': ",
-                          f->name);
-        object_unparent(OBJECT(dev));
-        return NULL;
-    }
-    return dev;
 }
 
 static bool usb_get_attached(Object *obj, Error **errp)

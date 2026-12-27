@@ -27,15 +27,6 @@
 
 static ISABus *isabus;
 
-static char *isabus_get_fw_dev_path(DeviceState *dev);
-
-static void isa_bus_class_init(ObjectClass *klass, const void *data)
-{
-    BusClass *k = BUS_CLASS(klass);
-
-    k->get_fw_dev_path = isabus_get_fw_dev_path;
-}
-
 static const TypeInfo isa_dma_info = {
     .name = TYPE_ISADMA,
     .parent = TYPE_INTERFACE,
@@ -46,7 +37,6 @@ static const TypeInfo isa_bus_info = {
     .name = TYPE_ISA_BUS,
     .parent = TYPE_BUS,
     .instance_size = sizeof(ISABus),
-    .class_init = isa_bus_class_init,
 };
 
 ISABus *isa_bus_new(DeviceState *dev, MemoryRegion* address_space,
@@ -184,7 +174,6 @@ static void isabus_bridge_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     set_bit(DEVICE_CATEGORY_BRIDGE, dc->categories);
-    dc->fw_name = "isa";
 }
 
 static const TypeInfo isabus_bridge_info = {
@@ -214,20 +203,6 @@ static void isabus_register_types(void)
     type_register_static(&isa_bus_info);
     type_register_static(&isabus_bridge_info);
     type_register_static(&isa_device_type_info);
-}
-
-static char *isabus_get_fw_dev_path(DeviceState *dev)
-{
-    ISADevice *d = ISA_DEVICE(dev);
-    char path[40];
-    int off;
-
-    off = snprintf(path, sizeof(path), "%s", qdev_fw_name(dev));
-    if (d->ioport_id) {
-        snprintf(path + off, sizeof(path) - off, "@%04x", d->ioport_id);
-    }
-
-    return g_strdup(path);
 }
 
 MemoryRegion *isa_address_space_io(ISADevice *dev)

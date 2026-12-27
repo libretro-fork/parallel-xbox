@@ -31,8 +31,6 @@
 #include "qemu/error-report.h"
 #include "qemu/main-loop.h"
 #include "qemu/module.h"
-#include "qemu/option.h"
-#include "chardev/char.h"
 #include "trace.h"
 #include "system/memory.h"
 #include "qom/object.h"
@@ -87,34 +85,6 @@ void graphic_hw_update(QemuConsole *con)
 static void graphic_hw_gl_unblock_timer(void *opaque)
 {
     warn_report("console: no gl-unblock within one second");
-}
-
-void graphic_hw_gl_block(QemuConsole *con, bool block)
-{
-    uint64_t timeout;
-    assert(con != NULL);
-
-    if (block) {
-        con->gl_block++;
-    } else {
-        con->gl_block--;
-    }
-    assert(con->gl_block >= 0);
-    if (!con->hw_ops->gl_block) {
-        return;
-    }
-    if ((block && con->gl_block != 1) || (!block && con->gl_block != 0)) {
-        return;
-    }
-    con->hw_ops->gl_block(con->hw, block);
-
-    if (block) {
-        timeout = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
-        timeout += 1000; /* one sec */
-        timer_mod(con->gl_unblock_timer, timeout);
-    } else {
-        timer_del(con->gl_unblock_timer);
-    }
 }
 
 static void displaychangelistener_gfx_switch(DisplayChangeListener *dcl,
@@ -475,204 +445,6 @@ void dpy_text_resize(QemuConsole *con, int w, int h)
     }
 }
 
-void dpy_mouse_set(QemuConsole *c, int x, int y, bool on)
-{
-    QemuGraphicConsole *con = QEMU_GRAPHIC_CONSOLE(c);
-    DisplayState *s = c->ds;
-    DisplayChangeListener *dcl;
-
-    con->cursor_x = x;
-    con->cursor_y = y;
-    con->cursor_on = on;
-    if (!qemu_console_is_visible(c)) {
-        return;
-    }
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (c != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_mouse_set) {
-            dcl->ops->dpy_mouse_set(dcl, x, y, on);
-        }
-    }
-}
-
-void dpy_cursor_define(QemuConsole *c, QEMUCursor *cursor)
-{
-    QemuGraphicConsole *con = QEMU_GRAPHIC_CONSOLE(c);
-    DisplayState *s = c->ds;
-    DisplayChangeListener *dcl;
-
-    cursor_unref(con->cursor);
-    con->cursor = cursor_ref(cursor);
-    if (!qemu_console_is_visible(c)) {
-        return;
-    }
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (c != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_cursor_define) {
-            dcl->ops->dpy_cursor_define(dcl, cursor);
-        }
-    }
-}
-
-QEMUGLContext dpy_gl_ctx_create(QemuConsole *con,
-                                struct QEMUGLParams *qparams)
-{
-    assert(con->gl);
-    return con->gl->ops->dpy_gl_ctx_create(con->gl, qparams);
-}
-
-void dpy_gl_ctx_destroy(QemuConsole *con, QEMUGLContext ctx)
-{
-    assert(con->gl);
-    con->gl->ops->dpy_gl_ctx_destroy(con->gl, ctx);
-}
-
-int dpy_gl_ctx_make_current(QemuConsole *con, QEMUGLContext ctx)
-{
-    assert(con->gl);
-    return con->gl->ops->dpy_gl_ctx_make_current(con->gl, ctx);
-}
-
-void dpy_gl_scanout_disable(QemuConsole *con)
-{
-    DisplayState *s = con->ds;
-    DisplayChangeListener *dcl;
-
-    if (con->scanout.kind != SCANOUT_SURFACE) {
-        con->scanout.kind = SCANOUT_NONE;
-    }
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (con != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_gl_scanout_disable) {
-            dcl->ops->dpy_gl_scanout_disable(dcl);
-        }
-    }
-}
-
-void dpy_gl_scanout_texture(QemuConsole *con,
-                            uint32_t backing_id,
-                            bool backing_y_0_top,
-                            uint32_t backing_width,
-                            uint32_t backing_height,
-                            uint32_t x, uint32_t y,
-                            uint32_t width, uint32_t height,
-                            void *d3d_tex2d)
-{
-    DisplayState *s = con->ds;
-    DisplayChangeListener *dcl;
-
-    con->scanout.kind = SCANOUT_TEXTURE;
-    con->scanout.texture = (ScanoutTexture) {
-        backing_id, backing_y_0_top, backing_width, backing_height,
-        x, y, width, height, d3d_tex2d,
-    };
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (con != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_gl_scanout_texture) {
-            dcl->ops->dpy_gl_scanout_texture(dcl, backing_id,
-                                             backing_y_0_top,
-                                             backing_width, backing_height,
-                                             x, y, width, height,
-                                             d3d_tex2d);
-        }
-    }
-}
-
-void dpy_gl_scanout_dmabuf(QemuConsole *con,
-                           QemuDmaBuf *dmabuf)
-{
-    DisplayState *s = con->ds;
-    DisplayChangeListener *dcl;
-
-    con->scanout.kind = SCANOUT_DMABUF;
-    con->scanout.dmabuf = dmabuf;
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (con != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_gl_scanout_dmabuf) {
-            dcl->ops->dpy_gl_scanout_dmabuf(dcl, dmabuf);
-        }
-    }
-}
-
-void dpy_gl_cursor_dmabuf(QemuConsole *con, QemuDmaBuf *dmabuf,
-                          bool have_hot, uint32_t hot_x, uint32_t hot_y)
-{
-    DisplayState *s = con->ds;
-    DisplayChangeListener *dcl;
-
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (con != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_gl_cursor_dmabuf) {
-            dcl->ops->dpy_gl_cursor_dmabuf(dcl, dmabuf,
-                                           have_hot, hot_x, hot_y);
-        }
-    }
-}
-
-void dpy_gl_cursor_position(QemuConsole *con,
-                            uint32_t pos_x, uint32_t pos_y)
-{
-    DisplayState *s = con->ds;
-    DisplayChangeListener *dcl;
-
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (con != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_gl_cursor_position) {
-            dcl->ops->dpy_gl_cursor_position(dcl, pos_x, pos_y);
-        }
-    }
-}
-
-void dpy_gl_release_dmabuf(QemuConsole *con,
-                          QemuDmaBuf *dmabuf)
-{
-    DisplayState *s = con->ds;
-    DisplayChangeListener *dcl;
-
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (con != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_gl_release_dmabuf) {
-            dcl->ops->dpy_gl_release_dmabuf(dcl, dmabuf);
-        }
-    }
-}
-
-void dpy_gl_update(QemuConsole *con,
-                   uint32_t x, uint32_t y, uint32_t w, uint32_t h)
-{
-    DisplayState *s = con->ds;
-    DisplayChangeListener *dcl;
-
-    assert(con->gl);
-
-    graphic_hw_gl_block(con, true);
-    QLIST_FOREACH(dcl, &s->listeners, next) {
-        if (con != dcl->con) {
-            continue;
-        }
-        if (dcl->ops->dpy_gl_update) {
-            dcl->ops->dpy_gl_update(dcl, x, y, w, h);
-        }
-    }
-    graphic_hw_gl_block(con, false);
-}
-
 /***********************************************************/
 /* register display */
 
@@ -682,28 +454,6 @@ static DisplayState *get_alloc_displaystate(void)
     if (!display_state) {
         display_state = g_new0(DisplayState, 1);
     }
-    return display_state;
-}
-
-/*
- * Called by main(), after creating QemuConsoles
- * and before initializing ui (sdl/vnc/...).
- */
-DisplayState *init_displaystate(void)
-{
-    gchar *name;
-    QemuConsole *con;
-
-    QTAILQ_FOREACH(con, &consoles, next) {
-        /* Hook up into the qom tree here (not in object_new()), once
-         * all QemuConsoles are created and the order / numbering
-         * doesn't change any more */
-        name = g_strdup_printf("console[%d]", con->index);
-        object_property_add_child(object_get_container("backend"),
-                                  name, OBJECT(con));
-        g_free(name);
-    }
-
     return display_state;
 }
 
@@ -848,50 +598,4 @@ DisplaySurface *qemu_console_surface(QemuConsole *console)
     default:
         return NULL;
     }
-}
-
-static QemuDisplay *dpys[DISPLAY_TYPE__MAX];
-
-void qemu_display_early_init(DisplayOptions *opts)
-{
-    assert(opts->type < DISPLAY_TYPE__MAX);
-    if (opts->type == DISPLAY_TYPE_NONE) {
-        return;
-    }
-    if (dpys[opts->type] == NULL) {
-        Error *local_err = NULL;
-        int rv = ui_module_load(DisplayType_str(opts->type), &local_err);
-        if (rv < 0) {
-            error_report_err(local_err);
-        }
-    }
-    if (dpys[opts->type] == NULL) {
-        error_report("Display '%s' is not available.",
-                     DisplayType_str(opts->type));
-        exit(1);
-    }
-    if (dpys[opts->type]->early_init) {
-        dpys[opts->type]->early_init(opts);
-    }
-}
-
-void qemu_display_init(DisplayState *ds, DisplayOptions *opts)
-{
-    assert(opts->type < DISPLAY_TYPE__MAX);
-    if (opts->type == DISPLAY_TYPE_NONE) {
-        return;
-    }
-    assert(dpys[opts->type] != NULL);
-    dpys[opts->type]->init(ds, opts);
-}
-
-const char *qemu_display_get_vc(DisplayOptions *opts)
-{
-    const char *vc = NULL;
-
-    assert(opts->type < DISPLAY_TYPE__MAX);
-    if (dpys[opts->type] && dpys[opts->type]->vc) {
-        vc = dpys[opts->type]->vc;
-    }
-    return vc;
 }

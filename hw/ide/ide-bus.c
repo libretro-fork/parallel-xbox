@@ -26,14 +26,12 @@
 #include "system/runstate.h"
 #include "ide-internal.h"
 
-static char *idebus_get_fw_dev_path(DeviceState *dev);
 static void idebus_unrealize(BusState *qdev);
 
 static void ide_bus_class_init(ObjectClass *klass, const void *data)
 {
     BusClass *k = BUS_CLASS(klass);
 
-    k->get_fw_dev_path = idebus_get_fw_dev_path;
     k->unrealize = idebus_unrealize;
 }
 
@@ -61,24 +59,17 @@ void ide_bus_init(IDEBus *idebus, size_t idebus_size, DeviceState *dev,
     idebus->max_units = max_units;
 }
 
-static char *idebus_get_fw_dev_path(DeviceState *dev)
-{
-    char path[30];
-
-    snprintf(path, sizeof(path), "%s@%x", qdev_fw_name(dev),
-             ((IDEBus *)dev->parent_bus)->bus_id);
-
-    return g_strdup(path);
-}
-
 IDEDevice *ide_bus_create_drive(IDEBus *bus, int unit, DriveInfo *drive)
 {
+    BlockBackend *blk = blk_by_legacy_dinfo(drive);
     DeviceState *dev;
 
     dev = qdev_new(drive->media_cd ? "ide-cd" : "ide-hd");
     qdev_prop_set_uint32(dev, "unit", unit);
-    qdev_prop_set_drive_err(dev, "drive", blk_by_legacy_dinfo(drive),
-                            &error_fatal);
+    if (blk_attach_dev(blk, dev) < 0) {
+        error_report("Drive '%s' is already in use", blk_name(blk));
+    }
+    IDE_DEVICE(dev)->conf.blk = blk;
     qdev_realize_and_unref(dev, &bus->qbus, &error_fatal);
     return DO_UPCAST(IDEDevice, qdev, dev);
 }

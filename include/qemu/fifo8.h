@@ -1,7 +1,6 @@
 #ifndef QEMU_FIFO8_H
 #define QEMU_FIFO8_H
 
-
 typedef struct {
     /* All fields are private */
     uint8_t *data;
@@ -50,8 +49,6 @@ void fifo8_push(Fifo8 *fifo, uint8_t data);
  */
 uint8_t fifo8_pop(Fifo8 *fifo);
 
-
-
 /**
  * fifo8_reset:
  * @fifo: FIFO to reset
@@ -80,19 +77,6 @@ bool fifo8_is_empty(Fifo8 *fifo);
  */
 bool fifo8_is_full(Fifo8 *fifo);
 
-
 extern const VMStateDescription vmstate_fifo8;
-
-#define VMSTATE_FIFO8_TEST(_field, _state, _test) {                  \
-    .name         = (stringify(_field)),                             \
-    .field_exists = (_test),                                         \
-    .size         = sizeof(Fifo8),                                   \
-    .vmsd         = &vmstate_fifo8,                                  \
-    .flags        = VMS_STRUCT,                                      \
-    .offset       = vmstate_offset_value(_state, _field, Fifo8),     \
-}
-
-#define VMSTATE_FIFO8(_field, _state)                                \
-    VMSTATE_FIFO8_TEST(_field, _state, NULL)
 
 #endif /* QEMU_FIFO8_H */

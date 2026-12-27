@@ -20,10 +20,8 @@
 #include "qemu/osdep.h"
 #include "exec/log.h"
 #include "system/tcg.h"
-#include "qemu/plugin.h"
 #include "internal-common.h"
 
-bool tcg_allowed;
 
 bool tcg_cflags_has(CPUState *cpu, uint32_t flags)
 {
@@ -48,8 +46,6 @@ uint32_t curr_cflags(CPUState *cpu)
      */
     if (unlikely(cpu->singlestep_enabled)) {
         cflags |= CF_NO_GOTO_TB | CF_NO_GOTO_PTR | CF_SINGLE_STEP | 1;
-    } else if (retro_atomic_load_relaxed_int(&one_insn_per_tb)) {
-        cflags |= CF_NO_GOTO_TB | 1;
     } else if (qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN)) {
         cflags |= CF_NO_GOTO_TB;
     }
@@ -69,7 +65,6 @@ void cpu_loop_exit(CPUState *cpu)
     /* Undo the setting in cpu_tb_exec.  */
     cpu->neg.can_do_io = true;
     /* Undo any setting in generated code.  */
-    qemu_plugin_disable_mem_helpers(cpu);
     siglongjmp(cpu->jmp_env, 1);
 }
 

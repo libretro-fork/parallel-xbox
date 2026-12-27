@@ -28,7 +28,6 @@
 #include "exec/memop.h"
 #include "exec/memopidx.h"
 #include "qemu/bitops.h"
-#include "qemu/plugin.h"
 #include "qemu/queue.h"
 #include "tcg/tcg-mo.h"
 #include "tcg-target-reg-bits.h"

@@ -27,10 +27,8 @@
 #include "qemu/cutils.h"
 #include "qemu/module.h"
 #include "qemu/bcd.h"
-#include "hw/intc/kvm_irqcount.h"
 #include "hw/irq.h"
 #include "hw/qdev-properties.h"
-#include "hw/qdev-properties-system.h"
 #include "qemu/timer.h"
 #include "system/system.h"
 #include "system/reset.h"
@@ -58,7 +56,6 @@
 #define HOUR_PER_DAY    24
 #define SEC_PER_DAY     86400
 
-#define RTC_REINJECT_ON_ACK_COUNT 20
 #define RTC_CLOCK_RATE            32768
 #define UIP_HOLD_LENGTH           (8 * NANOSECONDS_PER_SECOND / 32768)
 
@@ -82,43 +79,6 @@ static uint64_t get_guest_rtc_ns(MC146818RtcState *s)
 
     return s->base_rtc * NANOSECONDS_PER_SECOND +
         guest_clock - s->last_update + s->offset;
-}
-
-static void rtc_coalesced_timer_update(MC146818RtcState *s)
-{
-    if (s->irq_coalesced == 0) {
-        timer_del(s->coalesced_timer);
-    } else {
-        /* divide each RTC interval to 2 - 8 smaller intervals */
-        int c = MIN(s->irq_coalesced, 7) + 1;
-        int64_t next_clock = qemu_clock_get_ns(rtc_clock) +
-            periodic_clock_to_ns(s->period / c);
-        timer_mod(s->coalesced_timer, next_clock);
-    }
-}
-
-static bool rtc_policy_slew_deliver_irq(MC146818RtcState *s)
-{
-    kvm_reset_irq_delivered();
-    qemu_irq_raise(s->irq);
-    return kvm_get_irq_delivered();
-}
-
-static void rtc_coalesced_timer(void *opaque)
-{
-    MC146818RtcState *s = opaque;
-
-    if (s->irq_coalesced != 0) {
-        s->cmos_data[RTC_REG_C] |= 0xc0;
-        DPRINTF_C("cmos: injecting from timer\n");
-        if (rtc_policy_slew_deliver_irq(s)) {
-            s->irq_coalesced--;
-            DPRINTF_C("cmos: coalesced irqs decreased to %d\n",
-                      s->irq_coalesced);
-        }
-    }
-
-    rtc_coalesced_timer_update(s);
 }
 
 static uint32_t rtc_periodic_clock_ticks(MC146818RtcState *s)
@@ -171,40 +131,8 @@ static void periodic_timer_update(MC146818RtcState *s, int64_t current_time,
         assert(lost_clock >= 0);
     }
 
-    /*
-     * s->irq_coalesced can change for two reasons:
-     *
-     * a) if one or more periodic timer interrupts have been lost,
-     *    lost_clock will be more that a period.
-     *
-     * b) when the period may be reconfigured, we expect the OS to
-     *    treat delayed tick as the new period.  So, when switching
-     *    from a shorter to a longer period, scale down the missing,
-     *    because the OS will treat past delayed ticks as longer
-     *    (leftovers are put back into lost_clock).  When switching
-     *    to a shorter period, scale up the missing ticks since the
-     *    OS handler will treat past delayed ticks as shorter.
-     */
-    if (s->lost_tick_policy == LOST_TICK_POLICY_SLEW) {
-        uint32_t old_irq_coalesced = s->irq_coalesced;
-
-        lost_clock += old_irq_coalesced * old_period;
-        s->irq_coalesced = lost_clock / s->period;
-        lost_clock %= s->period;
-        if (old_irq_coalesced != s->irq_coalesced ||
-            old_period != s->period) {
-            DPRINTF_C("cmos: coalesced irqs scaled from %d to %d, "
-                      "period scaled from %d to %d\n", old_irq_coalesced,
-                      s->irq_coalesced, old_period, s->period);
-            rtc_coalesced_timer_update(s);
-        }
-    } else {
-        /*
-         * no way to compensate the interrupt if LOST_TICK_POLICY_SLEW
-         * is not used, we should make the time progress anyway.
-         */
-        lost_clock = MIN(lost_clock, period);
-    }
+    /* A tick that was lost stays lost; time goes on all the same */
+    lost_clock = MIN(lost_clock, period);
 
     assert(lost_clock >= 0 && lost_clock <= period);
 
@@ -221,17 +149,7 @@ static void rtc_periodic_timer(void *opaque)
     s->cmos_data[RTC_REG_C] |= REG_C_PF;
     if (s->cmos_data[RTC_REG_B] & REG_B_PIE) {
         s->cmos_data[RTC_REG_C] |= REG_C_IRQF;
-        if (s->lost_tick_policy == LOST_TICK_POLICY_SLEW) {
-            if (s->irq_reinject_on_ack_count >= RTC_REINJECT_ON_ACK_COUNT)
-                s->irq_reinject_on_ack_count = 0;
-            if (!rtc_policy_slew_deliver_irq(s)) {
-                s->irq_coalesced++;
-                rtc_coalesced_timer_update(s);
-                DPRINTF_C("cmos: coalesced irqs increased to %d\n",
-                          s->irq_coalesced);
-            }
-        } else
-            qemu_irq_raise(s->irq);
+        qemu_irq_raise(s->irq);
     }
 }
 
@@ -579,13 +497,10 @@ static void rtc_get_time(MC146818RtcState *s, struct tm *tm)
 static void rtc_set_time(MC146818RtcState *s)
 {
     struct tm tm = {};
-    g_autofree const char *qom_path = object_get_canonical_path(OBJECT(s));
 
     rtc_get_time(s, &tm);
     s->base_rtc = mktimegm(&tm);
     s->last_update = qemu_clock_get_ns(rtc_clock);
-
-    qapi_event_send_rtc_change(qemu_timedate_diff(&tm), qom_path);
 }
 
 static void rtc_set_cmos(MC146818RtcState *s, const struct tm *tm)
@@ -691,19 +606,6 @@ static uint64_t cmos_ioport_read(void *opaque, hwaddr addr,
             if (ret & (REG_C_UF | REG_C_AF)) {
                 check_update_timer(s);
             }
-
-            if(s->irq_coalesced &&
-                    (s->cmos_data[RTC_REG_B] & REG_B_PIE) &&
-                    s->irq_reinject_on_ack_count < RTC_REINJECT_ON_ACK_COUNT) {
-                s->irq_reinject_on_ack_count++;
-                s->cmos_data[RTC_REG_C] |= REG_C_IRQF | REG_C_PF;
-                DPRINTF_C("cmos: injecting on ack\n");
-                if (rtc_policy_slew_deliver_irq(s)) {
-                    s->irq_coalesced--;
-                    DPRINTF_C("cmos: coalesced irqs decreased to %d\n",
-                              s->irq_coalesced);
-                }
-            }
             break;
         default:
             ret = s->cmos_data[s->cmos_index];
@@ -772,30 +674,8 @@ static int rtc_post_load(void *opaque, int version_id)
         }
     }
 
-    if (version_id >= 2) {
-        if (s->lost_tick_policy == LOST_TICK_POLICY_SLEW) {
-            rtc_coalesced_timer_update(s);
-        }
-    }
     return 0;
 }
-
-static bool rtc_irq_reinject_on_ack_count_needed(void *opaque)
-{
-    MC146818RtcState *s = (MC146818RtcState *)opaque;
-    return s->irq_reinject_on_ack_count != 0;
-}
-
-static const VMStateDescription vmstate_rtc_irq_reinject_on_ack_count = {
-    .name = "mc146818rtc/irq_reinject_on_ack_count",
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .needed = rtc_irq_reinject_on_ack_count_needed,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT16(irq_reinject_on_ack_count, MC146818RtcState),
-        VMSTATE_END_OF_LIST()
-    }
-};
 
 static const VMStateDescription vmstate_rtc = {
     .name = "mc146818rtc",
@@ -819,10 +699,6 @@ static const VMStateDescription vmstate_rtc = {
         VMSTATE_UINT64(next_alarm_time, MC146818RtcState),
         VMSTATE_END_OF_LIST()
     },
-    .subsections = (const VMStateDescription * const []) {
-        &vmstate_rtc_irq_reinject_on_ack_count,
-        NULL
-    }
 };
 
 /* set CMOS shutdown status register (index 0xF) as S3_resume(0xFE)
@@ -881,22 +757,9 @@ static void rtc_realizefn(DeviceState *dev, Error **errp)
 
     rtc_set_date_from_host(isadev);
 
-    switch (s->lost_tick_policy) {
-    case LOST_TICK_POLICY_SLEW:
-        s->coalesced_timer =
-            timer_new_ns(rtc_clock, rtc_coalesced_timer, s);
-        break;
-    case LOST_TICK_POLICY_DISCARD:
-        break;
-    default:
-        error_setg(errp, "Invalid lost tick policy.");
-        return;
-    }
-
     /* Private DSP overlap: CMOS/IRQ updates only. */
     lr_dsp_register_guarded_timer(rtc_periodic_timer);
     lr_dsp_register_guarded_timer(rtc_update_timer);
-    lr_dsp_register_guarded_timer(rtc_coalesced_timer);
     s->periodic_timer = timer_new_ns(rtc_clock, rtc_periodic_timer, s);
     s->update_timer = timer_new_ns(rtc_clock, rtc_update_timer, s);
     check_update_timer(s);
@@ -906,13 +769,6 @@ static void rtc_realizefn(DeviceState *dev, Error **errp)
 
     memory_region_init_io(&s->io, OBJECT(s), &cmos_ops, s, "rtc", 4);
     isa_register_ioport(isadev, &s->io, s->io_base);
-
-    /* register rtc 0x70 port for coalesced_pio */
-    memory_region_set_flush_coalesced(&s->io);
-    memory_region_init_io(&s->coalesced_io, OBJECT(s), &cmos_ops,
-                          s, "rtc-index", 1);
-    memory_region_add_subregion(&s->io, 0, &s->coalesced_io);
-    memory_region_add_coalescing(&s->coalesced_io, 0, 1);
 
     object_property_add_tm(OBJECT(s), "date", rtc_get_date);
 
@@ -937,9 +793,6 @@ MC146818RtcState *mc146818_rtc_init(ISABus *bus, int base_year,
         isa_connect_gpio_out(isadev, 0, s->isairq);
     }
 
-    object_property_add_alias(qdev_get_machine(), "rtc-time", OBJECT(isadev),
-                              "date");
-
     return s;
 }
 
@@ -947,8 +800,6 @@ static const Property mc146818rtc_properties[] = {
     DEFINE_PROP_INT32("base_year", MC146818RtcState, base_year, 1980),
     DEFINE_PROP_UINT16("iobase", MC146818RtcState, io_base, RTC_ISA_BASE),
     DEFINE_PROP_UINT8("irq", MC146818RtcState, isairq, RTC_ISA_IRQ),
-    DEFINE_PROP_LOSTTICKPOLICY("lost_tick_policy", MC146818RtcState,
-                               lost_tick_policy, LOST_TICK_POLICY_DISCARD),
 };
 
 static void rtc_reset_enter(Object *obj, ResetType type)
@@ -965,11 +816,6 @@ static void rtc_reset_enter(Object *obj, ResetType type)
     s->cmos_data[RTC_REG_C] &= ~(REG_C_UF | REG_C_IRQF | REG_C_PF | REG_C_AF);
     check_update_timer(s);
 
-
-    if (s->lost_tick_policy == LOST_TICK_POLICY_SLEW) {
-        s->irq_coalesced = 0;
-        s->irq_reinject_on_ack_count = 0;
-    }
 
     // xbox bios wants this bit pattern set to mark the data as valid
     uint8_t bits = 0x55;

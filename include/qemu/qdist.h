@@ -30,14 +30,4 @@ struct qdist {
     size_t size;
 };
 
-#define QDIST_PR_BORDER     BIT(0)
-#define QDIST_PR_LABELS     BIT(1)
-/* the remaining options only work if PR_LABELS is set */
-#define QDIST_PR_NODECIMAL  BIT(2)
-#define QDIST_PR_PERCENT    BIT(3)
-#define QDIST_PR_100X       BIT(4)
-#define QDIST_PR_NOBINRANGE BIT(5)
-
-
-
 #endif /* QEMU_QDIST_H */

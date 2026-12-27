@@ -36,7 +36,7 @@ static bool bql_locked(void){return bql;}static bool qemu_cpu_is_self(CPUState*c
 static uint64_t int128_get64(uint64_t x){return x;}
 static MemoryRegionSection memory_region_find(void*o,uint32_t a,unsigned n){(void)o;MemoryRegion*m=wrongmr?&other:&mainram;m->refs++;return(MemoryRegionSection){m,(a<=denied&&(uint64_t)a+n>denied)?0:n,a+(hostalias?4096:0),readonly};}
 static void memory_region_unref(MemoryRegion*m){assert(m&&m->refs);m->refs--;}
-static bool memory_region_is_ram(MemoryRegion*m){return m->isram;}static bool memory_region_is_rom(MemoryRegion*m){return m->rom;}static bool memory_region_is_ram_device(MemoryRegion*m){return m->device;}static void*memory_region_get_ram_ptr(MemoryRegion*m){return m->host;}
+static bool memory_region_is_ram(MemoryRegion*m){return m->isram && !m->device;}static bool memory_region_is_rom(MemoryRegion*m){return m->rom;}static void*memory_region_get_ram_ptr(MemoryRegion*m){return m->host;}
 static void lr_disk_release_read_view(void*o){assert(o==(void*)1);released++;}
 static bool physical_read(uint32_t a,void*out,unsigned n){assert((uint64_t)a+n<=0x8000000);reads++;memcpy(out,mainram.host+a,n);return true;}
 static int qemu_mutex_trylock(QemuMutex*m){if(lockbusy||m->held)return 1;m->held=true;return 0;}static void qemu_mutex_unlock(QemuMutex*m){assert(m->held);m->held=false;}

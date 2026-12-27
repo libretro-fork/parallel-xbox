@@ -30,7 +30,6 @@
 #include "hw/intc/i8259.h"
 #include "qom/object.h"
 
-
 #define TYPE_PIC_COMMON "pic-common"
 OBJECT_DECLARE_TYPE(PICCommonState, PICCommonClass, PIC_COMMON)
 

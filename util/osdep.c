@@ -29,18 +29,8 @@
 #include "qemu/madvise.h"
 #include "qemu/mprotect.h"
 #include "qemu/hw-version.h"
-#include "monitor/monitor.h"
 
 static const char *hw_version = QEMU_HW_VERSION;
-
-int socket_set_cork(int fd, int v)
-{
-#if defined(SOL_TCP) && defined(TCP_CORK)
-    return setsockopt(fd, SOL_TCP, TCP_CORK, &v, sizeof(v));
-#else
-    return 0;
-#endif
-}
 
 int socket_set_nodelay(int fd)
 {
@@ -119,178 +109,6 @@ int qemu_mprotect_none(void *addr, size_t size)
 #endif
 }
 
-#ifndef _WIN32
-
-static int fcntl_op_setlk = -1;
-static int fcntl_op_getlk = -1;
-
-/*
- * Dups an fd and sets the flags
- */
-int qemu_dup_flags(int fd, int flags)
-{
-    int ret;
-    int serrno;
-    int dup_flags;
-
-    ret = qemu_dup(fd);
-    if (ret == -1) {
-        goto fail;
-    }
-
-    dup_flags = fcntl(ret, F_GETFL);
-    if (dup_flags == -1) {
-        goto fail;
-    }
-
-    if ((flags & O_SYNC) != (dup_flags & O_SYNC)) {
-        errno = EINVAL;
-        goto fail;
-    }
-
-    /* Set/unset flags that we can with fcntl */
-    if (fcntl(ret, F_SETFL, flags) == -1) {
-        goto fail;
-    }
-
-    /* Truncate the file in the cases that open() would truncate it */
-    if (flags & O_TRUNC ||
-            ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))) {
-        if (ftruncate(ret, 0) == -1) {
-            goto fail;
-        }
-    }
-
-    return ret;
-
-fail:
-    serrno = errno;
-    if (ret != -1) {
-        close(ret);
-    }
-    errno = serrno;
-    return -1;
-}
-
-int qemu_dup(int fd)
-{
-    int ret;
-#ifdef F_DUPFD_CLOEXEC
-    ret = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-#else
-    ret = dup(fd);
-    if (ret != -1) {
-        qemu_set_cloexec(ret);
-    }
-#endif
-    return ret;
-}
-
-static int qemu_parse_fdset(const char *param)
-{
-    return qemu_parse_fd(param);
-}
-
-static void qemu_probe_lock_ops(void)
-{
-    if (fcntl_op_setlk == -1) {
-#ifdef F_OFD_SETLK
-        int fd;
-        int ret;
-        struct flock fl = {
-            .l_whence = SEEK_SET,
-            .l_start  = 0,
-            .l_len    = 0,
-            .l_type   = F_WRLCK,
-        };
-
-        fd = open("/dev/null", O_RDWR);
-        if (fd < 0) {
-            fprintf(stderr,
-                    "Failed to open /dev/null for OFD lock probing: %s\n",
-                    strerror(errno));
-            fcntl_op_setlk = F_SETLK;
-            fcntl_op_getlk = F_GETLK;
-            return;
-        }
-        ret = fcntl(fd, F_OFD_GETLK, &fl);
-        close(fd);
-        if (!ret) {
-            fcntl_op_setlk = F_OFD_SETLK;
-            fcntl_op_getlk = F_OFD_GETLK;
-        } else {
-            fcntl_op_setlk = F_SETLK;
-            fcntl_op_getlk = F_GETLK;
-        }
-#else
-        fcntl_op_setlk = F_SETLK;
-        fcntl_op_getlk = F_GETLK;
-#endif
-    }
-}
-
-bool qemu_has_ofd_lock(void)
-{
-    qemu_probe_lock_ops();
-#ifdef F_OFD_SETLK
-    return fcntl_op_setlk == F_OFD_SETLK;
-#else
-    return false;
-#endif
-}
-
-static int qemu_lock_fcntl(int fd, int64_t start, int64_t len, int fl_type)
-{
-    int ret;
-    struct flock fl = {
-        .l_whence = SEEK_SET,
-        .l_start  = start,
-        .l_len    = len,
-        .l_type   = fl_type,
-    };
-    qemu_probe_lock_ops();
-    ret = RETRY_ON_EINTR(fcntl(fd, fcntl_op_setlk, &fl));
-    return ret == -1 ? -errno : 0;
-}
-
-int qemu_lock_fd(int fd, int64_t start, int64_t len, bool exclusive)
-{
-    return qemu_lock_fcntl(fd, start, len, exclusive ? F_WRLCK : F_RDLCK);
-}
-
-int qemu_unlock_fd(int fd, int64_t start, int64_t len)
-{
-    return qemu_lock_fcntl(fd, start, len, F_UNLCK);
-}
-
-int qemu_lock_fd_test(int fd, int64_t start, int64_t len, bool exclusive)
-{
-    int ret;
-    struct flock fl = {
-        .l_whence = SEEK_SET,
-        .l_start  = start,
-        .l_len    = len,
-        .l_type   = exclusive ? F_WRLCK : F_RDLCK,
-    };
-    qemu_probe_lock_ops();
-    ret = fcntl(fd, fcntl_op_getlk, &fl);
-    if (ret == -1) {
-        return -errno;
-    } else {
-        return fl.l_type == F_UNLCK ? 0 : -EAGAIN;
-    }
-}
-#endif
-
-bool qemu_has_direct_io(void)
-{
-#ifdef O_DIRECT
-    return true;
-#else
-    return false;
-#endif
-}
-
 static int qemu_open_cloexec_internal(const char *name, int flags, mode_t mode)
 {
     int ret;
@@ -329,24 +147,6 @@ qemu_open_internal(const char *name, int flags, mode_t mode, Error **errp)
 {
     int ret;
 
-#ifndef _WIN32
-    const char *fdset_id_str;
-
-    /* Attempt dup of fd from fd set */
-    if (strstart(name, "/dev/fdset/", &fdset_id_str)) {
-        int64_t fdset_id;
-
-        fdset_id = qemu_parse_fdset(fdset_id_str);
-        if (fdset_id == -1) {
-            error_setg(errp, "Could not parse fdset %s", name);
-            errno = EINVAL;
-            return -1;
-        }
-
-        return monitor_fdset_dup_fd_add(fdset_id, flags, errp);
-    }
-#endif
-
     ret = qemu_open_cloexec(name, flags, mode);
 
     if (ret == -1) {
@@ -372,22 +172,12 @@ qemu_open_internal(const char *name, int flags, mode_t mode, Error **errp)
     return ret;
 }
 
-
 int qemu_open(const char *name, int flags, Error **errp)
 {
     assert(!(flags & O_CREAT));
 
     return qemu_open_internal(name, flags, 0, errp);
 }
-
-
-int qemu_create(const char *name, int flags, mode_t mode, Error **errp)
-{
-    assert(!(flags & O_CREAT));
-
-    return qemu_open_internal(name, flags | O_CREAT, mode, errp);
-}
-
 
 int qemu_open_old(const char *name, int flags, ...)
 {
@@ -413,25 +203,14 @@ int qemu_open_old(const char *name, int flags, ...)
     return ret;
 }
 
-int qemu_close(int fd)
-{
-    /* Close fd that was dup'd from an fdset */
-    monitor_fdset_dup_fd_remove(fd);
-    return close(fd);
-}
-
 /*
- * Delete a file from the filesystem, unless the filename is /dev/fdset/...
+ * Delete a file from the filesystem
  *
  * Returns: On success, zero is returned.  On error, -1 is returned,
  * and errno is set appropriately.
  */
 int qemu_unlink(const char *name)
 {
-    if (g_str_has_prefix(name, "/dev/fdset/")) {
-        return 0;
-    }
-
 #ifdef _WIN32
     wchar_t *namew = g_utf8_to_utf16(name, -1, NULL, NULL, NULL);
     if (!namew) {
@@ -444,7 +223,6 @@ int qemu_unlink(const char *name)
     return unlink(name);
 #endif
 }
-
 
 /*
  * Create a directory on the filesystem
@@ -472,7 +250,6 @@ int qemu_mkdir(const char *path)
 	return mkdir(path, S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH);
 #endif
 }
-
 
 /*
  * Opens a socket with FD_CLOEXEC set
@@ -516,11 +293,6 @@ int qemu_accept(int s, struct sockaddr *addr, socklen_t *addrlen)
     return ret;
 }
 
-void qemu_set_hw_version(const char *version)
-{
-    hw_version = version;
-}
-
 const char *qemu_hw_version(void)
 {
     return hw_version;
@@ -549,7 +321,6 @@ int socket_init(void)
 #endif
     return 0;
 }
-
 
 #ifndef CONFIG_IOVEC
 static ssize_t
@@ -587,32 +358,8 @@ readv_writev(int fd, const struct iovec *iov, int iov_cnt, bool do_write)
 }
 
 ssize_t
-readv(int fd, const struct iovec *iov, int iov_cnt)
-{
-    return readv_writev(fd, iov, iov_cnt, false);
-}
-
-ssize_t
 writev(int fd, const struct iovec *iov, int iov_cnt)
 {
     return readv_writev(fd, iov, iov_cnt, true);
 }
 #endif
-
-
-
-/*
- * Make sure data goes on disk, but if possible do not bother to
- * write out the inode just for timestamp updates.
- *
- * Unfortunately even in 2009 many operating systems do not support
- * fdatasync and have to fall back to fsync.
- */
-int qemu_fdatasync(int fd)
-{
-#ifdef CONFIG_FDATASYNC
-    return fdatasync(fd);
-#else
-    return fsync(fd);
-#endif
-}

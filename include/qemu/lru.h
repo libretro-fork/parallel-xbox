@@ -161,21 +161,6 @@ LruNode *lru_get_one_free(Lru *lru)
 	return lru_evict_one(lru);
 }
 
-static inline
-bool lru_contains_hash(Lru *lru, uint64_t hash)
-{
-	unsigned int bin = lru_hash_to_bin(lru, hash);
-	LruNode *iter;
-
-	QTAILQ_FOREACH(iter, &lru->bins[bin], next_bin) {
-        if (iter->hash == hash) {
-            return true;
-        }
-    }
-
-	return false;
-}
-
 /* Per-lookup key representation. These callbacks must compare and initialize
  * the same owned node values as the cache's ordinary callbacks. The key and
  * ops are borrowed only for this synchronous lookup; neither is retained.

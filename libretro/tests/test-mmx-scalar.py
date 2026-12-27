@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix='mmx-scalar-') as d:
         subprocess.run(runner+[binary],check=True,timeout=60)
         for name,mutant in [('high-half base lost',code.replace('MO_8, 32)','MO_8, 0)')),
                             ('signed multiply lost',code.replace('tcg_gen_sextract_i64(x, a, 16 * i, 16);','tcg_gen_shri_i64(x, a, 16 * i);')),
-                            ('SSE prefix accepted',code.replace('PREFIX_DATA | PREFIX_VEX','PREFIX_VEX'))]:
+                            ('SSE prefix accepted',code.replace('if (s->prefix & PREFIX_DATA) {','if (0) {'))]:
             assert mutant!=code,name
             src.write_text(mutant);subprocess.run(args+[str(src),'-o',binary],check=True)
             result=subprocess.run(runner+[binary],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)

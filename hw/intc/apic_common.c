@@ -25,15 +25,11 @@
 #include "qapi/visitor.h"
 #include "hw/i386/apic.h"
 #include "hw/i386/apic_internal.h"
-#include "hw/intc/kvm_irqcount.h"
 #include "trace.h"
 #include "hw/boards.h"
-#include "system/kvm.h"
 #include "hw/qdev-properties.h"
 #include "hw/sysbus.h"
 #include "migration/vmstate.h"
-
-bool apic_report_tpr_access;
 
 int cpu_set_apic_base(APICCommonState *s, uint64_t val)
 {
@@ -67,63 +63,6 @@ bool cpu_is_apic_enabled(APICCommonState *s)
     }
 
     return s->apicbase & MSR_IA32_APICBASE_ENABLE;
-}
-
-void cpu_set_apic_tpr(APICCommonState *s, uint8_t val)
-{
-    APICCommonClass *info;
-
-    if (!s) {
-        return;
-    }
-
-    info = APIC_COMMON_GET_CLASS(s);
-
-    info->set_tpr(s, val);
-}
-
-uint8_t cpu_get_apic_tpr(APICCommonState *s)
-{
-    APICCommonClass *info;
-
-    if (!s) {
-        return 0;
-    }
-
-    info = APIC_COMMON_GET_CLASS(s);
-
-    return info->get_tpr(s);
-}
-
-void apic_enable_tpr_access_reporting(APICCommonState *s, bool enable)
-{
-    APICCommonClass *info = APIC_COMMON_GET_CLASS(s);
-
-    apic_report_tpr_access = enable;
-    if (info->enable_tpr_reporting) {
-        info->enable_tpr_reporting(s, enable);
-    }
-}
-
-void apic_enable_vapic(APICCommonState *s, hwaddr paddr)
-{
-    APICCommonClass *info = APIC_COMMON_GET_CLASS(s);
-
-    s->vapic_paddr = paddr;
-    info->vapic_base_update(s);
-}
-
-void apic_handle_tpr_access_report(APICCommonState *s, target_ulong ip,
-                                   TPRAccess access)
-{
-    vapic_report_tpr_access(s->vapic, CPU(s->cpu), ip, access);
-}
-
-void apic_deliver_nmi(APICCommonState *s)
-{
-    APICCommonClass *info = APIC_COMMON_GET_CLASS(s);
-
-    info->external_nmi(s);
 }
 
 bool apic_next_timer(APICCommonState *s, int64_t current_time)
@@ -232,17 +171,11 @@ void apic_designate_bsp(APICCommonState *s, bool bsp)
 static void apic_reset_common(DeviceState *dev)
 {
     APICCommonState *s = APIC_COMMON(dev);
-    APICCommonClass *info = APIC_COMMON_GET_CLASS(s);
     uint32_t bsp;
 
     bsp = s->apicbase & MSR_IA32_APICBASE_BSP;
     s->apicbase = APIC_DEFAULT_ADDRESS | bsp | MSR_IA32_APICBASE_ENABLE;
     s->id = s->initial_apic_id;
-
-    kvm_reset_irq_delivered();
-
-    s->vapic_paddr = 0;
-    info->vapic_base_update(s);
 
     apic_init_reset(s);
 
@@ -268,12 +201,26 @@ static void apic_reset_common(DeviceState *dev)
 
 static const VMStateDescription vmstate_apic_common;
 
+/*
+ * QEMU's PC has a paravirtual TPR option ROM (hw/i386/vapic.c) that no Xbox
+ * software ever switches on. The device is not in the core; its section, all
+ * zeroes, stays in the saved states so that theirs is the same layout.
+ */
+static const VMStateDescription vmstate_tpr_opt = {
+    .name = "kvm-tpr-opt",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UNUSED(8 + 7 * 4 + 2 * 11 * 4 + 5 * 4),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static void apic_common_realize(DeviceState *dev, Error **errp)
 {
     ERRP_GUARD();
     APICCommonState *s = APIC_COMMON(dev);
     APICCommonClass *info;
-    static DeviceState *vapic;
     uint32_t instance_id = s->initial_apic_id;
 
     /* Normally initial APIC ID should be no more than hundreds */
@@ -285,25 +232,13 @@ static void apic_common_realize(DeviceState *dev, Error **errp)
         return;
     }
 
-    /* Note: We need at least 1M to map the VAPIC option ROM */
-    if (!vapic && s->vapic_control & VAPIC_ENABLE_MASK &&
-            current_machine->ram_size >= 1024 * 1024) {
-        vapic = sysbus_create_simple("kvmvapic", -1, NULL);
-    }
-    s->vapic = vapic;
-    if (apic_report_tpr_access && info->enable_tpr_reporting) {
-        info->enable_tpr_reporting(s, true);
-    }
+    vmstate_register(NULL, 0, &vmstate_tpr_opt, s);
 
     if (s->legacy_instance_id) {
         instance_id = VMSTATE_INSTANCE_ID_ANY;
     }
     vmstate_register_with_alias_id(NULL, instance_id, &vmstate_apic_common,
                                    s, -1, 0, NULL);
-
-    /* APIC LDR in x2APIC mode */
-    s->extended_log_dest = ((s->initial_apic_id >> 4) << 16) |
-                            (1 << (s->initial_apic_id & 0xf));
 }
 
 static void apic_common_unrealize(DeviceState *dev)
@@ -312,11 +247,8 @@ static void apic_common_unrealize(DeviceState *dev)
     APICCommonClass *info = APIC_COMMON_GET_CLASS(s);
 
     vmstate_unregister(NULL, &vmstate_apic_common, s);
+    vmstate_unregister(NULL, &vmstate_tpr_opt, s);
     info->unrealize(dev);
-
-    if (apic_report_tpr_access && info->enable_tpr_reporting) {
-        info->enable_tpr_reporting(s, false);
-    }
 }
 
 static int apic_pre_load(void *opaque)
@@ -329,18 +261,6 @@ static int apic_pre_load(void *opaque)
      * absent.
      */
     s->wait_for_sipi = 0;
-    return 0;
-}
-
-static int apic_dispatch_pre_save(void *opaque)
-{
-    APICCommonState *s = APIC_COMMON(opaque);
-    APICCommonClass *info = APIC_COMMON_GET_CLASS(s);
-
-    if (info->pre_save) {
-        info->pre_save(s);
-    }
-
     return 0;
 }
 
@@ -378,7 +298,6 @@ static const VMStateDescription vmstate_apic_common = {
     .version_id = 3,
     .minimum_version_id = 3,
     .pre_load = apic_pre_load,
-    .pre_save = apic_dispatch_pre_save,
     .post_load = apic_dispatch_post_load,
     .priority = MIG_PRI_APIC,
     .fields = (const VMStateField[]) {
@@ -412,8 +331,6 @@ static const VMStateDescription vmstate_apic_common = {
 
 static const Property apic_properties_common[] = {
     DEFINE_PROP_UINT8("version", APICCommonState, version, 0x14),
-    DEFINE_PROP_BIT("vapic", APICCommonState, vapic_control, VAPIC_ENABLE_BIT,
-                    true),
     DEFINE_PROP_BOOL("legacy-instance-id", APICCommonState, legacy_instance_id,
                      false),
 };
@@ -434,7 +351,6 @@ static void apic_common_set_id(Object *obj, Visitor *v, const char *name,
     APICCommonState *s = APIC_COMMON(obj);
     DeviceState *dev = DEVICE(obj);
     uint32_t value;
-    Error *local_err = NULL;
 
     if (qdev_is_realized(dev)) {
         qdev_prop_set_after_realize(dev, name, errp);
@@ -445,12 +361,8 @@ static void apic_common_set_id(Object *obj, Visitor *v, const char *name,
         return;
     }
 
-    if (value >= 255 && !cpu_has_x2apic_feature(&s->cpu->env)) {
-        error_setg(&local_err,
-                   "APIC ID %d requires x2APIC feature in CPU",
-                   value);
-        error_append_hint(&local_err, "Try x2apic=on in -cpu.\n");
-        error_propagate(errp, local_err);
+    if (value >= 255) {
+        error_setg(errp, "APIC ID %d requires x2APIC", value);
         return;
     }
 

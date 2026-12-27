@@ -66,9 +66,9 @@ static __typeof__(machine) *qdev_get_machine(void) { return &machine; }
 static MemoryRegion *get_system_memory(void) { return &mr; }
 static MemoryRegionSection memory_region_find(MemoryRegion *m,uint32_t p,size_t n)
 { (void)m;return (MemoryRegionSection){p<=0x08000000 && n<=0x08000000-p?&mr:NULL,n}; }
-static bool memory_region_is_ram(MemoryRegion *m) { return m==&mr; }
+static bool memory_region_is_ram(MemoryRegion *m) { return (m==&mr) && !ram_device; }
 static bool memory_region_is_rom(MemoryRegion *m) { (void)m;return false; }
-static bool memory_region_is_ram_device(MemoryRegion *m) { (void)m;return ram_device; }
+
 static void memory_region_unref(MemoryRegion *m) { (void)m; }
 static uint64_t int128_get64(uint64_t n) { return n; }
 static int address_space_read(void *s,uint32_t p,int a,void *b,size_t n)

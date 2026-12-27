@@ -392,7 +392,6 @@ void timer_mod(QEMUTimer *ts, int64_t expire_timer);
  *
  * Emulation-thread only. The same owner controls timer lifetime and dispatch.
  */
-void timer_mod_anticipate(QEMUTimer *ts, int64_t expire_time);
 
 /**
  * timer_pending:

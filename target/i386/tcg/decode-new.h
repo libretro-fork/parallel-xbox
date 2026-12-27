@@ -23,7 +23,6 @@ typedef enum X86OpType {
     X86_TYPE_None,
 
     X86_TYPE_A, /* Implicit */
-    X86_TYPE_B, /* VEX.vvvv selects a GPR */
     X86_TYPE_C, /* REG in the modrm byte selects a control register */
     X86_TYPE_D, /* REG in the modrm byte selects a debug register */
     X86_TYPE_E, /* ALU modrm operand */
@@ -32,7 +31,6 @@ typedef enum X86OpType {
     X86_TYPE_H, /* For AVX, VEX.vvvv selects an XMM/YMM register */
     X86_TYPE_I, /* Immediate */
     X86_TYPE_J, /* Relative offset for a jump */
-    X86_TYPE_L, /* The upper 4 bits of the immediate select a 128-bit register */
     X86_TYPE_M, /* modrm byte selects a memory operand */
     X86_TYPE_N, /* R/M in the modrm byte selects an MMX register */
     X86_TYPE_O, /* Absolute address encoded in the instruction */
@@ -81,7 +79,6 @@ typedef enum X86OpSize {
     X86_SIZE_pi, /* MMX */
     X86_SIZE_ps, /* SSE/AVX packed single precision */
     X86_SIZE_q,  /* 64-bit */
-    X86_SIZE_qq, /* AVX 256-bit */
     X86_SIZE_s,  /* Descriptor */
     X86_SIZE_sd, /* SSE/AVX scalar double precision */
     X86_SIZE_ss, /* SSE/AVX scalar single precision */
@@ -99,41 +96,6 @@ typedef enum X86OpSize {
     X86_SIZE_f64,
     X86_SIZE_xh, /* SSE/AVX packed half register */
 } X86OpSize;
-
-typedef enum X86CPUIDFeature {
-    X86_FEAT_None,
-    X86_FEAT_3DNOW,
-    X86_FEAT_ADX,
-    X86_FEAT_AES,
-    X86_FEAT_AVX,
-    X86_FEAT_AVX2,
-    X86_FEAT_BMI1,
-    X86_FEAT_BMI2,
-    X86_FEAT_CLFLUSH,
-    X86_FEAT_CLFLUSHOPT,
-    X86_FEAT_CLWB,
-    X86_FEAT_CMOV,
-    X86_FEAT_CMPCCXADD,
-    X86_FEAT_CX8,
-    X86_FEAT_CX16,
-    X86_FEAT_F16C,
-    X86_FEAT_FMA,
-    X86_FEAT_FSGSBASE,
-    X86_FEAT_FXSR,
-    X86_FEAT_MOVBE,
-    X86_FEAT_PCLMULQDQ,
-    X86_FEAT_POPCNT,
-    X86_FEAT_SHA_NI,
-    X86_FEAT_SSE,
-    X86_FEAT_SSE2,
-    X86_FEAT_SSE3,
-    X86_FEAT_SSSE3,
-    X86_FEAT_SSE41,
-    X86_FEAT_SSE42,
-    X86_FEAT_SSE4A,
-    X86_FEAT_XSAVE,
-    X86_FEAT_XSAVEOPT,
-} X86CPUIDFeature;
 
 /* Execution flags */
 
@@ -162,25 +124,12 @@ typedef enum X86InsnCheck {
     X86_CHECK_cpl_iopl = 32,
     X86_CHECK_iopl = X86_CHECK_cpl_iopl | X86_CHECK_vm86_iopl,
 
-    /* Fault if VEX.L=1 */
-    X86_CHECK_VEX128 = 64,
-
-    /* Fault if VEX.W=1 */
-    X86_CHECK_W0 = 128,
-
-    /* Fault if VEX.W=0 */
-    X86_CHECK_W1 = 256,
-
     /* Fault outside protected mode, possibly including vm86 mode */
     X86_CHECK_prot_or_vm86 = 512,
     X86_CHECK_prot = X86_CHECK_prot_or_vm86 | X86_CHECK_no_vm86,
 
     /* Fault outside SMM */
     X86_CHECK_smm = 1024,
-
-    /* Vendor-specific checks for Intel/AMD differences */
-    X86_CHECK_i64_amd = 2048,
-    X86_CHECK_o64_intel = 4096,
 } X86InsnCheck;
 
 typedef enum X86InsnSpecial {
@@ -197,28 +146,6 @@ typedef enum X86InsnSpecial {
 
     /* Do not load effective address in s->A0 */
     X86_SPECIAL_NoLoadEA,
-
-    /*
-     * Rd/Mb or Rd/Mw in the manual: register operand 0 is treated as 32 bits
-     * (and writeback zero-extends it to 64 bits if applicable).  PREFIX_DATA
-     * does not trigger 16-bit writeback and, as a side effect, high-byte
-     * registers are never used.
-     */
-    X86_SPECIAL_Op0_Rd,
-
-    /*
-     * Ry/Mb in the manual (PINSRB).  However, the high bits are never used by
-     * the instruction in either the register or memory cases; the *real* effect
-     * of this modifier is that high-byte registers are never used, even without
-     * a REX prefix.  Therefore, PINSRW does not need it despite having Ry/Mw.
-     */
-    X86_SPECIAL_Op2_Ry,
-
-    /*
-     * Register operand 2 is extended to full width, while a memory operand
-     * is doubled in size if VEX.L=1.
-     */
-    X86_SPECIAL_AVXExtMov,
 
     /*
      * MMX instruction exists with no prefix; if there is no prefix, V/H/W/U operands
@@ -253,14 +180,6 @@ typedef enum X86VEXSpecial {
      * pd/ps/sd/ss individually.
      */
     X86_VEX_REPScalar,
-
-    /*
-     * VEX instructions that only support 256-bit operands with AVX2 (Table 2-17
-     * column 3).  Columns 2 and 4 (instructions limited to 256- and 127-bit
-     * operands respectively) are implicit in the presence of dq and qq
-     * operands, and thus handled by decode_op_size.
-     */
-    X86_VEX_AVX2_256,
 } X86VEXSpecial;
 
 
@@ -292,13 +211,10 @@ struct X86OpEntry {
     X86OpSize    s3:8;
 
     X86InsnSpecial special:8;
-    X86CPUIDFeature cpuid:8;
     unsigned     vex_class:8;
     X86VEXSpecial vex_special:8;
     unsigned     valid_prefix:16;
     unsigned     check:16;
-    unsigned     intercept:8;
-    bool         has_intercept:1;
     bool         is_decode:1;
 };
 

@@ -16,31 +16,19 @@ struct PCIBusClass {
     /*< public >*/
 
     int (*bus_num)(PCIBus *bus);
-    uint16_t (*numa_node)(PCIBus *bus);
 };
 
 enum PCIBusFlags {
     /* This bus is the root of a PCI domain */
     PCI_BUS_IS_ROOT                                         = 0x0001,
-    /* PCIe extended configuration space is accessible on this bus */
-    PCI_BUS_EXTENDED_CONFIG_SPACE                           = 0x0002,
-    /* This is a CXL Type BUS */
-    PCI_BUS_CXL                                             = 0x0004,
 };
-
-#define PCI_NO_PASID UINT32_MAX
 
 struct PCIBus {
     BusState qbus;
     enum PCIBusFlags flags;
-    const PCIIOMMUOps *iommu_ops;
-    void *iommu_opaque;
-    bool iommu_per_bus;
     uint8_t devfn_min;
-    uint32_t slot_reserved_mask;
     pci_set_irq_fn set_irq;
     pci_map_irq_fn map_irq;
-    pci_route_irq_fn route_intx_to_irq;
     void *irq_opaque;
     PCIDevice *devices[PCI_SLOT_MAX * PCI_FUNC_MAX];
     PCIDevice *parent_dev;
@@ -58,19 +46,9 @@ struct PCIBus {
     Notifier machine_done;
 };
 
-static inline bool pci_bus_is_cxl(PCIBus *bus)
-{
-    return !!(bus->flags & PCI_BUS_CXL);
-}
-
 static inline bool pci_bus_is_root(PCIBus *bus)
 {
     return !!(bus->flags & PCI_BUS_IS_ROOT);
-}
-
-static inline bool pci_bus_allows_extended_config_space(PCIBus *bus)
-{
-    return !!(bus->flags & PCI_BUS_EXTENDED_CONFIG_SPACE);
 }
 
 #endif /* QEMU_PCI_BUS_H */

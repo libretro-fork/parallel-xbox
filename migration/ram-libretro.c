@@ -31,10 +31,7 @@
 #include "system/ram_addr.h"
 #include "system/physmem.h"
 #include "exec/translation-block.h"
-#include "migration/misc.h"
 #include "migration/register.h"
-#include "migration.h"
-#include "migration-stats.h"
 #include "qemu-file.h"
 #include "savevm.h"
 #include "ram.h"
@@ -42,27 +39,6 @@
 /* The block the last page header of a section named, for CONTINUE */
 static RAMBlock *last_sent_block;
 static RAMBlock *last_recv_block;
-
-bool migrate_ram_is_ignored(RAMBlock *block)
-{
-    return !qemu_ram_is_migratable(block);
-}
-
-int foreach_not_ignored_block(RAMBlockIterFunc func, void *opaque)
-{
-    RAMBlock *block;
-    int ret = 0;
-
-    RCU_READ_LOCK_GUARD();
-
-    RAMBLOCK_FOREACH_NOT_IGNORED(block) {
-        ret = func(block, opaque);
-        if (ret) {
-            break;
-        }
-    }
-    return ret;
-}
 
 static uint64_t ram_bytes_migratable(void)
 {
@@ -116,7 +92,7 @@ static int ram_save_complete(QEMUFile *f, void *opaque)
     last_sent_block = NULL;
 
     WITH_RCU_READ_LOCK_GUARD() {
-        RAMBLOCK_FOREACH_NOT_IGNORED(block) {
+        RAMBLOCK_FOREACH_MIGRATABLE(block) {
             ram_addr_t offset;
 
             for (offset = 0; offset < block->used_length;
@@ -139,10 +115,7 @@ static int ram_save_complete(QEMUFile *f, void *opaque)
 
 static int parse_ramblocks(QEMUFile *f, ram_addr_t total_ram_bytes)
 {
-    Error *local_err = NULL;
-    int ret = 0;
-
-    while (!ret && total_ram_bytes) {
+    while ( total_ram_bytes) {
         RAMBlock *block;
         char id[256];
         ram_addr_t length;
@@ -163,16 +136,15 @@ static int parse_ramblocks(QEMUFile *f, ram_addr_t total_ram_bytes)
             return -EINVAL;
         }
         if (length != block->used_length) {
-            ret = qemu_ram_resize(block, length, &local_err);
-            if (local_err) {
-                error_report_err(local_err);
-                return ret;
-            }
+            error_report("Size mismatch: %s: 0x" RAM_ADDR_FMT " != 0x"
+                         RAM_ADDR_FMT, block->idstr, length,
+                         block->used_length);
+            return -EINVAL;
         }
         total_ram_bytes -= length;
     }
 
-    return ret;
+    return 0;
 }
 
 static RAMBlock *ram_block_from_stream(QEMUFile *f, int flags)
@@ -197,7 +169,7 @@ static RAMBlock *ram_block_from_stream(QEMUFile *f, int flags)
         error_report("Can't find block %s", id);
         return NULL;
     }
-    if (migrate_ram_is_ignored(block)) {
+    if (!qemu_ram_is_migratable(block)) {
         error_report("block %s should not be migrated !", id);
         return NULL;
     }

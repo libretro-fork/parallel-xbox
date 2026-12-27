@@ -44,19 +44,10 @@ static void tcg_cpu_machine_done(Notifier *n, void *unused)
     }
 }
 
-bool tcg_cpu_realizefn(CPUState *cs, Error **errp)
+void tcg_cpu_realizefn(CPUState *cs)
 {
     X86CPU *cpu = X86_CPU(cs);
 
-    /*
-     * The realize order is important, since x86_cpu_realize() checks if
-     * nothing else has been set by the user (or by accelerators) in
-     * cpu->ucode_rev and cpu->phys_bits, and the memory regions
-     * initialized here are needed for the vcpu initialization.
-     *
-     * realize order:
-     * tcg_cpu -> host_cpu -> x86_cpu
-     */
     cpu->cpu_as_mem = g_new(MemoryRegion, 1);
     cpu->cpu_as_root = g_new(MemoryRegion, 1);
 
@@ -80,5 +71,4 @@ bool tcg_cpu_realizefn(CPUState *cs, Error **errp)
     /* ... SMRAM with higher priority, linked from /machine/smram.  */
     cpu->machine_done.notify = tcg_cpu_machine_done;
     qemu_add_machine_init_done_notifier(&cpu->machine_done);
-    return true;
 }

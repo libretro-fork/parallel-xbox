@@ -113,8 +113,7 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
             MemoryRegion *mr = address_space_translate(
                 &address_space_memory, physical, &offset, &length, false,
                 MEMTXATTRS_UNSPECIFIED);
-            if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
-                memory_region_is_ram_device(mr) || length < TARGET_PAGE_SIZE)
+            if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) || length < TARGET_PAGE_SIZE)
                 return doa3_adoption_read_refuse(r);
             uint8_t *host = (uint8_t *)memory_region_get_ram_ptr(mr) + offset;
             if (doa3_adoption_host_seen(r, host))
@@ -181,8 +180,7 @@ static bool doa3_adoption_maps(Doa3AdoptionPlan *p, Doa3AdoptionMap *maps,
         MemoryRegion *mr =
             address_space_translate(&address_space_memory, physical, &offset,
                                     &length, true, MEMTXATTRS_UNSPECIFIED);
-        if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
-            memory_region_is_ram_device(mr) || length < n)
+        if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) || length < n)
             return false;
         Doa3AdoptionMap *m = &maps[(*count)++];
         *m = (Doa3AdoptionMap){ (uint8_t *)memory_region_get_ram_ptr(mr) +
@@ -225,8 +223,7 @@ static bool doa3_adoption_wave(Doa3WaveMemory *m, const Doa3WaveClock *clock,
         MemoryRegion *mr =
             address_space_translate(&address_space_memory, physical, &offset,
                                     &length, true, MEMTXATTRS_UNSPECIFIED);
-        if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
-            memory_region_is_ram_device(mr) || length < n)
+        if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) || length < n)
             return false;
         Doa3WavePage *page = &m->page[m->pages++];
         *page =

@@ -70,7 +70,14 @@ static void check_border(bool integer, bool extension, uint32_t color) {
     }
 }
 typedef uint64_t hwaddr;
-typedef struct { uint8_t config[256], mask[256]; } PCIDevice;
+typedef struct PCIDevice PCIDevice;
+struct PCIDevice {
+    uint8_t config[256], mask[256];
+    uint32_t (*config_read)(PCIDevice *, uint32_t, int);
+    void (*config_write)(PCIDevice *, uint32_t, uint32_t, int);
+};
+#undef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
 typedef PCIDevice NV2AState;
 #define PCI_DEVICE(s) ((PCIDevice *)(s))
 #define PCI_CONFIG_SPACE_SIZE 256
@@ -79,14 +86,14 @@ typedef PCIDevice NV2AState;
 #define nv2a_reg_log_read(...) ((void)0)
 #define nv2a_reg_log_write(...) ((void)0)
 static unsigned reads,writes,last_addr,last_size;
-static uint32_t pci_host_config_read_common(PCIDevice *d,unsigned a,unsigned limit,unsigned size) {
-    assert(limit==256); reads++;last_addr=a;last_size=size;
-    uint32_t v=0; for(unsigned i=0;i<size && a+i<limit;i++) v|=(uint32_t)d->config[a+i]<<(8*i);
+static uint32_t config_read(PCIDevice *d,uint32_t a,int size) {
+    assert(size>0 && a+size<=256); reads++;last_addr=a;last_size=size;
+    uint32_t v=0; for(int i=0;i<size;i++) v|=(uint32_t)d->config[a+i]<<(8*i);
     return v;
 }
-static void pci_host_config_write_common(PCIDevice *d,unsigned a,unsigned limit,uint32_t val,unsigned size) {
-    assert(limit==256); writes++;last_addr=a;last_size=size;
-    for(unsigned i=0;i<size && a+i<limit;i++) {
+static void config_write(PCIDevice *d,uint32_t a,uint32_t val,int size) {
+    assert(size>0 && a+size<=256); writes++;last_addr=a;last_size=size;
+    for(int i=0;i<size;i++) {
         unsigned mask=d->mask[a+i];
         d->config[a+i]=(d->config[a+i]&~mask)|((val>>(8*i))&mask);
     }
@@ -148,7 +155,7 @@ int main(void) {
     for(unsigned i=0;i<2;i++) for(unsigned e=0;e<2;e++) for(unsigned c=0;c<5;c++) {
         check_border(i,e,colors[c]); cases++;
     }
-    NV2AState dev={0};
+    NV2AState dev={.config_read=config_read,.config_write=config_write};
     for(unsigned i=0;i<256;i++) { dev.config[i]=(uint8_t)(i*13);dev.mask[i]=255; }
     dev.mask[0]=dev.mask[1]=dev.mask[2]=dev.mask[3]=0;
     for(unsigned alias=0;alias<2;alias++) for(unsigned size=1;size<=4;size*=2)

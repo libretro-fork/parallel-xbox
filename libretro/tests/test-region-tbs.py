@@ -19,9 +19,9 @@ def struct(name):
 # These are ownership restrictions, not replacement synchronization.
 assert 'QemuMutex' not in s and 'qemu_mutex_' not in s
 assert 'g_assert(max_threads == 1);' in s and 'region.n = 1;' in s
-machine=(repo/'hw/xbox/xbox.c').read_text();assert re.search(r'm->max_cpus\s*=\s*1;',machine)
-accel=(repo/'accel/tcg/tcg-all.c').read_text();assert 'g_assert(ms->smp.max_cpus == 1);' in accel
-assert 'tcg_init(s->tb_size * MiB, s->splitwx_enabled, 1);' in accel
+machine=(repo/'hw/xbox/xbox.c').read_text();assert machine.count('object_new(machine->cpu_type)')==1
+accel=(repo/'accel/tcg/tcg-all.c').read_text()
+assert 'tcg_init(0, 0, 1);' in accel
 assert 'mttcg_enabled' not in accel and 'tcg_set_thread' not in accel
 # (xd-glue.c: xd_step_tcg(), the CPU thread's, inside its execution loop)
 allowed={'tcg_tb_lookup':{'accel/tcg/tb-maint.c','accel/tcg/translate-all.c','accel/tcg/xd-glue.c'},'tcg_tb_insert':{'accel/tcg/translate-all.c'},'tcg_tb_remove':{'accel/tcg/translate-all.c'},'tcg_region_reset_all':{'accel/tcg/tb-maint.c'}}

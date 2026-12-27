@@ -653,7 +653,6 @@ void tb_flush__exclusive_or_serial(void)
     CPUState *cpu;
 
     trace_tb_flush();
-    assert(tcg_enabled());
     /* The core's TCG is serial: its one vCPU never runs in parallel. */
     assert(!runstate_is_running() || current_cpu);
 
@@ -668,7 +667,6 @@ void tb_flush__exclusive_or_serial(void)
     tcg_region_reset_all();
     tb_ctx.flush_generation++;
     /* XXX: flush processor icache at this point if cache flush is expensive */
-    qemu_plugin_flush_cb();
 }
 
 /* remove @orig from its @n_orig-th jump list */

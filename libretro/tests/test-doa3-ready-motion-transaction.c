@@ -78,7 +78,7 @@ static void*get_system_memory(void){return &machine;}
 static MemoryRegionSection memory_region_find(void*m,uint32_t a,uint64_t n){(void)m;assert((uint64_t)a+n<=0x8000000);ram_refs++;return (MemoryRegionSection){&ram_region,a+(section_alias?4096:0),n,section_readonly};}
 static bool memory_region_is_ram(MemoryRegion*m){return m==&ram_region;}
 static bool memory_region_is_rom(MemoryRegion*m){(void)m;return false;}
-static bool memory_region_is_ram_device(MemoryRegion*m){(void)m;return false;}
+
 static void*memory_region_get_ram_ptr(MemoryRegion*m){assert(m==&ram_region);return (void*)(uintptr_t)0x10000000;}
 static void memory_region_unref(MemoryRegion*m){assert(m==&ram_region&&ram_refs);ram_refs--;}
 static uint64_t int128_get64(uint64_t x){return x;}

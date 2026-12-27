@@ -9,11 +9,6 @@
 #include "qemu/osdep.h"
 #include "qobject/qdict.h"
 #include "qapi/error.h"
-#include "monitor/monitor.h"
-#include "monitor/hmp-target.h"
-#include "system/hw_accel.h"
-#include "system/kvm.h"
-#include "system/xen.h"
 #include "system/address-spaces.h"
 #include "hw/qdev-properties.h"
 #include "hw/i386/apic_internal.h"
@@ -21,22 +16,7 @@
 
 APICCommonClass *apic_get_class(Error **errp)
 {
-    const char *apic_type = "apic";
-
-    /* TODO: in-kernel irqchip for hvf */
-    if (kvm_enabled()) {
-        if (!kvm_irqchip_in_kernel()) {
-            error_setg(errp, "KVM does not support userspace APIC");
-            return NULL;
-        }
-        apic_type = "kvm-apic";
-    } else if (xen_enabled()) {
-        apic_type = "xen-apic";
-    } else if (whpx_apic_in_platform()) {
-        apic_type = "whpx-apic";
-    }
-
-    return APIC_COMMON_CLASS(object_class_by_name(apic_type));
+    return APIC_COMMON_CLASS(object_class_by_name("apic"));
 }
 
 void x86_cpu_apic_create(X86CPU *cpu, Error **errp)

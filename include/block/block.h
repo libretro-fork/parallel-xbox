@@ -24,9 +24,25 @@
 #ifndef BLOCK_H
 #define BLOCK_H
 
-#include "block/block-global-state.h"
-#include "block/block-io.h"
+#include "block/aio.h"
+#include "qemu/iov.h"
 
-/* DO NOT ADD ANYTHING IN HERE. USE ONE OF THE HEADERS INCLUDED ABOVE */
+#define BDRV_SECTOR_BITS   9
+#define BDRV_SECTOR_SIZE   (1ULL << BDRV_SECTOR_BITS)
+
+/* The disk takes no request flags: callers pass 0. */
+typedef unsigned int BdrvRequestFlags;
+
+typedef struct HDGeometry {
+    uint32_t heads;
+    uint32_t sectors;
+    uint32_t cylinders;
+} HDGeometry;
+
+/* All disks: wait for the requests in flight, or write out what is cached */
+void bdrv_drain_all(void);
+void bdrv_drain_all_begin(void);
+void bdrv_drain_all_end(void);
+int bdrv_flush_all(void);
 
 #endif /* BLOCK_H */

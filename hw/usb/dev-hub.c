@@ -691,7 +691,6 @@ static void usb_hub_class_initfn(ObjectClass *klass, const void *data)
     uc->handle_data    = usb_hub_handle_data;
     uc->unrealize      = usb_hub_unrealize;
     set_bit(DEVICE_CATEGORY_BRIDGE, dc->categories);
-    dc->fw_name = "hub";
     dc->vmsd = &vmstate_usb_hub;
     device_class_set_props(dc, usb_hub_properties);
 }

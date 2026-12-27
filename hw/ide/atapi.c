@@ -26,7 +26,6 @@
 #include "qemu/osdep.h"
 #include "system/dma-read-view.h"
 #include "qemu/cutils.h"
-#include "hw/scsi/scsi.h"
 #include "system/block-backend.h"
 #include "block/libretro-disk.h"
 #include "scsi/constants.h"

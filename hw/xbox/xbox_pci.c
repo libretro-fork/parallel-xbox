@@ -20,24 +20,20 @@
 
 #include "qemu/osdep.h"
 #include "hw/hw.h"
-#include "hw/i386/pc.h"
+#include "hw/i386/x86.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_host.h"
 #include "hw/isa/isa.h"
 #include "hw/sysbus.h"
 #include "qapi/error.h"
 #include "qemu/range.h"
-#include "hw/xen/xen.h"
-#include "hw/pci-host/pam.h"
 #include "system/system.h"
 #include "qapi/visitor.h"
 #include "qemu/error-report.h"
 #include "hw/loader.h"
-#include "qemu/config-file.h"
 #include "hw/pci/pci_bus.h"
 #include "hw/pci/pci_bridge.h"
 #include "system/address-spaces.h"
-#include "qemu/option.h"
 #include "hw/xbox/acpi_xbox.h"
 #include "hw/xbox/amd_smbus.h"
 #include "hw/xbox/xbox_pci.h"
@@ -466,6 +462,53 @@ static const TypeInfo xbox_lpc_info = {
     },
 };
 
+/*
+ * The memory controller answers as a device with two empty windows and no
+ * registers of its own: what the kernel writes to its configuration space it
+ * reads back.  The ids are the ones it has always had here.
+ */
+typedef struct XboxMemCtrl {
+    PCIDevice dev;
+    MemoryRegion mmio;
+    MemoryRegion portio;
+} XboxMemCtrl;
+
+static void xbox_memctrl_realize(PCIDevice *d, Error **errp)
+{
+    XboxMemCtrl *s = DO_UPCAST(XboxMemCtrl, dev, d);
+
+    memory_region_init(&s->mmio, OBJECT(d), "xbox-memctrl-mmio", 4096);
+    memory_region_init(&s->portio, OBJECT(d), "xbox-memctrl-portio", 256);
+    pci_register_bar(d, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
+    pci_register_bar(d, 1, PCI_BASE_ADDRESS_SPACE_IO, &s->portio);
+}
+
+static void xbox_memctrl_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
+
+    dc->hotpluggable = false;
+    k->realize = xbox_memctrl_realize;
+    k->vendor_id = PCI_VENDOR_ID_REDHAT;
+    k->device_id = PCI_DEVICE_ID_REDHAT_TEST;
+    k->class_id = PCI_CLASS_OTHERS;
+
+    dc->desc = "Xbox memory controller";
+    dc->user_creatable = false;
+}
+
+static const TypeInfo xbox_memctrl_info = {
+    .name = "xbox-memctrl",
+    .parent = TYPE_PCI_DEVICE,
+    .instance_size = sizeof(XboxMemCtrl),
+    .class_init = xbox_memctrl_class_init,
+    .interfaces = (InterfaceInfo[]) {
+        { INTERFACE_CONVENTIONAL_PCI_DEVICE },
+        { },
+    },
+};
+
 static void xbox_agp_realize(PCIDevice *d, Error **errp)
 {
     pci_set_word(d->config + PCI_PREF_MEMORY_BASE, PCI_PREF_RANGE_TYPE_32);
@@ -583,6 +626,7 @@ static void xboxpci_register_types(void)
     type_register_static(&xbox_pcihost_info);
     type_register_static(&xbox_pci_info);
     type_register_static(&xbox_agp_info);
+    type_register_static(&xbox_memctrl_info);
 
     type_register_static(&xbox_lpc_info);
     type_register_static(&xbox_smbus_info);

@@ -4,7 +4,7 @@
 #ifndef X86_TCG_ACCESS_H
 #define X86_TCG_ACCESS_H
 
-/* An access covers at most sizeof(X86XSaveArea), at most 2 pages. */
+/* An access covers at most sizeof(X86LegacyXSaveArea), at most 2 pages. */
 typedef struct X86Access {
     target_ulong vaddr;
     void *haddr1;

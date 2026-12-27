@@ -49,26 +49,9 @@
 # define PIXMAN_LE_x8b8g8r8   PIXMAN_x8b8g8r8
 #endif
 
-#define QEMU_PIXMAN_COLOR(r, g, b)                                               \
-    { .red = r << 8, .green = g << 8, .blue = b << 8, .alpha = 0xffff }
-
-#define QEMU_PIXMAN_COLOR_BLACK QEMU_PIXMAN_COLOR(0x00, 0x00, 0x00)
-#define QEMU_PIXMAN_COLOR_GRAY QEMU_PIXMAN_COLOR(0xaa, 0xaa, 0xaa)
-
 /* -------------------------------------------------------------------- */
 
-typedef struct PixelFormat {
-    uint8_t bits_per_pixel;
-    uint8_t bytes_per_pixel;
-    uint8_t depth; /* color depth in bits */
-    uint32_t rmask, gmask, bmask, amask;
-    uint8_t rshift, gshift, bshift, ashift;
-    uint8_t rmax, gmax, bmax, amax;
-    uint8_t rbits, gbits, bbits, abits;
-} PixelFormat;
-
 pixman_format_code_t qemu_default_pixman_format(int bpp, bool native_endian);
-
 
 void qemu_pixman_image_unref(pixman_image_t *image);
 

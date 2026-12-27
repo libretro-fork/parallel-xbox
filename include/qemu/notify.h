@@ -56,12 +56,4 @@ struct NotifierWithReturn {
     QLIST_ENTRY(NotifierWithReturn) node;
 };
 
-typedef struct NotifierWithReturnList {
-    QLIST_HEAD(, NotifierWithReturn) notifiers;
-} NotifierWithReturnList;
-
-#define NOTIFIER_WITH_RETURN_LIST_INITIALIZER(head) \
-    { QLIST_HEAD_INITIALIZER((head).notifiers) }
-
-
 #endif

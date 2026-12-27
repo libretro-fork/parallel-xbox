@@ -29,7 +29,7 @@ struct CPUState {struct {bool can_do_io;} neg;uint32_t tcg_cflags;bool singleste
 typedef CPUState CPUArchState;
 typedef struct {struct {const void *ptr;} tc;} TranslationBlock;
 static bool xemu_cpu_boost;
-static int one_insn_per_tb,loglevel;
+static int loglevel;
 static unsigned indirect_calls,lookups,breakpoint_checks;
 static bool hit,breakpoint;
 static TCGTBCPUState looked_up;
@@ -40,7 +40,6 @@ static CPUState *env_cpu(CPUArchState *env) {return env;}
 static CPUX86State *cpu_env(CPUState *cpu) {return &cpu->env;}
 static uint32_t x86_cc_op_cf_class(uint32_t op) {return op&3;}
 static uint32_t tb_cf_flags(uint32_t klass) {return klass<<28;}
-static int retro_atomic_load_relaxed_int(int *p) {return *p;}
 static bool qemu_loglevel_mask(int mask) {return (loglevel&mask)!=0;}
 static bool check_for_breakpoints(CPUState *cpu,vaddr pc,uint32_t *cflags) {
     assert(cpu->neg.can_do_io);breakpoint_checks++;return breakpoint;
@@ -63,7 +62,7 @@ int main(void) {
     for(unsigned sample=0;sample<1000;sample++) for(unsigned mode=0;mode<128;mode++) {
         cpu.env.hflags=random_word();cpu.env.eflags=random_word();cpu.env.eip=((uint64_t)random_word()<<32)|random_word();
         cpu.env.segs[R_CS].base=random_word();cpu.env.cc_op=random_word();cpu.tcg_cflags=random_word();
-        xemu_cpu_boost=mode&1;cpu.singlestep_enabled=mode&2;one_insn_per_tb=!!(mode&4);
+        xemu_cpu_boost=mode&1;cpu.singlestep_enabled=mode&2;
         loglevel=((mode&8)?CPU_LOG_TB_NOCHAIN:0)|((mode&16)?CPU_LOG_EXEC:0);
         hit=mode&32;breakpoint=false;
         uint32_t expected_flags=cpu.env.hflags|(cpu.env.eflags&0x73100);
@@ -72,7 +71,6 @@ int main(void) {
         uint64_t expected_pc=(cpu.env.hflags&HF_CS64_MASK)?cpu.env.eip:(uint32_t)(expected_base+cpu.env.eip);
         uint32_t expected_cflags=cpu.tcg_cflags;
         if(cpu.singlestep_enabled) expected_cflags|=CF_NO_GOTO_TB|CF_NO_GOTO_PTR|CF_SINGLE_STEP|1;
-        else if(one_insn_per_tb) expected_cflags|=CF_NO_GOTO_TB|1;
         else if(loglevel&CPU_LOG_TB_NOCHAIN) expected_cflags|=CF_NO_GOTO_TB;
         lookups=breakpoint_checks=indirect_calls=0;cpu.neg.can_do_io=false;
         assert(helper_lookup_tb_ptr(&cpu)==(hit?block.tc.ptr:tcg_code_gen_epilogue));

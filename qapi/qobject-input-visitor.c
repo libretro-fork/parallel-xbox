@@ -14,12 +14,10 @@
 
 #include "qemu/osdep.h"
 #include <math.h>
-#include "qapi/compat-policy.h"
 #include "qapi/error.h"
 #include "qapi/qobject-input-visitor.h"
 #include "qapi/visitor-impl.h"
 #include "qemu/queue.h"
-#include "qobject/qjson.h"
 #include "qobject/qbool.h"
 #include "qobject/qdict.h"
 #include "qapi/qmp/qerror.h"
@@ -28,7 +26,6 @@
 #include "qobject/qnum.h"
 #include "qobject/qstring.h"
 #include "qemu/cutils.h"
-#include "qemu/keyval.h"
 
 typedef struct StackObject {
     const char *name;            /* Name of @obj in its parent, if any */
@@ -173,37 +170,6 @@ static QObject *qobject_input_get_object(QObjectInputVisitor *qiv,
     return obj;
 }
 
-static const char *qobject_input_get_keyval(QObjectInputVisitor *qiv,
-                                            const char *name,
-                                            Error **errp)
-{
-    QObject *qobj;
-    QString *qstr;
-
-    qobj = qobject_input_get_object(qiv, name, true, errp);
-    if (!qobj) {
-        return NULL;
-    }
-
-    qstr = qobject_to(QString, qobj);
-    if (!qstr) {
-        switch (qobject_type(qobj)) {
-        case QTYPE_QDICT:
-        case QTYPE_QLIST:
-            error_setg(errp, "Parameters '%s.*' are unexpected",
-                       full_name(qiv, name));
-            return NULL;
-        default:
-            /* Non-string scalar (should this be an assertion?) */
-            error_setg(errp, "Internal error: parameter %s invalid",
-                       full_name(qiv, name));
-            return NULL;
-        }
-    }
-
-    return qstring_get_str(qstr);
-}
-
 static const QListEntry *qobject_input_push(QObjectInputVisitor *qiv,
                                             const char *name,
                                             QObject *obj, void *qapi)
@@ -236,7 +202,6 @@ static const QListEntry *qobject_input_push(QObjectInputVisitor *qiv,
     QSLIST_INSERT_HEAD(&qiv->stack, tos, node);
     return tos->entry;
 }
-
 
 static bool qobject_input_check_struct(Visitor *v, Error **errp)
 {
@@ -309,7 +274,6 @@ static void qobject_input_end_struct(Visitor *v, void **obj)
     assert(qobject_type(tos->obj) == QTYPE_QDICT && tos->h);
     qobject_input_pop(v, obj);
 }
-
 
 static bool qobject_input_start_list(Visitor *v, const char *name,
                                      GenericList **list, size_t size,
@@ -412,25 +376,6 @@ static bool qobject_input_type_int64(Visitor *v, const char *name, int64_t *obj,
     return true;
 }
 
-static bool qobject_input_type_int64_keyval(Visitor *v, const char *name,
-                                            int64_t *obj, Error **errp)
-{
-    QObjectInputVisitor *qiv = to_qiv(v);
-    const char *str = qobject_input_get_keyval(qiv, name, errp);
-
-    if (!str) {
-        return false;
-    }
-
-    if (qemu_strtoi64(str, NULL, 0, obj) < 0) {
-        /* TODO report -ERANGE more nicely */
-        error_setg(errp, QERR_INVALID_PARAMETER_VALUE,
-                   full_name(qiv, name), "integer");
-        return false;
-    }
-    return true;
-}
-
 static bool qobject_input_type_uint64(Visitor *v, const char *name,
                                       uint64_t *obj, Error **errp)
 {
@@ -463,25 +408,6 @@ err:
     return false;
 }
 
-static bool qobject_input_type_uint64_keyval(Visitor *v, const char *name,
-                                             uint64_t *obj, Error **errp)
-{
-    QObjectInputVisitor *qiv = to_qiv(v);
-    const char *str = qobject_input_get_keyval(qiv, name, errp);
-
-    if (!str) {
-        return false;
-    }
-
-    if (qemu_strtou64(str, NULL, 0, obj) < 0) {
-        /* TODO report -ERANGE more nicely */
-        error_setg(errp, QERR_INVALID_PARAMETER_VALUE,
-                   full_name(qiv, name), "integer");
-        return false;
-    }
-    return true;
-}
-
 static bool qobject_input_type_bool(Visitor *v, const char *name, bool *obj,
                                     Error **errp)
 {
@@ -500,24 +426,6 @@ static bool qobject_input_type_bool(Visitor *v, const char *name, bool *obj,
     }
 
     *obj = qbool_get_bool(qbool);
-    return true;
-}
-
-static bool qobject_input_type_bool_keyval(Visitor *v, const char *name,
-                                           bool *obj, Error **errp)
-{
-    QObjectInputVisitor *qiv = to_qiv(v);
-    const char *str = qobject_input_get_keyval(qiv, name, errp);
-
-    if (!str) {
-        return false;
-    }
-
-    if (!qapi_bool_parse(name, str, obj, NULL)) {
-        error_setg(errp, QERR_INVALID_PARAMETER_VALUE,
-                   full_name(qiv, name), "'on' or 'off'");
-        return false;
-    }
     return true;
 }
 
@@ -543,16 +451,6 @@ static bool qobject_input_type_str(Visitor *v, const char *name, char **obj,
     return true;
 }
 
-static bool qobject_input_type_str_keyval(Visitor *v, const char *name,
-                                          char **obj, Error **errp)
-{
-    QObjectInputVisitor *qiv = to_qiv(v);
-    const char *str = qobject_input_get_keyval(qiv, name, errp);
-
-    *obj = g_strdup(str);
-    return !!str;
-}
-
 static bool qobject_input_type_number(Visitor *v, const char *name, double *obj,
                                       Error **errp)
 {
@@ -571,28 +469,6 @@ static bool qobject_input_type_number(Visitor *v, const char *name, double *obj,
     }
 
     *obj = qnum_get_double(qnum);
-    return true;
-}
-
-static bool qobject_input_type_number_keyval(Visitor *v, const char *name,
-                                             double *obj, Error **errp)
-{
-    QObjectInputVisitor *qiv = to_qiv(v);
-    const char *str = qobject_input_get_keyval(qiv, name, errp);
-    double val;
-
-    if (!str) {
-        return false;
-    }
-
-    if (qemu_strtod_finite(str, NULL, &val)) {
-        /* TODO report -ERANGE more nicely */
-        error_setg(errp, "Invalid parameter type for '%s', expected: number",
-                   full_name(qiv, name));
-        return false;
-    }
-
-    *obj = val;
     return true;
 }
 
@@ -631,25 +507,6 @@ static bool qobject_input_type_null(Visitor *v, const char *name,
     return true;
 }
 
-static bool qobject_input_type_size_keyval(Visitor *v, const char *name,
-                                           uint64_t *obj, Error **errp)
-{
-    QObjectInputVisitor *qiv = to_qiv(v);
-    const char *str = qobject_input_get_keyval(qiv, name, errp);
-
-    if (!str) {
-        return false;
-    }
-
-    if (qemu_strtosz(str, NULL, obj) < 0) {
-        /* TODO report -ERANGE more nicely */
-        error_setg(errp, QERR_INVALID_PARAMETER_VALUE,
-                   full_name(qiv, name), "size");
-        return false;
-    }
-    return true;
-}
-
 static void qobject_input_optional(Visitor *v, const char *name, bool *present)
 {
     QObjectInputVisitor *qiv = to_qiv(v);
@@ -661,15 +518,6 @@ static void qobject_input_optional(Visitor *v, const char *name, bool *present)
     }
 
     *present = true;
-}
-
-static bool qobject_input_policy_reject(Visitor *v, const char *name,
-                                        uint64_t features,
-                                        Error **errp)
-{
-    return !compat_policy_input_ok(features, &v->compat_policy,
-                                   ERROR_CLASS_GENERIC_ERROR,
-                                   "parameter", name, errp);
 }
 
 static void qobject_input_free(Visitor *v)
@@ -706,7 +554,6 @@ static QObjectInputVisitor *qobject_input_visitor_base_new(QObject *obj)
     v->visitor.end_list = qobject_input_end_list;
     v->visitor.start_alternate = qobject_input_start_alternate;
     v->visitor.optional = qobject_input_optional;
-    v->visitor.policy_reject = qobject_input_policy_reject;
     v->visitor.free = qobject_input_free;
 
     v->root = qobject_ref(obj);
@@ -725,23 +572,6 @@ Visitor *qobject_input_visitor_new(QObject *obj)
     v->visitor.type_number = qobject_input_type_number;
     v->visitor.type_any = qobject_input_type_any;
     v->visitor.type_null = qobject_input_type_null;
-
-    return &v->visitor;
-}
-
-Visitor *qobject_input_visitor_new_keyval(QObject *obj)
-{
-    QObjectInputVisitor *v = qobject_input_visitor_base_new(obj);
-
-    v->visitor.type_int64 = qobject_input_type_int64_keyval;
-    v->visitor.type_uint64 = qobject_input_type_uint64_keyval;
-    v->visitor.type_bool = qobject_input_type_bool_keyval;
-    v->visitor.type_str = qobject_input_type_str_keyval;
-    v->visitor.type_number = qobject_input_type_number_keyval;
-    v->visitor.type_any = qobject_input_type_any;
-    v->visitor.type_null = qobject_input_type_null;
-    v->visitor.type_size = qobject_input_type_size_keyval;
-    v->keyval = true;
 
     return &v->visitor;
 }

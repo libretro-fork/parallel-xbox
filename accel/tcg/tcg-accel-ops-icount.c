@@ -68,7 +68,7 @@ void icount_prepare_for_run(CPUState *cpu, int64_t cpu_budget)
     /*
      * These should always be cleared by icount_process_data after
      * each vCPU execution. However u16.high can be raised
-     * asynchronously by cpu_exit/cpu_interrupt/tcg_handle_interrupt
+     * asynchronously by cpu_exit/cpu_interrupt
      */
     g_assert(retro_atomic_load_relaxed_u16(&cpu->neg.icount_decr.u16.low) == 0);
     g_assert(cpu->icount_extra == 0);
@@ -94,11 +94,4 @@ void icount_process_data(CPUState *cpu)
     retro_atomic_store_relaxed_u16(&cpu->neg.icount_decr.u16.low, 0);
     cpu->icount_extra = 0;
     cpu->icount_budget = 0;
-}
-
-void icount_handle_interrupt(CPUState *cpu, int mask)
-{
-    /* the core never ends the frontend's process: the interrupt is taken
-     * at the next block, as one raised from another thread is */
-    tcg_handle_interrupt(cpu, mask);
 }

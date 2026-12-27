@@ -21,8 +21,8 @@
 
 #ifndef HW_XBOX_NV2A_PGRAPH_GLSL_VSH_FF_H
 #define HW_XBOX_NV2A_PGRAPH_GLSL_VSH_FF_H
-
 #include "qemu/mstring.h"
+
 #include "vsh.h"
 
 void pgraph_glsl_gen_vsh_ff(const VshState *state, MString *header,

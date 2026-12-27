@@ -22,13 +22,8 @@
 #include "qemu/error-report.h"
 #include "hw/i386/apic_internal.h"
 #include "hw/i386/apic.h"
-#include "hw/intc/ioapic.h"
 #include "hw/intc/i8259.h"
-#include "hw/intc/kvm_irqcount.h"
-#include "hw/pci/msi.h"
 #include "qemu/host-utils.h"
-#include "system/kvm.h"
-#include "system/mshv.h"
 #include "trace.h"
 #include "hw/i386/apic-msidef.h"
 #include "qapi/error.h"
@@ -96,60 +91,6 @@ static int get_highest_priority_int(uint32_t *tab)
     return -1;
 }
 
-static void apic_sync_vapic(APICCommonState *s, int sync_type)
-{
-    VAPICState vapic_state;
-    size_t length;
-    off_t start;
-    int vector;
-
-    if (!s->vapic_paddr) {
-        return;
-    }
-    if (sync_type & SYNC_FROM_VAPIC) {
-        cpu_physical_memory_read(s->vapic_paddr, &vapic_state,
-                                 sizeof(vapic_state));
-        s->tpr = vapic_state.tpr;
-    }
-    if (sync_type & (SYNC_TO_VAPIC | SYNC_ISR_IRR_TO_VAPIC)) {
-        start = offsetof(VAPICState, isr);
-        length = offsetof(VAPICState, enabled) - offsetof(VAPICState, isr);
-
-        if (sync_type & SYNC_TO_VAPIC) {
-            assert(qemu_cpu_is_self(CPU(s->cpu)));
-
-            vapic_state.tpr = s->tpr;
-            vapic_state.enabled = 1;
-            start = 0;
-            length = sizeof(VAPICState);
-        }
-
-        vector = get_highest_priority_int(s->isr);
-        if (vector < 0) {
-            vector = 0;
-        }
-        vapic_state.isr = vector & 0xf0;
-
-        vapic_state.zero = 0;
-
-        vector = get_highest_priority_int(s->irr);
-        if (vector < 0) {
-            vector = 0;
-        }
-        vapic_state.irr = vector & 0xff;
-
-        address_space_write_rom(&address_space_memory,
-                                s->vapic_paddr + start,
-                                MEMTXATTRS_UNSPECIFIED,
-                                ((void *)&vapic_state) + start, length);
-    }
-}
-
-static void apic_vapic_base_update(APICCommonState *s)
-{
-    apic_sync_vapic(s, SYNC_TO_VAPIC);
-}
-
 static void apic_local_deliver(APICCommonState *s, int vector)
 {
     uint32_t lvt = s->lvt[vector];
@@ -200,11 +141,6 @@ void apic_deliver_pic_intr(APICCommonState *s, int level)
             break;
         }
     }
-}
-
-static void apic_external_nmi(APICCommonState *s)
-{
-    apic_local_deliver(s, APIC_LVT_LINT1);
 }
 
 #define foreach_apic(apic, deliver_bitmask, code) \
@@ -300,51 +236,10 @@ static void apic_deliver_irq(uint32_t dest, uint8_t dest_mode,
     apic_bus_deliver(deliver_bitmask, delivery_mode, vector_num, trigger_mode);
 }
 
-bool is_x2apic_mode(APICCommonState *s)
-{
-    return s->apicbase & MSR_IA32_APICBASE_EXTD;
-}
-
-static int apic_set_base_check(APICCommonState *s, uint64_t val)
-{
-    /* Enable x2apic when x2apic is not supported by CPU */
-    if (!cpu_has_x2apic_feature(&s->cpu->env) &&
-        val & MSR_IA32_APICBASE_EXTD) {
-        return -1;
-    }
-
-    /*
-     * Transition into invalid state
-     * (s->apicbase & MSR_IA32_APICBASE_ENABLE == 0) &&
-     * (s->apicbase & MSR_IA32_APICBASE_EXTD) == 1
-     */
-    if (!(val & MSR_IA32_APICBASE_ENABLE) &&
-        (val & MSR_IA32_APICBASE_EXTD)) {
-        return -1;
-    }
-
-    /* Invalid transition from disabled mode to x2APIC */
-    if (!(s->apicbase & MSR_IA32_APICBASE_ENABLE) &&
-        !(s->apicbase & MSR_IA32_APICBASE_EXTD) &&
-        (val & MSR_IA32_APICBASE_ENABLE) &&
-        (val & MSR_IA32_APICBASE_EXTD)) {
-        return -1;
-    }
-
-    /* Invalid transition from x2APIC to xAPIC */
-    if ((s->apicbase & MSR_IA32_APICBASE_ENABLE) &&
-        (s->apicbase & MSR_IA32_APICBASE_EXTD) &&
-        (val & MSR_IA32_APICBASE_ENABLE) &&
-        !(val & MSR_IA32_APICBASE_EXTD)) {
-        return -1;
-    }
-
-    return 0;
-}
-
 static int apic_set_base(APICCommonState *s, uint64_t val)
 {
-    if (apic_set_base_check(s, val) < 0) {
+    /* The CPU has no x2APIC mode */
+    if (val & MSR_IA32_APICBASE_EXTD) {
         return -1;
     }
 
@@ -363,31 +258,17 @@ static int apic_set_base(APICCommonState *s, uint64_t val)
         cpu_set_apic_feature(&s->cpu->env);
     }
 
-    /* Transition from xAPIC to x2APIC */
-    if (cpu_has_x2apic_feature(&s->cpu->env) &&
-        !(s->apicbase & MSR_IA32_APICBASE_EXTD) &&
-        (val & MSR_IA32_APICBASE_EXTD)) {
-        s->apicbase |= MSR_IA32_APICBASE_EXTD;
-
-        s->log_dest = ((s->initial_apic_id & 0xffff0) << 16) |
-                      (1 << (s->initial_apic_id & 0xf));
-    }
-
     return 0;
 }
 
 static void apic_set_tpr(APICCommonState *s, uint8_t val)
 {
-    /* Updates from cr8 are ignored while the VAPIC is active */
-    if (!s->vapic_paddr) {
-        s->tpr = val << 4;
-        apic_update_irq(s);
-    }
+    s->tpr = val << 4;
+    apic_update_irq(s);
 }
 
 static uint8_t apic_get_tpr(APICCommonState *s)
 {
-    apic_sync_vapic(s, SYNC_FROM_VAPIC);
     return s->tpr >> 4;
 }
 
@@ -456,29 +337,16 @@ static void apic_update_irq(APICCommonState *s)
 
 void apic_poll_irq(APICCommonState *s)
 {
-    apic_sync_vapic(s, SYNC_FROM_VAPIC);
     apic_update_irq(s);
 }
 
 static void apic_set_irq(APICCommonState *s, int vector_num, int trigger_mode)
 {
-    kvm_report_irq_delivered(!apic_get_bit(s->irr, vector_num));
-
     apic_set_bit(s->irr, vector_num);
     if (trigger_mode)
         apic_set_bit(s->tmr, vector_num);
     else
         apic_reset_bit(s->tmr, vector_num);
-    if (s->vapic_paddr) {
-        apic_sync_vapic(s, SYNC_ISR_IRR_TO_VAPIC);
-        /*
-         * The vcpu thread needs to see the new IRR before we pull its current
-         * TPR value. That way, if we miss a lowering of the TRP, the guest
-         * has the chance to notice the new IRR and poll for IRQs on its own.
-         */
-        retro_atomic_thread_fence_release();
-        apic_sync_vapic(s, SYNC_FROM_VAPIC);
-    }
     apic_update_irq(s);
 }
 
@@ -491,17 +359,7 @@ static void apic_eoi(APICCommonState *s)
     apic_reset_bit(s->isr, isrv);
     /* A level-triggered EOI goes to the IOAPICs; the Xbox has none (the
      * MCPX's interrupts go through its i8259 pair) */
-    apic_sync_vapic(s, SYNC_FROM_VAPIC | SYNC_TO_VAPIC);
     apic_update_irq(s);
-}
-
-static bool apic_match_dest(APICCommonState *apic, uint32_t dest)
-{
-    if (is_x2apic_mode(apic)) {
-        return apic->initial_apic_id == dest;
-    } else {
-        return apic->id == (uint8_t)dest;
-    }
 }
 
 static void apic_find_dest(uint32_t *deliver_bitmask, uint32_t dest)
@@ -511,33 +369,19 @@ static void apic_find_dest(uint32_t *deliver_bitmask, uint32_t dest)
 
     for (i = 0; i < max_apics; i++) {
         apic = local_apics[i];
-        if (apic && apic_match_dest(apic, dest)) {
+        if (apic && apic->id == (uint8_t)dest) {
             apic_set_bit(deliver_bitmask, i);
         }
     }
 }
 
-/*
- * Deliver interrupt to x2APIC CPUs if it is x2APIC broadcast.
- * Otherwise, deliver interrupt to xAPIC CPUs if it is xAPIC
- * broadcast.
- */
-static void apic_get_broadcast_bitmask(uint32_t *deliver_bitmask,
-                                       bool is_x2apic_broadcast)
+static void apic_get_broadcast_bitmask(uint32_t *deliver_bitmask)
 {
     int i;
-    APICCommonState *apic_iter;
 
     for (i = 0; i < max_apics; i++) {
-        apic_iter = local_apics[i];
-        if (apic_iter) {
-            bool apic_in_x2apic = is_x2apic_mode(apic_iter);
-
-            if (is_x2apic_broadcast && apic_in_x2apic) {
-                apic_set_bit(deliver_bitmask, i);
-            } else if (!is_x2apic_broadcast && !apic_in_x2apic) {
-                apic_set_bit(deliver_bitmask, i);
-            }
+        if (local_apics[i]) {
+            apic_set_bit(deliver_bitmask, i);
         }
     }
 }
@@ -550,43 +394,17 @@ static void apic_get_delivery_bitmask(uint32_t *deliver_bitmask,
 
     memset(deliver_bitmask, 0x00, max_apic_words * sizeof(uint32_t));
 
-    /*
-     * x2APIC broadcast is delivered to all x2APIC CPUs regardless of
-     * destination mode. In case the destination mode is physical, it is
-     * broadcasted to all xAPIC CPUs too. Otherwise, if the destination
-     * mode is logical, we need to continue checking if xAPIC CPUs accepts
-     * the interrupt.
-     */
-    if (dest == 0xffffffff) {
-        if (dest_mode == APIC_DESTMODE_PHYSICAL) {
-            memset(deliver_bitmask, 0xff, max_apic_words * sizeof(uint32_t));
-            return;
-        } else {
-            apic_get_broadcast_bitmask(deliver_bitmask, true);
-        }
-    }
-
     if (dest_mode == APIC_DESTMODE_PHYSICAL) {
         apic_find_dest(deliver_bitmask, dest);
-        /* Any APIC in xAPIC mode will interpret 0xFF as broadcast */
+        /* Any APIC will interpret 0xFF as broadcast */
         if (dest == 0xff) {
-            apic_get_broadcast_bitmask(deliver_bitmask, false);
+            apic_get_broadcast_bitmask(deliver_bitmask);
         }
     } else {
         /* XXX: logical mode */
         for (i = 0; i < max_apics; i++) {
             apic = local_apics[i];
             if (apic) {
-                /* x2APIC logical mode */
-                if (apic->apicbase & MSR_IA32_APICBASE_EXTD) {
-                    if ((dest >> 16) == (apic->extended_log_dest >> 16) &&
-                        (dest & apic->extended_log_dest & 0xffff)) {
-                        apic_set_bit(deliver_bitmask, i);
-                    }
-                    continue;
-                }
-
-                /* xAPIC logical mode */
                 dest = (uint8_t)dest;
                 if (apic->dest_mode == APIC_DESTMODE_LOGICAL_FLAT) {
                     if (dest & apic->log_dest) {
@@ -638,13 +456,7 @@ static void apic_deliver(APICCommonState *s, uint32_t dest, uint8_t dest_mode,
     APICCommonState *apic_iter;
     uint32_t deliver_bitmask_size = max_apic_words * sizeof(uint32_t);
     g_autofree uint32_t *deliver_bitmask = g_new(uint32_t, max_apic_words);
-    uint32_t current_apic_id;
-
-    if (is_x2apic_mode(s)) {
-        current_apic_id = s->initial_apic_id;
-    } else {
-        current_apic_id = s->id;
-    }
+    uint32_t current_apic_id = s->id;
 
     switch (dest_shorthand) {
     case 0:
@@ -705,22 +517,18 @@ int apic_get_interrupt(APICCommonState *s)
     if (!(s->spurious_vec & APIC_SV_ENABLE))
         return -1;
 
-    apic_sync_vapic(s, SYNC_FROM_VAPIC);
     intno = apic_irq_pending(s);
 
     /* if there is an interrupt from the 8259, let the caller handle
      * that first since ExtINT interrupts ignore the priority.
      */
     if (intno == 0 || apic_check_pic(s)) {
-        apic_sync_vapic(s, SYNC_TO_VAPIC);
         return -1;
     } else if (intno < 0) {
-        apic_sync_vapic(s, SYNC_TO_VAPIC);
         return s->spurious_vec & 0xff;
     }
     apic_reset_bit(s->irr, intno);
     apic_set_bit(s->isr, intno);
-    apic_sync_vapic(s, SYNC_TO_VAPIC);
 
     apic_update_irq(s);
 
@@ -760,27 +568,18 @@ static void apic_timer(void *opaque)
     apic_timer_update(s, s->next_time);
 }
 
-static int apic_register_read(APICCommonState *s, int index, uint64_t *value)
+static uint32_t apic_register_read(APICCommonState *s, int index)
 {
     uint32_t val;
-    int ret = 0;
 
     switch(index) {
     case 0x02: /* id */
-        if (is_x2apic_mode(s)) {
-            val = s->initial_apic_id;
-        } else {
-            val = s->id << 24;
-        }
+        val = s->id << 24;
         break;
     case 0x03: /* version */
         val = s->version | ((APIC_LVT_NB - 1) << 16);
         break;
     case 0x08:
-        apic_sync_vapic(s, SYNC_FROM_VAPIC);
-        if (apic_report_tpr_access) {
-            cpu_report_tpr_access(&s->cpu->env, TPR_ACCESS_READ);
-        }
         val = s->tpr;
         break;
     case 0x09:
@@ -794,19 +593,10 @@ static int apic_register_read(APICCommonState *s, int index, uint64_t *value)
         val = 0;
         break;
     case 0x0d:
-        if (is_x2apic_mode(s)) {
-            val = s->extended_log_dest;
-        } else {
-            val = s->log_dest << 24;
-        }
+        val = s->log_dest << 24;
         break;
     case 0x0e:
-        if (is_x2apic_mode(s)) {
-            val = 0;
-            ret = -1;
-        } else {
-            val = (s->dest_mode << 28) | 0xfffffff;
-        }
+        val = (s->dest_mode << 28) | 0xfffffff;
         break;
     case 0x0f:
         val = s->spurious_vec;
@@ -842,20 +632,16 @@ static int apic_register_read(APICCommonState *s, int index, uint64_t *value)
     default:
         s->esr |= APIC_ESR_ILLEGAL_ADDRESS;
         val = 0;
-        ret = -1;
         break;
     }
 
     trace_apic_register_read(index, val);
-    *value = val;
-    return ret;
+    return val;
 }
 
 static uint64_t apic_mem_read(void *opaque, hwaddr addr, unsigned size)
 {
     APICCommonState *s = cpu_get_current_apic();
-    uint64_t val;
-    int index;
 
     if (size < 4) {
         return 0;
@@ -865,35 +651,12 @@ static uint64_t apic_mem_read(void *opaque, hwaddr addr, unsigned size)
         return -1;
     }
 
-    index = (addr >> 4) & 0xff;
-    apic_register_read(s, index, &val);
-
-    return val;
+    return apic_register_read(s, (addr >> 4) & 0xff);
 }
 
-int apic_msr_read(APICCommonState *s, int index, uint64_t *val)
+static void apic_send_msi(uint64_t addr, uint32_t data)
 {
-    if (!s) {
-        return -1;
-    }
-
-    if (!is_x2apic_mode(s)) {
-        return -1;
-    }
-
-    return apic_register_read(s, index, val);
-}
-
-static void apic_send_msi(MSIMessage *msi)
-{
-    uint64_t addr = msi->address;
-    uint32_t data = msi->data;
     uint32_t dest = (addr & MSI_ADDR_DEST_ID_MASK) >> MSI_ADDR_DEST_ID_SHIFT;
-    /*
-     * The higher 3 bytes of destination id is stored in higher word of
-     * msi address. See x86_iommu_irq_to_msi_message()
-     */
-    dest = dest | (addr >> 32);
     uint8_t vector = (data & MSI_DATA_VECTOR_MASK) >> MSI_DATA_VECTOR_SHIFT;
     uint8_t dest_mode = (addr >> MSI_ADDR_DEST_MODE_SHIFT) & 0x1;
     uint8_t trigger_mode = (data >> MSI_DATA_TRIGGER_SHIFT) & 0x1;
@@ -902,26 +665,18 @@ static void apic_send_msi(MSIMessage *msi)
     apic_deliver_irq(dest, dest_mode, delivery, vector, trigger_mode);
 }
 
-static int apic_register_write(APICCommonState *s, int index, uint64_t val)
+static void apic_register_write(APICCommonState *s, int index, uint64_t val)
 {
     trace_apic_register_write(index, val);
 
     switch(index) {
     case 0x02:
-        if (is_x2apic_mode(s)) {
-            return -1;
-        }
-
         s->id = (val >> 24);
         break;
     case 0x03:
         break;
     case 0x08:
-        if (apic_report_tpr_access) {
-            cpu_report_tpr_access(&s->cpu->env, TPR_ACCESS_WRITE);
-        }
         s->tpr = val;
-        apic_sync_vapic(s, SYNC_TO_VAPIC);
         apic_update_irq(s);
         break;
     case 0x09:
@@ -931,17 +686,9 @@ static int apic_register_write(APICCommonState *s, int index, uint64_t val)
         apic_eoi(s);
         break;
     case 0x0d:
-        if (is_x2apic_mode(s)) {
-            return -1;
-        }
-
         s->log_dest = val >> 24;
         break;
     case 0x0e:
-        if (is_x2apic_mode(s)) {
-            return -1;
-        }
-
         s->dest_mode = val >> 28;
         break;
     case 0x0f:
@@ -954,15 +701,9 @@ static int apic_register_write(APICCommonState *s, int index, uint64_t val)
     case 0x28:
         break;
     case 0x30: {
-        uint32_t dest;
+        uint32_t dest = (s->icr[1] >> 24) & 0xff;
 
         s->icr[0] = val;
-        if (is_x2apic_mode(s)) {
-            s->icr[1] = val >> 32;
-            dest = s->icr[1];
-        } else {
-            dest = (s->icr[1] >> 24) & 0xff;
-        }
 
         apic_deliver(s, dest, (s->icr[0] >> 11) & 1,
                      (s->icr[0] >> 8) & 7, (s->icr[0] & 0xff),
@@ -970,10 +711,6 @@ static int apic_register_write(APICCommonState *s, int index, uint64_t val)
         break;
     }
     case 0x31:
-        if (is_x2apic_mode(s)) {
-            return -1;
-        }
-
         s->icr[1] = val;
         break;
     case 0x32 ... 0x37:
@@ -1002,29 +739,10 @@ static int apic_register_write(APICCommonState *s, int index, uint64_t val)
             s->count_shift = (v + 1) & 7;
         }
         break;
-    case 0x3f: {
-        int vector = val & 0xff;
-
-        if (!is_x2apic_mode(s)) {
-            return -1;
-        }
-
-        /*
-         * Self IPI is identical to IPI with
-         * - Destination shorthand: 1 (Self)
-         * - Trigger mode: 0 (Edge)
-         * - Delivery mode: 0 (Fixed)
-         */
-        apic_deliver(s, 0, 0, APIC_DM_FIXED, vector, 0, 1);
-
-        break;
-    }
     default:
         s->esr |= APIC_ESR_ILLEGAL_ADDRESS;
-        return -1;
+        break;
     }
-
-    return 0;
 }
 
 static void apic_mem_write(void *opaque, hwaddr addr, uint64_t val,
@@ -1045,8 +763,7 @@ static void apic_mem_write(void *opaque, hwaddr addr, uint64_t val,
          * Mapping them on the global bus happens to work because
          * MSI registers are reserved in APIC MMIO and vice versa.
          */
-        MSIMessage msi = { .address = addr, .data = val };
-        apic_send_msi(&msi);
+        apic_send_msi(addr, val);
         return;
     }
 
@@ -1055,24 +772,6 @@ static void apic_mem_write(void *opaque, hwaddr addr, uint64_t val,
     }
 
     apic_register_write(s, index, val);
-}
-
-int apic_msr_write(APICCommonState *s, int index, uint64_t val)
-{
-    if (!s) {
-        return -1;
-    }
-
-    if (!is_x2apic_mode(s)) {
-        return -1;
-    }
-
-    return apic_register_write(s, index, val);
-}
-
-static void apic_pre_save(APICCommonState *s)
-{
-    apic_sync_vapic(s, SYNC_FROM_VAPIC);
 }
 
 static void apic_post_load(APICCommonState *s)
@@ -1098,11 +797,6 @@ static void apic_realize(DeviceState *dev, Error **errp)
 {
     APICCommonState *s = APIC(dev);
 
-    if (kvm_enabled()) {
-        warn_report("Userspace local APIC is deprecated for KVM.");
-        warn_report("Do not use kernel-irqchip except for the -M isapc machine type.");
-    }
-
     memory_region_init_io(&s->io_memory, OBJECT(s), &apic_io_ops, s, "apic-msi",
                           APIC_SPACE_SIZE);
 
@@ -1112,7 +806,7 @@ static void apic_realize(DeviceState *dev, Error **errp)
      */
     s->io_memory.disable_reentrancy_guard = true;
 
-    /* Private DSP overlap: IRQ updates; optional VAPIC access uses guarded physical-memory APIs. */
+    /* Private DSP overlap: IRQ updates. */
     lr_dsp_register_guarded_timer(apic_timer);
     s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, apic_timer, s);
 
@@ -1125,8 +819,6 @@ static void apic_realize(DeviceState *dev, Error **errp)
         apic_set_max_apic_id(1);
     }
     local_apics[s->initial_apic_id] = s;
-
-    msi_nonbroken = true;
 }
 
 static void apic_unrealize(DeviceState *dev)
@@ -1146,11 +838,7 @@ static void apic_class_init(ObjectClass *klass, const void *data)
     k->set_base = apic_set_base;
     k->set_tpr = apic_set_tpr;
     k->get_tpr = apic_get_tpr;
-    k->vapic_base_update = apic_vapic_base_update;
-    k->external_nmi = apic_external_nmi;
-    k->pre_save = apic_pre_save;
     k->post_load = apic_post_load;
-    k->send_msi = apic_send_msi;
 }
 
 static const TypeInfo apic_info = {

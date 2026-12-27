@@ -55,7 +55,6 @@ static void tcg_gen_ext32u_i64(TCGv_i64 a,TCGv_i64 b) { (void)a;(void)b; }
 void tcg_gen_lookup_and_goto_ptr(void);
 static void tcg_gen_lookup_and_goto_ptr_fast(TCGv_i64 pc,uint64_t base,uint32_t flags) { (void)pc;(void)base;last_fast_flags=flags;fast++;if(tb.cflags&CF_NO_GOTO_PTR) tcg_gen_lookup_and_goto_ptr(); }
 static void tcg_gen_exit_tb(void *a,int b) { (void)a;(void)b;exits++; }
-static void plugin_gen_disable_mem_helpers(void) { }
 static TCGv_ptr tcg_temp_ebb_new_ptr(void) { return 0; }
 static void gen_helper_lookup_tb_ptr(TCGv_ptr p,int env) { (void)p;(void)env;lookups++; }
 static int tcgv_ptr_arg(TCGv_ptr p) { return p; }

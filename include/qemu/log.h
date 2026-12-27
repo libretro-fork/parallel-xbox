@@ -8,8 +8,6 @@
  * The new API:
  */
 
-#define CPU_LOG_TB_OUT_ASM (1u << 0)
-#define CPU_LOG_TB_IN_ASM  (1u << 1)
 #define CPU_LOG_TB_OP      (1u << 2)
 #define CPU_LOG_TB_OP_OPT  (1u << 3)
 #define CPU_LOG_INT        (1u << 4)
@@ -21,16 +19,6 @@
 #define LOG_GUEST_ERROR    (1u << 11)
 #define CPU_LOG_MMU        (1u << 12)
 #define CPU_LOG_TB_NOCHAIN (1u << 13)
-#define CPU_LOG_PAGE       (1u << 14)
-/* LOG_TRACE (1 << 15) is defined in log-for-trace.h */
-#define CPU_LOG_TB_OP_IND  (1u << 16)
-#define CPU_LOG_TB_FPU     (1u << 17)
-#define CPU_LOG_PLUGIN     (1u << 18)
-/* LOG_STRACE is used for user-mode strace logging. */
-#define LOG_STRACE         (1u << 19)
-#define LOG_PER_THREAD     (1u << 20)
-#define CPU_LOG_TB_VPU     (1u << 21)
-#define LOG_TB_OP_PLUGIN   (1u << 22)
 #define LOG_INVALID_MEM    (1u << 23)
 
 /* The standalone debug-file logger is disabled in this core. Preserve
@@ -62,21 +50,6 @@ static inline bool qemu_log_in_addr_range(uint64_t addr)
 #define qemu_log_mask(MASK, FMT, ...)                   \
     do {                                                \
         if (unlikely(qemu_loglevel_mask(MASK))) {       \
-            qemu_log(FMT, ## __VA_ARGS__);              \
-        }                                               \
-    } while (0)
-
-/* log only if a bit is set on the current loglevel mask
- * and we are in the address range we care about:
- * @mask: bit to check in the mask
- * @addr: address to check in dfilter
- * @fmt: printf-style format string
- * @args: optional arguments for format string
- */
-#define qemu_log_mask_and_addr(MASK, ADDR, FMT, ...)    \
-    do {                                                \
-        if (unlikely(qemu_loglevel_mask(MASK)) &&       \
-                     qemu_log_in_addr_range(ADDR)) {    \
             qemu_log(FMT, ## __VA_ARGS__);              \
         }                                               \
     } while (0)

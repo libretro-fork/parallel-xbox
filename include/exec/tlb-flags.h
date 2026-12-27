@@ -23,7 +23,6 @@
  * Flags returned for lookup of a TLB virtual address.
  */
 
-
 /*
  * Flags stored in CPUTLBEntryFull.slow_flags[x].
  * TLB_FORCE_SLOW must be set in CPUTLBEntry.addr_idx[x].
@@ -67,6 +66,5 @@
 
 /* The two sets of flags must not overlap. */
 QEMU_BUILD_BUG_ON(TLB_FLAGS_MASK & TLB_SLOW_FLAGS_MASK);
-
 
 #endif /* TLB_FLAGS_H */

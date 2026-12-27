@@ -32,7 +32,6 @@
 OBJECT_DECLARE_TYPE(SMBusDevice, SMBusDeviceClass,
                     SMBUS_DEVICE)
 
-
 struct SMBusDeviceClass {
     I2CSlaveClass parent_class;
 

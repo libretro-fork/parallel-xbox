@@ -26,9 +26,6 @@
 
 #include "system/memory.h"
 
-#define MAX_IOPORTS     (64 * 1024)
-#define IOPORTS_MASK    (MAX_IOPORTS - 1)
-
 typedef struct MemoryRegionPortio {
     uint32_t offset;
     uint32_t len;
@@ -41,7 +38,6 @@ typedef struct MemoryRegionPortio {
 
 extern const MemoryRegionOps unassigned_io_ops;
 
-
 typedef struct PortioList {
     const struct MemoryRegionPortio *ports;
     Object *owner;
@@ -51,7 +47,6 @@ typedef struct PortioList {
     struct MemoryRegion **regions;
     void *opaque;
     const char *name;
-    bool flush_coalesced_mmio;
 } PortioList;
 
 void portio_list_init(PortioList *piolist, Object *owner,

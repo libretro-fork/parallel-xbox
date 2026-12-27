@@ -26,7 +26,7 @@
 #ifndef HW_SERIAL_H
 #define HW_SERIAL_H
 
-#include "chardev/char-fe.h"
+#include "hw/qdev-core.h"
 #include "system/memory.h"
 #include "qemu/fifo8.h"
 #include "qom/object.h"
@@ -39,7 +39,6 @@ struct SerialState {
     uint16_t divider;
     uint8_t rbr; /* receive register */
     uint8_t thr; /* transmit holding register */
-    uint8_t tsr; /* transmit shift register */
     uint8_t ier;
     uint8_t iir; /* read only */
     uint8_t lcr;
@@ -54,15 +53,6 @@ struct SerialState {
        it can be reset while reading iir */
     int thr_ipending;
     qemu_irq irq;
-    CharFrontend chr;
-    int last_break_enable;
-    uint32_t baudbase;
-    uint32_t tsr_retry;
-    guint watch_tag;
-    bool wakeup;
-
-    /* Time when the last byte was successfully sent out of the tsr */
-    uint64_t last_xmit_ts;
     Fifo8 recv_fifo;
     Fifo8 xmit_fifo;
     /* Interrupt trigger level for recv_fifo */
@@ -72,9 +62,6 @@ struct SerialState {
     int timeout_ipending;           /* timeout interrupt pending state */
 
     uint64_t char_transmit_time;    /* time to transmit a char in ticks */
-    int poll_msl;
-
-    QEMUTimer *modem_status_poll;
     MemoryRegion io;
 };
 

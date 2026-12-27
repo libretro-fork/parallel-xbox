@@ -38,7 +38,6 @@ void qemu_init_cpu_list(void)
     }
 }
 
-
 int cpu_get_free_index(void)
 {
     CPUState *some_cpu;
@@ -291,10 +290,6 @@ int cpu_breakpoint_insert(CPUState *cpu, vaddr pc, int flags,
 {
     CPUBreakpoint *bp;
 
-    if (cpu->cc->gdb_adjust_breakpoint) {
-        pc = cpu->cc->gdb_adjust_breakpoint(cpu, pc);
-    }
-
     bp = g_malloc(sizeof(*bp));
 
     bp->pc = pc;
@@ -326,24 +321,6 @@ void cpu_breakpoint_insert_host(CPUState *cpu, vaddr pc, CPUBreakpoint *bp)
     QTAILQ_INSERT_TAIL(&cpu->breakpoints, bp, entry);
     breakpoint_inserted();
     trace_breakpoint_insert(cpu->cpu_index, pc, bp->flags);
-}
-
-/* Remove a specific breakpoint.  */
-int cpu_breakpoint_remove(CPUState *cpu, vaddr pc, int flags)
-{
-    CPUBreakpoint *bp;
-
-    if (cpu->cc->gdb_adjust_breakpoint) {
-        pc = cpu->cc->gdb_adjust_breakpoint(cpu, pc);
-    }
-
-    QTAILQ_FOREACH(bp, &cpu->breakpoints, entry) {
-        if (bp->pc == pc && bp->flags == flags) {
-            cpu_breakpoint_remove_by_ref(cpu, bp);
-            return 0;
-        }
-    }
-    return -ENOENT;
 }
 
 /* Remove a specific breakpoint by reference.  */

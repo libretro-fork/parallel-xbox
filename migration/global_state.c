@@ -15,7 +15,6 @@
 #include "qemu/error-report.h"
 #include "system/runstate.h"
 #include "qapi/error.h"
-#include "migration.h"
 #include "migration/global_state.h"
 #include "migration/vmstate.h"
 #include "trace.h"
@@ -53,11 +52,6 @@ static void global_state_do_store(RunState state)
 void global_state_store(void)
 {
     global_state_do_store(runstate_get());
-}
-
-static bool global_state_needed(void *opaque)
-{
-    return migrate_get_current()->store_global_state;
 }
 
 static int global_state_post_load(void *opaque, int version_id)
@@ -119,7 +113,6 @@ static const VMStateDescription vmstate_globalstate = {
     .minimum_version_id = 1,
     .post_load = global_state_post_load,
     .pre_save = global_state_pre_save,
-    .needed = global_state_needed,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(size, GlobalState),
         VMSTATE_BUFFER(runstate, GlobalState),

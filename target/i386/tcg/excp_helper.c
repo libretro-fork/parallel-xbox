@@ -23,7 +23,6 @@
 #include "system/runstate.h"
 #include "exec/helper-proto.h"
 #include "helper-tcg.h"
-#include "qemu/plugin.h"
 
 G_NORETURN void helper_raise_interrupt(CPUX86State *env, int intno,
                                           int next_eip_addend)
@@ -54,10 +53,6 @@ static int check_exception(CPUX86State *env, int intno, int *error_code,
                 env->old_exception, intno);
 
     if (env->old_exception == EXCP08_DBLE) {
-        if (env->hflags & HF_GUEST_MASK) {
-            cpu_vmexit(env, SVM_EXIT_SHUTDOWN, 0, retaddr); /* does not return */
-        }
-
         qemu_log_mask(CPU_LOG_RESET, "Triple fault\n");
 
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
@@ -92,21 +87,15 @@ void raise_interrupt2(CPUX86State *env, int intno,
                       uintptr_t retaddr)
 {
     CPUState *cs = env_cpu(env);
-    uint64_t last_pc = env->eip + env->segs[R_CS].base;
 
     if (!is_int) {
-        cpu_svm_check_intercept_param(env, SVM_EXIT_EXCP_BASE + intno,
-                                      error_code, retaddr);
         intno = check_exception(env, intno, &error_code, retaddr);
-    } else {
-        cpu_svm_check_intercept_param(env, SVM_EXIT_SWINT, 0, retaddr);
     }
 
     cs->exception_index = intno;
     env->error_code = error_code;
     env->exception_is_int = is_int;
     env->exception_next_eip = env->eip + next_eip_addend;
-    qemu_plugin_vcpu_exception_cb(cs, last_pc);
     cpu_loop_exit_restore(cs, retaddr);
 }
 
@@ -147,11 +136,7 @@ G_NORETURN void helper_icebp(CPUX86State *env)
     do_end_instruction(env);
 
     /*
-     * INT1 aka ICEBP generates a trap-like #DB, but it is pretty special.
-     *
-     * "Although the ICEBP instruction dispatches through IDT vector 1,
-     * that event is not interceptable by means of the #DB exception
-     * intercept".  Instead there is a separate fault-like ICEBP intercept.
+     * INT1 aka ICEBP generates a trap-like #DB.
      */
     cs->exception_index = EXCP01_DB;
     env->error_code = 0;

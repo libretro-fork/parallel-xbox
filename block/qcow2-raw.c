@@ -57,11 +57,6 @@ static bool all_zero(const uint8_t *p, size_t len)
     return tail == 0;
 }
 
-bool lr_qcow2_is_image(const void *head, size_t len)
-{
-    return len >= 4 && be32(head) == QCOW2_MAGIC;
-}
-
 /* the whole of len at off, the image's end read as zeroes */
 static int read_full(LRQcow2ReadFunc read, void *opaque, uint64_t off,
                      void *buf, size_t len)

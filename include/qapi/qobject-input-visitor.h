@@ -65,7 +65,6 @@ Visitor *qobject_input_visitor_new(QObject *obj);
  * QString, and error messages refer to parts of @obj in the syntax
  * keyval_parse() uses for KEYs.
  */
-Visitor *qobject_input_visitor_new_keyval(QObject *obj);
 
 /*
  * Create a QObject input visitor for parsing @str.

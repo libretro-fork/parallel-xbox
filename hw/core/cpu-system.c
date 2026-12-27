@@ -35,15 +35,6 @@ bool cpu_has_work(CPUState *cpu)
     return cpu->cc->sysemu_ops->has_work(cpu);
 }
 
-bool cpu_paging_enabled(const CPUState *cpu)
-{
-    if (cpu->cc->sysemu_ops->get_paging_enabled) {
-        return cpu->cc->sysemu_ops->get_paging_enabled(cpu);
-    }
-
-    return false;
-}
-
 hwaddr cpu_get_phys_page_attrs_debug(CPUState *cpu, vaddr addr,
                                      MemTxAttrs *attrs)
 {

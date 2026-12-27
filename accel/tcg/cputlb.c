@@ -1389,14 +1389,13 @@ static int probe_access_internal(CPUState *cpu, vaddr addr,
                                  int fault_size, MMUAccessType access_type,
                                  int mmu_idx, bool nonfault,
                                  void **phost, CPUTLBEntryFull **pfull,
-                                 uintptr_t retaddr, bool check_mem_cbs)
+                                 uintptr_t retaddr)
 {
     uintptr_t index = tlb_index(cpu, mmu_idx, addr);
     CPUTLBEntry *entry = tlb_entry(cpu, mmu_idx, addr);
     uint64_t tlb_addr = tlb_read_idx(entry, access_type);
     vaddr page_addr = addr & TARGET_PAGE_MASK;
     int flags = TLB_FLAGS_MASK & ~TLB_FORCE_SLOW;
-    bool force_mmio = check_mem_cbs && cpu_plugin_mem_cbs_enabled(cpu);
     CPUTLBEntryFull *full;
 
     if (!tlb_hit_page(tlb_addr, page_addr)) {
@@ -1428,8 +1427,8 @@ static int probe_access_internal(CPUState *cpu, vaddr addr,
     flags |= full->slow_flags[access_type];
 
     /* Fold all "mmio-like" bits into TLB_MMIO.  This is not RAM.  */
-    if (unlikely(flags & ~(TLB_WATCHPOINT | TLB_NOTDIRTY | TLB_CHECK_ALIGNED))
-        || (access_type != MMU_INST_FETCH && force_mmio)) {
+    if (unlikely(flags & ~(TLB_WATCHPOINT | TLB_NOTDIRTY |
+                           TLB_CHECK_ALIGNED))) {
         *phost = NULL;
         return TLB_MMIO;
     }
@@ -1446,7 +1445,7 @@ int xd_tlb_probe(CPUState *cpu, vaddr addr, MMUAccessType access_type,
     CPUTLBEntryFull *full;
 
     return probe_access_internal(cpu, addr, 1, access_type, mmu_idx, true,
-                                 phost, &full, 0, false);
+                                 phost, &full, 0);
 }
 #endif
 
@@ -1469,7 +1468,7 @@ bool xd_tlb_dirty(CPUState *cpu, vaddr addr, int mmu_idx)
     void *host;
 
     if (probe_access_internal(cpu, addr, 1, MMU_DATA_STORE, mmu_idx, true,
-                              &host, &full, 0, false) != TLB_NOTDIRTY ||
+                              &host, &full, 0) != TLB_NOTDIRTY ||
         !host) {
         return false;
     }
@@ -1500,7 +1499,7 @@ int probe_access_full_mmu(CPUArchState *env, vaddr addr, int size,
     pfull = pfull ? pfull : &discard_tlb;
 
     int flags = probe_access_internal(env_cpu(env), addr, size, access_type,
-                                      mmu_idx, true, phost, pfull, 0, false);
+                                      mmu_idx, true, phost, pfull, 0);
 
     /* Handle clean RAM pages.  */
     if (unlikely(flags & TLB_NOTDIRTY)) {
@@ -1522,8 +1521,7 @@ void *probe_access(CPUArchState *env, vaddr addr, int size,
     g_assert(-(addr | TARGET_PAGE_MASK) >= size);
 
     flags = probe_access_internal(env_cpu(env), addr, size, access_type,
-                                  mmu_idx, false, &host, &full, retaddr,
-                                  true);
+                                  mmu_idx, false, &host, &full, retaddr);
 
     /* Per the interface, size == 0 merely faults the access. */
     if (size == 0) {
@@ -1573,7 +1571,7 @@ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, vaddr addr,
     }
     (void)probe_access_internal(env_cpu(env), addr, 1, MMU_INST_FETCH,
                                 cpu_mmu_index(env_cpu(env), true), false,
-                                &p, &full, 0, false);
+                                &p, &full, 0);
     if (p == NULL) {
         return -1;
     }

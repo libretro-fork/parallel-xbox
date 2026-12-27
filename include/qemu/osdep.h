@@ -184,7 +184,6 @@ QEMU_EXTERN_C int daemon(int, int);
 #endif
 
 #if defined(EMSCRIPTEN)
-#include "system/os-wasm.h"
 #endif
 
 #ifdef __cplusplus
@@ -562,17 +561,9 @@ struct qemu_signalfd_siginfo {
  */
 int qemu_open_old(const char *name, int flags, ...);
 int qemu_open(const char *name, int flags, Error **errp);
-int qemu_create(const char *name, int flags, mode_t mode, Error **errp);
-int qemu_close(int fd);
 int qemu_unlink(const char *name);
 int qemu_mkdir(const char *path);
 #ifndef _WIN32
-int qemu_dup_flags(int fd, int flags);
-int qemu_dup(int fd);
-int qemu_lock_fd(int fd, int64_t start, int64_t len, bool exclusive);
-int qemu_unlock_fd(int fd, int64_t start, int64_t len);
-int qemu_lock_fd_test(int fd, int64_t start, int64_t len, bool exclusive);
-bool qemu_has_ofd_lock(void);
 #endif
 
 #ifdef _WIN32
@@ -584,8 +575,6 @@ static inline int qemu_access(const char *pathname, int mode)
 }
 #endif
 
-bool qemu_has_direct_io(void);
-
 #if defined(__HAIKU__) && defined(__i386__)
 #define FMT_pid "%ld"
 #elif defined(WIN64)
@@ -593,8 +582,6 @@ bool qemu_has_direct_io(void);
 #else
 #define FMT_pid "%d"
 #endif
-
-bool qemu_write_pidfile(const char *pidfile, Error **errp);
 
 int qemu_get_thread_id(void);
 
@@ -608,7 +595,6 @@ struct iovec {
  */
 #define IOV_MAX 1024
 
-ssize_t readv(int fd, const struct iovec *iov, int iov_cnt);
 ssize_t writev(int fd, const struct iovec *iov, int iov_cnt);
 #endif
 
@@ -647,7 +633,6 @@ void qemu_clear_cloexec(int fd);
  * The caller is responsible for releasing the value returned with g_free()
  * after use.
  */
-char *qemu_get_local_state_dir(void);
 
 /**
  * qemu_getauxval:
@@ -658,8 +643,6 @@ char *qemu_get_local_state_dir(void);
  */
 unsigned long qemu_getauxval(unsigned long type);
 
-void qemu_set_tty_echo(int fd, bool echo);
-
 /**
  * qemu_get_pid_name:
  * @pid: pid of a process
@@ -668,7 +651,6 @@ void qemu_set_tty_echo(int fd, bool echo);
  * freeing the string when no longer needed.
  * Returns allocated string on success, NULL on failure.
  */
-char *qemu_get_pid_name(pid_t pid);
 
 /* Using intptr_t ensures that qemu_*_page_mask is sign-extended even
  * when intptr_t is 32-bit and we are aligning a long long.
@@ -698,8 +680,6 @@ static inline void qemu_reset_optind(void)
 #endif
 }
 
-int qemu_fdatasync(int fd);
-
 /**
  * Sync changes made to the memory mapped file back to the backing
  * storage. For POSIX compliant systems this will fallback
@@ -711,7 +691,6 @@ int qemu_fdatasync(int fd);
  * @fd     - file descriptor for the file to be synced
  *           (mandatory only for POSIX non-compliant systems)
  */
-int qemu_msync(void *addr, size_t length, int fd);
 
 /**
  * qemu_get_host_physmem:

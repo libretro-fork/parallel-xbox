@@ -13,8 +13,7 @@ root = Path(sys.argv[1]).resolve()
 cc = sys.argv[2] if len(sys.argv) > 2 else 'cc'
 source = (root / 'target/i386/ops_sse.h').read_text()
 at = source.index('void glue(helper_rsqrtps, SUFFIX)')
-helpers = source[at:source.index('static inline uint64_t helper_extrq', at)]
-helpers = helpers[:helpers.rindex('#if SHIFT == 1')]
+helpers = source[at:source.index('#define SSE_HELPER_CMP_P(', at)]
 header = root / 'target/i386/tcg/sse-reciprocal.h'
 if not header.exists():
     print('FAIL: the reciprocals are the exact quotient, not the chip\'s')

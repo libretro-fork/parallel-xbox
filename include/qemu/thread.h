@@ -27,13 +27,11 @@ typedef struct QemuEvent {
  * or counter gate, including a signaler finishing after its waiter returns. */
 retro_eventcount_t *qemu_eventcount_for_address(const void *address);
 
-
 #ifdef _WIN32
 #include "qemu/thread-win32.h"
 #else
 #include "qemu/thread-posix.h"
 #endif
-
 
 void qemu_mutex_init(QemuMutex *mutex);
 void qemu_mutex_destroy(QemuMutex *mutex);
@@ -121,7 +119,6 @@ void qemu_event_reset(QemuEvent *ev);
 void qemu_event_wait(QemuEvent *ev);
 void qemu_event_destroy(QemuEvent *ev);
 
-
 struct Notifier;
 /**
  * qemu_thread_atexit_add:
@@ -152,7 +149,6 @@ void qemu_thread_atexit_remove(struct Notifier *notifier);
  * leaves the emulator. Safe to call again when its list is empty. */
 void qemu_thread_run_atexit(void);
 
-
 struct QemuSpin {
     retro_atomic_int_t value;
 };
@@ -179,11 +175,6 @@ static inline bool qemu_spin_trylock(QemuSpin *spin)
 {
     bool busy = retro_atomic_exchange_int(&spin->value, 1);
     return busy;
-}
-
-static inline bool qemu_spin_locked(QemuSpin *spin)
-{
-    return retro_atomic_load_relaxed_int(&spin->value);
 }
 
 static inline void qemu_spin_unlock(QemuSpin *spin)

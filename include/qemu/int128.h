@@ -469,15 +469,6 @@ Int128 int128_divs(Int128, Int128);
 Int128 int128_rems(Int128, Int128);
 #endif /* CONFIG_INT128 && !CONFIG_TCG_INTERPRETER */
 
-static inline void bswap128s(Int128 *s)
-{
-    *s = bswap128(*s);
-}
-
-#define UINT128_MAX int128_make128(~0LL, ~0LL)
-#define INT128_MAX int128_make128(UINT64_MAX, INT64_MAX)
-#define INT128_MIN int128_make128(0, INT64_MIN)
-
 /*
  * When compiler supports a 128-bit type, define a combination of
  * a possible structure and the native types.  Ease parameter passing

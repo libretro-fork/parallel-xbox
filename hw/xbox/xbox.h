@@ -25,21 +25,14 @@
 
 #define MAX_IDE_BUS 2
 
-void xbox_init_common(MachineState *machine,
-                      PCIBus **pci_bus_out,
-                      ISABus **isa_bus_out);
-
 #define TYPE_XBOX_MACHINE MACHINE_TYPE_NAME("xbox")
 
 #define XBOX_MACHINE(obj) \
     OBJECT_CHECK(XboxMachineState, (obj), TYPE_XBOX_MACHINE)
 
-#define XBOX_MACHINE_CLASS(klass) \
-    OBJECT_CLASS_CHECK(XboxMachineClass, (klass), TYPE_XBOX_MACHINE)
-
 typedef struct XboxMachineState {
     /*< private >*/
-    PCMachineState parent_obj;
+    MachineState parent_obj;
 
     /*< public >*/
     char *bootrom;
@@ -50,14 +43,6 @@ typedef struct XboxMachineState {
     char *smc_version;
     char *video_encoder;
 } XboxMachineState;
-
-typedef struct XboxMachineClass {
-    /*< private >*/
-    PCMachineClass parent_class;
-
-    /*< public >*/
-    void (*parent_reset)(MachineState *machine, ResetType type);
-} XboxMachineClass;
 
 void xbox_mcpx_hle_reset(MachineState *machine);
 

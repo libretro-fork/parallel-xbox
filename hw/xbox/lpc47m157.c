@@ -20,9 +20,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/qdev-properties.h"
-#include "hw/qdev-properties-system.h"
 #include "migration/vmstate.h"
-#include "system/system.h"
 #include "hw/char/serial.h"
 #include "hw/isa/isa.h"
 #include "qapi/error.h"
@@ -220,8 +218,6 @@ static void lpc47m157_realize(DeviceState *dev, Error **errp)
     ISALPC47M157State *isa = ISA_LPC47M157_DEVICE(isadev);
     LPC47M157State *s = &isa->state;
     SerialState *ss;
-    Chardev *chr;
-    char *name;
     int i;
 
     isa->iobase = isa->sysopt ? 0x4e : 0x2e;
@@ -235,13 +231,6 @@ static void lpc47m157_realize(DeviceState *dev, Error **errp)
     /* init serial cores */
     for (i = 0; i < ARRAY_SIZE(s->serial); i++) {
         ss = &s->serial[i].state;
-        chr = serial_hd(i);
-        if (chr == NULL) {
-            name = g_strdup_printf("ser%d", i);
-            chr = qemu_chr_new(name, "null", NULL);
-            g_free(name);
-        }
-        qdev_prop_set_chr(dev, i == 0 ? "chardev0" : "chardev1", chr);
         qdev_realize(DEVICE(ss), NULL, errp);
     }
 }
@@ -278,8 +267,6 @@ static const VMStateDescription vmstate_lpc47m157 = {
 
 static const Property lpc47m157_properties[] = {
     DEFINE_PROP_BOOL("sysopt", ISALPC47M157State, sysopt, false),
-    DEFINE_PROP_CHR("chardev0", ISALPC47M157State, state.serial[0].state.chr),
-    DEFINE_PROP_CHR("chardev1", ISALPC47M157State, state.serial[1].state.chr),
 };
 
 static void lpc47m157_class_init(ObjectClass *klass, const void *data)

@@ -11,7 +11,7 @@ aggregate=brace(runtime,'bool xemu_doa3_fast_io_pending(')
 
 def generate(u,s):
  save=brace(s,'bool lr_state_save(');load=brace(s,'bool lr_state_load(')
- save=save[:save.index('    LRStateHeader hdr;')];load=load[:load.index('    MigrationIncomingState *mis')]
+ save=save[:save.index('    LRStateHeader hdr;')];load=load[:load.index('    LRStateHeader hdr;')]
  reset=brace(u,'static void lr_doa3_expansion_reset(');reset=reset[:reset.index('    DriveInfo *dvd')]
  stop=brace(u,'static void lr_stop_machine(');stop=stop[:stop.index('    lr_dma_iov_cache_clear();')]
  a=u.index('    case LR_CMD_SAVE:\n    case LR_CMD_LOAD:');b=u.index('    case LR_CMD_STOP:',a);command=u[a:b]

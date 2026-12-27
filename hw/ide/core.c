@@ -224,7 +224,7 @@ static void ide_identify(IDEState *s)
     /* *(p + 103) := nb_sectors >> 48 -- see ide_identify_size */
 
     if (dev && dev->conf.physical_block_size)
-        put_le16(p + 106, 0x6000 | get_physical_block_exp(&dev->conf));
+        put_le16(p + 106, 0x6000);
     if (s->wwn) {
         /* LE 16-bit words 111-108 contain 64-bit World Wide Name */
         put_le16(p + 108, s->wwn >> 48);
@@ -235,9 +235,7 @@ static void ide_identify(IDEState *s)
     if (dev && dev->conf.discard_granularity) {
         put_le16(p + 169, 1); /* TRIM support */
     }
-    if (dev) {
-        put_le16(p + 217, dev->rotation_rate); /* Nominal media rotation rate */
-    }
+    /* p + 217, the nominal media rotation rate: not reported */
 
     /* 2: locked, 1: security enabled, 0: security supported */
     if (dev && dev->locked) {
@@ -980,25 +978,20 @@ void ide_dma_error(IDEState *s)
     ide_bus_set_irq(s->bus);
 }
 
+/* The guest is told: always, as nothing stops the machine on an error */
 int ide_handle_rw_error(IDEState *s, int error, int op)
 {
     bool is_read = (op & IDE_RETRY_READ) != 0;
-    BlockErrorAction action = blk_get_error_action(s->blk, is_read, error);
 
-    if (action == BLOCK_ERROR_ACTION_STOP) {
-        assert(s->bus->retry_unit == s->unit);
-        s->bus->error_status = op;
-    } else if (action == BLOCK_ERROR_ACTION_REPORT) {
-        if (IS_IDE_RETRY_DMA(op)) {
-            ide_dma_error(s);
-        } else if (IS_IDE_RETRY_ATAPI(op)) {
-            ide_atapi_io_error(s, -error);
-        } else {
-            ide_rw_error(s);
-        }
+    if (IS_IDE_RETRY_DMA(op)) {
+        ide_dma_error(s);
+    } else if (IS_IDE_RETRY_ATAPI(op)) {
+        ide_atapi_io_error(s, -error);
+    } else {
+        ide_rw_error(s);
     }
-    blk_error_action(s->blk, action, is_read, error);
-    return action != BLOCK_ERROR_ACTION_IGNORE;
+    blk_report_error(s->blk, is_read, error);
+    return 1;
 }
 
 static void ide_dma_cb(void *opaque, int ret)
@@ -2794,13 +2787,11 @@ int ide_init_drive(IDEState *s, IDEDevice *dev, IDEDriveKind kind, Error **errp)
     s->drive_kind = kind;
 
     blk_get_geometry(s->blk, &nb_sectors);
-    s->win2k_install_hack = dev->win2k_install_hack;
     s->cylinders = dev->conf.cyls;
     s->heads = s->drive_heads = dev->conf.heads;
     s->sectors = s->drive_sectors = dev->conf.secs;
     s->chs_trans = dev->chs_trans;
     s->nb_sectors = nb_sectors;
-    s->wwn = dev->wwn;
     /* The SMART values should be preserved across power cycles
        but they aren't.  */
     s->smart_enabled = 1;
@@ -2820,36 +2811,13 @@ int ide_init_drive(IDEState *s, IDEDevice *dev, IDEDriveKind kind, Error **errp)
         }
         blk_set_dev_ops(s->blk, &ide_hd_block_ops, s);
     }
-    if (dev->serial) {
-        pstrcpy(s->drive_serial_str, sizeof(s->drive_serial_str), dev->serial);
-    } else {
-        snprintf(s->drive_serial_str, sizeof(s->drive_serial_str),
-                 "QM%05d", s->drive_serial);
-    }
-    if (dev->model) {
-        pstrcpy(s->drive_model_str, sizeof(s->drive_model_str), dev->model);
-    } else {
-        switch (kind) {
-        case IDE_CD:
-            strcpy(s->drive_model_str, "QEMU DVD-ROM");
-            break;
-        case IDE_CFATA:
-            strcpy(s->drive_model_str, "QEMU MICRODRIVE");
-            break;
-        default:
-            strcpy(s->drive_model_str, "QEMU HARDDISK");
-            break;
-        }
-    }
-
-    if (dev->version) {
-        pstrcpy(s->version, sizeof(s->version), dev->version);
-    } else {
-        pstrcpy(s->version, sizeof(s->version), qemu_hw_version());
-    }
+    snprintf(s->drive_serial_str, sizeof(s->drive_serial_str),
+             "QM%05d", s->drive_serial);
+    strcpy(s->drive_model_str, kind == IDE_CD ? "QEMU DVD-ROM"
+                                              : "QEMU HARDDISK");
+    pstrcpy(s->version, sizeof(s->version), qemu_hw_version());
 
     ide_reset(s);
-    blk_iostatus_enable(s->blk);
     return 0;
 }
 

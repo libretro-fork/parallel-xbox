@@ -145,7 +145,7 @@ static bool doa3_cache_bind(const LRDoa3CacheState *state,bool restore)
     if(!doa3_cache_quiet()||!doa3_cache_extent(state->physical_base,state->allocation_size))return false;
     hwaddr offset,length=state->allocation_size;
     MemoryRegion *mr=address_space_translate(&address_space_memory,state->physical_base,&offset,&length,true,MEMTXATTRS_UNSPECIFIED);
-    if(!memory_region_is_ram(mr)||memory_region_is_rom(mr)||memory_region_is_ram_device(mr)||
+    if(!memory_region_is_ram(mr)||memory_region_is_rom(mr)||
        memory_region_size(mr)!=0x08000000||offset!=state->physical_base||
        offset+state->allocation_size>0x08000000||length<state->allocation_size)return false;
     doa3_cache_unbind();memory_region_ref(mr);doa3_cache.mr=mr;doa3_cache.mr_offset=offset;

@@ -34,10 +34,10 @@ static tb_page_addr_t tb_page_addr1(const TranslationBlock*t){return t->pages[1]
 /* Transport flags represent RAM, readonlyRAM, MMIO, unmapped, nonexec, subpage.
  * Production helpers must preserve instruction-fetch/nonfault/watch semantics. */
 static int probe_access_internal(CPUState*c,vaddr addr,unsigned size,unsigned access,
-    int mmu,bool nonfault,void **host,CPUTLBEntryFull **full,unsigned ra,bool check)
+    int mmu,bool nonfault,void **host,CPUTLBEntryFull **full,unsigned ra)
 {
     static CPUTLBEntryFull f;(void)c;(void)addr;
-    assert(size==1&&access==MMU_INST_FETCH&&mmu==3&&!ra&&!check);probes++;last_nonfault=nonfault;
+    assert(size==1&&access==MMU_INST_FETCH&&mmu==3&&!ra);probes++;last_nonfault=nonfault;
     f.lg_page_size=mode==5?11:12;*full=&f;
     *host=mode>=2&&mode<=4?NULL:bytes;
     if(nonfault)assert(!lookups);

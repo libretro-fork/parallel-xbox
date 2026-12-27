@@ -43,7 +43,7 @@ static const uint8_t *lr_disk_view(BlockBackend*b,int64_t off,size_t size){(void
 static bool lr_chd_identity(void*c,uint8_t raw[20],uint8_t all[20]){if(!c)return false;memset(raw,1,20);memset(all,2,20);return true;}
 static int lr_disk_read_metadata(BlockBackend*b,uint64_t off,void*out,size_t n){(void)b;if(off>sizeof(disc)||n>sizeof(disc)-off)return -EIO;memcpy(out,disc+off,n);return 0;}
 static MemoryRegion *address_space_translate(void*a,hwaddr p,hwaddr*off,hwaddr*len,bool write,int attrs){(void)a;(void)write;(void)attrs;*off=p;if(short_map)*len=short_map;return &region;}
-static bool memory_region_is_ram(MemoryRegion*m){return m->ram;}static bool memory_region_is_rom(MemoryRegion*m){return m->rom;}static bool memory_region_is_ram_device(MemoryRegion*m){return m->device;}
+static bool memory_region_is_ram(MemoryRegion*m){return m->ram && !m->device;}static bool memory_region_is_rom(MemoryRegion*m){return m->rom;}
 static uint64_t memory_region_size(MemoryRegion*m){(void)m;return sizeof(guest);}static void *memory_region_get_ram_ptr(MemoryRegion*m){(void)m;return guest;}
 static void memory_region_ref(MemoryRegion*m){m->refs++;}static void memory_region_unref(MemoryRegion*m){assert(m->refs);m->refs--;}
 static void memory_region_set_dirty(MemoryRegion*m,hwaddr off,hwaddr len){assert(m==&region&&off+len<=sizeof(guest));dirty++;dirty_bytes+=len;}

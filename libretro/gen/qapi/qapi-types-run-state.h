@@ -55,11 +55,6 @@ typedef enum ShutdownCause {
     SHUTDOWN_CAUSE__MAX,
 } ShutdownCause;
 
-#define ShutdownCause_str(val) \
-    qapi_enum_lookup(&ShutdownCause_lookup, (val))
-
-extern const QEnumLookup ShutdownCause_lookup;
-
 typedef struct StatusInfo StatusInfo;
 
 typedef struct q_obj_SHUTDOWN_arg q_obj_SHUTDOWN_arg;
@@ -121,11 +116,6 @@ typedef enum GuestPanicInformationType {
     GUEST_PANIC_INFORMATION_TYPE__MAX,
 } GuestPanicInformationType;
 
-#define GuestPanicInformationType_str(val) \
-    qapi_enum_lookup(&GuestPanicInformationType_lookup, (val))
-
-extern const QEnumLookup GuestPanicInformationType_lookup;
-
 typedef struct q_obj_GuestPanicInformation_base q_obj_GuestPanicInformation_base;
 
 typedef struct GuestPanicInformation GuestPanicInformation;
@@ -140,11 +130,6 @@ typedef enum S390CrashReason {
     S390_CRASH_REASON_OPINT_LOOP,
     S390_CRASH_REASON__MAX,
 } S390CrashReason;
-
-#define S390CrashReason_str(val) \
-    qapi_enum_lookup(&S390CrashReason_lookup, (val))
-
-extern const QEnumLookup S390CrashReason_lookup;
 
 typedef struct GuestPanicInformationS390 GuestPanicInformationS390;
 
@@ -253,9 +238,6 @@ struct GuestPanicInformation {
         GuestPanicInformationTdx tdx;
     } u;
 };
-
-void qapi_free_GuestPanicInformation(GuestPanicInformation *obj);
-G_DEFINE_AUTOPTR_CLEANUP_FUNC(GuestPanicInformation, qapi_free_GuestPanicInformation)
 
 struct q_obj_MEMORY_FAILURE_arg {
     MemoryFailureRecipient recipient;

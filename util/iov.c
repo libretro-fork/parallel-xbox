@@ -218,7 +218,6 @@ ssize_t iov_send_recv_with_flags(int sockfd, int sockflags,
     return total;
 }
 
-
 unsigned iov_copy(struct iovec *dst_iov, unsigned int dst_iov_cnt,
                  const struct iovec *iov, unsigned int iov_cnt,
                  size_t offset, size_t bytes)
@@ -295,46 +294,6 @@ typedef struct {
     struct iovec *src_iov;
     void *dest_base;
 } IOVectorSortElem;
-
-size_t iov_discard_front_undoable(struct iovec **iov,
-                                  unsigned int *iov_cnt,
-                                  size_t bytes,
-                                  IOVDiscardUndo *undo)
-{
-    size_t total = 0;
-    struct iovec *cur;
-
-    if (undo) {
-        undo->modified_iov = NULL;
-    }
-
-    for (cur = *iov; *iov_cnt > 0; cur++) {
-        if (cur->iov_len > bytes) {
-            if (undo) {
-                undo->modified_iov = cur;
-                undo->orig = *cur;
-            }
-
-            cur->iov_base += bytes;
-            cur->iov_len -= bytes;
-            total += bytes;
-            break;
-        }
-
-        bytes -= cur->iov_len;
-        total += cur->iov_len;
-        *iov_cnt -= 1;
-    }
-
-    *iov = cur;
-    return total;
-}
-
-size_t iov_discard_front(struct iovec **iov, unsigned int *iov_cnt,
-                         size_t bytes)
-{
-    return iov_discard_front_undoable(iov, iov_cnt, bytes, NULL);
-}
 
 size_t iov_discard_back_undoable(struct iovec *iov,
                                  unsigned int *iov_cnt,

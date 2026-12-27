@@ -8,11 +8,9 @@
 
 #include "cpu-param.h"
 
-
 #include "exec/target_long.h"
 
 typedef target_ulong abi_ptr;
 #define TARGET_ABI_FMT_ptr TARGET_FMT_lx
-
 
 #endif

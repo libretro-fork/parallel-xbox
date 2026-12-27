@@ -40,7 +40,6 @@ void finalize_target_page_bits_common(int min);
  * if this is called after the system has already finalized its
  * choice of page size and the requested page size is smaller than that).
  */
-bool set_preferred_target_page_bits(int bits);
 
 /**
  * finalize_target_page_bits:
@@ -55,6 +54,5 @@ void finalize_target_page_bits(void);
  * of the configuration/target-page-bits section, return the value of
  * TARGET_PAGE_BITS that the target had then.
  */
-int migration_legacy_page_bits(void);
 
 #endif /* EXEC_PAGE_VARY_H */

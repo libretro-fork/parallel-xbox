@@ -21,28 +21,6 @@ struct qht {
     unsigned int mode;
 };
 
-/**
- * struct qht_stats - Statistics of a QHT
- * @head_buckets: number of head buckets
- * @used_head_buckets: number of non-empty head buckets
- * @entries: total number of entries
- * @chain: frequency distribution representing the number of buckets in each
- *         chain, excluding empty chains.
- * @occupancy: frequency distribution representing chain occupancy rate.
- *             Valid range: from 0.0 (empty) to 1.0 (full occupancy).
- *
- * An entry is a pointer-hash pair.
- * Each bucket can host several entries.
- * Chains are chains of buckets, whose first link is always a head bucket.
- */
-struct qht_stats {
-    size_t head_buckets;
-    size_t used_head_buckets;
-    size_t entries;
-    struct qdist chain;
-    struct qdist occupancy;
-};
-
 typedef bool (*qht_lookup_func_t)(const void *obj, const void *userp);
 typedef void (*qht_iter_func_t)(void *p, uint32_t h, void *up);
 typedef bool (*qht_iter_bool_func_t)(void *p, uint32_t h, void *up);
@@ -144,6 +122,5 @@ bool qht_reset_size(struct qht *ht, size_t n_elems);
  * See also: qht_iter_remove()
  */
 void qht_iter(struct qht *ht, qht_iter_func_t func, void *userp);
-
 
 #endif /* QEMU_QHT_H */

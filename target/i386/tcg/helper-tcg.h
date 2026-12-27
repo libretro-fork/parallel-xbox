@@ -25,11 +25,7 @@
 /* Maximum instruction code size */
 #define TARGET_MAX_INSN_SIZE 16
 
-#if defined(TARGET_X86_64)
-# define TCG_PHYS_ADDR_BITS 40
-#else
 # define TCG_PHYS_ADDR_BITS 36
-#endif
 
 QEMU_BUILD_BUG_ON(TCG_PHYS_ADDR_BITS > TARGET_PHYS_ADDR_SPACE_BITS);
 

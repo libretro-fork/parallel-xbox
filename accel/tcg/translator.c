@@ -17,7 +17,6 @@
 #include "accel/tcg/tb-code-hash.h"
 #include "exec/target_page.h"
 #include "exec/translator.h"
-#include "exec/plugin-gen.h"
 #include "tcg/tcg-op-common.h"
 #include "internal-common.h"
 #include "tb-internal.h"
@@ -393,7 +392,6 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
     uint32_t cflags = tb_cflags(tb);
     TCGOp *icount_start_insn;
     TCGOp *first_insn_start = NULL;
-    bool plugin_enabled;
 
     /* Initialize DisasContext */
     db->tb = tb;
@@ -418,9 +416,6 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
     ops->tb_start(db, cpu);
     tcg_debug_assert(db->is_jmp == DISAS_NEXT);  /* no early exit */
 
-    plugin_enabled = plugin_gen_tb_start(cpu, db);
-    db->plugin_enabled = plugin_enabled;
-
     while (true) {
         *max_insns = ++db->num_insns;
         ops->insn_start(db, cpu);
@@ -429,10 +424,6 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
             first_insn_start = db->insn_start;
         }
         tcg_debug_assert(db->is_jmp == DISAS_NEXT);  /* no early exit */
-
-        if (plugin_enabled) {
-            plugin_gen_insn_start(cpu, db);
-        }
 
         /*
          * Disassemble one instruction.  The translate_insn hook should
@@ -447,19 +438,6 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
         if ((cflags & CF_USE_ICOUNT) && db->is_jmp == DISAS_NEXT &&
             tb_io_insn_known(insn_pc)) {
             db->is_jmp = DISAS_TOO_MANY;
-        }
-
-        /*
-         * We can't instrument after instructions that change control
-         * flow although this only really affects post-load operations.
-         *
-         * Calling plugin_gen_insn_end() before we possibly stop translation
-         * is important. Even if this ends up as dead code, plugin generation
-         * needs to see a matching plugin_gen_insn_{start,end}() pair in order
-         * to accurately track instrumented helpers that might access memory.
-         */
-        if (plugin_enabled) {
-            plugin_gen_insn_end();
         }
 
         /* Stop translation if translate_insn so indicated.  */
@@ -495,18 +473,11 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
     set_can_do_io(db, true);
     s->emit_before_op = NULL;
 
-    /* Record the translated block extent before notifying plugins. */
     tb->size = db->pc_next - db->pc_first;
     tb->icount = db->num_insns;
     tb->ihash = tb_code_hash_func_host(cpu_env(cpu), db->pc_first, tb->size,
                                       tb_page_addr0(tb) != -1 ?
                                       db->host_addr[0] : NULL);
-
-    if (plugin_enabled) {
-        plugin_gen_tb_end(cpu, db->num_insns);
-    }
-
-
 }
 
 static bool translator_ld(CPUArchState *env, DisasContextBase *db,
@@ -662,61 +633,6 @@ static void record_save(DisasContextBase *db, vaddr pc,
     }
 
     memcpy(db->record + (offset - db->record_start), from, size);
-}
-
-size_t translator_st_len(const DisasContextBase *db)
-{
-    return db->fake_insn ? db->record_len : db->tb->size;
-}
-
-bool translator_st(const DisasContextBase *db, void *dest,
-                   vaddr addr, size_t len)
-{
-    size_t offset, offset_end;
-
-    if (addr < db->pc_first) {
-        return false;
-    }
-    offset = addr - db->pc_first;
-    offset_end = offset + len;
-    if (offset_end > translator_st_len(db)) {
-        return false;
-    }
-
-    if (!db->fake_insn) {
-        size_t offset_page1 = -(db->pc_first | TARGET_PAGE_MASK);
-
-        /* Get all the bytes from the first page. */
-        if (db->host_addr[0]) {
-            if (offset_end <= offset_page1) {
-                memcpy(dest, db->host_addr[0] + offset, len);
-                return true;
-            }
-            if (offset < offset_page1) {
-                size_t len0 = offset_page1 - offset;
-                memcpy(dest, db->host_addr[0] + offset, len0);
-                offset += len0;
-                dest += len0;
-            }
-        }
-
-        /* Get any bytes from the second page. */
-        if (db->host_addr[1] && offset >= offset_page1) {
-            memcpy(dest, db->host_addr[1] + (offset - offset_page1),
-                   offset_end - offset);
-            return true;
-        }
-    }
-
-    /* Else get recorded bytes. */
-    if (db->record_len != 0 &&
-        offset >= db->record_start &&
-        offset_end <= db->record_start + db->record_len) {
-        memcpy(dest, db->record + (offset - db->record_start),
-               offset_end - offset);
-        return true;
-    }
-    return false;
 }
 
 uint8_t translator_ldub(CPUArchState *env, DisasContextBase *db, vaddr pc)

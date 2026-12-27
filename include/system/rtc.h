@@ -53,6 +53,5 @@ void qemu_get_timedate(struct tm *tm, time_t offset);
  * a timestamp one hour further ahead than the current RTC time
  * then this function will return 3600.
  */
-time_t qemu_timedate_diff(struct tm *tm);
 
 #endif

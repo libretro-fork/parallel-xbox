@@ -22,7 +22,6 @@ struct MC146818RtcState {
     ISADevice parent_obj;
 
     MemoryRegion io;
-    MemoryRegion coalesced_io;
     uint8_t cmos_data[256];
     uint8_t cmos_index;
     uint8_t isairq;
@@ -42,7 +41,6 @@ struct MC146818RtcState {
     uint16_t irq_reinject_on_ack_count;
     uint32_t irq_coalesced;
     uint32_t period;
-    QEMUTimer *coalesced_timer;
     Notifier clock_reset_notifier;
     LostTickPolicy lost_tick_policy;
     Notifier suspend_notifier;

@@ -28,7 +28,6 @@ int qemu_socket(int domain, int type, int protocol);
  *
  * Return 0 on success.
  */
-int qemu_socketpair(int domain, int type, int protocol, int sv[2]);
 
 int qemu_accept(int s, struct sockaddr *addr, socklen_t *addrlen);
 /*
@@ -42,20 +41,11 @@ int qemu_accept(int s, struct sockaddr *addr, socklen_t *addrlen);
  *   - return a short write (then name is wrong)
  *   - busy wait adding (errno == EAGAIN) to the loop
  */
-int socket_set_cork(int fd, int v);
 int socket_set_nodelay(int fd);
 int socket_set_fast_reuse(int fd);
 
 #ifdef WIN32
-/* Windows has different names for the same constants with the same values */
-#define SHUT_RD   0
-#define SHUT_WR   1
-#define SHUT_RDWR 2
 #endif
-
-
-int socket_listen(SocketAddress *addr, int num, Error **errp);
-void socket_listen_cleanup(int fd, Error **errp);
 
 /* Old, ipv4 only bits.  Don't use for new code. */
 int convert_host_port(struct sockaddr_in *saddr, const char *host,
@@ -63,39 +53,5 @@ int convert_host_port(struct sockaddr_in *saddr, const char *host,
 int parse_host_port(struct sockaddr_in *saddr, const char *str,
                     Error **errp);
 int socket_init(void);
-
-/**
- * socket_sockaddr_to_address:
- * @sa: socket address struct
- * @salen: size of @sa struct
- * @errp: pointer to uninitialized error object
- *
- * Get the string representation of the socket
- * address. A pointer to the allocated address information
- * struct will be returned, which the caller is required to
- * release with a call qapi_free_SocketAddress() when no
- * longer required.
- *
- * Returns: the socket address struct, or NULL on error
- */
-SocketAddress *
-socket_sockaddr_to_address(struct sockaddr_storage *sa,
-                           socklen_t salen,
-                           Error **errp);
-
-/**
- * socket_local_address:
- * @fd: the socket file handle
- * @errp: pointer to uninitialized error object
- *
- * Get the string representation of the local socket
- * address. A pointer to the allocated address information
- * struct will be returned, which the caller is required to
- * release with a call qapi_free_SocketAddress() when no
- * longer required.
- *
- * Returns: the socket address struct, or NULL on error
- */
-SocketAddress *socket_local_address(int fd, Error **errp);
 
 #endif /* QEMU_SOCKETS_H */

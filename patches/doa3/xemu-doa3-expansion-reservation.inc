@@ -52,7 +52,7 @@ static bool physical_ram(uint32_t pa,size_t n)
     if (pa >= 0x08000000 || n > 0x08000000u - pa) return false;
     MemoryRegionSection s = memory_region_find(get_system_memory(), pa, n);
     bool ok = s.mr && memory_region_is_ram(s.mr) &&
-              !memory_region_is_rom(s.mr) && !memory_region_is_ram_device(s.mr) &&
+              !memory_region_is_rom(s.mr) &&
               int128_get64(s.size) >= n;
     if (s.mr) memory_region_unref(s.mr);
     return ok;

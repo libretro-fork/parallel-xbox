@@ -138,5 +138,4 @@ void *qht_lookup_inline(const struct qht *ht, const void *userp, uint32_t hash,
     return qht_lookup__slowpath(b, func, userp, hash);
 }
 
-
 #endif

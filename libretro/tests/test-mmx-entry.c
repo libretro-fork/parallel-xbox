@@ -13,8 +13,7 @@ enum {HF_EM_MASK=1,HF_TS_MASK=2,CPUID_7_0_EBX_MPX=4,DISAS_EOB_NEXT=7,R_EAX=0,R_E
 static CPUX86State machine,restore_state;
 static void *tcg_env=&machine;
 static uint32_t *fpstt=&machine.fpstt;
-static uint64_t temp,constant;
-static uint32_t cpu_regs[2];
+static uint64_t constant;
 static unsigned flushes,stores,exceptions,restore_calls;
 static bool xemu_cpu_boost;
 /* HELPERS */
@@ -25,9 +24,6 @@ static void tcg_gen_st_i64(TCGv_i64 v,void *env,size_t offset) {memcpy((char *)e
 static void gen_helper_emms(void *env) {helper_emms(env);}
 static void gen_NM_exception(DisasContext *s) {exceptions++;}
 static void gen_helper_fxrstor(void *env,void *address) {memcpy(env,address,sizeof(machine));restore_calls++;}
-static TCGv_i64 tcg_temp_new_i64(void) {return &temp;}
-static void tcg_gen_concat_tl_i64(TCGv_i64 v,uint32_t lo,uint32_t hi) {*v=(uint64_t)hi<<32|lo;}
-static void gen_helper_xrstor(void *env,void *address,TCGv_i64 features) {gen_helper_fxrstor(env,address);}
 /* PRODUCTION */
 static uint64_t rng=0x873536;
 static uint64_t next(void) {rng^=rng<<13;rng^=rng>>7;rng^=rng<<17;return rng;}
@@ -46,9 +42,9 @@ int main(void) {
         assert(flushes==1 && stores==1 && !s.pending);
         if(transition==0) {
             gen_EMMS(&s,&decode);helper_emms(&expected);
-        } else if(transition==1 || transition==2) {
+        } else if(transition==1) {
             restore_state=machine;restore_state.fpstt=top;memset(restore_state.fptags,1,8);expected=restore_state;
-            if(transition==1) gen_FXRSTOR(&s,&decode);else gen_XRSTOR(&s,&decode);
+            gen_FXRSTOR(&s,&decode);
             assert(restore_calls==1);
         } else {
             /* x87 escapes invalidate conservatively, including stack ops

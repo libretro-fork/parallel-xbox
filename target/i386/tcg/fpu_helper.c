@@ -2884,7 +2884,7 @@ void helper_frstor(CPUX86State *env, target_ulong ptr, int data32)
 
 #ifndef USE_HARD_FPU
 
-#define XO(X)  offsetof(X86XSaveArea, X)
+#define XO(X)  offsetof(X86LegacyXSaveArea, X)
 
 static void do_xsave_fpu(X86Access *ac, target_ulong ptr)
 {
@@ -2898,17 +2898,17 @@ static void do_xsave_fpu(X86Access *ac, target_ulong ptr)
         fptag |= (env->fptags[i] << i);
     }
 
-    access_stw(ac, ptr + XO(legacy.fcw), env->fpuc);
-    access_stw(ac, ptr + XO(legacy.fsw), fpus);
-    access_stw(ac, ptr + XO(legacy.ftw), fptag ^ 0xff);
+    access_stw(ac, ptr + XO(fcw), env->fpuc);
+    access_stw(ac, ptr + XO(fsw), fpus);
+    access_stw(ac, ptr + XO(ftw), fptag ^ 0xff);
 
     /* In 32-bit mode this is eip, sel, dp, sel.
        In 64-bit mode this is rip, rdp.
        But in either case we don't write actual data, just zeros.  */
-    access_stq(ac, ptr + XO(legacy.fpip), 0); /* eip+sel; rip */
-    access_stq(ac, ptr + XO(legacy.fpdp), 0); /* edp+sel; rdp */
+    access_stq(ac, ptr + XO(fpip), 0); /* eip+sel; rip */
+    access_stq(ac, ptr + XO(fpdp), 0); /* edp+sel; rdp */
 
-    addr = ptr + XO(legacy.fpregs);
+    addr = ptr + XO(fpregs);
 
     for (i = 0; i < 8; i++) {
         floatx80 tmp = ST(i);
@@ -2922,8 +2922,8 @@ static void do_xsave_mxcsr(X86Access *ac, target_ulong ptr)
     CPUX86State *env = ac->env;
 
     update_mxcsr_from_sse_status(env);
-    access_stl(ac, ptr + XO(legacy.mxcsr), env->mxcsr);
-    access_stl(ac, ptr + XO(legacy.mxcsr_mask), 0x0000ffff);
+    access_stl(ac, ptr + XO(mxcsr), env->mxcsr);
+    access_stl(ac, ptr + XO(mxcsr_mask), 0x0000ffff);
 }
 
 static void do_xsave_sse(X86Access *ac, target_ulong ptr)
@@ -2938,56 +2938,12 @@ static void do_xsave_sse(X86Access *ac, target_ulong ptr)
         nb_xmm_regs = 8;
     }
 
-    addr = ptr + XO(legacy.xmm_regs);
+    addr = ptr + XO(xmm_regs);
     for (i = 0; i < nb_xmm_regs; i++) {
         access_stq(ac, addr, env->xmm_regs[i].ZMM_Q(0));
         access_stq(ac, addr + 8, env->xmm_regs[i].ZMM_Q(1));
         addr += 16;
     }
-}
-
-static void do_xsave_ymmh(X86Access *ac, target_ulong ptr)
-{
-    CPUX86State *env = ac->env;
-    int i, nb_xmm_regs;
-
-    if (env->hflags & HF_CS64_MASK) {
-        nb_xmm_regs = 16;
-    } else {
-        nb_xmm_regs = 8;
-    }
-
-    for (i = 0; i < nb_xmm_regs; i++, ptr += 16) {
-        access_stq(ac, ptr, env->xmm_regs[i].ZMM_Q(2));
-        access_stq(ac, ptr + 8, env->xmm_regs[i].ZMM_Q(3));
-    }
-}
-
-static void do_xsave_bndregs(X86Access *ac, target_ulong ptr)
-{
-    CPUX86State *env = ac->env;
-    target_ulong addr = ptr + offsetof(XSaveBNDREG, bnd_regs);
-    int i;
-
-    for (i = 0; i < 4; i++, addr += 16) {
-        access_stq(ac, addr, env->bnd_regs[i].lb);
-        access_stq(ac, addr + 8, env->bnd_regs[i].ub);
-    }
-}
-
-static void do_xsave_bndcsr(X86Access *ac, target_ulong ptr)
-{
-    CPUX86State *env = ac->env;
-
-    access_stq(ac, ptr + offsetof(XSaveBNDCSR, bndcsr.cfgu),
-               env->bndcs_regs.cfgu);
-    access_stq(ac, ptr + offsetof(XSaveBNDCSR, bndcsr.sts),
-               env->bndcs_regs.sts);
-}
-
-static void do_xsave_pkru(X86Access *ac, target_ulong ptr)
-{
-    access_stq(ac, ptr, ac->env->pkru);
 }
 
 static void do_fxsave(X86Access *ac, target_ulong ptr)
@@ -3021,98 +2977,15 @@ void helper_fxsave(CPUX86State *env, target_ulong ptr)
     do_fxsave(&ac, ptr);
 }
 
-static uint64_t get_xinuse(CPUX86State *env)
-{
-    uint64_t inuse = -1;
-
-    /* For the most part, we don't track XINUSE.  We could calculate it
-       here for all components, but it's probably less work to simply
-       indicate in use.  That said, the state of BNDREGS is important
-       enough to track in HFLAGS, so we might as well use that here.  */
-    if ((env->hflags & HF_MPX_IU_MASK) == 0) {
-       inuse &= ~XSTATE_BNDREGS_MASK;
-    }
-    return inuse;
-}
-
-static void do_xsave_access(X86Access *ac, target_ulong ptr, uint64_t rfbm,
-                            uint64_t inuse, uint64_t opt)
-{
-    uint64_t old_bv, new_bv;
-
-    if (opt & XSTATE_FP_MASK) {
-        do_xsave_fpu(ac, ptr);
-    }
-    if (rfbm & XSTATE_SSE_MASK) {
-        /* Note that saving MXCSR is not suppressed by XSAVEOPT.  */
-        do_xsave_mxcsr(ac, ptr);
-    }
-    if (opt & XSTATE_SSE_MASK) {
-        do_xsave_sse(ac, ptr);
-    }
-    if (opt & XSTATE_YMM_MASK) {
-        do_xsave_ymmh(ac, ptr + XO(avx_state));
-    }
-    if (opt & XSTATE_BNDREGS_MASK) {
-        do_xsave_bndregs(ac, ptr + XO(bndreg_state));
-    }
-    if (opt & XSTATE_BNDCSR_MASK) {
-        do_xsave_bndcsr(ac, ptr + XO(bndcsr_state));
-    }
-    if (opt & XSTATE_PKRU_MASK) {
-        do_xsave_pkru(ac, ptr + XO(pkru_state));
-    }
-
-    /* Update the XSTATE_BV field.  */
-    old_bv = access_ldq(ac, ptr + XO(header.xstate_bv));
-    new_bv = (old_bv & ~rfbm) | (inuse & rfbm);
-    access_stq(ac, ptr + XO(header.xstate_bv), new_bv);
-}
-
-static void do_xsave_chk(CPUX86State *env, target_ulong ptr, uintptr_t ra)
-{
-    /* The OS must have enabled XSAVE.  */
-    if (!(env->cr[4] & CR4_OSXSAVE_MASK)) {
-        raise_exception_ra(env, EXCP06_ILLOP, ra);
-    }
-
-    /* The operand must be 64 byte aligned.  */
-    if (ptr & 63) {
-        raise_exception_ra(env, EXCP0D_GPF, ra);
-    }
-}
-
-static void do_xsave(CPUX86State *env, target_ulong ptr, uint64_t rfbm,
-                     uint64_t inuse, uint64_t opt, uintptr_t ra)
-{
-    X86Access ac;
-    unsigned size;
-
-    do_xsave_chk(env, ptr, ra);
-
-    /* Never save anything not enabled by XCR0.  */
-    rfbm &= env->xcr0;
-    opt &= rfbm;
-    size = xsave_area_size(opt, false);
-
-    access_prepare(&ac, env, ptr, size, MMU_DATA_STORE, ra);
-    do_xsave_access(&ac, ptr, rfbm, inuse, opt);
-}
-
-void helper_xsave(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
-{
-    do_xsave(env, ptr, rfbm, get_xinuse(env), rfbm, GETPC());
-}
-
 static void do_xrstor_fpu(X86Access *ac, target_ulong ptr)
 {
     CPUX86State *env = ac->env;
     int i, fpuc, fpus, fptag;
     target_ulong addr;
 
-    fpuc = access_ldw(ac, ptr + XO(legacy.fcw));
-    fpus = access_ldw(ac, ptr + XO(legacy.fsw));
-    fptag = access_ldw(ac, ptr + XO(legacy.ftw));
+    fpuc = access_ldw(ac, ptr + XO(fcw));
+    fpus = access_ldw(ac, ptr + XO(fsw));
+    fptag = access_ldw(ac, ptr + XO(ftw));
     cpu_set_fpuc(env, fpuc);
     cpu_set_fpus(env, fpus);
 
@@ -3121,7 +2994,7 @@ static void do_xrstor_fpu(X86Access *ac, target_ulong ptr)
         env->fptags[i] = ((fptag >> i) & 1);
     }
 
-    addr = ptr + XO(legacy.fpregs);
+    addr = ptr + XO(fpregs);
 
     for (i = 0; i < 8; i++) {
         floatx80 tmp = do_fldt(ac, addr);
@@ -3133,7 +3006,7 @@ static void do_xrstor_fpu(X86Access *ac, target_ulong ptr)
 static void do_xrstor_mxcsr(X86Access *ac, target_ulong ptr)
 {
     CPUX86State *env = ac->env;
-    cpu_set_mxcsr(env, access_ldl(ac, ptr + XO(legacy.mxcsr)));
+    cpu_set_mxcsr(env, access_ldl(ac, ptr + XO(mxcsr)));
 }
 
 static void do_xrstor_sse(X86Access *ac, target_ulong ptr)
@@ -3148,89 +3021,12 @@ static void do_xrstor_sse(X86Access *ac, target_ulong ptr)
         nb_xmm_regs = 8;
     }
 
-    addr = ptr + XO(legacy.xmm_regs);
+    addr = ptr + XO(xmm_regs);
     for (i = 0; i < nb_xmm_regs; i++) {
         env->xmm_regs[i].ZMM_Q(0) = access_ldq(ac, addr);
         env->xmm_regs[i].ZMM_Q(1) = access_ldq(ac, addr + 8);
         addr += 16;
     }
-}
-
-static void do_clear_sse(CPUX86State *env)
-{
-    int i, nb_xmm_regs;
-
-    if (env->hflags & HF_CS64_MASK) {
-        nb_xmm_regs = 16;
-    } else {
-        nb_xmm_regs = 8;
-    }
-
-    for (i = 0; i < nb_xmm_regs; i++) {
-        env->xmm_regs[i].ZMM_Q(0) = 0;
-        env->xmm_regs[i].ZMM_Q(1) = 0;
-    }
-}
-
-static void do_xrstor_ymmh(X86Access *ac, target_ulong ptr)
-{
-    CPUX86State *env = ac->env;
-    int i, nb_xmm_regs;
-
-    if (env->hflags & HF_CS64_MASK) {
-        nb_xmm_regs = 16;
-    } else {
-        nb_xmm_regs = 8;
-    }
-
-    for (i = 0; i < nb_xmm_regs; i++, ptr += 16) {
-        env->xmm_regs[i].ZMM_Q(2) = access_ldq(ac, ptr);
-        env->xmm_regs[i].ZMM_Q(3) = access_ldq(ac, ptr + 8);
-    }
-}
-
-static void do_clear_ymmh(CPUX86State *env)
-{
-    int i, nb_xmm_regs;
-
-    if (env->hflags & HF_CS64_MASK) {
-        nb_xmm_regs = 16;
-    } else {
-        nb_xmm_regs = 8;
-    }
-
-    for (i = 0; i < nb_xmm_regs; i++) {
-        env->xmm_regs[i].ZMM_Q(2) = 0;
-        env->xmm_regs[i].ZMM_Q(3) = 0;
-    }
-}
-
-static void do_xrstor_bndregs(X86Access *ac, target_ulong ptr)
-{
-    CPUX86State *env = ac->env;
-    target_ulong addr = ptr + offsetof(XSaveBNDREG, bnd_regs);
-    int i;
-
-    for (i = 0; i < 4; i++, addr += 16) {
-        env->bnd_regs[i].lb = access_ldq(ac, addr);
-        env->bnd_regs[i].ub = access_ldq(ac, addr + 8);
-    }
-}
-
-static void do_xrstor_bndcsr(X86Access *ac, target_ulong ptr)
-{
-    CPUX86State *env = ac->env;
-
-    /* FIXME: Extend highest implemented bit of linear address.  */
-    env->bndcs_regs.cfgu
-        = access_ldq(ac, ptr + offsetof(XSaveBNDCSR, bndcsr.cfgu));
-    env->bndcs_regs.sts
-        = access_ldq(ac, ptr + offsetof(XSaveBNDCSR, bndcsr.sts));
-}
-
-static void do_xrstor_pkru(X86Access *ac, target_ulong ptr)
-{
-    ac->env->pkru = access_ldq(ac, ptr);
 }
 
 static void do_fxrstor(X86Access *ac, target_ulong ptr)
@@ -3264,180 +3060,7 @@ void helper_fxrstor(CPUX86State *env, target_ulong ptr)
     do_fxrstor(&ac, ptr);
 }
 
-static bool valid_xrstor_header(X86Access *ac, uint64_t *pxsbv,
-                                target_ulong ptr)
-{
-    uint64_t xstate_bv, xcomp_bv, reserve0;
-
-    xstate_bv = access_ldq(ac, ptr + XO(header.xstate_bv));
-    xcomp_bv = access_ldq(ac, ptr + XO(header.xcomp_bv));
-    reserve0 = access_ldq(ac, ptr + XO(header.reserve0));
-    *pxsbv = xstate_bv;
-
-    /*
-     * XCOMP_BV bit 63 indicates compact form, which we do not support,
-     * and thus must raise #GP.  That leaves us in standard form.
-     * In standard form, bytes 23:8 must be zero -- which is both
-     * XCOMP_BV and the following 64-bit field.
-     */
-    if (xcomp_bv || reserve0) {
-        return false;
-    }
-
-    /* The XSTATE_BV field must not set bits not present in XCR0.  */
-    return (xstate_bv & ~ac->env->xcr0) == 0;
-}
-
-static void do_xrstor(X86Access *ac, target_ulong ptr,
-                      uint64_t rfbm, uint64_t xstate_bv)
-{
-    CPUX86State *env = ac->env;
-
-    if (rfbm & XSTATE_FP_MASK) {
-        if (xstate_bv & XSTATE_FP_MASK) {
-            do_xrstor_fpu(ac, ptr);
-        } else {
-            do_fninit(env);
-            memset(env->fpregs, 0, sizeof(env->fpregs));
-        }
-    }
-    if (rfbm & XSTATE_SSE_MASK) {
-        /* Note that the standard form of XRSTOR loads MXCSR from memory
-           whether or not the XSTATE_BV bit is set.  */
-        do_xrstor_mxcsr(ac, ptr);
-        if (xstate_bv & XSTATE_SSE_MASK) {
-            do_xrstor_sse(ac, ptr);
-        } else {
-            do_clear_sse(env);
-        }
-    }
-    if (rfbm & XSTATE_YMM_MASK) {
-        if (xstate_bv & XSTATE_YMM_MASK) {
-            do_xrstor_ymmh(ac, ptr + XO(avx_state));
-        } else {
-            do_clear_ymmh(env);
-        }
-    }
-    if (rfbm & XSTATE_BNDREGS_MASK) {
-        if (xstate_bv & XSTATE_BNDREGS_MASK) {
-            do_xrstor_bndregs(ac, ptr + XO(bndreg_state));
-            env->hflags |= HF_MPX_IU_MASK;
-        } else {
-            memset(env->bnd_regs, 0, sizeof(env->bnd_regs));
-            env->hflags &= ~HF_MPX_IU_MASK;
-        }
-    }
-    if (rfbm & XSTATE_BNDCSR_MASK) {
-        if (xstate_bv & XSTATE_BNDCSR_MASK) {
-            do_xrstor_bndcsr(ac, ptr + XO(bndcsr_state));
-        } else {
-            memset(&env->bndcs_regs, 0, sizeof(env->bndcs_regs));
-        }
-        cpu_sync_bndcs_hflags(env);
-    }
-    if (rfbm & XSTATE_PKRU_MASK) {
-        uint64_t old_pkru = env->pkru;
-        if (xstate_bv & XSTATE_PKRU_MASK) {
-            do_xrstor_pkru(ac, ptr + XO(pkru_state));
-        } else {
-            env->pkru = 0;
-        }
-        if (env->pkru != old_pkru) {
-            CPUState *cs = env_cpu(env);
-            tlb_flush(cs);
-        }
-    }
-}
-
 #undef XO
-
-void helper_xrstor(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
-{
-    uintptr_t ra = GETPC();
-    X86Access ac;
-    uint64_t xstate_bv;
-    unsigned size, size_ext;
-
-    do_xsave_chk(env, ptr, ra);
-
-    /* Begin with just the minimum size to validate the header. */
-    size = sizeof(X86LegacyXSaveArea) + sizeof(X86XSaveHeader);
-    access_prepare(&ac, env, ptr, size, MMU_DATA_LOAD, ra);
-    if (!valid_xrstor_header(&ac, &xstate_bv, ptr)) {
-        raise_exception_ra(env, EXCP0D_GPF, ra);
-    }
-
-    rfbm &= env->xcr0;
-    size_ext = xsave_area_size(rfbm & xstate_bv, false);
-    if (size < size_ext) {
-        /* TODO: See if existing page probe has covered extra size. */
-        access_prepare(&ac, env, ptr, size_ext, MMU_DATA_LOAD, ra);
-    }
-
-    do_xrstor(&ac, ptr, rfbm, xstate_bv);
-}
-
-
-uint64_t helper_xgetbv(CPUX86State *env, uint32_t ecx)
-{
-    /* The OS must have enabled XSAVE.  */
-    if (!(env->cr[4] & CR4_OSXSAVE_MASK)) {
-        raise_exception_ra(env, EXCP06_ILLOP, GETPC());
-    }
-
-    switch (ecx) {
-    case 0:
-        return env->xcr0;
-    case 1:
-        if (env->features[FEAT_XSAVE] & CPUID_XSAVE_XGETBV1) {
-            return env->xcr0 & get_xinuse(env);
-        }
-        break;
-    }
-    raise_exception_ra(env, EXCP0D_GPF, GETPC());
-}
-
-void helper_xsetbv(CPUX86State *env, uint32_t ecx, uint64_t mask)
-{
-    uint32_t dummy, ena_lo, ena_hi;
-    uint64_t ena;
-
-    /* The OS must have enabled XSAVE.  */
-    if (!(env->cr[4] & CR4_OSXSAVE_MASK)) {
-        raise_exception_ra(env, EXCP06_ILLOP, GETPC());
-    }
-
-    /* Only XCR0 is defined at present; the FPU may not be disabled.  */
-    if (ecx != 0 || (mask & XSTATE_FP_MASK) == 0) {
-        goto do_gpf;
-    }
-
-    /* SSE can be disabled, but only if AVX is disabled too.  */
-    if ((mask & (XSTATE_SSE_MASK | XSTATE_YMM_MASK)) == XSTATE_YMM_MASK) {
-        goto do_gpf;
-    }
-
-    /* Disallow enabling unimplemented features.  */
-    cpu_x86_cpuid(env, 0x0d, 0, &ena_lo, &dummy, &dummy, &ena_hi);
-    ena = ((uint64_t)ena_hi << 32) | ena_lo;
-    if (mask & ~ena) {
-        goto do_gpf;
-    }
-
-    /* Disallow enabling only half of MPX.  */
-    if ((mask ^ (mask * (XSTATE_BNDCSR_MASK / XSTATE_BNDREGS_MASK)))
-        & XSTATE_BNDCSR_MASK) {
-        goto do_gpf;
-    }
-
-    env->xcr0 = mask;
-    cpu_sync_bndcs_hflags(env);
-    cpu_sync_avx_hflag(env);
-    return;
-
- do_gpf:
-    raise_exception_ra(env, EXCP0D_GPF, GETPC());
-}
 
 /* MMX/SSE */
 /* XXX: optimize by storing fptt and fptags in the static cpu state */
@@ -3514,9 +3137,6 @@ void helper_emms(CPUX86State *env)
 #include "ops_sse.h"
 
 #define SHIFT 1
-#include "ops_sse.h"
-
-#define SHIFT 2
 #include "ops_sse.h"
 
 #endif

@@ -10,8 +10,8 @@
 
 #ifndef BLOCK_LIBRETRO_DISK_H
 #define BLOCK_LIBRETRO_DISK_H
-
 #include "system/blockdev.h"
+
 #include "system/block-backend.h"
 
 /* Requests done, their completions not yet run (fixed owner slots): the
