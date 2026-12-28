@@ -721,6 +721,9 @@ jobs:
           export WINEDEBUG=-all WINEPREFIX=$PWD/.wine
           xvfb-run -a sh -c 'wineboot -u && wine "$TCG_TLB_MEMO_BINARY"'
 
+      - name: Zeroed memory is not in the file
+        run: python3 libretro/tests/check-dll-zeros.py parallel_xbox_libretro.dll
+
       - name: Frame and audio tests
         run: |
           export WINEDEBUG=-all WINEPREFIX=$PWD/.wine

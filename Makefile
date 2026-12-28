@@ -125,8 +125,10 @@ else ifeq ($(platform),win)
    OS_INCFLAGS :=
    OS_CFLAGS   := -DWIN32 -DVK_USE_PLATFORM_WIN32_KHR
    # a section per function overflows COFF's 32767 sections in the larger
-   # files: the big object format has room
-   OS_SECTION_FLAGS := -Wa,-mbig-obj
+   # files: the big object format has room.
+   # No section per variable: GCC puts zeroed ones in .data then, and the
+   # DLL carried 9 MB of zeros (libretro/tests/check-dll-zeros.py)
+   OS_SECTION_FLAGS := -fno-data-sections -Wa,-mbig-obj
    OS_LIBS     := -lws2_32 -liphlpapi -ladvapi32 -luser32 -lgdi32 -lopengl32
    VENDORED_DEPS := 1
 else ifeq ($(platform),osx)
