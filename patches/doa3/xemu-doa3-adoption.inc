@@ -9,7 +9,11 @@
 #ifndef DOA3_ADOPTION_LOOKUP_WORK
 #define DOA3_ADOPTION_LOOKUP_WORK(last) ((void)0)
 #endif
-enum { DOA3_ADOPTION_READ_PAGES = 512, DOA3_ADOPTION_READ_SLOTS = 1024 };
+enum {
+    DOA3_ADOPTION_READ_PAGES = 512,
+    DOA3_ADOPTION_READ_SLOTS = 1024,
+    DOA3_ADOPTION_PAGE_WORDS = 64 /* TARGET_PAGE_SIZE bits */
+};
 typedef struct Doa3AdoptionReadContext {
     unsigned count, last;
     bool failed;
@@ -26,6 +30,8 @@ typedef struct Doa3AdoptionReadContext {
      * records for each was 50 comparisons a read. */
     uint16_t by_guest[DOA3_ADOPTION_READ_SLOTS];
     uint16_t by_host[DOA3_ADOPTION_READ_SLOTS];
+    /* Not NULL: a bit for each byte read, by the page's record */
+    uint64_t (*seen)[DOA3_ADOPTION_PAGE_WORDS];
 } Doa3AdoptionReadContext;
 static unsigned doa3_adoption_slot(uint64_t page)
 {
@@ -75,6 +81,31 @@ static void doa3_adoption_copy(uint8_t *to, const uint8_t *from, unsigned n)
         memcpy(to, from, n);
     }
 }
+/* Where a guest page is, if it is ordinary RAM */
+static bool doa3_adoption_page(uint32_t guest, MemoryRegion **region,
+                               hwaddr *offset, uint8_t **host)
+{
+    hwaddr physical, length = TARGET_PAGE_SIZE;
+    if (virt_to_phys(guest, &physical))
+        return false;
+    MemoryRegion *mr = address_space_translate(
+        &address_space_memory, physical, offset, &length, false,
+        MEMTXATTRS_UNSPECIFIED);
+    if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) || length < TARGET_PAGE_SIZE)
+        return false;
+    *region = mr;
+    *host = (uint8_t *)memory_region_get_ram_ptr(mr) + *offset;
+    return true;
+}
+static void doa3_adoption_mark(uint64_t *seen, unsigned at, unsigned n)
+{
+    while (n) {
+        unsigned bit = at % 64, m = MIN(n, 64 - bit);
+        seen[at / 64] |= (~UINT64_C(0) >> (64 - m)) << bit;
+        at += m;
+        n -= m;
+    }
+}
 /* A page is translated and checked once in a pass: the CPU is stopped for all
  * of it and nothing it writes is a page table. The bytes are read, and their owner told, at every read. */
 static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
@@ -107,20 +138,18 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
         if (i == r->count) {
             if (r->count == DOA3_ADOPTION_READ_PAGES)
                 return doa3_adoption_read_refuse(r);
-            hwaddr physical, offset, length = TARGET_PAGE_SIZE;
-            if (virt_to_phys(guest, &physical))
+            MemoryRegion *mr;
+            hwaddr offset;
+            uint8_t *host;
+            if (!doa3_adoption_page(guest, &mr, &offset, &host))
                 return doa3_adoption_read_refuse(r);
-            MemoryRegion *mr = address_space_translate(
-                &address_space_memory, physical, &offset, &length, false,
-                MEMTXATTRS_UNSPECIFIED);
-            if (!memory_region_is_ram(mr) || memory_region_is_rom(mr) || length < TARGET_PAGE_SIZE)
-                return doa3_adoption_read_refuse(r);
-            uint8_t *host = (uint8_t *)memory_region_get_ram_ptr(mr) + offset;
             if (doa3_adoption_host_seen(r, host))
                 return doa3_adoption_read_refuse(r);
             r->pages[r->count].guest = guest;
             r->pages[r->count].region = mr;
             r->pages[r->count].offset = offset;
+            if (r->seen)
+                memset(r->seen[r->count], 0, sizeof(r->seen[0]));
             r->pages[r->count++].host = host;
             /* (at is the empty slot the search for this page ended on) */
             r->by_guest[at] = r->count;
@@ -134,6 +163,8 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
         lr_dsp_ownership_callback(NULL, r->pages[i].region,
                                   r->pages[i].offset + in, n, false);
         doa3_adoption_copy((uint8_t *)data + done, r->pages[i].host + in, n);
+        if (r->seen)
+            doa3_adoption_mark(r->seen[i], in, n);
         done += n;
     }
     return true;
@@ -259,12 +290,126 @@ static bool doa3_adoption_proposed_sources(Doa3AdoptionPlan *p)
     p->full_overlay = false;
     return valid && !p->failed;
 }
+/* The last clean probe: what it was asked, what it answered, and every byte
+ * it read. A probe is a function of those bytes, and in play they are the
+ * same for tens of frames on end, so the next one compares them instead of
+ * working out some forty owners' plans from them again. The host addresses
+ * are only compared, never read through: the pages may have moved. */
+enum { DOA3_ANSWER_RANGES = 4096, DOA3_ANSWER_BYTES = 192 * 1024 };
+static struct {
+    bool valid, used, sources;
+    unsigned fps, effective_fps, pages;
+    /* Answers that did not last a frame: so many probes go by before the
+     * next one is kept */
+    unsigned pause, rest;
+    struct {
+        uint32_t guest;
+        const uint8_t *host;
+        unsigned ranges; /* the end of the page's in range[] */
+    } page[DOA3_ADOPTION_READ_PAGES];
+    struct {
+        uint16_t at, size;
+    } range[DOA3_ANSWER_RANGES];
+    uint8_t bytes[DOA3_ANSWER_BYTES];
+} doa3_answer;
+static uint64_t doa3_answer_seen[DOA3_ADOPTION_READ_PAGES][DOA3_ADOPTION_PAGE_WORDS];
+
+/* The pages are looked up again and are where they were, so none is another's
+ * alias either; their owner is told of the reads. */
+static bool doa3_answer_holds(void)
+{
+    const uint8_t *was = doa3_answer.bytes;
+    unsigned k = 0;
+    for (unsigned i = 0; i < doa3_answer.pages; i++) {
+        MemoryRegion *mr;
+        hwaddr offset;
+        uint8_t *host;
+        /* The bytes lie scattered over some 350 pages, out of the caches */
+        if (i + 1 < doa3_answer.pages)
+            for (unsigned a = doa3_answer.page[i].ranges;
+                 a < doa3_answer.page[i + 1].ranges; a++)
+                __builtin_prefetch(doa3_answer.page[i + 1].host +
+                                   doa3_answer.range[a].at);
+        if (!doa3_adoption_page(doa3_answer.page[i].guest, &mr, &offset, &host) ||
+            host != doa3_answer.page[i].host)
+            return false;
+        lr_dsp_ownership_callback(NULL, mr, offset, TARGET_PAGE_SIZE, false);
+        for (; k < doa3_answer.page[i].ranges; k++) {
+            unsigned n = doa3_answer.range[k].size;
+            if (memcmp(host + doa3_answer.range[k].at, was, n))
+                return false;
+            was += n;
+        }
+    }
+    return true;
+}
+static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
+                             unsigned effective_fps, bool sources)
+{
+    unsigned k = 0, bytes = 0;
+    doa3_answer.valid = false;
+    for (unsigned i = 0; i < r->count; i++) {
+        const uint64_t *seen = r->seen[i];
+        unsigned at = 0;
+        while (at < TARGET_PAGE_SIZE) {
+            uint64_t w = seen[at / 64] >> (at % 64);
+            unsigned first;
+            if (!w) {
+                at = (at / 64 + 1) * 64;
+                continue;
+            }
+            at += ctz64(w);
+            first = at;
+            while (at < TARGET_PAGE_SIZE) {
+                w = ~seen[at / 64] >> (at % 64);
+                if (w) {
+                    at += ctz64(w);
+                    break;
+                }
+                at = (at / 64 + 1) * 64;
+            }
+            if (k == DOA3_ANSWER_RANGES ||
+                at - first > DOA3_ANSWER_BYTES - bytes)
+                return;
+            doa3_answer.range[k].at = first;
+            doa3_answer.range[k++].size = at - first;
+            memcpy(doa3_answer.bytes + bytes, r->pages[i].host + first,
+                   at - first);
+            bytes += at - first;
+        }
+        doa3_answer.page[i].guest = r->pages[i].guest;
+        doa3_answer.page[i].host = r->pages[i].host;
+        doa3_answer.page[i].ranges = k;
+    }
+    doa3_answer.pages = r->count;
+    doa3_answer.fps = fps;
+    doa3_answer.effective_fps = effective_fps;
+    doa3_answer.sources = sources;
+    doa3_answer.used = false;
+    doa3_answer.valid = true;
+}
 XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
                                                 unsigned *effective_fps)
 {
     LR_DSP_EXTERNAL_GUARD;
     Doa3AdoptionPlan p;
     Doa3AdoptionReadContext reads = { 0 };
+    /* An answer without the sources is one for a game known to have them */
+    if (effective_fps && doa3_answer.valid && doa3_answer.fps == fps &&
+        (doa3_answer.sources || doa3_fps_validated)) {
+        if (doa3_answer_holds()) {
+            doa3_answer.used = true;
+            *effective_fps = doa3_answer.effective_fps;
+            return XEMU_DOA3_ADOPTION_CLEAN;
+        }
+        doa3_answer.valid = false;
+        doa3_answer.pause = doa3_answer.used ? 0 : MIN(2 * doa3_answer.pause + 1, 15);
+        doa3_answer.rest = doa3_answer.pause;
+    }
+    if (doa3_answer.rest)
+        doa3_answer.rest--;
+    else
+        reads.seen = doa3_answer_seen;
     if (!effective_fps ||
         !doa3_adoption_prepare(doa3_adoption_guest_read, &reads, fps, &p))
         return XEMU_DOA3_ADOPTION_REFUSED;
@@ -274,6 +419,8 @@ XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
          (dirty && !doa3_adoption_proposed_sources(&p))))
         return XEMU_DOA3_ADOPTION_REFUSED;
     *effective_fps = p.effective_fps;
+    if (reads.seen && !dirty)
+        doa3_answer_keep(&reads, fps, p.effective_fps, !doa3_fps_validated);
     return dirty ? XEMU_DOA3_ADOPTION_DIRTY : XEMU_DOA3_ADOPTION_CLEAN;
 }
 bool xemu_doa3_classify_domain(unsigned *domain)

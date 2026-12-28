@@ -306,6 +306,7 @@ static void paused_dispatch_tests(void)
     memcpy(before,d->ram_ptr+0x1000+64*128,sizeof(before));
     g_config.audio.vp.num_workers=4;voice_work_init(d);
     test_completion_target=&d->vp.voice_work_dispatch.units_done;
+    test_voices_per_thread=PRODUCTION_VOICES_PER_THREAD;
     int gen=d->vp.voice_work_dispatch.gen;
     for(int frame=0;frame<8;frame++){
         mix_t mix[32][32]={0};
@@ -320,18 +321,29 @@ static void paused_dispatch_tests(void)
         assert(!memcmp(filters,d->vp.filters+64,32*sizeof(*filters)));
         assert(d->regs[NV_PAPU_CVL2D]==0xffff);
     }
-    for(int v=64;v<66;v++)vset(d,v,NV_PAVS_VOICE_PAR_STATE,NV_PAVS_VOICE_PAR_STATE_PAUSED,0);
-    mix_t mix[32][32]={0};mcpx_apu_vp_frame(d,mix);
-    assert(d->vp.voice_work_dispatch.gen!=gen);
-    assert(d->vp.voice_work_dispatch.num_units==2);
-    assert(d->vp.filters[64].gains&&d->vp.filters[64].pitched);
-    assert(d->vp.filters[65].gains&&d->vp.filters[65].pitched);
-    assert(!memcmp(filters+2,d->vp.filters+66,30*sizeof(*filters)));
-    assert(!memcmp(before+2*128,d->ram_ptr+0x1000+66*128,sizeof(before)-2*128));
+    /* Voices for less than two threads: mixed here, no thread is woken. One
+     * more and there are two, with one completion each at most. */
+    for(int n=1;n<=2*PRODUCTION_VOICES_PER_THREAD;n++){
+        int v=63+n;
+        vset(d,v,NV_PAVS_VOICE_PAR_STATE,NV_PAVS_VOICE_PAR_STATE_PAUSED,0);
+        retro_atomic_store_relaxed_int(&test_completion_rmws,0);
+        int generation=retro_atomic_load_acquire_int(&d->vp.voice_work_dispatch.workers[1].generation);
+        mix_t mix[32][32]={0};mcpx_apu_vp_frame(d,mix);
+        bool parallel=n==2*PRODUCTION_VOICES_PER_THREAD;
+        assert((d->vp.voice_work_dispatch.gen!=gen)==parallel);
+        assert((retro_atomic_load_acquire_int(&d->vp.voice_work_dispatch.workers[1].generation)!=generation)==parallel);
+        assert(!retro_atomic_load_acquire_int(&d->vp.voice_work_dispatch.workers[2].generation));
+        assert(!!retro_atomic_load_acquire_int(&test_completion_rmws)==parallel);
+        assert(d->vp.filters[v].gains&&d->vp.filters[v].pitched);
+        assert(!memcmp(filters+n,d->vp.filters+64+n,(32-n)*sizeof(*filters)));
+        assert(!memcmp(before+n*128,d->ram_ptr+0x1000+(64+n)*128,sizeof(before)-n*128));
+        if(parallel)assert(d->vp.voice_work_dispatch.num_units==n);
+    }
+    test_voices_per_thread=1;
     voice_work_finalize(d);test_completion_target=NULL;
     free(d->ram_ptr);free(d);
     free(filters);
-    puts("PASS: eight fully paused frames publish no work; two resumed voices dispatch immediately and preserve paused descriptors");
+    puts("PASS: eight fully paused frames publish no work; resumed voices are mixed at once, on a second thread from its share on, and preserve paused descriptors");
 }
 
 int main(int argc,char**argv)

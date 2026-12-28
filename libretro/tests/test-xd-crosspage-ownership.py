@@ -18,7 +18,7 @@ code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */',bod
 # Reuse the old fixture's independent PHYSICAL-BYTE oracle; specialize inputs,
 # not the production invalidator or its overlap formula, to our exact hot cuts.
 smc=(r/'libretro/tests/test-tb-store-overlap.c').read_text()
-s=(r/'accel/tcg/tb-maint.c').read_text();a=s.index('static void\ntb_invalidate_phys_page_range__locked');b=s.index('\n/*',a+15)
+s=(r/'accel/tcg/tb-maint.c').read_text();a=s.index('static void\ntb_invalidate_phys_page_range__locked');b=s.index('\n/*',a+15);a=s.index('static bool tb_overlaps')
 smc=smc.replace('/* PRODUCTION */',s[a:b])
 smc=smc.replace('for (unsigned second=0; second<2; second++)','for(unsigned hot=0;hot<8;hot++)\n    for (unsigned second=0; second<2; second++)')
 smc=smc.replace('blocks[0]=(TranslationBlock){{0x1ff0,0x9000},32,single?1:8,0};',

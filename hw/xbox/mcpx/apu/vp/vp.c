@@ -2162,6 +2162,8 @@ static bool voice_work_schedule(MCPXAPUState *d)
     return true;
 }
 
+#define VOICES_PER_THREAD 8
+
 static void
 voice_work_dispatch(MCPXAPUState *d,
                     int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
@@ -2171,11 +2173,11 @@ voice_work_dispatch(MCPXAPUState *d,
     if (!vwd->queue_len) {
         return;
     }
-    /* the workers this frame has units for: the emulator thread takes
-     * one, so a frame of one unit runs here, with no worker woken */
-    int wake = 0;
-    if (vwd->num_workers > 1 && voice_work_schedule(d)) {
-        wake = MIN(vwd->num_workers, vwd->num_units) - 1;
+    /* The threads this frame has work for, the emulator's own counted. A
+     * voice is a few microseconds, less than waking a thread for it. */
+    int wake = MIN(vwd->num_workers, vwd->queue_len / VOICES_PER_THREAD) - 1;
+    if (wake > 0) {
+        wake = voice_work_schedule(d) ? MIN(wake, vwd->num_units - 1) : 0;
     }
     if (wake <= 0) {
         /* No wakeup, claims or reduction on a serial frame. The caller has

@@ -82,7 +82,13 @@ monitor = ('static void test_monitor_gain(MCPXAPUState *d, uint16_t previous_gai
            'int channels, const int32_t ear_samples[32][2], int64_t sample_buf[32][2]) {\n'
            'MCPXAPUVoiceFilter *filter=&d->vp.filters[64];\n') + monitor
 driver = (here/'test-vp-threads.c').read_text(encoding='utf-8')
+# The layouts below are mixed on all threads however few voices they have;
+# paused_dispatch_tests() has the core's own number.
+per_thread = re.search(r'^#define VOICES_PER_THREAD (\d+)$', source, re.M).group(1)
 instrumentation = r'''
+#define PRODUCTION_VOICES_PER_THREAD @PER_THREAD@
+static int test_voices_per_thread = 1;
+#define VOICES_PER_THREAD test_voices_per_thread
 /* Count completion publications without changing the production functions. */
 static retro_atomic_int_t *test_completion_target;
 static retro_atomic_int_t test_completion_rmws = RETRO_ATOMIC_INT_INITIALIZER(0);
@@ -95,7 +101,7 @@ static int test_fetch_add(retro_atomic_int_t *p, int value)
 }
 #undef retro_atomic_fetch_add_int
 #define retro_atomic_fetch_add_int(p, v) test_fetch_add((p), (v))
-'''
+'''.replace('@PER_THREAD@', per_thread)
 generated = fixture + instrumentation + table + ''.join(function(n) for n in functions) + reduction + monitor + \
     driver.replace('/* VOICE FRAME */', function('mcpx_apu_vp_frame'))
 env = os.environ.copy()

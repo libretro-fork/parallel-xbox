@@ -42,7 +42,15 @@ physical aliasing between distinct owners. No velocity-grid payload is copied.
 Successful commit converts velocities in place, writes owned scalars/code,
 marks data dirty or invalidates translated code through normal core paths,
 and publishes owner validation last. No fallible planning, mapping or
-allocation follows the first store. Nothing is retained across CPU resume.
+allocation follows the first store. No plan and no map is retained across CPU
+resume.
+
+A clean probe keeps its answer with a copy of every byte it read (some 55 KB
+in 2,000 ranges of 365 pages). The next probe for the same rate translates
+the pages again and compares: a probe is a function of those bytes, so while
+they are the same and where they were the answer is too. The first one that
+differs has everything worked out again. In a fight that is about one frame in
+twenty.
 
 A refusal leaves patch bytes and DOA3 owner keys unchanged. Required read-side
 DSP memory synchronization still uses the existing core bus ownership scope;

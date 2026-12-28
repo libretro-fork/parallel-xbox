@@ -40,6 +40,7 @@ static void fixture_old_cloth_canonical(uint32_t a,uint8_t*b,unsigned n)
 #define TARGET_PAGE_SIZE 4096u
 #define TARGET_PAGE_MASK (~UINT64_C(4095))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define ctz64 __builtin_ctzll
 #define LR_DSP_EXTERNAL_GUARD
 #define MEMTXATTRS_UNSPECIFIED 0
 #define MEMTX_OK 0
@@ -209,6 +210,61 @@ static void counters(void)
         conversions = invalidations = 0;
     fail_read = UINT32_MAX;
     alias_shift = 0;
+    doa3_answer.valid = false; /* what follows is about a whole probe */
+    doa3_answer.rest = 0;
+}
+/* The kept answer: it stands for as long as every byte that was read is what
+ * it was, where it was, and for no longer. */
+static void answer_controls(void)
+{
+ static const struct {uint32_t at;unsigned n;} rd[]={{0x500ffe,4},{0x500010,1},{0x500012,2},{0x50003c,9},{0x50003f,1},{0x500100,300},{0x501000,64},{0x600000,4096},{0x700fff,1}};
+ Doa3AdoptionReadContext r={.seen=doa3_answer_seen};uint8_t b[4096];static uint8_t is[0x1000000];
+ memset(doa3_answer_seen,0xff,sizeof doa3_answer_seen); /* a last one's marks do not stay */
+ counters();for(unsigned i=0;i<length;i++)ram[i]=(uint8_t)(i*7+(i>>12));
+ for(unsigned i=0;i<sizeof rd/sizeof rd[0];i++){assert(doa3_adoption_guest_read(&r,rd[i].at,b,rd[i].n));memset(is+rd[i].at,1,rd[i].n);}
+ doa3_answer_keep(&r,120,120,true);assert(doa3_answer.valid&&doa3_answer.pages==4&&doa3_answer_holds());
+ unsigned fell=0,read=0;
+ for(uint32_t a=0x4ff000;a<0x702000;a++){
+  if(a==0x503000)a=0x5ff000;
+  if(a==0x602000)a=0x6ff000;
+  read+=is[a];ram[a]^=0x10;bool holds=doa3_answer_holds();ram[a]^=0x10;fell+=!holds;assert(holds==!is[a]);
+ }
+ assert(read==fell&&doa3_answer_holds());
+ /* another place, no RAM any more, a short page */
+ counters();doa3_answer.valid=true;alias_map=2;alias_shift=64;assert(!doa3_answer_holds());
+ for(unsigned flags=0;flags<=4;flags=flags?flags*2:1){counters();fail_map=3;bad_flags=flags;assert(!doa3_answer_holds());}
+ /* more than there is room for is not kept */
+ counters();memset(&r,0,sizeof r);r.seen=doa3_answer_seen;
+ for(unsigned i=0;i<=DOA3_ANSWER_RANGES;i++)assert(doa3_adoption_guest_read(&r,0x100000+i*8,b,1));
+ doa3_answer_keep(&r,120,120,true);assert(!doa3_answer.valid);
+ counters();memset(&r,0,sizeof r);r.seen=doa3_answer_seen;
+ for(unsigned i=0;i<=DOA3_ANSWER_BYTES/4096;i++)assert(doa3_adoption_guest_read(&r,0x100000+i*4096,b,4096));
+ doa3_answer_keep(&r,120,120,true);assert(!doa3_answer.valid);
+ counters();memset(ram,0,length);
+ printf("PASS kept answer: %u of %u read bytes end it, none of their neighbours\n",fell,read);
+}
+/* On the game's own RAM: with a byte changed that the probe read, the probe
+ * says what a probe with no answer kept says; without, it reads nothing anew. */
+static void answer_actual(void)
+{
+ unsigned effective,bare,changed=0;
+ counters();XemuDoa3AdoptionStatus was=xemu_doa3_probe_adoption(120,&effective);
+ if(was!=XEMU_DOA3_ADOPTION_CLEAN){printf("PASS kept answer: the capture is not a clean one\n");return;}
+ assert(doa3_answer.valid&&!doa3_answer.used);
+ assert(xemu_doa3_probe_adoption(120,&bare)==was&&bare==effective&&doa3_answer.used);
+ unsigned ranges=doa3_answer.page[doa3_answer.pages-1].ranges;
+ for(unsigned n=0;n<ranges;n+=7){
+  counters();assert(xemu_doa3_probe_adoption(120,&effective)==XEMU_DOA3_ADOPTION_CLEAN&&doa3_answer.valid);
+  unsigned page=0;while(doa3_answer.page[page].ranges<=n)page++;
+  uint8_t *at=(uint8_t*)doa3_answer.page[page].host+doa3_answer.range[n].at;
+  *at^=1u<<(n%8);
+  XemuDoa3AdoptionStatus kept=xemu_doa3_probe_adoption(120,&effective);
+  counters();XemuDoa3AdoptionStatus fresh=xemu_doa3_probe_adoption(120,&bare);
+  *at^=1u<<(n%8);
+  assert(kept==fresh&&(kept==XEMU_DOA3_ADOPTION_REFUSED||effective==bare));changed+=fresh!=was;
+ }
+ counters();
+ printf("PASS kept answer on the capture: %u ranges, %u changes tried ended the clean state, none was missed\n",ranges,changed);
 }
 static void read_lookup_controls(void)
 {
@@ -269,6 +325,7 @@ static void basic(void)
     ram = calloc(1, length);
     assert(ram);
     read_lookup_controls();
+    answer_controls();
     memset(ram,0,length);
     Doa3AdoptionPlan p = { .read = doa3_cloth_guest_read };
     uint8_t one = 1, zero = 0;
@@ -1290,6 +1347,11 @@ static void actual(const char *path)
     assert(fread(ram, 1, length, f) == length);
     fclose(f);
     virtual_pages = true;
+    for (unsigned known = 0; known < 2; known++) {
+        doa3_fps_validated = known;
+        answer_actual();
+    }
+    doa3_fps_validated = false;
 #ifdef DOA3_FX_AGGREGATE_ONLY
     fixture_retained_cloth();fixture_retained_iron();fixture_retained_blink();
     fx_immutable_staging();free(ram);return;

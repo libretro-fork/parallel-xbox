@@ -6,6 +6,7 @@ repo = Path(sys.argv[1]).resolve()
 s = Path(os.environ.get('TB_STORE_SOURCE', repo / 'accel/tcg/tb-maint.c')).read_text()
 a = s.index('static void\ntb_invalidate_phys_page_range__locked')
 b = s.index('\n/*', a + 15)
+a = s.index('static bool tb_overlaps')
 code = Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */', s[a:b])
 with tempfile.TemporaryDirectory(prefix='tb-store-', dir=repo.parent) as d:
     p = Path(d)

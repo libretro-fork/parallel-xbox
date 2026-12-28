@@ -15,7 +15,7 @@ typedef uint64_t tb_page_addr_t;
 typedef unsigned PageForEachNext;
 typedef struct TranslationBlock { uint64_t page[2]; unsigned size, cflags, id; } TranslationBlock;
 typedef struct { struct { struct { bool precise_smc; } *tcg_ops; } *cc; unsigned cflags_next_tb; } CPUState;
-typedef struct { unsigned first_tb; } PageDesc;
+typedef struct { unsigned first_tb, credit; } PageDesc;
 struct page_collection { unsigned unused; };
 static TranslationBlock blocks[3], *running;
 static unsigned page_link[3], invalid, restored, unlocked, unprotected;
@@ -26,8 +26,8 @@ static void tcg_flush_jmp_cache(CPUState *c) { flushes++; }
 static PageDesc *active_page;
 static jmp_buf exit_env;
 static TranslationBlock *tcg_tb_lookup(uintptr_t ra) { return running; }
-static uint64_t tb_page_addr0(TranslationBlock *t) { return t->page[0]; }
-static uint64_t tb_page_addr1(TranslationBlock *t) { return t->page[1]; }
+static uint64_t tb_page_addr0(const TranslationBlock *t) { return t->page[0]; }
+static uint64_t tb_page_addr1(const TranslationBlock *t) { return t->page[1]; }
 static unsigned tb_cflags(TranslationBlock *t) { return t->cflags; }
 static unsigned curr_cflags(CPUState *c) { return 512; }
 static void cpu_restore_state_from_tb(CPUState *c, TranslationBlock *t, uintptr_t ra) { restored++; }
@@ -84,7 +84,7 @@ int main(void)
             if(!precise||hit) expected|=1u<<j;
         }
         bool restart=precise && (expected&(1u<<running->id)) && running->cflags!=1;
-        PageDesc pd={3}; active_page=&pd;
+        PageDesc pd={3,0}; active_page=&pd;
         invalid=restored=unlocked=unprotected=flushes=0;cpu.cflags_next_tb=0;
         run(context,&pages,&pd,page+off,width,ra);
         assert(invalid==expected);
@@ -93,6 +93,33 @@ int main(void)
         assert(unprotected==(expected==7));
         assert(cpu.cflags_next_tb==(restart?(1|CF_NOIRQ|512):0));
         cases++;
+    }
+    /* A page whose code runs between stores to its data: emptied at first,
+     * then it keeps its code. A block of it is run after each store. */
+    {
+        PageDesc pd={0,0}; active_page=&pd;
+        unsigned stores=4*EMPTIED_KEEP, emptied=0, turns=0; bool kept=false;
+        running=&(TranslationBlock){{0x5000,UINT64_MAX},64,8,3};
+        tcg_ops.precise_smc=true;
+        blocks[0]=(TranslationBlock){{0x1010,UINT64_MAX},16,8,0};
+        blocks[1]=(TranslationBlock){{0x1040,UINT64_MAX},16,8,1};
+        blocks[2]=(TranslationBlock){{0x1080,UINT64_MAX},64,8,2};
+        page_link[0]=0;
+#define STORE(at,ra) (pd.first_tb=3,invalid=unprotected=flushes=0,run(&cpu,&pages,&pd,at,4,ra))
+        for(unsigned i=0;i<stores;i++) {
+            STORE(0x1800,1);
+            assert(invalid==0||invalid==7);
+            assert(unprotected==(invalid==7));
+            emptied+=invalid==7; turns+=kept!=(invalid==0); kept=invalid==0;
+        }
+        assert(emptied<stores/50 && turns>=4);
+        /* a store into its code, wherever it stands: the page goes whole */
+        do STORE(0x1800,1); while(invalid);
+        STORE(0x1084,1); assert(invalid==7 && !pd.credit);
+        /* and so it does for a device */
+        do STORE(0x1800,1); while(invalid);
+        STORE(0x1800,0); assert(invalid==7);
+        printf("PASS: of %u stores beside running code %u emptied its page\n",stores,emptied);
     }
     printf("PASS: %u physical store cases (adjacent data, real SMC, two-page aliases, external/DMA, precise-SMC disabled)\n",cases);
     return 0;

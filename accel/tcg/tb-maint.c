@@ -107,6 +107,8 @@ struct PageDesc {
     QemuSpin lock;
     /* list of TBs intersecting this ram page */
     uintptr_t first_tb;
+    /* what emptying the page has cost, in stores: page_keeps_code() */
+    unsigned credit;
 };
 
 void page_table_config_init(void)
@@ -953,6 +955,61 @@ TranslationBlock *tb_link_page(TranslationBlock *tb)
     return tb;
 }
 
+/* Whether [@start;@last] touches the bytes of @tb on the page that links it
+ * by its slot @n. The second page need not be adjacent to the first. */
+static bool tb_overlaps(const TranslationBlock *tb, unsigned n,
+                        tb_page_addr_t start, tb_page_addr_t last)
+{
+    tb_page_addr_t tb_start = tb_page_addr0(tb);
+    tb_page_addr_t tb_last = tb_start + tb->size - 1;
+
+    if (n == 0) {
+        tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
+    } else {
+        tb_start = tb_page_addr1(tb);
+        tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
+    }
+    return !(tb_last < start || tb_start > last);
+}
+
+/*
+ * A store from another page empties a page of its code, so that the stores
+ * after it are plain ones. Where data that is written all the time shares a
+ * page with code that runs all the time, that is a fault, a translation and
+ * two changes of protection each time. So the page pays in for each time it
+ * is emptied by a store that hit no code, and once it has paid enough it
+ * keeps its code, for as many slow stores as that was worth.
+ */
+#define EMPTIED_COST 128
+#define EMPTIED_KEEP (16 * EMPTIED_COST)
+
+static bool page_keeps_code(PageDesc *p, tb_page_addr_t start,
+                            tb_page_addr_t last)
+{
+    TranslationBlock *tb;
+    PageForEachNext n;
+
+    PAGE_FOR_EACH_TB(start, last, p, tb, n) {
+        if (tb_overlaps(tb, n, start, last)) {
+            p->credit = 0;
+            return false;
+        }
+    }
+    if (p->credit >= EMPTIED_KEEP) {
+        /* above it the page keeps its code, one store at a time */
+        if (--p->credit >= EMPTIED_KEEP) {
+            return true;
+        }
+        p->credit = 0;
+        return false;
+    }
+    p->credit += EMPTIED_COST;
+    if (p->credit >= EMPTIED_KEEP) {
+        p->credit = 2 * EMPTIED_KEEP;
+    }
+    return false;
+}
+
 /*
  * @p must be non-NULL.
  * Call with all @pages locked.
@@ -991,22 +1048,15 @@ tb_invalidate_phys_page_range__locked(CPUState *cpu,
                      (tb_page_addr1(current_tb) == -1 ||
                       (tb_page_addr1(current_tb) & TARGET_PAGE_MASK) != page);
     }
+    if (whole_page && retaddr && p->first_tb &&
+        page_keeps_code(p, start, last)) {
+        return;
+    }
 
     PAGE_FOR_EACH_TB(start, last, p, tb, n) {
         bool overlaps = whole_page;
         if (!whole_page) {
-            tb_page_addr_t tb_start = tb_page_addr0(tb);
-            tb_page_addr_t tb_last = tb_start + tb->size - 1;
-
-            /* n identifies which physical page links this TB into the list;
-             * its second page need not be adjacent to its first page. */
-            if (n == 0) {
-                tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
-            } else {
-                tb_start = tb_page_addr1(tb);
-                tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
-            }
-            overlaps = !(tb_last < start || tb_start > last);
+            overlaps = tb_overlaps(tb, n, start, last);
         }
         if (overlaps) {
             if (unlikely(current_tb == tb) &&

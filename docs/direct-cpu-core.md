@@ -62,6 +62,15 @@ that instruction, which a one-instruction TCG block runs. An instruction
 that does this three times (a device access: once) has its block left to
 TCG from then on.
 
+A store from another page to a page with translated code empties the page of
+it, under both cores, so that the stores after it are plain ones. Dead or
+Alive 3 has a few instructions of code in pages of data it writes some twenty
+times a frame, and each time was a fault, a translation and two changes of
+protection. Such a page keeps its code once it was emptied 16 times by stores
+that hit none of it, for the next 2,048 of them (`page_keeps_code()`,
+`accel/tcg/tb-maint.c`); each goes the soft TLB's slow way. A store that does
+hit code empties the page as ever.
+
 A fault costs microseconds where the soft TLB's refill costs a fraction
 of one, so the mirror's pages are not dropped when the soft TLB's entries
 are, unless they have to be:

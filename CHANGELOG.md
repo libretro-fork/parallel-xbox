@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The emulated CPU's thread works about 30% less in a Dead or Alive 3 fight at Unlocked FPS 120, with every renderer. Three things did it:
+  - Audio: the voices are mixed on the emulator's own thread until there are 16 of them. A game plays two or three at most times, a few microseconds of work, and waking a Voice Processor Thread for it 1,500 times a second cost several times that.
+  - Code that shares a page with data the game writes all the time is no longer thrown away and translated again at each write, twenty times a frame. That was a fault and two changes of memory protection each.
+  - Dead or Alive 3, Unlocked FPS: the check every frame that the patch still fits the game compares what it read the last time instead of working everything out again.
 - The parts of QEMU that no Xbox has are out: of the processor everything after the Pentium III (AVX, x86-64, virtualisation, x2APIC), PCI Express, IOMMUs, memory hotplug, other accelerators, plugins and debuggers, option parsing and JSON, and what only served those. That is over 100,000 lines and about 400 of QEMU's files, and a megabyte of the core. The processor's identification is a fixed Pentium III's, as it was in effect. Savestates of older versions load, and a test keeps their sections as they are.
 - Tests: the texture quality scenarios count the guest's frames, not the frontend's. On a busy machine with a software GPU the guest is behind at 4x, and the test looked before the picture was there.
 - Tests: the harness for Direct3D 12 no longer crashes in one run of thirty. vkd3d can leave a queue asleep that waits for another's fence; after ten seconds the harness let go of memory that was still to be written. It wakes the queue now, and a frame of the core's that does not come fails the run.
