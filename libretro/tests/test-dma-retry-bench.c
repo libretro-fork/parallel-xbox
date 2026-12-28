@@ -19,9 +19,6 @@
 #include <errno.h>
 #include <inttypes.h>
 #define trace_reentrant_aio(...) ((void)0)
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
-#define LR_DSP_FENCE_POLL 1
-static void lr_dsp_ownership_fence(unsigned reason){(void)reason;}
 typedef struct AioContext AioContext;
 typedef struct QEMUBH QEMUBH;
 typedef void QEMUBHFunc(void *);

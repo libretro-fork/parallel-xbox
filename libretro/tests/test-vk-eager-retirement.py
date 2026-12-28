@@ -31,6 +31,5 @@ with tempfile.TemporaryDirectory(prefix='vk-eager-retirement-',dir=root.parent) 
  run(code)
  if has_objects and not os.environ.get('VK_EAGER_SKIP_RUN'):
   omitted=code.replace('    pgraph_vk_shader_objects_retire(r);','    /* omitted SO retirement */')
-  moved=code.replace('    pgraph_vk_shader_objects_retire(r);','    /* moved SO retirement */',1).replace('    lr_gpu_ram_drop((uintptr_t)r->slot_main[slot]);','    pgraph_vk_shader_objects_retire(r);\n    lr_gpu_ram_drop((uintptr_t)r->slot_main[slot]);',1)
-  for name,mutant in [('SO retirement omitted',omitted),('SO retirement before command drops',moved)]:
+  for name,mutant in [('SO retirement omitted',omitted)]:
    assert mutant!=code;run(mutant,True);print('Required retirement fault rejected:',name)

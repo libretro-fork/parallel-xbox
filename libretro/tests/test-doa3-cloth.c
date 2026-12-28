@@ -26,9 +26,6 @@ static uint8_t ordinary[0xd00000];
 static uint8_t *ram = ordinary;
 static size_t ram_size = sizeof(ordinary);
 static unsigned dirty_writes, write_maps, read_maps;
-static unsigned guard_depth;
-static unsigned ownership_reads, ownership_writes;
-static bool last_map_write, read_notified, write_notified;
 static int failed_write = -1;
 static uint32_t bad_page = UINT32_MAX;
 static unsigned bad_kind;
@@ -71,8 +68,6 @@ static MemoryRegion *address_space_translate(int *space, hwaddr physical,
                                              bool write, int attrs)
 {
     assert(physical < ram_size);
-    last_map_write = write;
-    read_notified = false;
     *length = MIN(*length, ram_size - physical);
     *offset = physical;
     if (write) {
@@ -103,7 +98,6 @@ static bool memory_region_is_rom(MemoryRegion *r)
 static void *memory_region_get_ram_ptr(MemoryRegion *r)
 {
     assert(r->ram && !r->rom && !r->device);
-    assert(guard_depth && (last_map_write || read_notified));
     return ram;
 }
 static void memory_region_set_dirty(MemoryRegion *r, hwaddr offset,
@@ -111,35 +105,7 @@ static void memory_region_set_dirty(MemoryRegion *r, hwaddr offset,
 {
     assert(r->ram && !r->rom && !r->device && size == 20 &&
            offset + size <= ram_size);
-    assert(write_notified);
-    write_notified = false;
     dirty_writes++;
-}
-static unsigned cloth_enter(void)
-{
-    guard_depth++;
-    return 1;
-}
-static void cloth_leave(unsigned *token)
-{
-    assert(*token && guard_depth);
-    guard_depth--;
-}
-#define LR_DSP_EXTERNAL_GUARD                                            \
-    unsigned cloth_guard __attribute__((cleanup(cloth_leave), unused)) = \
-        cloth_enter()
-static void lr_dsp_ownership_callback(void *opaque, MemoryRegion *region,
-                                      hwaddr offset, unsigned size, bool write)
-{
-    assert(guard_depth && region->ram && !region->rom && !region->device);
-    assert(size && offset + size <= ram_size);
-    if (write) {
-        ownership_writes++;
-        write_notified = true;
-    } else {
-        ownership_reads++;
-        read_notified = true;
-    }
 }
 /* PRODUCTION */
 static void store(uint32_t va, uint32_t value)
@@ -151,8 +117,7 @@ static void store(uint32_t va, uint32_t value)
 }
 static uint32_t word(uint32_t va)
 {
-    LR_DSP_EXTERNAL_GUARD;
-    uint8_t b[4];
+    uint8_t b[4] = { 0 };
     assert(doa3_cloth_guest_read(NULL, va, b, 4));
     return doa3_fps_u32(b);
 }
@@ -204,7 +169,6 @@ static void reset(unsigned row)
     bad_kind = 0;
     failed_write = -1;
     geometry_calls = dirty_writes = write_maps = read_maps = 0;
-    ownership_reads = ownership_writes = 0;
     trust_geometry = true;
     doa3_fps_validated = true;
     model(0, 0x610000, row);
@@ -260,7 +224,6 @@ static void load_private(const char *path)
     alias_page = partial_write_alias = false;
     short_write = false;
     geometry_calls = dirty_writes = write_maps = read_maps = 0;
-    ownership_reads = ownership_writes = 0;
 }
 int main(int argc, char **argv)
 {
@@ -403,7 +366,6 @@ int main(int argc, char **argv)
     cases++;
     /* RAM-only reads split across different virtual pages, never MMIO. */
     {
-        LR_DSP_EXTERNAL_GUARD;
         reset(0);
         for (unsigned i = 0; i < 96; i++)
             ram[0x62fff0 + i] = (uint8_t)(i * 7);
@@ -431,7 +393,6 @@ int main(int argc, char **argv)
     if (argc == 2) {
         load_private(argv[1]);
         {
-            LR_DSP_EXTERNAL_GUARD;
             assert(doa3_cloth_supported(doa3_cloth_guest_read, NULL));
             Doa3ClothPlan p;
             assert(doa3_cloth_plan(doa3_cloth_guest_read, NULL, 90, &p) &&
@@ -470,7 +431,6 @@ int main(int argc, char **argv)
         puts("Private slot9: actual solver and immutable gi geometry guards, "
              "exact 90/120/OFF words and relocated cross-page anchors PASS");
     }
-    assert(!guard_depth);
     printf("DOA3 cloth: %u bounded lifecycle/mapping/identity classes, exact "
            "response oracle, shared owners, OFF re-link maintenance and "
            "RAM-only cross-page reads PASS\n",

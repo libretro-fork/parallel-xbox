@@ -11,7 +11,6 @@
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define g_assert(x) assert(x)
 #define g_assert_not_reached() assert(!"unexpected range")
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
 typedef uint64_t hwaddr;
 typedef int MemTxResult;
 #define MEMTX_OK 0
@@ -58,8 +57,6 @@ static void memory_region_set_dirty(MemoryRegion *r, hwaddr offset, unsigned n)
 {
     assert(!"follow patch must invalidate code through address-space stores");
 }
-static void lr_dsp_ownership_callback(void *p, MemoryRegion *r, hwaddr a,
-                                      hwaddr n, bool write) {}
 static MemTxResult address_space_write(int *space, hwaddr physical, int attrs,
                                        const void *data, unsigned size)
 {

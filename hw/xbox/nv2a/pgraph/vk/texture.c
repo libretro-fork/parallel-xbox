@@ -32,7 +32,6 @@
 #include "data/segaboot_logo.rgba.h"
 #include "qemu/lru.h"
 #include "renderer.h"
-#include "libretro/dsp-ownership.h"
 #include "hw/xbox/nv2a/pgraph/vram-ranges.h"
 #include "ui/xemu-settings.h"
 
@@ -944,7 +943,6 @@ static void upload_texture_image(PGRAPHState *pg, int texture_idx,
                             level_idx, level->width, level->height,
                             level->depth, level->offset);
             if (level->source == LEVEL_VRAM) {
-                lr_gpu_ram_claim((uintptr_t)cmd, level->offset, level->size);
                 vram_begin = vram_end ? MIN(vram_begin, level->offset) :
                                         level->offset;
                 vram_end = MAX(vram_end, level->offset + level->size);

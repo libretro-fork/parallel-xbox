@@ -22,8 +22,8 @@ with tempfile.TemporaryDirectory(prefix='packed-swizzle-') as tmp:
  subprocess.run([str(exe)],env=env,check=True,timeout=60)
 
 if '--gpu' in sys.argv[3:]:
- compute=(r/(b+'surface-compute.c')).read_text().replace('#include "hw/xbox/nv2a/pgraph/pgraph.h"','').replace('#include "renderer.h"','').replace('#include "compute-dispatch.h"','#include "hw/xbox/nv2a/pgraph/vk/compute-dispatch.h"').replace('#include "libretro/dsp-ownership.h"','')
- unswizzle=(r/(b+'unswizzle.c')).read_text().replace('#include "hw/xbox/nv2a/nv2a_int.h"','').replace('#include "renderer.h"','').replace('#include "compute-dispatch.h"','#include "hw/xbox/nv2a/pgraph/vk/compute-dispatch.h"').replace('#include "libretro/dsp-ownership.h"','')
+ compute=(r/(b+'surface-compute.c')).read_text().replace('#include "hw/xbox/nv2a/pgraph/pgraph.h"','').replace('#include "renderer.h"','').replace('#include "compute-dispatch.h"','#include "hw/xbox/nv2a/pgraph/vk/compute-dispatch.h"')
+ unswizzle=(r/(b+'unswizzle.c')).read_text().replace('#include "hw/xbox/nv2a/nv2a_int.h"','').replace('#include "renderer.h"','').replace('#include "compute-dispatch.h"','#include "hw/xbox/nv2a/pgraph/vk/compute-dispatch.h"')
  pack=[]
  for name in ['depth_stencil_plane_size','packed_readback_to_host_barrier','pack_depth_readback']:
   src=(r/(b+'surface.c')).read_text();m=re.search(r'^static (?:void|VkBuffer|VkDeviceSize) '+name+r'\(',src,re.M);a=m.start();end=src.index('{',a)+1;depth=1

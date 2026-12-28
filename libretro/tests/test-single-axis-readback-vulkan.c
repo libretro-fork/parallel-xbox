@@ -45,8 +45,7 @@ static VkCommandBuffer command;
 static VkQueue queue;
 static VkFence fence;
 static VkDeviceMemory scratch_memory;
-static unsigned claims, waits, batch_adds;
-static VkDeviceSize claimed_bytes;
+static unsigned waits, batch_adds;
 
 static VkDeviceMemory allocate(VkMemoryRequirements requirements, VkMemoryPropertyFlags flags)
 {
@@ -166,8 +165,6 @@ static void submit_and_wait(void)
 }
 static void pgraph_vk_end_single_time_commands(PGRAPHState *p,VkCommandBuffer c)
 {(void)p;assert(c==command);submit_and_wait();waits++;}
-static void lr_gpu_ram_claim(uintptr_t c,uint64_t addr,VkDeviceSize bytes)
-{assert(c==(uintptr_t)command&&addr==65536);claims++;claimed_bytes=bytes;}
 /* PRODUCTION */
 
 int main(void)
@@ -248,11 +245,11 @@ int main(void)
             VkBufferImageCopy region={.imageSubresource={aspect,0,0,1},.imageExtent={w*scale,h*scale,1}};
             vkCmdCopyBufferToImage(command,host,s.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region);
             pgraph_vk_transition_image_layout(&d.pgraph,command,s.image,formats[f],VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,pgraph_vk_surface_base_layout(&s));
-            submit_and_wait();claims=waits=batch_adds=copy_barriers=0;expected_copy_size=span;
+            submit_and_wait();waits=batch_adds=copy_barriers=0;expected_copy_size=span;
             bool done=download_surface_to_buffer(&d,&s,mapped+65536);
             assert(done==!batch&&waits==!batch&&batch_adds==batch);
             if(batch){readback_to_host_barrier(command);submit_and_wait();waits++;}
-            assert(claims==1&&waits==1&&claimed_bytes==span&&copy_barriers==1);
+            assert(waits==1&&copy_barriers==1);
             for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++)for(unsigned b=0;b<bpp;b++)
                 assert(mapped[65536+y*pitch+x*bpp+b]==(unsigned char)(x*37+y*71+b*53+gen*109));
             for(unsigned guard=0;guard<16;guard++)assert(mapped[65520+guard]==0xcd&&mapped[65536+span+guard]==0xcd);

@@ -45,9 +45,6 @@ static void error_setg(Error **e, const char *t)
     abort();
 }
 static void mcpx_apu_dsp_post_silence(MCPXAPUState *);
-static unsigned fences;
-static int16_t *old_lend;
-static void lr_dsp_ownership_quiesce(void);
 static void dsp_set_engine(DSPState *d, bool engine)
 {
     d->engine = engine;
@@ -62,14 +59,6 @@ static void mcpx_apu_dsp_post_silence(MCPXAPUState *d)
 {
     (void)d;
     mcpx_apu_monitor_push_silence();
-}
-static void lr_dsp_ownership_quiesce(void)
-{
-    if (old_lend) {
-        mcpx_apu_monitor_end_stream(old_lend, 256);
-        old_lend = NULL;
-    }
-    fences++;
 }
 /* SELECTION */
 /* CONSTANTS */
@@ -204,31 +193,29 @@ static void drain(void)
 }
 static void select_source(MCPXAPUState *d, MCPXAudioSource aci)
 {
-    MCPXAudioSource previous = mcpx_apu_monitor_aci_active();
     libretro_audio_request_aci(aci);
-    unsigned before = fences;
     mcpx_apu_update_dsp_preference(d);
-    CHECK(previous == aci || fences > before);
     CHECK(mcpx_apu_monitor_aci_active() == aci);
     CHECK(d->monitor.point == (aci ? MCPX_APU_DEBUG_MON_AC97 :
                                g_config.audio.use_dsp ?
                                      MCPX_APU_DEBUG_MON_GP_OR_EP :
                                      MCPX_APU_DEBUG_MON_VP));
 }
-static void ownership_tests(MCPXAPUState *d)
+static void source_change_tests(MCPXAPUState *d)
 {
     g_config.audio.use_dsp = g_config.audio.use_dsp_jit = true;
     libretro_audio_request_aci(false);
     mcpx_apu_update_dsp_preference(d);
     drain();
-    old_lend = mcpx_apu_monitor_begin_ahead(256);
+    int16_t *old_lend = mcpx_apu_monitor_begin_ahead(256);
     CHECK(old_lend);
     for (unsigned i = 0; i < 512; i++)
         old_lend[i] = 12345;
+    mcpx_apu_monitor_end_stream(old_lend, 256);
     libretro_audio_request_aci(true);
-    CHECK(!mcpx_apu_monitor_aci_active() && old_lend);
+    CHECK(!mcpx_apu_monitor_aci_active());
     mcpx_apu_update_dsp_preference(d);
-    CHECK(!old_lend && mcpx_apu_monitor_aci_active());
+    CHECK(mcpx_apu_monitor_aci_active());
     const int16_t *fresh;
     CHECK(libretro_audio_read_begin(&fresh) == 64);
     for (unsigned i = 0; i < 128; i++)
@@ -524,7 +511,7 @@ int main(void)
     Error *e = NULL;
     mcpx_apu_monitor_init(&d, &e);
     CHECK(!e);
-    ownership_tests(&d);
+    source_change_tests(&d);
     payload_and_clock_tests(&d);
     short_ring_payload_tests(&d);
     policy_tests(&d);

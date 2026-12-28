@@ -497,7 +497,6 @@ AddressSpace *cpu_get_address_space(CPUState *cpu, int asidx)
     return cpu->cpu_ases[asidx].as;
 }
 
-#include "libretro/dsp-ownership.h"
 
 /* Work in offsets from the overlap start: an empty access must not become
  * addr - 1, and callback lengths must describe only the actual overlap. */
@@ -512,10 +511,6 @@ static inline bool access_callback_address_matches(MemAccessCallback *cb,
         return false;
     }
     hwaddr bytes = MIN(len - access_skip, cb->len - watch_skip);
-    if (cb->func == lr_dsp_ownership_callback &&
-        !lr_dsp_ownership_match(cb->mr, watch_skip, bytes)) {
-        return false;
-    }
     if (hit_addr) *hit_addr = start;
     if (hit_len) *hit_len = bytes;
     return true;
@@ -610,11 +605,7 @@ void mem_access_callback_xd_unmap(CPUState *cpu)
 
     RCU_READ_LOCK_GUARD();
     QTAILQ_FOREACH_RCU(cb, &cpu->mem_access_callbacks, entry) {
-        /* (the DSP's is all of RAM, and watches the pages
-         * lr_dsp_tlb_watched() says: the pages shown are asked that) */
-        if (cb->func != lr_dsp_ownership_callback) {
-            xd_tlb_watch_changed(qemu_map_ram_ptr(NULL, cb->addr), cb->len);
-        }
+        xd_tlb_watch_changed(qemu_map_ram_ptr(NULL, cb->addr), cb->len);
     }
 #endif
 }
@@ -631,7 +622,6 @@ void mem_check_access_callback_vaddr(CPUState *cpu,
 void mem_check_access_callback_ramaddr(CPUState *cpu,
                                        hwaddr ram_addr, vaddr len, int flags)
 {
-    LR_DSP_EXTERNAL_GUARD;
     RCU_READ_LOCK_GUARD();
     MemAccessCallback *cb;
     QTAILQ_FOREACH_RCU(cb, &cpu->mem_access_callbacks, entry) {
@@ -1993,7 +1983,6 @@ static MemTxResult flatview_write_continue_step(MemTxAttrs attrs,
                                                 hwaddr len, hwaddr mr_addr,
                                                 hwaddr *l, MemoryRegion *mr)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!flatview_access_allowed(mr, attrs, mr_addr, *l)) {
         return MEMTX_ACCESS_ERROR;
     }
@@ -2031,7 +2020,6 @@ static MemTxResult flatview_write_continue_step(MemTxAttrs attrs,
         /* RAM case */
         uint8_t *ram_ptr = qemu_ram_ptr_length(mr->ram_block, mr_addr, l);
 
-        lr_dsp_ownership_ram(memory_region_get_ram_addr(mr)+mr_addr,*l);
         memmove(ram_ptr, buf, *l);
         invalidate_and_set_dirty(mr, mr_addr, *l);
 
@@ -2094,7 +2082,6 @@ static MemTxResult flatview_read_continue_step(MemTxAttrs attrs, uint8_t *buf,
                                                hwaddr *l,
                                                MemoryRegion *mr)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!flatview_access_allowed(mr, attrs, mr_addr, *l)) {
         return MEMTX_ACCESS_ERROR;
     }
@@ -2129,7 +2116,6 @@ static MemTxResult flatview_read_continue_step(MemTxAttrs attrs, uint8_t *buf,
         /* RAM case */
         uint8_t *ram_ptr = qemu_ram_ptr_length(mr->ram_block, mr_addr, l);
 
-        lr_dsp_ownership_read(memory_region_get_ram_addr(mr)+mr_addr,*l);
         memcpy(buf, ram_ptr, *l);
 
         return MEMTX_OK;
@@ -2318,8 +2304,6 @@ static void address_space_notify_map_clients_owner(void *opaque)
         void *arg = client->opaque;
 
         address_space_unregister_map_client_do(client);
-        LR_DSP_EXTERNAL_GUARD;
-        lr_dsp_ownership_fence(LR_DSP_FENCE_POLL);
         callback(arg); /* may free/re-register client or dispatch recursively */
     }
 }
@@ -2514,8 +2498,6 @@ static void *address_space_map_internal(AddressSpace *as,
         *plen = 0;
         return NULL;
     }
-    /* Hold the lifetime, not merely the mapping callback. */
-    lr_dsp_bus_borrow();
     /* Direct DMA must observe the same GPU/CPU ownership transitions as
      * flatview_read/write before the caller accesses the borrowed RAM.
      * Unmap's dirty tracking is too late to settle an old GPU writeback. */
@@ -2554,7 +2536,6 @@ void address_space_unmap(AddressSpace *as, void *buffer, hwaddr len,
         if (is_write) {
             invalidate_and_set_dirty(mr, addr1, access_len);
         }
-        lr_dsp_bus_return();
         memory_region_unref(mr);
         return;
     }

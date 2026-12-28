@@ -34,7 +34,6 @@ faults = {
  "wrong-payload-address": ("playback_payload(s, index, r->bd.addr, temp);", "playback_payload(s, index, r->bd.addr + temp, temp);", "p[i*2+ch]==expected"),
  "queue-full-stalls-guest": ("if (frames && !out) {", "if (frames && !out) { s->bm_regs[index].picb += bytes / 2;", "!memory.payloads&&s.bm_regs[PO_INDEX].picb==2752"),
  "second-producer": ("int16_t *mcpx_apu_monitor_begin(size_t frames)\n{\n    if (mcpx_apu_monitor_aci_active()) return NULL;", "int16_t *mcpx_apu_monitor_begin(size_t frames)\n{", "!mcpx_apu_monitor_begin(32)&&!mcpx_apu_monitor_begin_ahead(256)"),
- "unfenced-handoff": ("    lr_dsp_ownership_quiesce();", "    (void)lr_dsp_ownership_quiesce;", "!old_lend&&mcpx_apu_monitor_aci_active()"),
  "retained-old-source": ("if (apu_queue_ready) apu_queue_reset();", "/* omitted source reset */", "libretro_audio_read_begin(&fresh)==64"),
  "missing-host-gain": ("samples[i] = mcpx_apu_monitor_scale_s16(samples[i], gain);", "samples[i] = samples[i];", "!p[i]"),
  "DSP-credit-on-ACI": ("    /* ACI has its own source clock; it must not earn DSP engine-frame credit. */", "    apu_ahead += frames / NUM_SAMPLES_PER_FRAME;", "!apu_ahead"),
@@ -44,7 +43,6 @@ faults = {
 options=(root/'ui/libretro_core_options.h').read_text()
 assert '"xemu_audio_source"' in options and '{ "apu", "APU (Default)" }' in options
 assert 'libretro_audio_request_aci(opt_audio_source);' in (root/'ui/libretro.c').read_text()
-assert 'lr_dsp_register_guarded_timer(po_tick);' in aci
 assert 'mcpx_apu_update_dsp_preference(d);' in function((root/'hw/xbox/mcpx/apu/apu.c').read_text(),'apu_step')
 print('ACI_PCM_SOURCE_SHA256='+hashlib.sha256(aci.encode()).hexdigest(),flush=True)
 with tempfile.TemporaryDirectory(prefix='aci-pcm-')as directory:

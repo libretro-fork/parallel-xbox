@@ -459,8 +459,8 @@ static void ide_trim_done_cb(void *opaque, int ret)
     MemReentrancyGuard *guard = iocb->reentrancy_guard;
     bool engaged = guard->engaged_in_io;
 
-    /* The fixed-slot dispatcher supplies the DSP ownership fence. Preserve
-     * the device guard formerly supplied by the guarded bottom half. */
+    /* Preserve the device guard formerly supplied by the guarded bottom
+     * half. */
     guard->engaged_in_io = true;
     iocb->common.cb(iocb->common.opaque, iocb->ret);
 

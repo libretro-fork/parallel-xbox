@@ -36,7 +36,6 @@
  */
 
 #include "qemu/osdep.h"
-#include "libretro/dsp-ownership.h"
 #include "apu/monitor.h"
 #include "aci-gain.h"
 #include "aci.h"
@@ -631,8 +630,8 @@ void mcpx_aci_service(PCIDevice *dev, int64_t deadline_ns)
         return;
     }
     MCPXACIState *s = MCPX_ACI_DEVICE(dev);
-    /* Stay on the emulator's timer owner. Guarded DMA retains the existing
-     * per-page EP worker fences; no pointer escapes either transfer. */
+    /* Stay on the emulator's timer owner: no pointer escapes either
+     * transfer. */
     aci_service_po(s, deadline_ns);
     aci_service_so(s, deadline_ns);
 }
@@ -1118,9 +1117,7 @@ static void mcpx_aci_realize(PCIDevice *dev, Error **errp)
 
     d->as = pci_get_address_space(dev);
     /* Private DSP overlap: Codec position and descriptor DMA; descriptors use guarded DMA APIs. */
-    lr_dsp_register_guarded_timer(po_tick);
     d->po_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, po_tick, d);
-    lr_dsp_register_guarded_timer(so_tick);
     d->so_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, so_tick, d);
 
     mcpx_aci_reset_hold(OBJECT(dev), RESET_TYPE_COLD);

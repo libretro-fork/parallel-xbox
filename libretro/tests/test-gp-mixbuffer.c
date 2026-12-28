@@ -7,7 +7,7 @@
 #include <string.h>
 #include "hw/xbox/mcpx/apu/apu_regs.h"
 typedef uint64_t hwaddr;
-static unsigned checks,quiesces,dispatches,reads,writes,resets;
+static unsigned checks,dispatches,reads,writes,resets;
 #define CHECK(x) do { if(!(x)) {fprintf(stderr,"GP mixbuffer line %u: %s\n",__LINE__,#x);exit(1);}checks++; }while(0)
 #define assert(x) CHECK(x)
 #define DPRINTF(...) ((void)0)
@@ -18,7 +18,6 @@ static MCPXAPUState d;
 static DSPState dsp;
 static uint32_t saved_regs[0x10000],saved_mix[0x400];
 enum { MCPX_APU_DSP_WRITE_GP };
-static void lr_dsp_ownership_quiesce(void) {quiesces++;}
 static uint32_t *word(DSPState *s,char space,uint32_t addr)
 {
  CHECK(s==&dsp);
@@ -40,7 +39,7 @@ static void mcpx_apu_dsp_write(MCPXAPUState *s,uint32_t kind,hwaddr addr,uint32_
 /* PRODUCTION */
 static void mcpx_apu_dsp_write(MCPXAPUState *s,uint32_t kind,hwaddr addr,uint32_t value)
 {CHECK(s==&d && kind==MCPX_APU_DSP_WRITE_GP);dispatches++;gp_apply(s,addr,value);}
-static void clear_counts(void) {quiesces=dispatches=reads=writes=resets=0;}
+static void clear_counts(void) {dispatches=reads=writes=resets=0;}
 int main(void)
 {
  for(unsigned reset=0;reset<16;reset++)for(unsigned halted=0;halted<2;halted++) {
@@ -52,14 +51,14 @@ int main(void)
   for(unsigned i=0;i<0x400;i++) {
    uint32_t address=0x5000+i*4;
    gp_write(&d,address,0xdeadbeef,4);
-   CHECK(!quiesces && !dispatches && !reads && !writes && !resets);
+   CHECK(!dispatches && !reads && !writes && !resets);
    CHECK(d.dsp_state.gp_rst==reset && dsp.halted==!!halted);
    /* Simulate an already-admitted write, without trusting the front door. */
    gp_apply(&d,address,0xabcdef);
    CHECK(!writes && !dispatches);
    CHECK(dsp.mix[i]==saved_mix[i] && d.gp.regs[address]==saved_regs[address]);
    CHECK(gp_read(&d,address,4)==saved_mix[i]);
-   CHECK(quiesces==1 && reads==1 && !writes && !dispatches);
+   CHECK(reads==1 && !writes && !dispatches);
    clear_counts();
   }
   CHECK(!memcmp(dsp.mix,saved_mix,sizeof(saved_mix)));
@@ -69,7 +68,7 @@ int main(void)
    dsp_write_memory(&dsp,'X',0x1400+i,0x654321);
    CHECK(gp_read(&d,0x5000+i*4,4)==0x654321);
    clear_counts();gp_write(&d,(0xc00+i)*4,0x123456,4);
-   CHECK(quiesces==1 && dispatches==1 && writes==1);
+   CHECK(dispatches==1 && writes==1);
    CHECK(dsp.mix[i]==0x123456);clear_counts();
   }
   static const struct {uint32_t address,offset;char space;} neighbors[]={
@@ -78,17 +77,17 @@ int main(void)
   };
   for(unsigned i=0;i<sizeof(neighbors)/sizeof(*neighbors);i++) {
    clear_counts();gp_write(&d,neighbors[i].address,0x314159,4);
-   CHECK(quiesces==1 && dispatches==1 && writes==1);
+   CHECK(dispatches==1 && writes==1);
    CHECK(*word(&dsp,neighbors[i].space,neighbors[i].offset)==0x314159);
   }
   const uint32_t regs[]={0x4ffc,0x8000,0x9ffc,0xe000,0xfff8};
   for(unsigned i=0;i<sizeof(regs)/sizeof(*regs);i++) {
    clear_counts();gp_write(&d,regs[i],0x246810,4);
-   CHECK(quiesces==1 && !dispatches && !writes);
+   CHECK(!dispatches && !writes);
    CHECK(gp_read(&d,regs[i],4)==0x246810);
   }
   clear_counts();gp_write(&d,0xfffc,3,4);
-  CHECK(quiesces==1 && dispatches==1 && resets==1 && !writes);
+  CHECK(dispatches==1 && resets==1 && !writes);
   CHECK(d.dsp_state.gp_rst==3 && d.gp.regs[0xfffc]==3);
  }
  printf("GP mixbuffer: all 1024 aperture words, 16 reset controls, halted/running, admitted writes, aliases and neighbors; %u checks PASS\n",checks);

@@ -43,11 +43,6 @@ static void mcpx_apu_dsp_post_silence(MCPXAPUState *d)
     (void)d;
     mcpx_apu_monitor_push_silence();
 }
-#define LR_DSP_FENCE_FRAME 1
-static void lr_dsp_ownership_fence(int reason)
-{
-    CHECK(reason == LR_DSP_FENCE_FRAME);
-}
 #include "ui/libretro-cadence.h"
 static int32_t lr_audio_rem;
 static unsigned accepted_fps;

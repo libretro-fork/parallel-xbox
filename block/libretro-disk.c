@@ -48,7 +48,6 @@
 
 #include "qemu/osdep.h"
 #include <retro_atomic.h>
-#include "libretro/dsp-ownership.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
 #include "qemu/iov.h"
@@ -932,8 +931,6 @@ bool lr_disk_poll(void)
         for (int i = 0; i < LR_DISK_REQS; i++) {
             LRDiskReq *r = &blk->req[i];
             if (r->dispatch) {
-                LR_DSP_EXTERNAL_GUARD;
-                lr_dsp_ownership_fence(LR_DSP_FENCE_POLL);
                 lr_disk_req_done(r);
                 ran = true;
             }

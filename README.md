@@ -268,8 +268,7 @@ threaded fixture checks 12,000 exact gain frames (stable and ramped) across
 headroom, channel selection, spatial routes and multipass-bin exclusion.
 
 Fresh loads and resets retain 64 samples (1.33 ms at 48 kHz) of audio preroll,
-down from 320 samples. The existing frame-pull ownership fence retires DSP work
-before queue access; EP bursts contain current and future samples. The two-tick
+down from 320 samples. EP bursts contain current and future samples. The two-tick
 phase margin leaves at least 33 samples after a pull at the worst cadence phase.
 This removes 5.33 ms of queue latency without changing the exact 800/801-sample
 frontend cadence. Existing savestates retain their queued PCM and queue lead;
@@ -585,7 +584,7 @@ Audio Volume applies after source selection. A game that uses its EP to fill
 PCM-out buffers requires DSP emulation. Other sample rates and encoded S/PDIF
 remain silent on both AC97 choices.
 
-Source changes drain DSP ownership and discard queued output from the previous
+Source changes discard queued output from the previous
 source. Only the selected producer writes the existing monitor queue. Frontend
 callbacks keep their normal 48 kHz cadence. PCM DMA reads directly into the
 final queue storage, where the analog mixer also runs. Queue pressure drops host

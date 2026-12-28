@@ -16,7 +16,6 @@
 #define LR_CHD_MAX_READ (1024*1024)
 #define DMA_DIRECTION_FROM_DEVICE 1
 #define MEMTXATTRS_UNSPECIFIED 0
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
 #define error_report(...) ((void)0)
 typedef uint64_t hwaddr,dma_addr_t;
 typedef void BlockCompletionFunc(void*,int);
@@ -52,8 +51,6 @@ static BlockAIOCB *lr_disk_aio_read_view(BlockBackend*b,int64_t off,size_t n,con
 /* VIEW TYPE */
 static struct{Doa3SectorCore core;Doa3CacheView views[8];MemoryRegion*mr;uint64_t mr_offset,epoch;}doa3_cache;
 static bool doa3_cache_live(BlockBackend*b){return b==&disk&&doa3_cache.core.active;}
-static void lr_dsp_ownership_callback(void*p,MemoryRegion*m,hwaddr at,hwaddr n,bool write)
-{(void)p;assert(m==&cache_region&&!write&&at+n<=DOA3_SECTOR_EXTENT);}
 static void *memory_region_get_ram_ptr(MemoryRegion*m){assert(m==&cache_region);return cache_ram;}
 static MemoryRegion *address_space_translate(AddressSpace*a,uint64_t p,hwaddr*off,hwaddr*n,bool wr,int attr)
 {assert(a==&as&&*n&&wr&&!attr);*off=preflight_alias?0:p;return preflight_alias?&cache_region:&dest_region;}

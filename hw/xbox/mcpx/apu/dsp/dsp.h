@@ -112,7 +112,7 @@ struct DSPState {
 
     void *backend;
 
-    /* GP timer source clock, independent of host pacing and EP workers. */
+    /* GP timer source clock, independent of host pacing. */
     uint32_t timer_ctl, timer_period, timer_cycle_origin;
     uint64_t timer_frame_cycles, timer_cycles_origin, timer_restart;
     bool timer_written;

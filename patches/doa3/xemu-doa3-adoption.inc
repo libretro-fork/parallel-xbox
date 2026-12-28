@@ -160,8 +160,6 @@ static bool doa3_adoption_guest_read(void *opaque, uint32_t address, void *data,
         }
         unsigned in = (address + done) & ~TARGET_PAGE_MASK;
         r->last = i;
-        lr_dsp_ownership_callback(NULL, r->pages[i].region,
-                                  r->pages[i].offset + in, n, false);
         doa3_adoption_copy((uint8_t *)data + done, r->pages[i].host + in, n);
         if (r->seen)
             doa3_adoption_mark(r->seen[i], in, n);
@@ -333,7 +331,6 @@ static bool doa3_answer_holds(void)
         if (!doa3_adoption_page(doa3_answer.page[i].guest, &mr, &offset, &host) ||
             host != doa3_answer.page[i].host)
             return false;
-        lr_dsp_ownership_callback(NULL, mr, offset, TARGET_PAGE_SIZE, false);
         for (; k < doa3_answer.page[i].ranges; k++) {
             unsigned n = doa3_answer.range[k].size;
             if (memcmp(host + doa3_answer.range[k].at, was, n))
@@ -391,7 +388,6 @@ static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
 XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
                                                 unsigned *effective_fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     Doa3AdoptionPlan p;
     Doa3AdoptionReadContext reads = { 0 };
     /* An answer without the sources is one for a game known to have them */
@@ -425,7 +421,6 @@ XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
 }
 bool xemu_doa3_classify_domain(unsigned *domain)
 {
-    LR_DSP_EXTERNAL_GUARD;
     unsigned value;
     Doa3AdoptionReadContext reads = { 0 };
     if (!domain || !doa3_adoption_sources(doa3_adoption_guest_read, &reads) ||
@@ -436,7 +431,6 @@ bool xemu_doa3_classify_domain(unsigned *domain)
 }
 bool xemu_doa3_adopt_transaction(unsigned fps, unsigned *effective_fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     Doa3AdoptionPlan p;
     Doa3AdoptionReadContext reads = { 0 };
     Doa3AdoptionMap maps[DOA3_ADOPTION_BYTES];
@@ -486,10 +480,6 @@ bool xemu_doa3_adopt_transaction(unsigned fps, unsigned *effective_fps)
         }
     /* No fallible read, map, allocation, or planning below this line. */
     for (unsigned w = 0; w < 2; w++) {
-        for (unsigned i = 0; i < waves[w].pages; i++)
-            lr_dsp_ownership_callback(NULL, waves[w].page[i].region,
-                                      waves[w].page[i].offset,
-                                      waves[w].page[i].length, true);
         doa3_wave_convert(&waves[w], w ? p.snow.rate : p.water.rate, p.rate);
     }
     for (unsigned i = 0; i < count; i++) {
@@ -508,8 +498,6 @@ bool xemu_doa3_adopt_transaction(unsigned fps, unsigned *effective_fps)
                                     MEMTXATTRS_UNSPECIFIED, bytes, m->size);
             g_assert(result == MEMTX_OK);
         } else {
-            lr_dsp_ownership_callback(NULL, m->region, m->offset, m->size,
-                                      true);
             memcpy(m->ram, bytes, m->size);
             memory_region_set_dirty(m->region, m->offset, m->size);
         }

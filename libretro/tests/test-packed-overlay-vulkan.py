@@ -2,7 +2,7 @@
 """Production Vulkan overlay converter + immutable words, real Vulkan sync validation."""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
-r=Path(sys.argv[1]).resolve();s=(r/'hw/xbox/nv2a/pgraph/vk/pvideo.c').read_text().replace('#include "renderer.h"','').replace('#include "libretro/dsp-ownership.h"','')
+r=Path(sys.argv[1]).resolve();s=(r/'hw/xbox/nv2a/pgraph/vk/pvideo.c').read_text().replace('#include "renderer.h"','')
 reference=(r/'libretro/tests/test-packed-overlay.c').read_text();a2=reference.index('static uint8_t clip');b2=reference.index('static unsigned cases',a2)
 module_source=(r/'hw/xbox/nv2a/pgraph/vk/glsl.c').read_text()
 helpers=[]

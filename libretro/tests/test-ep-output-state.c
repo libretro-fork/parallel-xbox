@@ -7,13 +7,7 @@
 #include "qobject/json-writer.h"
 #include "hw/xbox/mcpx/apu/apu_int.h"
 #include "hw/xbox/mcpx/apu/sample.h"
-#include "libretro/dsp-ownership.h"
-static unsigned fences, resets;
-void lr_dsp_ownership_fence(unsigned reason)
-{
-    assert(reason == LR_DSP_FENCE_STATE);
-    fences++;
-}
+static unsigned resets;
 void mcpx_apu_dsp_post_silence(MCPXAPUState *d)
 {
     (void)d;
@@ -301,7 +295,7 @@ int main(void)
     bytes[23] = 0;
     target.saved_output.tail_loaded = true;
     CHECK(!read_output(&vmstate_mcpx_apu_output, n, 4));
-    CHECK(!target.saved_output.tail_loaded && fences && resets);
+    CHECK(!target.saved_output.tail_loaded && resets);
     source_tag_tests(&legacy);
     surround_stream_tests(&legacy);
     mcpx_apu_monitor_finalize(&source);

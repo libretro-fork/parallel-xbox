@@ -16,8 +16,6 @@ faults={
  'front-door':('if (gp_is_mixbuffer(addr)) {','if (false && gp_is_mixbuffer(addr)) {'),
  'narrow-aperture':('addr < NV_PAPU_GPMIXBUF + 0x400 * 4;','addr < NV_PAPU_GPMIXBUF + 0x3ff * 4;'),
  'wide-aperture':('addr < NV_PAPU_GPMIXBUF + 0x400 * 4;','addr < NV_PAPU_GPMIXBUF + 0x401 * 4;'),
- 'read-fence':('static uint64_t gp_read(void *opaque, hwaddr addr, unsigned int size)\n{\n    lr_dsp_ownership_quiesce();','static uint64_t gp_read(void *opaque, hwaddr addr, unsigned int size)\n{\n    /* missing read fence */'),
- 'spurious-fence':('if (gp_is_mixbuffer(addr)) {\n        return;','if (gp_is_mixbuffer(addr)) {\n        lr_dsp_ownership_quiesce(); return;'),
 }
 flags=['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(r)]+shlex.split(os.environ.get('GP_MIXBUFFER_CFLAGS','-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
 runner=shlex.split(os.environ.get('GP_MIXBUFFER_RUNNER',''))

@@ -33,8 +33,6 @@ static void retro_eventcount_cancel_wait(int*p){assert(p==&active->pfifo.fifo_ec
 static void retro_eventcount_commit_wait(int*p,int key){assert(p==&active->pfifo.fifo_ec&&key==7&&!locked&&prepared);prepared=false;parks++;}
 static void sthread_yield(void){assert(!locked&&!prepared);assert(active->pfifo.guest_done!=active->pfifo.guest_seen);yields++;}
 static void qemu_notify_event(void){notifies++;}
-static void lr_dsp_bus_borrow(void){}
-static void lr_dsp_bus_return(void){}
 static void pgraph_process_pending(NV2AState*d){assert(d==active&&locked);displays++;}
 /* PRODUCTION */
 static void setup(NV2AState*d){memset(d,0,sizeof(*d));active=d;d->pfifo.guest_seen=17;d->pfifo.guest_done=16;

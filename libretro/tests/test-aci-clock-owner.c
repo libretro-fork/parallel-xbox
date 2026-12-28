@@ -35,7 +35,6 @@ static void apu_reg_w(MCPXAPUState *d, unsigned addr, uint32_t value) { d->regs[
 static int64_t qemu_clock_get_ns(int clock) { (void)clock; return now; }
 static int64_t timer_at;
 static void timer_mod_ns(void *timer, int64_t deadline) { (void)timer; timer_at=deadline; timer_updates++; }
-static void lr_dsp_ownership_quiesce(void) { }
 static void trace_mcpx_apu_reg_write(hwaddr addr, uint64_t val, unsigned size) { (void)addr; (void)val; (void)size; }
 static bool mcpx_apu_dsp_uses_reg(hwaddr addr) { (void)addr; return false; }
 static void mcpx_apu_dsp_write(MCPXAPUState *d, int kind, hwaddr addr, uint64_t val) { (void)d; (void)kind; (void)addr; (void)val; abort(); }

@@ -24,14 +24,11 @@ typedef uint64_t hwaddr;
 #define TARGET_PAGE_MASK (~0xfff)
 typedef struct { uint32_t cr[5]; uint32_t hflags; int32_t a20_mask; } CPUX86State;
 typedef struct { CPUX86State env; } CPUState;
-typedef struct { hwaddr lr_ram_size; uint8_t *lr_ram_host; uint64_t lr_ram_addr; } FlatView;
+typedef struct { hwaddr lr_ram_size; uint8_t *lr_ram_host; } FlatView;
 static FlatView view;
-static unsigned told;
 #define cpu_env(cs) (&(cs)->env)
 #define cpu_get_address_space(cs, i) 0
 #define address_space_to_flatview(as) (&view)
-static void lr_dsp_ownership_read(uint64_t addr, uint64_t len)
-{ if (addr < view.lr_ram_addr || addr + len > view.lr_ram_addr + view.lr_ram_size || len != 4) abort(); told++; }
 static uint32_t ldl_le_p(const void *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 @SLICE@
 #define RAM (64u << 12)
@@ -63,7 +60,7 @@ int main(void)
     CPUState cs; unsigned i, answered = 0, large = 0, absent = 0, outside = 0;
     hwaddr got, want;
     memset(&cs, 0, sizeof(cs));
-    view.lr_ram_host = ram; view.lr_ram_addr = 0x40000;
+    view.lr_ram_host = ram;
     for (i = 0; i < 400000; i++) {
         uint32_t addr = rnd() << 8 | (rnd() & 0xff), e;
         unsigned k;
@@ -80,15 +77,14 @@ int main(void)
         }
         cs.env.cr[0] = CR0_PG_MASK; cs.env.a20_mask = -1; cs.env.hflags = 0;
         want = reference(&cs.env, addr, view.lr_ram_size);
-        told = 0;
         if (!x86_walk_ram(&cs, addr, &got)) {
             if (want != (hwaddr)-2) { printf("refused %x\n", addr); return 1; }
             outside++; continue;
         }
         if (want != got) { printf("%x: %llx, want %llx\n", addr, (unsigned long long)got, (unsigned long long)want); return 1; }
-        if (told < 1 || told > 2) { printf("ownership told %u times\n", told); return 1; }
         answered++; absent += got == (hwaddr)-1;
-        large += told == 1 && got != (hwaddr)-1;
+        large += got != (hwaddr)-1 && (cs.env.cr[4] & CR4_PSE_MASK) &&
+            (ldl_le_p(ram + (cs.env.cr[3] & ~0xfffu) + ((addr >> 20) & 0xffc)) & PG_PSE_MASK);
     }
     /* the cases it leaves to the debug walk */
     cs.env.cr[0] = 0; if (x86_walk_ram(&cs, 0x1000, &got)) return 2;

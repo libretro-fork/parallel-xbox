@@ -25,7 +25,6 @@
 #include "exec/target_page.h"
 #include "system/runstate.h"
 #include "system/memory.h"
-#include "libretro/dsp-ownership.h"
 #include "qemu/log.h"
 #ifdef CONFIG_TCG
 #include "tcg/insn-start-words.h"
@@ -125,9 +124,7 @@ void cpu_x86_update_cr4(CPUX86State *env, uint32_t new_cr4)
 
 /* The page a guest address is on when the entries that map it are in main
  * memory, read where they are: what the walk below answers under two-level
- * paging, the DSP's page ownership told of each entry read as
- * address_space_ldl() tells it. False when that is not the case, and the
- * walk below answers. (Nothing debugs the guest in this core: the callers
+ * paging. False when that is not the case, and the walk below answers. (Nothing debugs the guest in this core: the callers
  * are the core's own readers of the game's memory, every frame.) */
 static bool x86_walk_ram(CPUState *cs, uint32_t address, hwaddr *gpa)
 {
@@ -149,7 +146,6 @@ static bool x86_walk_ram(CPUState *cs, uint32_t address, hwaddr *gpa)
     if (at + 4 > fv->lr_ram_size) {
         return false;
     }
-    lr_dsp_ownership_read(fv->lr_ram_addr + at, 4);
     entry = ldl_le_p(fv->lr_ram_host + at);
     if (!(entry & PG_PRESENT_MASK)) {
         *gpa = -1;
@@ -165,7 +161,6 @@ static bool x86_walk_ram(CPUState *cs, uint32_t address, hwaddr *gpa)
     if (at + 4 > fv->lr_ram_size) {
         return false;
     }
-    lr_dsp_ownership_read(fv->lr_ram_addr + at, 4);
     entry = ldl_le_p(fv->lr_ram_host + at);
     if (!(entry & PG_PRESENT_MASK)) {
         *gpa = -1;

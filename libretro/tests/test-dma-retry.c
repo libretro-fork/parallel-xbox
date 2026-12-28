@@ -15,9 +15,6 @@ typedef struct AddressSpace {
  QLIST_HEAD(,AddressSpaceMapClient) map_client_list;
 } AddressSpace;
 static QEMUBH *all[16];static unsigned bh_allocs;
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
-#define LR_DSP_FENCE_POLL 1
-static void lr_dsp_ownership_fence(unsigned reason){assert(reason==1);}
 static QEMUBH *qemu_bh_new(void(*cb)(void*),void *opaque){
  QEMUBH *b=calloc(1,sizeof(*b));assert(b);b->cb=cb;b->opaque=opaque;
  for(unsigned i=0;i<16;i++)if(!all[i]){all[i]=b;bh_allocs++;return b;}

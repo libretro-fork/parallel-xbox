@@ -25,8 +25,6 @@ two records, both expected attachment identities, known coherent coefficient
 rows and non-overlapping descriptors/node buffers are required. Unknown
 costumes, unknown coefficients and malformed owners are left unchanged.
 
-One external DSP ownership guard covers the complete plan/apply operation;
-every RAM borrow notifies the existing ownership coordinator.
 All descriptor reads follow ordinary RAM page-by-page, including anchor hash
 chunks crossing page boundaries. MMIO, ROM and device RAM are refused. Preflight
 all writes before changing any coefficient; reject a coefficient span crossing
@@ -54,7 +52,7 @@ actual hash implementation is retained and independently refusal-tested. The
 optional private slot9 raw state exercises real code and geometry fingerprints
 and exact 90/120/OFF restoration without redistributing asset bytes.
 
-Fifteen injected faults must fail, including missing DSP ownership/notifications, wrong coefficient rounding, missing
+Twelve injected faults must fail, including wrong coefficient rounding, missing
 OFF restoration, missing geometry identity, repeated steady geometry hashing,
 missing title validation, missing page splitting, short write maps, cross-page coefficient writes and duplicate
 shared-owner publication. Native sanitizer and ARM runs, plus whole-core slot9

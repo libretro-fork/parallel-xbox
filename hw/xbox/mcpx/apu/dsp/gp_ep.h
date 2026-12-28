@@ -48,9 +48,10 @@ typedef struct MCPXAPUEPState {
 extern const MemoryRegionOps gp_ops;
 extern const MemoryRegionOps ep_ops;
 
-/* The CPU owns GP and its mix input. EP may execute one guarded worker
- * job; its output goes directly to the frontend SPSC audio queue. Queue
- * producer handoffs wait for the preceding job to complete. */
+/* Both DSPs run on the emulator thread, a frame at a time. A thread of its
+ * own for the EP saved 38 us of each eighth frame and cost as much in wakes,
+ * waits and guards on the guest's memory. The EP's output goes directly to
+ * the frontend SPSC audio queue. */
 enum {
     MCPX_APU_DSP_WRITE_GP,
     MCPX_APU_DSP_WRITE_EP,
@@ -66,11 +67,10 @@ typedef struct MCPXAPUDSPState {
 void mcpx_apu_dsp_init(MCPXAPUState *d);
 void mcpx_apu_dsp_finalize(MCPXAPUState *d);
 void mcpx_apu_update_dsp_preference(MCPXAPUState *d);
-/* Snapshot the EP footprint for VP RAM reads and return the CPU mix input. */
+/* The GP's mix input, for the VP to fill */
 int64_t (*mcpx_apu_dsp_mixbins(MCPXAPUState *d))[NUM_SAMPLES_PER_FRAME];
 void mcpx_apu_dsp_post(MCPXAPUState *d, int64_t mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME]);
 void mcpx_apu_dsp_post_silence(MCPXAPUState *d);
-/* Register writes drain pending worker execution before changing DSP state. */
 void mcpx_apu_dsp_write(MCPXAPUState *d, uint32_t kind, hwaddr addr, uint32_t val);
 /* The DSP reset shadows, synchronized on reset or state load. */
 void mcpx_apu_dsp_sync_regs(MCPXAPUState *d);

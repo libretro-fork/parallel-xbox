@@ -13,8 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The frame pull retires DSP ownership before reading the queue, so no
- * delayed engine frames need buffering here. EP bursts publish this frame
+/* The DSPs are done with a frame when it is pulled, so no delayed engine
+ * frames need buffering here. EP bursts publish this frame
  * and the next seven, never eight frames of delayed output. Two engine
  * frames retain the cadence/phase margin, with one full frame to spare. */
 #define MCPX_APU_MONITOR_FRAMES_IN_FLIGHT 0

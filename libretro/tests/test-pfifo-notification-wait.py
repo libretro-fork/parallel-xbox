@@ -34,8 +34,6 @@ static void retro_eventcount_cancel_wait(int*p){assert(p==&active->pfifo.fifo_ec
 static void retro_eventcount_commit_wait(int*p,int key){assert(p==&active->pfifo.fifo_ec&&key==7&&!held);committed++;}
 static void sthread_yield(void){assert(!held);yielded++;}
 static void qemu_notify_event(void){notified++;}
-static void lr_dsp_bus_borrow(void){}
-static void lr_dsp_bus_return(void){}
 static void pgraph_process_pending(NV2AState*d){assert(d==active&&held);processed++;}
 /* PRODUCTION */
 int main(void){

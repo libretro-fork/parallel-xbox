@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "renderer.h"
-#include "libretro/dsp-ownership.h"
 
 /* An odd final pixel still needs Cr from the complete four-byte YUY2 pair. */
 static void pvideo_pack_rows(uint8_t *dst, const uint8_t *src,
@@ -142,7 +141,6 @@ bool pgraph_vk_pvideo_convert(PGRAPHState *pg, VkCommandBuffer cmd,
     VkBuffer input = direct ? r->vram_buffer :
         r->storage_buffers[BUFFER_STAGING_SRC].buffer;
     if (direct) {
-        lr_gpu_ram_claim((uintptr_t)cmd, src, read_size);
     } else {
         if (packed_size > limit ||
             packed_size >= r->storage_buffers[BUFFER_STAGING_SRC].buffer_size) {

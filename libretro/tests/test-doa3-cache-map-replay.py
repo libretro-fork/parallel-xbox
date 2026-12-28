@@ -8,8 +8,8 @@ cc=shlex.split(os.environ.get('CC','cc'));flags=shlex.split(os.environ.get('CFLA
 fixture=(r/'libretro/tests/test-doa3-sector-provider.c').read_text().replace('int main(void)','int provider_fixture_main(void)')
 fixture=fixture.replace('source[8][4096]','source[8][131072]').replace('assert(size<=4096)','assert(size<=131072)')
 fixture=fixture.replace('(uint8_t)((off>>20)^n)','(uint8_t)((((uint64_t)off+n)>>20)^(off+n))')
-fixture=fixture.replace('dirty_bytes,read_bytes,write_bytes;','dirty_bytes,read_bytes,write_bytes,replay_payload_bytes;')
-fixture=fixture.replace('write_bytes+=len;','write_bytes+=len;if(off>=0x04010000)replay_payload_bytes+=len;')
+fixture=fixture.replace('static uint64_t dirty_bytes;','static uint64_t dirty_bytes,replay_payload_bytes;')
+fixture=fixture.replace('dirty_bytes+=len;','dirty_bytes+=len;if(off>=0x04010000)replay_payload_bytes+=len;')
 actual=(r/'patches/doa3/xemu-doa3-sector-cache.inc').read_text().replace('#include "system/address-spaces.h"','').replace('#include "system/dma.h"','')
 code=fixture.replace('/* PRODUCTION */',actual)+'\n'+(r/'libretro/tests/test-doa3-cache-map-replay.c').read_text()
 with tempfile.TemporaryDirectory()as d:

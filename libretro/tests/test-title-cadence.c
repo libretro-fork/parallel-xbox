@@ -45,7 +45,6 @@ static unsigned declared_max_width, declared_max_height, opt_surface_scale;
 static int guest_title_id = 1;
 static bool env_accept = true, guard = true, bql, lr_quiet, running = true;
 static uint64_t lr_gpu_completed_at_slice;
-#define LR_DSP_FENCE_FRAME 7
 #define QEMU_CLOCK_VIRTUAL 0
 #define QEMU_TIMER_ATTR_ALL 0
 static int doa3_supported = 1;
@@ -85,10 +84,6 @@ static int64_t qemu_clock_get_ns(int clock)
 static void timer_mod_ns(QEMUTimer *timer, int64_t target)
 {
     assert(target > virtual_now);
-}
-static void lr_dsp_ownership_fence(unsigned reason)
-{
-    assert(reason == 7);
 }
 static void graphic_hw_update(QemuConsole *con)
 {

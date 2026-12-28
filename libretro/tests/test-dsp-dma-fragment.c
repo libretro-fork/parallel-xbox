@@ -8,20 +8,14 @@ typedef uint64_t hwaddr;
 #define DPRINTF(...) ((void)0)
 typedef struct {uint8_t *ram_ptr;void *ram;} MCPXAPUState;
 static uint8_t guest[0x8000],guest_gold[0x8000];
-static bool ownership_is_worker,ownership_gp_dma_guard;
-static unsigned dirty_pages,read_guards,write_guards;
+static unsigned dirty_pages;
 static int address_space_memory;
 static uint32_t ldl_le_p(const void *p) {uint32_t v;memcpy(&v,p,4);return v;}
 static uint32_t ldl_le_phys(void *space,hwaddr addr)
 {CHECK(space==&address_space_memory && addr+4<=sizeof(guest));return ldl_le_p(guest+addr);}
 static uint64_t memory_region_size(void *ram) {CHECK(ram==guest);return sizeof(guest);}
-static uint64_t memory_region_get_ram_addr(void *ram) {CHECK(ram==guest);return 0x100000;}
 static void memory_region_set_stream_dirty(void *ram,hwaddr addr,size_t bytes)
 {CHECK(ram==guest && addr+bytes<=sizeof(guest));dirty_pages++;}
-static void lr_dsp_ownership_ram(hwaddr addr,size_t bytes)
-{CHECK(addr>=0x100000 && addr+bytes<=0x100000+sizeof(guest));write_guards++;}
-static void lr_dsp_ownership_read(hwaddr addr,size_t bytes)
-{CHECK(addr>=0x100000 && addr+bytes<=0x100000+sizeof(guest));read_guards++;}
 /* PRODUCTION SGE WALK */
 static void pack_reference(unsigned format,const uint32_t *words,uint8_t *out)
 {
@@ -48,7 +42,7 @@ static dsp_dma_run_func converter(unsigned format,bool sequential)
  if(format==0 || !sequential)return dma_strided_run;
  return dma_run;
 }
-static void sge_lends(unsigned format,bool output,unsigned tail,bool worker)
+static void sge_lends(unsigned format,bool output,unsigned tail)
 {
  unsigned width=width_for(format),items=8/width;
  uint32_t words[32],expected[32];uint8_t payload[8];
@@ -67,10 +61,9 @@ static void sge_lends(unsigned format,bool output,unsigned tail,bool worker)
  DmaTransfer t={.mem=words,.borrow_words=32,.item_size=width,.item_mask=0xffffff,
   .step=1,.to_host=output,.convert=converter(format,true)};
  MCPXAPUState state={.ram_ptr=guest,.ram=guest};
- ownership_is_worker=worker;ownership_gp_dma_guard=true;dirty_pages=read_guards=write_guards=0;
+dirty_pages=0;
  scatter_gather_walk(&state,0x100,1,logical,8,output,width==1?t.convert:dma_fragment_run,&t);
  CHECK(!t.fragment_used && t.n==items && dirty_pages==(output?2u:0u));
- CHECK(read_guards==(!worker&&!output?2u:0u) && write_guards==(!worker&&output?2u:0u));
  CHECK(!memcmp(words,expected,sizeof(words)) && !memcmp(guest,guest_gold,sizeof(guest)));
  cases++;
 }
@@ -105,7 +98,7 @@ static void recycled_lends(unsigned format,bool output,unsigned partition,unsign
  if(output)CHECK(!memcmp(result,gold,total));
  cases++;
 }
-static void final_ram_lend(unsigned format,bool output,bool worker)
+static void final_ram_lend(unsigned format,bool output)
 {
  unsigned width=width_for(format),items=8/width;
  uint32_t words[32],expected[32];uint8_t payload[8];
@@ -122,10 +115,9 @@ static void final_ram_lend(unsigned format,bool output,bool worker)
  DmaTransfer t={.mem=words,.borrow_words=32,.item_size=width,.item_mask=0xffffff,
   .step=1,.to_host=output,.convert=converter(format,true)};
  MCPXAPUState state={.ram_ptr=guest,.ram=guest};
- ownership_is_worker=worker;ownership_gp_dma_guard=true;dirty_pages=read_guards=write_guards=0;
+dirty_pages=0;
  scatter_gather_walk(&state,0x100,0,4096-8,8,output,width==1?t.convert:dma_fragment_run,&t);
  CHECK(!t.fragment_used && t.n==items && dirty_pages==(output?1u:0u));
- CHECK(read_guards==(!worker&&!output?1u:0u) && write_guards==(!worker&&output?1u:0u));
  CHECK(!memcmp(words,expected,sizeof(words)) && !memcmp(guest,guest_gold,sizeof(guest)));
  cases++;
 }
@@ -166,8 +158,8 @@ int main(int argc,char **argv)
  }
  static const unsigned formats[]={0,1,2,3,6};
  for(unsigned f=0;f<5;f++)for(unsigned output=0;output<2;output++) {
-  for(unsigned tail=1;tail<=3;tail++)for(unsigned worker=0;worker<2;worker++)sge_lends(formats[f],output,tail,worker);
-  for(unsigned worker=0;worker<2;worker++)final_ram_lend(formats[f],output,worker);
+  for(unsigned tail=1;tail<=3;tail++)sge_lends(formats[f],output,tail);
+  final_ram_lend(formats[f],output);
   for(unsigned split=0;split<128;split++)recycled_lends(formats[f],output,split,8);
   const unsigned partitions[]={0,1,2,4,0x4000,0x3fff,0x5555,0x7fff,0x4041};
   for(unsigned i=0;i<sizeof(partitions)/sizeof(*partitions);i++)recycled_lends(formats[f],output,partitions[i],16);

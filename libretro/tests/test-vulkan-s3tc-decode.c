@@ -153,7 +153,6 @@ static void pgraph_vk_quiesce_pipeline_worker(PGRAPHState *pg)
 
 /* CPU PRODUCTION */
 static VkBuffer test_ram_handle;
-static void lr_gpu_ram_claim(uintptr_t cmd,uint64_t addr,uint64_t len){assert(cmd && len && addr<=64*1024*1024 && len<=64*1024*1024-addr);}
 static unsigned format_queries;
 static bool mock_formats,fail_format;
 static VkResult counted_format_query(VkPhysicalDevice dev,VkFormat format,VkImageType type,

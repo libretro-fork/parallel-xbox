@@ -71,9 +71,6 @@ typedef struct {void *vram_ptr;size_t *vram;} NV2AState;
 static NV2AState guest_state;
 #define container_of(ptr,type,field) ((void)(ptr), &guest_state)
 static size_t memory_region_size(size_t *size){return *size;}
-static unsigned claims;
-static VkDeviceSize claim_offset,claim_size;
-static void lr_gpu_ram_claim(uintptr_t cmd,VkDeviceSize offset,size_t size){assert(cmd);claims++;claim_offset=offset;claim_size=size;}
 static VkDeviceSize pgraph_vk_staging_alloc(PGRAPHState *pg,size_t size,size_t align,uint8_t **out)
 {assert(align>=16&&!(align&(align-1)));size_t offset=(pg->src+align-1)&~(align-1);assert(offset+size<=pg->vk_renderer_state->storage_buffers[0].buffer_size);pg->written+=size;pg->src=offset+size;*out=pg->vk_renderer_state->storage_buffers[0].mapped+offset;return offset;}
 static void pgraph_vk_staging_flush(PGRAPHState *pg,VkDeviceSize offset,size_t size){(void)pg;(void)offset;(void)size;}
@@ -174,7 +171,6 @@ int main(void)
   bool direct=imported&&offset%4==0&&pitch%4==0&&span+offset%r.device_props.limits.minStorageBufferOffsetAlignment<=r.device_props.limits.maxStorageBufferRange;
   /* Direct conversion must not depend on staging capacity. */
   r.storage_buffers[0].buffer_size=direct?128:16*1024*1024;
-  claims=0;
   uint32_t random=0x1234+test;
   for(size_t i=0;i<span;i++){random=random*1664525u+1013904223u;guest[i]=random>>24;}
   old_rgba(expected,guest,w,h,pitch);memset(dst.mapped,0xAB,bytes+512);
@@ -206,8 +202,7 @@ int main(void)
   r.aux_slot=1;
   assert(pgraph_vk_pvideo_convert(&pg,cmd,guest,w,h,pitch,false));
   assert(source_barriers==prior_barriers+2);
-  assert(claims==(direct?2u:0u));
-  if(direct){assert(!pg.written&&claim_offset==offset&&claim_size==(size_t)pitch*(h-1)+(w+1)/2*4);direct_cases++;avoided+=2*(size_t)((w+1)/2)*h*4;}
+  if(direct){assert(!pg.written);direct_cases++;avoided+=2*(size_t)((w+1)/2)*h*4;}
   if(direct){
    VkDeviceSize align=r.device_props.limits.minStorageBufferOffsetAlignment;
    assert(r.display.pvideo.convert.source_offset[r.aux_slot]==offset-offset%align);
@@ -221,7 +216,7 @@ int main(void)
   assert(dispatch_calls==before_dispatch+2);
   r.device_props.limits.maxComputeWorkGroupCount[0]=properties.limits.maxComputeWorkGroupCount[0];
   assert(pg.written==(direct?0:2*(size_t)((w+1)/2)*h*4));
-  /* Staging snapshots tolerate mutations; direct reads retain the RAM claim. */
+  /* Staging snapshots tolerate mutations. */
   if(!direct||gpu_written)memset(guest,0xE5,span);
   VkImageMemoryBarrier copy_image={.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT,.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.image=r.display.pvideo.image,.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&copy_image);

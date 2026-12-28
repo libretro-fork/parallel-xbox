@@ -5,7 +5,7 @@ import tempfile,subprocess,os,shlex
 runner=shlex.split(os.environ.get('TEST_RUNNER',''));flags=shlex.split(os.environ.get('CFLAGS','-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all'))
 r=Path(__file__).resolve().parents[2]
 memory=(r/'patches/doa3/xemu-doa3-ready-memory-runtime.inc').read_text();domain=(r/'patches/doa3/xemu-doa3-ready-domain.inc').read_text()
-mutants={'owner-publisher':('((d)->pfifo.unlocked_work != 0)','false'),'ahead-before-read':('!ready_domain_ahead_clear(&c->domain.owner->pgraph, pa, n)','false'),'DSP-before-read':('lr_dsp_ownership_match(m->ram, pa, n)','false'),'physical-canonical-host':('h==m->ram_host+pa','true'),'readonly-section':('(!write || !s.readonly)','((void)write,true)')}
+mutants={'owner-publisher':('((d)->pfifo.unlocked_work != 0)','false'),'ahead-before-read':('!ready_domain_ahead_clear(&c->domain.owner->pgraph, pa, n)','false'),'physical-canonical-host':('h==m->ram_host+pa','true'),'readonly-section':('(!write || !s.readonly)','((void)write,true)')}
 for cc in shlex.split(os.environ.get('TEST_COMPILERS','gcc clang')):
  with tempfile.TemporaryDirectory() as td:
   t=Path(td)

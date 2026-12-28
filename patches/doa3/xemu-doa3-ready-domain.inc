@@ -10,7 +10,6 @@
 #ifdef CONFIG_VULKAN
 #include "hw/xbox/nv2a/pgraph/vk/renderer.h"
 #endif
-#include "libretro/dsp-ownership.h"
 typedef struct {NV2AState*owner;} Doa3ReadyDomainLoan;
 typedef struct {Doa3ReadyMemory memory;Doa3ReadyDomainLoan domain;} Doa3ReadyDomainMemory;
 static bool ready_domain_ahead_clear(PGRAPHState *pg, uint32_t first,
@@ -75,7 +74,6 @@ static bool ready_domain_backend_read(void *opaque, uint32_t pa,
     Doa3ReadyMemory *m = &c->memory;
     if (!c->domain.owner || !bql_locked() || current_cpu != m->cpu ||
         !qemu_cpu_is_self(m->cpu) ||
-        lr_dsp_ownership_match(m->ram, pa, n) ||
         !ready_domain_ahead_clear(&c->domain.owner->pgraph, pa, n)) {
         return false;
     }
@@ -126,9 +124,6 @@ static bool ready_domain_plan_clear(Doa3ReadyDomainMemory*c,const Doa3ReadyMapPl
 {
  Doa3ReadyMemory*m=&c->memory;
  if(!bql_locked()||current_cpu!=m->cpu||!qemu_cpu_is_self(m->cpu)||
-    !ready_domain_gpu_clear(m,p,&c->domain)||
-    lr_dsp_ownership_match(m->ram,p->segments[0].physical,p->segments[0].bytes)||
-    lr_dsp_ownership_match(m->ram,p->size_store.physical,4))return false;
- for(unsigned i=0;i<m->tracker.count;i++)if(lr_dsp_ownership_match(m->ram,m->tracker.protected_pages[i].physical,4096))return false;
+    !ready_domain_gpu_clear(m,p,&c->domain))return false;
  return true;
 }

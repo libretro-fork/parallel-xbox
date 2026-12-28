@@ -28,10 +28,7 @@
  *
  * The emulator thread produces VP/GP/EP output while it advances guest time;
  * the frontend consumes exactly one video frame's worth after that turn.
- * An EP worker can own production during its job. CPU GP work may
- * overlap it, but queue operations wait for job completion before changing
- * producer ownership. The frame pull retires DSP work before reading; EP
- * bursts queue future samples, and do not need an extra delay allowance.
+ * EP bursts queue future samples, and do not need an extra delay allowance.
  */
 
 #include "apu_int.h"
@@ -121,8 +118,8 @@ MCPXAudioSource mcpx_apu_monitor_aci_active(void)
     return retro_atomic_load_acquire_int(&aci_active);
 }
 
-/* Caller has quiesced DSP ownership before changing the sole producer. The
- * frontend waits for the current engine turn and cannot hold a queue lend. */
+/* On the emulator thread, the sole producer. The frontend waits for the
+ * current engine turn and cannot hold a queue lend. */
 void mcpx_apu_monitor_select_aci(MCPXAudioSource source)
 {
     if (mcpx_apu_monitor_aci_active() == source) return;

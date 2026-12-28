@@ -41,7 +41,6 @@ static void fixture_old_cloth_canonical(uint32_t a,uint8_t*b,unsigned n)
 #define TARGET_PAGE_MASK (~UINT64_C(4095))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define ctz64 __builtin_ctzll
-#define LR_DSP_EXTERNAL_GUARD
 #define MEMTXATTRS_UNSPECIFIED 0
 #define MEMTX_OK 0
 #define g_assert assert
@@ -55,7 +54,7 @@ static unsigned char *ram;
 static size_t length;
 static bool virtual_pages, doa3_fps_validated;
 static unsigned translates, fail_map, alias_map, bad_flags, stores, dirty,
-    ownership, conversions, invalidations;
+    conversions, invalidations;
 static int address_space_memory;
 static hwaddr first_offset, alias_shift;
 static uint32_t fail_read = UINT32_MAX;
@@ -128,19 +127,6 @@ static void *memory_region_get_ram_ptr(MemoryRegion *m)
     (void)m;
     return ram;
 }
-static unsigned read_notes; /* reads their owner was told of */
-static void lr_dsp_ownership_callback(void *o, MemoryRegion *m, hwaddr a,
-                                      unsigned n, bool w)
-{
-    (void)o;
-    (void)m;
-    (void)a;
-    (void)n;
-    if (w)
-        ownership++;
-    else
-        read_notes++;
-}
 static void memory_region_set_dirty(MemoryRegion *m, hwaddr o, unsigned n)
 {
     (void)m;
@@ -206,7 +192,7 @@ static void doa3_wave_convert(Doa3WaveMemory *m, unsigned from, unsigned to)
 #include "../../patches/doa3/xemu-doa3-adoption.inc"
 static void counters(void)
 {
-    translates = fail_map = alias_map = bad_flags = stores = dirty = ownership =
+    translates = fail_map = alias_map = bad_flags = stores = dirty =
         conversions = invalidations = 0;
     fail_read = UINT32_MAX;
     alias_shift = 0;
@@ -268,37 +254,36 @@ static void answer_actual(void)
 }
 static void read_lookup_controls(void)
 {
- Doa3AdoptionReadContext r={0};uint8_t b[2]={0};unsigned calls=read_notes;
- counters();calls=read_notes;ram[0x500000]=0x11;assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x11);
+ Doa3AdoptionReadContext r={0};uint8_t b[2]={0}; counters();ram[0x500000]=0x11;assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x11);
  unsigned maps=translates;ram[0x500000]=0x22;
- assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x22&&translates==maps&&read_notes==calls+2);
+ assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&b[0]==0x22&&translates==maps);
  /* one refusal is the pass's */
- fail_map=translates+1;assert(!doa3_adoption_guest_read(&r,0x501000,b,1)&&r.failed&&read_notes==calls+2);
- assert(!doa3_adoption_guest_read(&r,0x500001,b,1)&&read_notes==calls+2);
+ fail_map=translates+1;assert(!doa3_adoption_guest_read(&r,0x501000,b,1)&&r.failed);
+ assert(!doa3_adoption_guest_read(&r,0x500001,b,1));
  counters();memset(&r,0,sizeof(r));ram[0x600000]=0x33;
  assert(doa3_adoption_guest_read(&r,0x500000,b,1)&&doa3_adoption_guest_read(&r,0x600000,b,1));
  assert(r.count==2&&r.last==1&&doa3_adoption_guest_read(&r,0x500000,b,1)&&r.last==0);
  /* An invalid hint must fall back to the original bounded search. */
  r.last=UINT32_MAX;assert(doa3_adoption_guest_read(&r,0x600000,b,1)&&r.last==1&&b[0]==0x33);
- calls=read_notes;alias_map=translates+1;alias_shift=64;
- assert(!doa3_adoption_guest_read(&r,0x700000,b,1)&&r.failed&&read_notes==calls);
+ alias_map=translates+1;alias_shift=64;
+ assert(!doa3_adoption_guest_read(&r,0x700000,b,1)&&r.failed);
  for(unsigned flags=0;flags<=4;flags=flags?flags*2:1){
   counters();memset(&r,0,sizeof(r));assert(doa3_adoption_guest_read(&r,0x500000,b,1));
-  assert(doa3_adoption_guest_read(&r,0x500001,b,1));calls=read_notes;fail_map=2;bad_flags=flags;
-  assert(!doa3_adoption_guest_read(&r,0x600000,b,1)&&r.failed&&read_notes==calls);
+  assert(doa3_adoption_guest_read(&r,0x500001,b,1));fail_map=2;bad_flags=flags;
+  assert(!doa3_adoption_guest_read(&r,0x600000,b,1)&&r.failed);
  }
  counters();memset(&r,0,sizeof(r));ram[0x500fff]=0x44;ram[0x501000]=0x55;
  assert(doa3_adoption_guest_read(&r,0x500fff,b,2)&&b[0]==0x44&&b[1]==0x55&&r.count==2);
- calls=read_notes;maps=translates;ram[0x501000]=0x66;
- assert(doa3_adoption_guest_read(&r,0x500fff,b,2)&&b[1]==0x66&&read_notes==calls+2&&translates==maps);
+ maps=translates;ram[0x501000]=0x66;
+ assert(doa3_adoption_guest_read(&r,0x500fff,b,2)&&b[1]==0x66&&translates==maps);
  /* Count lookup work only, never infer latency from these operation counts. */
- counters();memset(&r,0,sizeof(r));lookup_last_checks=lookup_linear_checks=0;calls=read_notes;
+ counters();memset(&r,0,sizeof(r));lookup_last_checks=lookup_linear_checks=0;
  unsigned baseline=0;
  for(unsigned page=0;page<64;page++)for(unsigned repeat=0;repeat<16;repeat++){
   assert(doa3_adoption_guest_read(&r,0x100000+page*4096+repeat,b,1));
   baseline+=repeat?page+1:page;
  }
- assert(r.count==64&&translates==64&&read_notes==calls+1024);
+ assert(r.count==64&&translates==64);
  assert(lookup_linear_checks+lookup_last_checks<baseline);
  printf("PASS read last-index: %u linear + %u hint checks versus %u original linear comparisons, all1024 fresh reads and64 admissions retained\n",lookup_linear_checks,lookup_last_checks,baseline);
  /* The slot tables: every record found again in any order, none admitted
@@ -314,10 +299,9 @@ static void read_lookup_controls(void)
  assert(r.count==DOA3_ADOPTION_READ_PAGES&&translates==DOA3_ADOPTION_READ_PAGES);
  assert(lookup_linear_checks<16*5*DOA3_ADOPTION_READ_PAGES);
  printf("PASS read slots: %u comparisons for %u reads of %u pages\n",lookup_linear_checks,5*DOA3_ADOPTION_READ_PAGES,DOA3_ADOPTION_READ_PAGES);
- calls=read_notes;
- assert(!doa3_adoption_guest_read(&r,0x100000+DOA3_ADOPTION_READ_PAGES*4096,b,1)&&r.failed&&read_notes==calls);
+ assert(!doa3_adoption_guest_read(&r,0x100000+DOA3_ADOPTION_READ_PAGES*4096,b,1)&&r.failed);
  counters();memset(&r,0,sizeof(r));
- assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
+ assert(!stores&&!dirty&&!conversions&&!invalidations);
 }
 static void basic(void)
 {
@@ -364,12 +348,12 @@ static void basic(void)
             fail_map = f;
             bad_flags = flags;
             assert(!doa3_adoption_maps(&p, maps, &n));
-            assert(!stores && !dirty && !ownership);
+            assert(!stores && !dirty);
         }
     counters();
     alias_map = 2;
     assert(!doa3_adoption_maps(&p, maps, &n));
-    assert(!ownership && !dirty && !stores);
+    assert(!dirty && !stores);
     counters();
     Doa3AdoptionReadContext reads = { 0 };
     uint8_t observed;
@@ -377,7 +361,7 @@ static void basic(void)
     alias_map = 2;
     alias_shift = 64;
     assert(!doa3_adoption_guest_read(&reads, 0x600000, &observed, 1));
-    assert(reads.failed && !stores && !dirty && !ownership);
+    assert(reads.failed && !stores && !dirty);
     Doa3WaveClock clock = {
         .active = true, .rate = 60, .base = 0x800000, .points = 1305
     };
@@ -390,13 +374,13 @@ static void basic(void)
         counters();
         fail_map = f;
         assert(!doa3_adoption_wave(&wave, &clock, 120));
-        assert(!ownership && !dirty && !conversions);
+        assert(!dirty && !conversions);
     }
     counters();
     unsigned bad = 0x7fc00000;
     memcpy(ram + clock.base + (clock.points - 1) * 48 + 4, &bad, 4);
     assert(!doa3_adoption_wave(&wave, &clock, 120));
-    assert(!ownership && !dirty && !conversions);
+    assert(!dirty && !conversions);
     free(ram);
     printf("adoption intent, overlay, bounds, map and final-node refusal "
            "controls passed\n");
@@ -544,11 +528,11 @@ static void debris_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -599,11 +583,11 @@ static void bubble_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -642,7 +626,7 @@ static bool is_radial_byte(uint32_t a)
 }
 static void fx_no_publication(const unsigned char *before,unsigned effective)
 {
- assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+ assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!memcmp(ram,before,length));
 }
 static void fx_immutable_staging(void)
 {
@@ -751,11 +735,11 @@ static void glass_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -804,11 +788,11 @@ static void fog_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -853,11 +837,11 @@ static void iron_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -914,7 +898,7 @@ static void cloth_staging(void)
     immutable_union(&p);assert(bytes==DOA3_CLOTH_TICK_BYTES&&p.count>=bytes&&!p.effective_fps&&p.rate==60);
     memcpy(before,ram,length);counters();unsigned effective=999;
     assert(!xemu_doa3_adopt_transaction(fps,&effective));
-    assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+    assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!memcmp(ram,before,length));
     memcpy(ram,incoming,length);free(before);free(incoming);
     puts("PASS missing cloth checkpoint canonicalization rejects whole proposed install before stores");return;
    }
@@ -933,11 +917,11 @@ static void cloth_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));stages++;
@@ -948,7 +932,7 @@ static void cloth_staging(void)
    counters();assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);
    assert(doa3_cloth_tick_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked);
    assert(doa3_cloth_plan(doa3_cloth_guest_read,NULL,0,&gi)&&!gi.count);
-   counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
+   counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!conversions&&!invalidations);
    counters();assert(xemu_doa3_adopt_transaction(fps,&effective)&&effective==fps);assert(doa3_cloth_plan(doa3_cloth_guest_read,NULL,0,&gi)&&!gi.count);
   }
  }
@@ -985,11 +969,11 @@ static void blink_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -1006,7 +990,7 @@ static void blink_staging(void)
     counters();assert(xemu_doa3_adopt_transaction(requests[k],&effective));uint32_t counter;assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,0x39cc98,&counter)&&counter==(UINT32_C(0x80000000)|39));if(effective==requests[k]){adopted=true;break;}}
    assert(adopted);
   }
-  fixture_word(0x39cc98,UINT32_C(0x80000000)|UINT32_C(0x60000),4);memcpy(before,ram,length);counters();effective=999;assert(!xemu_doa3_adopt_transaction(0,&effective));assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));fixture_word(0x39cc98,UINT32_C(0x80000000)|39,4);
+  fixture_word(0x39cc98,UINT32_C(0x80000000)|UINT32_C(0x60000),4);memcpy(before,ram,length);counters();effective=999;assert(!xemu_doa3_adopt_transaction(0,&effective));assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!memcmp(ram,before,length));fixture_word(0x39cc98,UINT32_C(0x80000000)|39,4);
   counters();assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);
   assert(doa3_blink_profile(doa3_cloth_guest_read,NULL,&installed)&&installed);counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
  }
@@ -1055,11 +1039,11 @@ static void genra_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -1076,7 +1060,7 @@ static void genra_staging(void)
     counters();assert(xemu_doa3_adopt_transaction(requests[k],&effective));uint32_t counter;assert(doa3_wait_u32(doa3_cloth_guest_read,NULL,DOA3_GENRA_COUNTER,&counter)&&counter==(DOA3_GENRA_OWNED|39));if(effective==requests[k]){adopted=true;break;}}
    assert(adopted);
   }
-  fixture_word(DOA3_GENRA_COUNTER,DOA3_GENRA_OWNED|DOA3_GENRA_LIMIT,4);memcpy(before,ram,length);counters();effective=999;assert(!xemu_doa3_adopt_transaction(0,&effective));assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));fixture_word(DOA3_GENRA_COUNTER,DOA3_GENRA_OWNED|39,4);
+  fixture_word(DOA3_GENRA_COUNTER,DOA3_GENRA_OWNED|DOA3_GENRA_LIMIT,4);memcpy(before,ram,length);counters();effective=999;assert(!xemu_doa3_adopt_transaction(0,&effective));assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!memcmp(ram,before,length));fixture_word(DOA3_GENRA_COUNTER,DOA3_GENRA_OWNED|39,4);
   counters();assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);
   assert(doa3_genra_profile(doa3_cloth_guest_read,NULL,&installed)&&installed);counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
  }
@@ -1119,11 +1103,11 @@ static void tank_staging(void)
     assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
     for(unsigned fault=1;fault<=required;fault++){
      counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
     for(unsigned fault=2;fault<=required;fault++){
      counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-     assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
+     assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated&&!memcmp(ram,before,length));faults++;
     }
    }
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));
@@ -1229,7 +1213,7 @@ static void contact_staging(void)
     bool targets_period=false;for(unsigned i=0;i<p.count;i++)targets_period|=p.bytes[i].address==0x34a90;
     assert(targets_period);memcpy(before,ram,length);counters();unsigned effective=999;
     assert(!xemu_doa3_adopt_transaction(fps,&effective));
-    assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+    assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!memcmp(ram,before,length));
     memcpy(ram,incoming,length);free(before);free(incoming);
     puts("PASS missing period checkpoint canonicalization rejects whole proposed install before stores");return;
    }
@@ -1252,17 +1236,17 @@ static void contact_staging(void)
      assert(stores&&invalidations==1&&!conversions);memcpy(ram,before,length);
      for(unsigned fault=1;fault<=required;fault++){
       counters();doa3_fps_validated=false;fail_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-      assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated);assert(!memcmp(ram,before,length));faults++;
+      assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated);assert(!memcmp(ram,before,length));faults++;
      }
      for(unsigned fault=2;fault<=required;fault++){
       counters();doa3_fps_validated=false;alias_map=fault;effective=999;assert(!xemu_doa3_adopt_transaction(fps,&effective));
-      assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!doa3_fps_validated);assert(!memcmp(ram,before,length));faults++;
+      assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!doa3_fps_validated);assert(!memcmp(ram,before,length));faults++;
      }
     }else assert(!seen_install);
    }else if(p.effective_fps==fps)seen_high=true;
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(fps,&effective));stages++;
    assert(doa3_adoption_sources(doa3_cloth_guest_read,NULL));
-   if(seen_high){assert(seen_install);counters();assert(xemu_doa3_probe_adoption(fps,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);break;}
+   if(seen_high){assert(seen_install);counters();assert(xemu_doa3_probe_adoption(fps,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!conversions&&!invalidations);break;}
   }
   assert(seen_high&&seen_install);
   /* Start again with actual old high-rate data, including live wave velocity
@@ -1273,7 +1257,7 @@ static void contact_staging(void)
    for(unsigned i=0;i<p.count;i++)assert(!is_contact_byte(p.bytes[i].address));
    bool needs_conversion=(p.water.active&&p.water.rate!=60)||(p.snow.active&&p.snow.rate!=60);
    memcpy(before,ram,length);counters();fail_map=1;unsigned effective=999;
-   assert(!xemu_doa3_adopt_transaction(fps,&effective));assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+   assert(!xemu_doa3_adopt_transaction(fps,&effective));assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!memcmp(ram,before,length));
    counters();assert(xemu_doa3_adopt_transaction(fps,&effective)&&!effective);stages++;
    if(needs_conversion)assert(conversions);
    bool installed=false,hooked=false;assert(doa3_contact_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&!installed&&!hooked);
@@ -1286,7 +1270,7 @@ static void contact_staging(void)
   for(unsigned j=0;j<3;j++){
    counters();unsigned effective=999;assert(xemu_doa3_adopt_transaction(0,&effective)&&!effective);bool installed=false,hooked=false;
    assert(doa3_contact_profile(doa3_cloth_guest_read,NULL,&installed,&hooked)&&installed&&hooked);assert(doa3_contact_supported(doa3_cloth_guest_read,NULL));
-   counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
+   counters();assert(xemu_doa3_probe_adoption(0,&effective)==XEMU_DOA3_ADOPTION_CLEAN);assert(!stores&&!dirty&&!conversions&&!invalidations);
   }
  }
  /* Existing broad tests begin after real native cleanup and standalone install. */
@@ -1329,7 +1313,7 @@ static bool restored_checkpoint_negative(void)
     unsigned char *before=malloc(length);assert(before);memcpy(before,ram,length);
     counters();unsigned effective=999;
     assert(!xemu_doa3_adopt_transaction(120,&effective));
-    assert(effective==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations&&!memcmp(ram,before,length));
+    assert(effective==999&&!stores&&!dirty&&!conversions&&!invalidations&&!memcmp(ram,before,length));
     free(before);
     printf("PASS restored owned checkpoint needs omitted canonicalizer (%u source spans); no stores\n",repaired);
     return true;
@@ -1439,7 +1423,7 @@ static void actual(const char *path)
 #ifdef DOA3_MODE4_UNCANONICAL_NEGATIVE
     assert(!doa3_adoption_proposed_sources(&proposal));
     unsigned refused=999;assert(!xemu_doa3_adopt_transaction(120,&refused));
-    assert(refused==999&&!stores&&!dirty&&!ownership&&!conversions&&!invalidations);
+    assert(refused==999&&!stores&&!dirty&&!conversions&&!invalidations);
     puts("old uncanonicalized mode4 proposal refused before publication PASS");
     free(original);free(ram);return;
 #else
@@ -1490,7 +1474,7 @@ static void actual(const char *path)
     assert(doa3_adoption_prepare(doa3_cloth_guest_read,NULL,120,&stable));
     stage_observations=0;
     assert(!doa3_adoption_prepare(changing_stage_read,NULL,120,&stable));
-    assert(stage_observations>4 && !stores && !dirty && !ownership && !conversions && !invalidations);
+    assert(stage_observations>4 && !stores && !dirty && !conversions && !invalidations);
     assert(!memcmp(ram,original,length));
     puts("changing-stage reader refused before stores");
     for (unsigned fps = 0; fps <= 120; fps = fps ? fps + 30 : 60) {
@@ -1544,7 +1528,7 @@ static void actual(const char *path)
                     if (proposed.bytes[i].address == doa3_locomotion_callers[0].address + j)
                         proposed.bytes[i].value = saved[j];
             assert(doa3_adoption_proposed_sources(&proposed));
-            assert(!stores && !dirty && !conversions && !ownership && !invalidations);
+            assert(!stores && !dirty && !conversions && !invalidations);
             puts("joint final-overlay source proof rejects dangling targets and corrupted helper intents before stores");
             counters();
         }
@@ -1552,7 +1536,7 @@ static void actual(const char *path)
         XemuDoa3AdoptionStatus status =
             xemu_doa3_probe_adoption(fps, &effective);
         assert(status != XEMU_DOA3_ADOPTION_REFUSED);
-        assert(!stores && !dirty && !conversions && !ownership &&
+        assert(!stores && !dirty && !conversions &&
                !invalidations && !doa3_fps_validated);
         counters();
         assert(xemu_doa3_adopt_transaction(fps, &effective));
@@ -1600,7 +1584,7 @@ static void actual(const char *path)
                 bad_flags = flags;
                 effective = 999;
                 assert(!xemu_doa3_adopt_transaction(fps, &effective));
-                assert(effective == 999 && !stores && !dirty && !ownership &&
+                assert(effective == 999 && !stores && !dirty &&
                        !conversions && !invalidations && !doa3_fps_validated);
             }
         for (unsigned fault = 2; fault <= required; fault++) {
@@ -1609,7 +1593,7 @@ static void actual(const char *path)
             alias_map = fault;
             effective = 999;
             assert(!xemu_doa3_adopt_transaction(fps, &effective));
-            assert(effective == 999 && !stores && !dirty && !ownership &&
+            assert(effective == 999 && !stores && !dirty &&
                    !conversions && !invalidations && !doa3_fps_validated);
         }
         assert(!memcmp(ram, original, length));

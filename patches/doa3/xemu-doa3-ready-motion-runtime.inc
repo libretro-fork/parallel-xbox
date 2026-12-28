@@ -92,24 +92,6 @@ static uint64_t ready_motion_commit_hash(const uint8_t *p, uint32_t n)
     return h;
 }
 
-static bool ready_motion_commit_dsp(Doa3ReadyMemory *m,
-                                    const Doa3ReadyMapPlan *plan)
-{
-    if (plan->count != 1 ||
-        lr_dsp_ownership_match(m->ram, plan->segments[0].physical,
-                              plan->segments[0].bytes) ||
-        lr_dsp_ownership_match(m->ram, plan->size_store.physical, 4)) {
-        return false;
-    }
-    for (unsigned i = 0; i < m->tracker.count; i++) {
-        if (lr_dsp_ownership_match(m->ram,
-                m->tracker.protected_pages[i].physical, 4096)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* Transfer only a file owner and numeric identities. Rebuild all acceptance
  * proof at FIX; no guest mapping or write plan survives the native yield. */
 static bool ready_motion_commit_prepare(CPUState *cpu,
@@ -176,7 +158,7 @@ static bool ready_motion_commit_prepare(CPUState *cpu,
         uint64_t fresh_dvd, fresh_hdd, fresh_write; BlockBackend *fresh_backend;
         if (!doa3_ready_motion_destination_plan(&m->tracker, &pending.owners,
                 pending.request.bank, pending.request.asset, &map) ||
-            !ready_motion_commit_dsp(m, &map) ||
+            map.count != 1 ||
             !ready_domain_plan_clear(&c, &map) ||
             e->eip != before->pc || e->regs[R_ESP] != before->sp ||
             e->cr[3] != before->cr3 || e->regs[R_ESI] != before->esi ||
@@ -201,7 +183,7 @@ static bool ready_motion_commit_prepare(CPUState *cpu,
     if (!doa3_ready_motion_map_plan(&m->tracker, &pending.owners,
             pending.request.bank, pending.request.asset, pending.media,
             pending.source.source_offset, &m->loan, &map) ||
-        !ready_motion_commit_dsp(m, &map) ||
+        map.count != 1 ||
         e->eip != before->pc || e->regs[R_ESP] != before->sp ||
         e->cr[3] != before->cr3 || e->regs[R_ESI] != before->esi ||
         e->regs[R_EBX] != pending.saved_ebx ||
@@ -321,7 +303,7 @@ static unsigned ready_motion_commit_fix_prepare(CPUState *cpu,
             return READY_MOTION_FIX_STOP;
         }
         *map = vector->destination;
-        if (!ready_motion_commit_dsp(m, map) || !ready_domain_plan_clear(c, map))
+        if (map->count != 1 || !ready_domain_plan_clear(c, map))
             return READY_MOTION_FIX_RETRY;
         /* No lease dereference before all notified proofs and a fresh
          * pending-token/CPU check. Rounded sector padding is not hashed. */
@@ -345,7 +327,7 @@ static unsigned ready_motion_commit_fix_prepare(CPUState *cpu,
             p->request.asset, p->media, p->source.source_offset, &loan, map)) {
         return READY_MOTION_FIX_STOP;
     }
-    if (!ready_motion_commit_dsp(m, map) ||
+    if (map->count != 1 ||
         !ready_domain_plan_clear(c, map) ||
         !ready_motion_commit_fix_tuple(cpu, p) ||
         ready_motion_commit_hash(p->data, p->source.file_bytes) !=

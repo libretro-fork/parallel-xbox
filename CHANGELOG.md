@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Audio: the console's encoder DSP (EP) runs on the emulator's own thread, as the GP does. Its thread took over 38 us of work each eighth audio frame, and that cost as much again: waking it, waiting for it at nearly every sound register the game read, and watching the pages of memory it might write, which the game's own accesses then went the slow way to. The thread is gone with all that guarded the rest of the core from it: checks at every device access, timer, disk completion and GPU command. The emulated CPU's thread works about 8% less in a Dead or Alive 3 fight.
 - The emulated CPU's thread works about 30% less in a Dead or Alive 3 fight at Unlocked FPS 120, with every renderer. Three things did it:
   - Audio: the voices are mixed on the emulator's own thread until there are 16 of them. A game plays two or three at most times, a few microseconds of work, and waking a Voice Processor Thread for it 1,500 times a second cost several times that.
   - Code that shares a page with data the game writes all the time is no longer thrown away and translated again at each write, twenty times a frame. That was a fault and two changes of memory protection each.

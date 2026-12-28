@@ -21,7 +21,6 @@
 #include "system/reset.h"
 #include "system/memory.h"
 #include "system/dma.h"
-#include "libretro/dsp-ownership.h"
 #include "qapi/error.h"
 #include "system/cpus.h"
 #include "ui/console.h"
@@ -3125,7 +3124,6 @@ static void lr_run_frame(void)
         if (now >= lr_vblank_next_vt) {
             lr_vblank_next_vt += lr_cadence_step_ns(guest_fps, &lr_vblank_rem);
             if (con) {
-                lr_dsp_ownership_fence(LR_DSP_FENCE_FRAME);
                 graphic_hw_update(con);
             }
         }
@@ -3381,7 +3379,6 @@ static void lr_stop_machine(void)
     xemu_ngb_fast_io_configure(false);
     xemu_doa3_mm_watch(false);
     xemu_doa3_fast_io_configure(false);
-    lr_dsp_ownership_stop();
     if (opt_hdd_trim && !xemu_chihiro_mode()) {
         hdd_trim();
     }
@@ -3850,7 +3847,6 @@ static void lr_update_cadence(void)
 
 RETRO_API void retro_init(void)
 {
-    lr_dsp_bus_init();
     LRLOG_INFO("[xemu] retro_init\n");
     /* Which commit of this repository the core was built from, so a
      * tester's log says which build it came from (xemu_commit, from
@@ -4451,7 +4447,6 @@ RETRO_API void retro_unload_game(void)
  * or 801 by an exact count (4004 every 5 frames) */
 static int lr_audio_frames_this_run(void)
 {
-    lr_dsp_ownership_fence(LR_DSP_FENCE_FRAME);
     int n;
 
     n = lr_cadence_step_audio(libretro_doa3_accepted_fps(), &lr_audio_rem);

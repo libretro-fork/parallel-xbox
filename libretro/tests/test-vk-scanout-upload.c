@@ -10,8 +10,7 @@
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define ROUND_UP(v,a) (((v)+(a)-1)&~((a)-1))
 typedef struct {uint8_t*vram_ptr;} NV2AState;
-static unsigned copies,claims;static uint64_t claimed_offset[64],claimed_size[64];
-static void lr_gpu_ram_claim(uintptr_t cmd,uint64_t offset,uint64_t size){assert(cmd==7&&claims<64);claimed_offset[claims]=offset;claimed_size[claims++]=size;}
+static unsigned copies;
 static void memcpy_image(void*dst,const void*src,size_t dst_pitch,size_t src_pitch,size_t height){copies++;for(size_t y=0;y<height;y++)memcpy((uint8_t*)dst+y*dst_pitch,(const uint8_t*)src+y*src_pitch,dst_pitch);}
 static VkDeviceSize source_begin,source_end,expected_begin,expected_end;
 static unsigned pre_barriers,post_barriers;
@@ -43,6 +42,7 @@ static void post_barrier(void)
  /* POST BARRIER */
 }
 static VkDeviceSize build(NV2AState*d,VkCommandBuffer cmd,const PGRAPHScanout*scan,PGRAPHScanoutRect*rects,unsigned count,VkBufferImageCopy*regions,bool from_vram,uint8_t*staged,VkDeviceSize staged_offset,VkDeviceSize staged_used){
+(void)cmd;
 /* PRODUCTION */
  return staged_used;
 }
@@ -62,8 +62,8 @@ int main(void){
   for(unsigned batch=0;batch<4;batch++){
    PGRAPHScanoutRect rects[64];VkBufferImageCopy regions[64];unsigned count=1+random_word()%64;
    for(unsigned i=0;i<count;i++)rects[i]=(PGRAPHScanoutRect){.dx=random_word()%56,.dy=random_word()%60,.width=1+random_word()%8,.height=1+random_word()%4};
-   copies=claims=0;used=build(&d,(VkCommandBuffer)(uintptr_t)7,&scan,rects,count,regions,direct,staging+16,base,used);
-   assert(copies==(direct?0:count)&&claims==(direct?count:0));
+   copies=0;used=build(&d,(VkCommandBuffer)(uintptr_t)7,&scan,rects,count,regions,direct,staging+16,base,used);
+   assert(copies==(direct?0:count));
    for(unsigned i=0;i<count;i++){
     const PGRAPHScanoutRect*p=&rects[i];uint64_t src=scan.start+(uint64_t)p->dy*scan.pitch+p->dx*bpp;
     uint64_t expected_offset=direct?src:base+reference;
@@ -74,8 +74,7 @@ int main(void){
     assert(regions[i].imageOffset.x==(int)p->dx&&regions[i].imageOffset.y==(int)p->dy&&!regions[i].imageOffset.z);
     assert(regions[i].imageExtent.width==p->width&&regions[i].imageExtent.height==p->height&&regions[i].imageExtent.depth==1);
     assert(regions[i].imageSubresource.aspectMask==VK_IMAGE_ASPECT_COLOR_BIT&&!regions[i].imageSubresource.mipLevel&&!regions[i].imageSubresource.baseArrayLayer&&regions[i].imageSubresource.layerCount==1);
-    if(direct){assert(claimed_offset[i]==src&&claimed_size[i]==(uint64_t)(p->height-1)*scan.pitch+p->width*bpp);}
-    else{
+    if(!direct){
      for(unsigned y=0;y<p->height;y++)for(unsigned x=0;x<p->width*bpp;x++)expected[16+reference+y*p->width*bpp+x]=ram[src+y*scan.pitch+x];
      reference+=((uint64_t)p->width*p->height*bpp+15)/16*16;
     }

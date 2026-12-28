@@ -33,7 +33,7 @@ tail = """
 }
 """
 barrier_start = readback.index("    /* Cover the written planes or pitched rows")
-barrier_end = readback.index("    if(direct) lr_gpu_ram_claim", barrier_start)
+barrier_end = readback.index("    vkCmdCopyImageToBuffer(cmd, surface_image_loc,", barrier_start)
 barrier = """static void record_destination(SurfaceBinding *surface,
     bool use_compute_to_convert_depth_stencil_format, VkDeviceSize compute_size,
     VkBufferImageCopy *copy_regions, VkBuffer copy_buffer, VkCommandBuffer cmd)

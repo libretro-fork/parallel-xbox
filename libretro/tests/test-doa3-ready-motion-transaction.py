@@ -25,7 +25,6 @@ with tempfile.TemporaryDirectory() as td:
   'stale-fix-epoch':('commit',original.replace('.epoch = epoch, .request_epoch = p->request.context.epoch','.epoch = p->request.context.epoch, .request_epoch = p->request.context.epoch')),
   'retry-without-owner':('commit',original.replace('doa3_ready_motion_owner(&m.tracker, &owners)','true')),
   'ignore-cancelled-token':('commit',re.sub(r'(static bool ready_motion_commit_same\([^;{]+\)\n\{)[^}]+\n}',r'\1 return true;\n}',original,count=1)),
-  'read-before-DSP':('domain',domain.replace('lr_dsp_ownership_match(m->ram, pa, n)','false')),
   'read-before-AHEAD':('domain',domain.replace('!ready_domain_ahead_clear(&c->domain.owner->pgraph, pa, n)','false')),
   'wrong-CPU-backend':('domain',domain.replace('!qemu_cpu_is_self(m->cpu)','false')),
   'retry-rearms':('commit',original.replace('pc == 0x7e720 && !native_retry && ready_motion_commit_prepare','pc == 0x7e720 && ready_motion_commit_prepare')),

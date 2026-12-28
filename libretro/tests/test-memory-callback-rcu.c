@@ -15,7 +15,6 @@ typedef uint64_t hwaddr,ram_addr_t,vaddr;
 #define RAM_ADDR_INVALID UINT64_MAX
 #define BP_MEM_READ 1
 #define BP_MEM_WRITE 2
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
 typedef struct {uint64_t base;} MemoryRegion;
 typedef void (*MemAccessCallbackFunc)(void*,MemoryRegion*,hwaddr,hwaddr,bool);
 struct rcu_head;
@@ -48,8 +47,6 @@ static void record(void *arg,MemoryRegion *mr,hwaddr addr,hwaddr len,bool write)
  }
  retro_atomic_inc_int(&calls);
 }
-static bool lr_dsp_ownership_match(MemoryRegion *mr,hwaddr a,hwaddr n){(void)mr;(void)a;(void)n;return true;}
-static void lr_dsp_ownership_callback(void *arg,MemoryRegion *mr,hwaddr a,hwaddr n,bool w){record(arg,mr,a,n,w);}
 /* PRODUCTION */
 static CPUState cpu;static MemoryRegion memory;
 static Node *node(bool hold) {

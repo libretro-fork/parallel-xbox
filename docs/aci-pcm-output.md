@@ -10,8 +10,8 @@ not applied, while the core's host Audio Volume still applies exactly once.
 
 The guarded ACI timer reads directly into a synchronous lend from the existing
 mirrored output queue, at most 4096 bytes for this format. No guest pointer,
-descriptor lend or queue pointer survives the callback. A source change quiesces
-DSP ownership before retiring the previous producer and clearing its old queue.
+descriptor lend or queue pointer survives the callback. A source change
+retires the previous producer and clears its old queue.
 VP/GP/EP/silence entry points decline while ACI owns production. EP FIFO 0 then
 keeps actual output in the guest ring, so the analog controller can consume it.
 No staging queue, changed capacity, new per-transfer allocation or frontend

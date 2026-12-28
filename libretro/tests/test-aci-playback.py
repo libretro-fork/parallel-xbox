@@ -28,7 +28,6 @@ assert '.version_id = 3,' in schema and '.minimum_version_id = 1,' in schema
 for field in ('so_active', 'so_credit', 'so_last_ns', 'so_rem', 'so_timer'):
     assert f'({field}, MCPXACIState, 3)' in source, field
 realize = function('static void mcpx_aci_realize(')
-assert 'lr_dsp_register_guarded_timer(so_tick);' in realize
 assert 'timer_new_ns(QEMU_CLOCK_VIRTUAL, so_tick, d)' in realize
 assert 'timer_free(d->so_timer);' in function('static void mcpx_aci_exit(')
 code = Path(__file__).with_suffix('.c').read_text().replace('/* CONSTANTS */', constants).replace('/* REGISTERS */', registers).replace('/* PACING */', pacing).replace('/* TYPES */', types).replace('/* PRODUCTION */', production)

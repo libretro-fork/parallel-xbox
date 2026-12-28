@@ -20,7 +20,6 @@
  */
 
 #include "nv2a_int.h"
-#include "libretro/dsp-ownership.h"
 #include <rthreads/rthreads.h>
 
 typedef struct RAMHTEntry {
@@ -396,9 +395,7 @@ static inline void pfifo_idle_wait(NV2AState *d)
         if (end != retro_atomic_load_relaxed_int(&d->pfifo.frame_end_done)) {
             retro_eventcount_cancel_wait(&d->pfifo.fifo_ec);
             retro_atomic_store_relaxed_int(&d->pgraph.scanout_changed, 1);
-            lr_dsp_bus_borrow();
             pgraph_process_pending(d);
-            lr_dsp_bus_return();
             retro_atomic_store_relaxed_int(&d->pfifo.frame_end_done, end);
             return;
         }
@@ -788,9 +785,7 @@ void pfifo_thread(void *arg)
 {
     NV2AState *d = (NV2AState *)arg;
 
-    lr_dsp_bus_borrow();
     pgraph_init_thread(d);
-    lr_dsp_bus_return();
 
     rcu_register_thread();
 
@@ -812,7 +807,6 @@ void pfifo_thread(void *arg)
         d->pfifo.guest_seen =
             retro_atomic_load_acquire_int(&d->pfifo.guest_kicks);
 
-        lr_dsp_bus_borrow();
         pgraph_process_pending(d);
 
         if (!retro_atomic_load_acquire_int(&d->pfifo.halt)) {
@@ -820,7 +814,6 @@ void pfifo_thread(void *arg)
         }
 
         pgraph_process_pending_reports(d);
-        lr_dsp_bus_return();
 
         if (!retro_atomic_load_acquire_int(&d->pfifo.fifo_kick)) {
             // Both the pusher and puller are waiting for some action

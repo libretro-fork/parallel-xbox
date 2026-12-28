@@ -69,16 +69,6 @@ static void *memory_region_get_ram_ptr(MemoryRegion *r)
     (void)r;
     return ram;
 }
-static void lr_dsp_ownership_callback(void *opaque, MemoryRegion *region, hwaddr address,
-                                      hwaddr length, bool write)
-{
-    (void)opaque;
-    (void)region;
-    (void)address;
-    (void)length;
-    (void)write;
-}
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
 static void memory_region_set_dirty(MemoryRegion *r, hwaddr offset, unsigned length)
 {
     (void)r;

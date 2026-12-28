@@ -123,8 +123,6 @@ void tlb_flush_all_cpus_synced(CPUState *src_cpu);
  * with its flags, and no address maps anything it did not map.
  */
 void tlb_flush_watch_all_cpus_synced(CPUState *src_cpu);
-/* The same at once, for the CPU's own thread. */
-void tlb_flush_watch(CPUState *cpu);
 
 /**
  * tlb_flush_guest:

@@ -14,7 +14,6 @@
  */
 
 #include "qemu/osdep.h"
-#include "libretro/dsp-ownership.h"
 #include "qemu/log.h"
 #include "qapi/error.h"
 #include "system/memory.h"
@@ -634,8 +633,6 @@ static FlatView *generate_memory_topology(MemoryRegion *mr)
             view->lr_ram_offset = fr->offset_in_region;
             view->lr_ram_host = (uint8_t *)memory_region_get_ram_ptr(fr->mr) +
                                 fr->offset_in_region;
-            view->lr_ram_addr = memory_region_get_ram_addr(fr->mr) +
-                                fr->offset_in_region;
             /* (a last part of a page is the dispatch tree's subpage) */
             view->lr_ram_size = int128_getlo(fr->addr.size) &
                                 ~((hwaddr)qemu_target_page_size() - 1);
@@ -1115,8 +1112,6 @@ MemTxResult memory_region_dispatch_read(MemoryRegion *mr,
                                         MemOp op,
                                         MemTxAttrs attrs)
 {
-    LR_DSP_EXTERNAL_GUARD;
-    if(!lr_dsp_mmio_guarded(mr)) lr_dsp_ownership_fence(LR_DSP_FENCE_MMIO);
     unsigned size = memop_size(op);
     MemTxResult r;
 
@@ -1141,8 +1136,6 @@ MemTxResult memory_region_dispatch_write(MemoryRegion *mr,
                                          MemOp op,
                                          MemTxAttrs attrs)
 {
-    LR_DSP_EXTERNAL_GUARD;
-    if(!lr_dsp_mmio_guarded(mr)) lr_dsp_ownership_fence(LR_DSP_FENCE_MMIO);
     unsigned size = memop_size(op);
 
     if (mr->alias) {

@@ -30,8 +30,6 @@ typedef struct MCPXAPUState {
         int point;
     } monitor;
 } MCPXAPUState;
-static bool ownership_gp_dma_guard, ownership_enabled, ownership_is_worker;
-static retro_atomic_int_t ownership_ready, ownership_posted, ownership_done;
 static void mcpx_apu_dsp_post_silence(MCPXAPUState *d);
 /* MONITOR */
 static void mcpx_apu_dsp_post_silence(MCPXAPUState *d)

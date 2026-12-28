@@ -138,8 +138,6 @@ static void load(const VMStateDescription *schema, DSPState *d, size_t n)
 #include "hw/xbox/mcpx/apu/sample.h"
 #define NUM_MIXBINS 32
 #define NUM_SAMPLES_PER_FRAME 32
-static bool ownership_gp_dma_guard, ownership_enabled, ownership_is_worker;
-static retro_atomic_int_t ownership_ready, ownership_posted, ownership_done;
 typedef struct MCPXAPUState {
     struct {
         DSPState *dsp;

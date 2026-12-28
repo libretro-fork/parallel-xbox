@@ -28,7 +28,6 @@
 #include "hw/pci/pci.h"
 #include "cpu.h"
 #include "exec/target_page.h"
-#include "libretro/dsp-ownership.h"
 
 static int virt_to_phys(vaddr vaddr, hwaddr *phys_addr)
 {
@@ -339,7 +338,6 @@ static void doa3_guest_write(void *opaque, uint32_t address, const void *data,
                               MEMTXATTRS_UNSPECIFIED, data, size);
       g_assert(result == MEMTX_OK);
     } else {
-      lr_dsp_ownership_callback(NULL, memory->region[i], memory->offset[i], size, true);
       memcpy(memory->ram[i], data, size);
       memory_region_set_dirty(memory->region[i], memory->offset[i], size);
     }
@@ -409,9 +407,6 @@ static bool doa3_wave_reserve(Doa3WaveMemory *memory, const Doa3WaveClock *clock
                 (uintptr_t)memory->page[prior].host < (uintptr_t)page->host + n) return false;
         done += n;
     }
-    for (unsigned i = 0; i < memory->pages; i++)
-        lr_dsp_ownership_callback(NULL, memory->page[i].region, memory->page[i].offset,
-                                  memory->page[i].length, true);
     /* Validate the conversion before any guest write. No payload snapshot:
      * the unchanged, CPU-stopped source remains its owner until conversion. */
     for (unsigned i = 0; i < memory->points; i++) {
@@ -455,7 +450,6 @@ static bool doa3_range_add(Doa3FpsMemory *memory, uint32_t address,
 
 bool xemu_doa3_apply_fps(unsigned accepted_fps, unsigned round_delay)
 {
-    LR_DSP_EXTERNAL_GUARD;
     static const uint32_t address[] = {
         0x2fd55c, 0x480d5e, 0x2fd558, 0x30a420, 0x48e613, 0x85ceae, 0x3393bf,
         0x3393cb, 0x3a1220, 0x3a140c, 0x8fa7e2, 0x8fa826, 0x8fa86a};
@@ -629,7 +623,6 @@ static bool doa3_read_ram(void *opaque, uint32_t address, void *data, unsigned s
         &offset, &len, false, MEMTXATTRS_UNSPECIFIED);
     if (!memory_region_is_ram(mr) || len < size)
         return false;
-    lr_dsp_ownership_callback(NULL, mr, offset, size, false);
     memcpy(data, (uint8_t *)memory_region_get_ram_ptr(mr) + offset, size);
     return true;
 }
@@ -675,7 +668,6 @@ bool xemu_doa3_checkpoint_valid(void)
         .cr0 = env->cr[0], .cr3 = env->cr[3], .cr4 = env->cr[4],
         .cpl = env->hflags & HF_CPL_MASK,
     };
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_checkpoint_context(doa3_checkpoint_read, NULL, &state)) return false;
     if (!doa3_checkpoint_identity_validated) {
         if (!doa3_checkpoint_sources()) return false;
@@ -708,7 +700,6 @@ bool xemu_doa3_set_follow_rate(unsigned fps)
         return !key;
     if (doa3_follow_key == key)
         return true;
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_follow_supported(doa3_read_ram, NULL))
         return false;
     Doa3FpsMemory memory = {0};
@@ -772,7 +763,6 @@ bool xemu_doa3_set_select_rate(unsigned fps)
 {
     if (!doa3_fps_validated)
         return fps == 0 || fps == 60;
-    LR_DSP_EXTERNAL_GUARD;
     Doa3SelectPlan plan;
     if (!doa3_select_plan(doa3_read_ram, NULL, fps, &plan))
         return false;
@@ -838,7 +828,6 @@ static bool doa3_cloth_guest_read(void *opaque, uint32_t address, void *data,
             return false;
         }
         n = MIN(n, length);
-        lr_dsp_ownership_callback(NULL, region, offset, n, false);
         const uint8_t *from =
             (const uint8_t *)memory_region_get_ram_ptr(region) + offset;
         uint8_t *to = (uint8_t *)data + done;
@@ -866,7 +855,6 @@ static bool doa3_cloth_guest_read(void *opaque, uint32_t address, void *data,
 
 bool xemu_doa3_normalize_snow(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated) return false;
     Doa3WaveClock clock;
     if (!doa3_snow_values(doa3_read_ram, NULL, &clock)) return false;
@@ -897,7 +885,6 @@ bool xemu_doa3_normalize_snow(unsigned fps)
     for (unsigned i = 0; i < 3; i++)
         for (unsigned b = 0; b < 4; b++)
             bytes[4 * i + b] = doa3_wave_coefficients[(target - 60) / 30][i] >> (8 * b);
-    lr_dsp_ownership_callback(NULL, region, offset, 12, true);
     memcpy(parameters, bytes, 12);
     memory_region_set_dirty(region, offset, 12);
     return true;
@@ -905,7 +892,6 @@ bool xemu_doa3_normalize_snow(unsigned fps)
 
 bool xemu_doa3_normalize_reticles(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated) return false;
     uint8_t area, stage;
     if (!doa3_read_ram(NULL, 0x48e611, &area, 1) || area > 1 ||
@@ -948,7 +934,6 @@ bool xemu_doa3_normalize_reticles(unsigned fps)
 
 bool xemu_doa3_normalize_crowd(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated) return false;
     uint8_t area, stage, step[4];
     if (!doa3_read_ram(NULL, 0x48e611, &area, 1) || area > 1 ||
@@ -994,7 +979,6 @@ bool xemu_doa3_normalize_crowd(unsigned fps)
 
 bool xemu_doa3_normalize_wind(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated) return false;
     uint8_t area, stage, step[4];
     if (!doa3_read_ram(NULL, 0x48e611, &area, 1) || area > 1 ||
@@ -1038,7 +1022,6 @@ bool xemu_doa3_normalize_wind(unsigned fps)
 
 bool xemu_doa3_normalize_wind_scene(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated) return false;
     bool enable;
     if (!doa3_wind_scene_target(doa3_read_ram, NULL, fps, &enable)) return false;
@@ -1079,7 +1062,6 @@ bool xemu_doa3_normalize_wind_scene(unsigned fps)
 
 bool xemu_doa3_normalize_snow_ambient(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated) return false;
     unsigned target;
     if (!doa3_snow_ambient_target(doa3_read_ram, NULL, fps, &target)) return false;
@@ -1119,7 +1101,6 @@ bool xemu_doa3_normalize_snow_ambient(unsigned fps)
 
 bool xemu_doa3_normalize_wind_wisps(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated) return false;
     unsigned target;
     if (!doa3_wind_wisps_target(doa3_read_ram, NULL, fps, &target)) return false;
@@ -1159,7 +1140,6 @@ bool xemu_doa3_normalize_wind_wisps(unsigned fps)
 
 bool xemu_doa3_normalize_cloth(unsigned fps)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if (!doa3_fps_validated)
         return false;
     Doa3ClothPlan plan;
@@ -1205,8 +1185,6 @@ bool xemu_doa3_normalize_cloth(unsigned fps)
     }
     for (unsigned i = 0; i < plan.count; i++)
         if (!maps[i].duplicate) {
-            lr_dsp_ownership_callback(NULL, maps[i].region, maps[i].offset,
-                                      DOA3_CLOTH_PARAMETER_BYTES, true);
             memcpy(maps[i].ram, plan.writes[i].bytes,
                    DOA3_CLOTH_PARAMETER_BYTES);
             memory_region_set_dirty(maps[i].region, maps[i].offset,
@@ -1222,7 +1200,6 @@ void xemu_doa3_set_ambient_rate(unsigned fps)
 {
     if (!doa3_fps_validated || ((!fps || fps == 60) && !doa3_ambient_key))
         return;
-    LR_DSP_EXTERNAL_GUARD;
     uint8_t area, stage = 0;
     unsigned mode = fps == 90 ? 1 : fps == 120 ? 2 : 0;
     if (mode && (!doa3_read_ram(NULL, 0x48e611, &area, 1) || area > 1 ||
@@ -1283,7 +1260,6 @@ void xemu_doa3_set_ambient_rate(unsigned fps)
 bool xemu_doa3_set_hair_rate(unsigned fps)
 {
     if (!doa3_fps_validated) return false;
-    LR_DSP_EXTERNAL_GUARD;
     uint8_t bytes[4];
     unsigned enabled = fps == 90 || fps == 120;
     if (enabled && (!doa3_read_ram(NULL, 0x1c3390, bytes, 4) ||

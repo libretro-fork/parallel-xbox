@@ -56,9 +56,6 @@ static const char *blk_name(BlockBackend *b) { return b->name; }
 #define error_report(...) fprintf(stderr, __VA_ARGS__)
 #define container_of(p, type, member) ((type *)((char *)(p) - offsetof(type, member)))
 
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
-#define LR_DSP_FENCE_POLL 1
-static void lr_dsp_ownership_fence(unsigned reason){assert(reason==1);}
 /* PRODUCTION */
 
 typedef struct {

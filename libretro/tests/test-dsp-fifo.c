@@ -63,9 +63,7 @@ static MCPXAPUState d;
 static DSPState core;
 static uint8_t ram[0x10000], gold[0x10000];
 static uint32_t memory[3][0x1800], expected[3][0x1800];
-static unsigned reads, writes, register_reads, dirty, read_guards, write_guards,
-    preflights;
-static bool ownership_is_worker, ownership_gp_dma_guard;
+static unsigned reads, writes, register_reads, dirty, preflights;
 static int address_space_memory;
 #define GET_MASK(value, mask) ((value) & (mask))
 #define APU_REG_SET_MASK(state, reg, mask, value) \
@@ -92,25 +90,10 @@ static uint64_t memory_region_size(void *p)
     CHECK(p == ram);
     return sizeof(ram);
 }
-static uint64_t memory_region_get_ram_addr(void *p)
-{
-    CHECK(p == ram);
-    return 0x100000;
-}
 static void memory_region_set_stream_dirty(void *p, hwaddr addr, size_t bytes)
 {
     CHECK(p == ram && addr + bytes <= sizeof(ram));
     dirty++;
-}
-static void lr_dsp_ownership_ram(hwaddr addr, size_t bytes)
-{
-    CHECK(addr >= 0x100000 && addr + bytes <= 0x100000 + sizeof(ram));
-    write_guards++;
-}
-static void lr_dsp_ownership_read(hwaddr addr, size_t bytes)
-{
-    CHECK(addr >= 0x100000 && addr + bytes <= 0x100000 + sizeof(ram));
-    read_guards++;
 }
 static uint32_t read_word(void *opaque, int space, uint32_t addr)
 {
@@ -174,10 +157,8 @@ static void init(bool ep)
                               .rw_opaque = &d,
                               .fifo_walk = ep ? ep_fifo_walk : gp_fifo_walk,
                               .fifo_valid = checked_valid };
-    ownership_gp_dma_guard = true;
-    ownership_is_worker = false;
-    reads = writes = register_reads = dirty = read_guards = write_guards =
-        preflights = 0;
+
+    reads = writes = register_reads = dirty = preflights = 0;
 }
 static void node(unsigned at, unsigned next, unsigned index, bool output,
                  unsigned count)
@@ -214,11 +195,10 @@ static void valid_vectors(void)
     for (unsigned ep = 0; ep < 2; ep++)
         for (unsigned output = 0; output < 2; output++)
             for (unsigned index = 0; index < (output ? 4 : 2); index++)
-                for (unsigned worker = 0; worker < 2; worker++)
                     for (unsigned v = 0; v < sizeof(vectors) / sizeof(*vectors);
                          v++) {
                         init(ep);
-                        ownership_is_worker = worker;
+
                         d.regs[NV_PAPU_GPFMAXSGE] = d.regs[NV_PAPU_EPFMAXSGE] =
                             vectors[v].max_sge;
                         unsigned r = block(ep, index, output);
@@ -253,11 +233,7 @@ static void valid_vectors(void)
                               d.regs[r + 8] == (0xcd000000 | cursor));
                         CHECK(!memcmp(ram, gold, sizeof(ram)) &&
                               !memcmp(memory, expected, sizeof(memory)));
-                        CHECK(output ? (dirty > 0 && !read_guards) :
-                                       (!dirty && !write_guards));
-                        CHECK(worker ? (!read_guards && !write_guards) :
-                                       (output ? write_guards > 0 :
-                                                 read_guards > 0));
+                        CHECK(output == (dirty > 0));
                         cases++;
                     }
 }
@@ -290,8 +266,7 @@ static void blocked_nodes(void)
                       core.dma.next_block == 16 && !core.dma.eol);
                 for (unsigned poll = 0; poll < 5; poll++)
                     CHECK(read_peripheral(&core, 0xffffc5) == 0);
-                CHECK(preflights == 6 && !writes && !dirty && !read_guards &&
-                      !write_guards);
+                CHECK(preflights == 6 && !writes && !dirty);
                 CHECK(!memcmp(ram, gold, sizeof(ram)) &&
                       !memcmp(memory, expected, sizeof(memory)));
                 CHECK(!core.dma.dma_read_count && !core.dma.error &&

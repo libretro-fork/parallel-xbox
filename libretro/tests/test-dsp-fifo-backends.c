@@ -45,7 +45,7 @@ static void mcpx_apu_monitor_end_stream(int16_t *samples, size_t frames)
 }
 static MCPXAPUState d;
 static uint8_t ram[0x10000], gold[0x10000];
-static unsigned checks, cases, dirty, read_guards, write_guards, p_writes;
+static unsigned checks, cases, dirty, p_writes;
 #define FIFO_CHECK(x)                                                    \
     do {                                                                 \
         if (!(x)) {                                                      \
@@ -54,7 +54,6 @@ static unsigned checks, cases, dirty, read_guards, write_guards, p_writes;
         }                                                                \
         checks++;                                                        \
     } while (0)
-static bool ownership_is_worker, ownership_gp_dma_guard;
 static int address_space_memory;
 static uint32_t apu_reg_r(MCPXAPUState *s, unsigned addr)
 {
@@ -77,25 +76,10 @@ static uint64_t memory_region_size(void *p)
     FIFO_CHECK(p == ram);
     return sizeof(ram);
 }
-static uint64_t memory_region_get_ram_addr(void *p)
-{
-    FIFO_CHECK(p == ram);
-    return 0x100000;
-}
 static void memory_region_set_stream_dirty(void *p, hwaddr addr, size_t bytes)
 {
     FIFO_CHECK(p == ram && addr + bytes <= sizeof(ram));
     dirty++;
-}
-static void lr_dsp_ownership_ram(hwaddr addr, size_t bytes)
-{
-    FIFO_CHECK(addr >= 0x100000 && addr + bytes <= 0x100000 + sizeof(ram));
-    write_guards++;
-}
-static void lr_dsp_ownership_read(hwaddr addr, size_t bytes)
-{
-    FIFO_CHECK(addr >= 0x100000 && addr + bytes <= 0x100000 + sizeof(ram));
-    read_guards++;
 }
 /* PRODUCTION FIFO */
 static dsp_dma_mem_write_func backend_write;
@@ -113,7 +97,6 @@ int main(void)
         for (unsigned ep = 0; ep < 2; ep++)
             for (unsigned index = 0; index < 2; index++)
                 for (unsigned f = 0; f < 5; f++)
-                    for (unsigned worker = 0; worker < 2; worker++)
                         for (unsigned wrap = 0; wrap < 2; wrap++) {
                             Machine *m = machine_new(jit);
                             dsp_core_t *c = m->dsp->backend;
@@ -172,9 +155,8 @@ int main(void)
                                 ep ? ep_fifo_valid : gp_fifo_valid;
                             backend_write = dma->mem_write;
                             dma->mem_write = tracked_write;
-                            ownership_is_worker = worker;
-                            ownership_gp_dma_guard = true;
-                            dirty = read_guards = write_guards = p_writes = 0;
+
+                            dirty = p_writes = 0;
                             uint32_t node[] = { NODE_POINTER_EOL,
                                                 (format << 10) | (index << 5) |
                                                     (1 << 14),
@@ -193,8 +175,7 @@ int main(void)
                                 d.regs[block + 8] ==
                                 (0xcd000000u |
                                  (wrap ? 0x1000 + bytes - 3 : start + bytes)));
-                            FIFO_CHECK(!dirty && !write_guards &&
-                                       read_guards == (worker ? 0u : 2u));
+                            FIFO_CHECK(!dirty);
                             FIFO_CHECK(!memcmp(ram, gold, sizeof(ram)));
                             for (unsigned i = 0; i < 4; i++)
                                 FIFO_CHECK(c->pram[i] == 0);
@@ -207,7 +188,7 @@ int main(void)
                             free(m);
                             cases++;
                         }
-    printf("DSP FIFO backends: %u GP/EP input-format/native/worker cases, "
+    printf("DSP FIFO backends: %u GP/EP input-format/native cases, "
            "cached-P replacement and %u checks PASS\n",
            cases, checks);
     return 0;

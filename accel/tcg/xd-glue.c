@@ -47,7 +47,6 @@
 #include "ui/xemu-settings.h"
 #include "accel/tcg/cpu-mmu-index.h"
 #include "tcg/tcg-internal.h"
-#include "libretro/dsp-ownership.h"
 #include "qemu/cpu-boost.h"
 #include "host/cpuinfo.h"
 #include "target/i386/direct/xd.h"
@@ -807,8 +806,7 @@ static void xd_fault_enter(CPUX86State *env)
         xd_stats.dirtied++;
         flags = 0;
     }
-    if (flags == 0 && host &&
-        !lr_dsp_tlb_watched(qemu_ram_addr_from_host_nofail(host))) {
+    if (flags == 0 && host) {
         if (!xd_pt_note(env, (uint32_t)guest, host)) {
             xd_pt.on = false;
         }

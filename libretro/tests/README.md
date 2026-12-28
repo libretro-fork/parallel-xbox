@@ -455,8 +455,7 @@ production swizzled-level selection against the production Morton swizzle and
 unswizzle routines. It covers 1,920 combinations of axis lengths, 1/2/4-byte
 texels, imported/missing VRAM, offsets, range boundaries and compute availability.
 Single-axis direct levels must match linear reference bytes without staging or
-compute calls; other cases retain their CPU/GPU fallback. Raw copies use the
-existing upload-time imported-RAM ownership claims. Palette/RGB655 conversion
+compute calls; other cases retain their CPU/GPU fallback. Palette/RGB655 conversion
 fixtures separately verify their unchanged conversion paths.
 
 `python libretro/tests/test-depth-transfer-capacity.py CHECKOUT [CC]` runs the
@@ -2401,27 +2400,12 @@ poll or an extra queued video frame. A failed marker disables early display
 work. The model also checks this budget, coalescing and maintenance progress.
 
 
-EP ownership regression coverage
--------------------------------
+DSP guest-RAM coverage
+----------------------
 
-`python3 libretro/tests/test-dsp-ownership.py . cc` extracts the production
-RAM guards, DMA walker, post dispatcher, worker loop and sparse TLB updates
-into host fixtures. It covers shared table reads, conflicting writes, direct
-pointer lifetime, invalid/table-alias admission, imported GPU page leases,
-victim TLB swaps, remapping, resize and fail-closed index overflow. A threaded
-case runs 20,000 delayed EP jobs through signed and zero epoch wrap, followed
-by stop/join; a separate stress case races 200,000 external borrow lifetimes
-against DSP admission. Set `DSP_OWNERSHIP_SANITIZE=1` for ASan/UBSan.
-
-The guard-retirement fixture checks 2,000 arm/retire epochs: missing and
-external CPUs retain protection, the CPU retires each epoch once, and 66,001
-inactive checks avoid both CPU lookup and callback access, including before
-setup and after teardown.
-
-The DSP guest-RAM CI job runs these checks, the original GP scratch-growth
+The DSP guest-RAM CI job runs the original GP scratch-growth
 regression and the exact frontend audio-cadence regression. These host tests
-need no game, BIOS or GPU. Game captures and throughput still need live
-testing; passing these fixtures is not a claim of a universal latency gain.
+need no game, BIOS or GPU.
 
 `test-vk-ready-order.py CHECKOUT [CC]` extracts production ready-cache push, lookup, take and clear logic. A FIFO reference checks 52,317 states, 35,541 module lifetimes and 414 window compactions, including collisions, repeated keys, free-slot permutation, exact reference transfer and clear/reuse. Full-cache compaction occurs once per 32 evictions, not every eviction: index-move traffic averages 96 rather than 3,068 bytes per eviction, excluding the unchanged module record assignment. Static headroom is 32 indices plus a pointer (136 bytes on Win64); capacity stays 768. A circular prototype was rejected for lookup regressions. VK_READY_SOURCE supports a parent source; VK_READY_CFLAGS, VK_READY_BINARY and VK_READY_SKIP_RUN support native fixtures. -DBENCH enables isolated bookkeeping timing with compact synthetic keys and a reference stub; modes cover overflow push, miss and take/refill at base and displaced windows. These are not shader compilation or game FPS measurements.
 
@@ -2499,7 +2483,7 @@ submissions retain the wait and its optional reuse-time accounting. Serial
 rollover and exactly-once ownership/garbage/timestamp cleanup are checked. A
 completed later submission on the same queue also proves the earlier slot safe,
 even if the earlier slot's own status was not observed ready. Allocation retry
-still leaves slot flags and GPU-RAM ownership for normal slot cleanup.
+still leaves slot flags for normal slot cleanup.
 
 The serial-proof check preserves the Win64 reclaim function's 96-byte stack
 frame and all renderer structure sizes. It adds no allocations, PSOs, copies,
@@ -2529,8 +2513,7 @@ The retirement fixture also extracts the production full-slot drain. Eighty
 schedules cover both slot orders, every pending mask, known/unknown completion
 and serial rollover. Draining waits only on the latest unproved submission's
 fence, or makes no driver call when all completion is already proved. It makes
-no status probes and releases neither GPU-RAM ownership nor garbage/timestamps
-before the wait returns. Repeated drains never drop ownership twice.
+no status probes and releases no garbage or timestamps before the wait returns.
 
 Both command slots submit to the same queue. The latest submission's fence
 covers preceding commands as specified by the [Vulkan synchronization rules](https://docs.vulkan.org/spec/latest/chapters/synchronization.html).
@@ -2747,8 +2730,8 @@ Disk-result allocation now uses the non-clearing allocator. The handoff fixture 
 loop. Eight thousand schedules over four batches each cover 16/32-bit pixels,
 packed fallback staging and direct guest RAM, varied pitches/rectangles and
 nonzero allocation prefixes. A per-byte reference checks every copied row,
-alignment gap and guard byte; descriptor offsets, row lengths, extents and
-GPU-RAM ownership spans must match exactly. The fixture also executes the
+alignment gap and guard byte; descriptor offsets, row lengths and extents must
+match exactly. The fixture also executes the
 frame-bounded source visibility call and final reuse barrier, checking 4,000
 direct visibility ranges and 8,000 accumulated source envelopes across batches.
 Final staged ranges exclude unused trailing alignment padding. Direct RAM makes
@@ -3126,7 +3109,7 @@ RAM byte checks. This is an operation count, not a game-speed result.
 production packed-depth chain on 1024x1 and 1x1024 D24S8/D32S8 surfaces at scale
 1/2, comparing descriptor-disabled transfer fallback with the packed-shader
 route. It covers 3,200 chains in 1,600 two-readback submissions, with byte-exact
-RAM output. The fixture models imported RAM and command ownership, and requests
+RAM output. The fixture models imported RAM, and requests
 no validation layer. Its isolated timings compare current routing variants,
 not this change against the previous implementation or whole-game performance.
 
@@ -4744,7 +4727,7 @@ fallback again. It is not a missing valid guest instruction family.
 Zero-copy review: scratch/FIFO walkers lend bounded guest RAM spans directly
 to DMA conversion; VP mixing writes directly into GP memory; GP/EP output
 converts directly into the frontend queue. Do not retain borrowed pointers
-past the callback or bypass ownership fences/dirty tracking. DMA sample-width
+past the callback or bypass dirty tracking. DMA sample-width
 conversion, masks and interleaving prevent general buffer aliasing. Contiguous
 outbound 32-bit slots now use a bounded bulk copy when the host and DSP
 spans do not overlap; this still copies, rather than aliasing buffers. DSP
@@ -4802,7 +4785,7 @@ Git revision IDs and compiler version. Current source may be uncommitted;
 use its recorded hash rather than assuming HEAD describes those bytes.
 
 These are warm conversion-loop measurements, including mock callback costs.
-They exclude guest walkers, ownership fences, dirty tracking, native-block
+They exclude guest walkers, dirty tracking, native-block
 execution and games. This compares two C revisions, not C against Rust. No
 elapsed-time threshold runs in CI; regression correctness remains separate.
 Sanitizer timings are for diagnostics and must not be compared with release
@@ -5704,33 +5687,29 @@ independent silicon captures, full-game audio and savestate qualification remain
 open. Physical-GPU cold-play remains BAD/open and unqualified.
 
 `test-gp-mixbuffer.py` compiles the production GP aperture classifier and
-read/apply/write functions against a traced backend/ownership model. All 1,024
+read/apply/write functions against a traced backend model. All 1,024
 aligned slots at GP block offsets 0x5000-0x5FFC discard host writes across all
 sixteen reset-control combinations and halted/running states. Ignored writes
-must leave mixbuffer/register state intact and issue no ownership quiesce,
-dispatch, reset or DSP access. Direct calls to the apply path must also drop
+must leave mixbuffer/register state intact and issue no dispatch, reset or DSP access. Direct calls to the apply path must also drop
 them, covering already-admitted writes independently of the front door.
 
-Reads retain their ownership barrier. Ordinary X/Y/P, reset and neighboring
+Ordinary X/Y/P, reset and neighboring
 register writes retain their existing routing; internal owner access and the
 lower X-memory alias remain writable. Full-bank comparisons catch off-target
 mutations. Windows UBSan-trap, Linux ASan/UBSan and static emulated ARM64
-UBSan-trap each pass 723,840 checks and six required faults: admitted writes,
-front-door admission, narrow/wide bounds, missing read fence and spurious
-ownership quiesce. The fixture runs in the ordinary and DSP machines CI jobs.
+UBSan-trap each pass 723,840 checks and four required faults: admitted writes,
+front-door admission and narrow/wide bounds. The fixture runs in the ordinary and DSP machines CI jobs.
 
 The production GP tick/guest-RAM fixture still passes its 20,000 synchronous
-mix-buffer ticks. The EP ownership suite passes under Linux ASan/UBSan,
-including access/DMA/dispatch, scalar and TLB guards, epochs, transactions,
-retirement, external borrow races and both required faults. These tests are
+mix-buffer ticks. These tests are
 route/ordering evidence; the aperture fixture does not execute DSP firmware or
 replace physical-hardware captures. Native gp_ep.o compiles with the existing
 ARRAY_SIZE macro redefinition warning.
 
-This adapts PR #3047 commit e2a719c0b5d to the core's ownership dispatch. Only
+This adapts PR #3047 commit e2a719c0b5d to the core's dispatch. Only
 the explicit host aperture is corrected; DSP mixbuffer semantics, the VP path,
 DMA, saved state and renderer are unchanged. No buffers, queues or allocations
-are added. Avoided quiesce/dispatch calls are work-count evidence, not measured
+are added. Avoided dispatch calls are work-count evidence, not measured
 frame-time improvement. Independent silicon captures, full-game audio and
 savestate qualification were not run; physical-GPU cold-play remains BAD/open.
 
@@ -5750,7 +5729,7 @@ is introduced. The callback bridge adds dispatch work; latency is unmeasured.
 lends, zero-length callbacks, all five formats, reused/poisoned old lends and
 overlaps with zero/positive/negative strides. The actual scatter/gather walker
 also splits offsets 0xFFD/FFE/FFF across discontiguous pages, checking dirty
-tracking and CPU/worker ownership guards. Six required faults cover carry
+tracking. Six required faults cover carry
 loss/offset, early input, missing input publication, late output capture and
 pending reset. Windows UBSan-trap, Linux ASan/UBSan and static emulated ARM64
 UBSan-trap pass the fixture. The stride corpus retains its original cases and

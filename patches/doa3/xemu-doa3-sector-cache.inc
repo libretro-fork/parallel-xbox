@@ -107,7 +107,6 @@ static bool doa3_cache_same_disc(const LRDoa3CacheState *a,const LRDoa3CacheStat
 }
 bool lr_doa3_cache_disable(void)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if(!doa3_cache_quiet())return false;
     doa3_cache_unbind();doa3_cache.state.flags&=~LR_DOA3_CACHE_RESERVED;
     doa3_cache.state.physical_base=doa3_cache.state.allocation_size=0;
@@ -115,7 +114,6 @@ bool lr_doa3_cache_disable(void)
 }
 bool lr_doa3_cache_configure(bool enabled)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if(!lr_doa3_cache_disable())return false;
     memset(&doa3_cache.state,0,sizeof(doa3_cache.state));
     doa3_cache.state.version=LR_DOA3_CACHE_VERSION;doa3_cache.blk=NULL;
@@ -151,7 +149,6 @@ static bool doa3_cache_bind(const LRDoa3CacheState *state,bool restore)
     doa3_cache_unbind();memory_region_ref(mr);doa3_cache.mr=mr;doa3_cache.mr_offset=offset;
     if(state->flags&LR_DOA3_CACHE_RAW_NATIVE)return true; /* Existing mapped ISO always wins. */
     uint8_t *guest=(uint8_t*)memory_region_get_ram_ptr(mr)+offset;
-    lr_dsp_ownership_callback(NULL,mr,offset,DOA3_SECTOR_META,!restore);
     uint32_t mapping=restore?doa3_sector_u32(guest+DOA3_SECTOR_MAP_OFFSET):DOA3_SECTOR_MAP_FOLD;
     if(!doa3_sector_mapping_valid(mapping))return false;
     uint8_t header[128];doa3_cache_header(state,header,mapping);
@@ -167,7 +164,6 @@ bool lr_doa3_cache_backend_eligible(void)
 }
 bool lr_doa3_cache_register(uint32_t base,uint32_t length)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if(!(doa3_cache.state.flags&LR_DOA3_CACHE_CONFIGURED)||!doa3_cache.blk||
        doa3_cache.media_id!=doa3_cache.blk->media_id||!doa3_cache_extent(base,length))return false;
     LRDoa3CacheState state=doa3_cache.state;state.flags|=LR_DOA3_CACHE_RESERVED;
@@ -194,7 +190,6 @@ bool lr_doa3_cache_compatible(const LRDoa3CacheState *state)
 }
 bool lr_doa3_cache_restore(const LRDoa3CacheState *state)
 {
-    LR_DSP_EXTERNAL_GUARD;
     if(!lr_doa3_cache_compatible(state))return false;
     doa3_cache_unbind();doa3_cache.state=*state;
     doa3_cache.state.flags&=~LR_DOA3_CACHE_KERNEL_MM;doa3_cache.epoch++;
@@ -224,7 +219,6 @@ static bool doa3_cache_live(BlockBackend *blk)
 }
 static void doa3_cache_miss_done(void *opaque,int ret)
 {
-    LR_DSP_EXTERNAL_GUARD;
     Doa3CacheMiss *m=opaque;
     if(!ret&&m->data&&m->epoch==doa3_cache.epoch&&m->media_id==m->blk->media_id&&doa3_cache_live(m->blk)&&
        doa3_sector_range(&doa3_cache.core,m->offset,m->size)) {
@@ -233,10 +227,6 @@ static void doa3_cache_miss_done(void *opaque,int ret)
             unsigned slot=doa3_sector_slot(&doa3_cache.core,m->offset/DOA3_SECTOR_BYTES+i);
             size_t span=doa3_sector_span(&doa3_cache.core,m->offset/DOA3_SECTOR_BYTES+i,sectors-i);
             size_t end=i+span;
-            /* Tags can be DSP-owned guest RAM. Read ownership precedes every
-             * comparison; never span the direct-map wrap in one notification. */
-            lr_dsp_ownership_callback(NULL,doa3_cache.mr,
-                doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot*4,span*4,false);
             while(i<end) {
                 uint32_t expected=(uint32_t)(m->offset/DOA3_SECTOR_BYTES+i+1);
                 if(doa3_cache.core.pins[slot] ||
@@ -246,8 +236,6 @@ static void doa3_cache_miss_done(void *opaque,int ret)
                     doa3_sector_u32(doa3_sector_tag(&doa3_cache.core,slot+run))!=expected+run)run++;
                 hwaddr tags=doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot*4;
                 hwaddr payload=doa3_cache.mr_offset+DOA3_SECTOR_META+slot*DOA3_SECTOR_BYTES;
-                lr_dsp_ownership_callback(NULL,doa3_cache.mr,tags,run*4,true);
-                lr_dsp_ownership_callback(NULL,doa3_cache.mr,payload,run*DOA3_SECTOR_BYTES,true);
                 doa3_sector_fill(&doa3_cache.core,m->offset+i*DOA3_SECTOR_BYTES,
                     (const uint8_t*)m->data+i*DOA3_SECTOR_BYTES,run*DOA3_SECTOR_BYTES);
                 memory_region_set_dirty(doa3_cache.mr,tags,run*4);
@@ -266,18 +254,12 @@ BlockAIOCB *lr_disk_aio_read_view(BlockBackend *blk,int64_t offset,size_t size,
     /* No branch into guest metadata, copies or view tokens for mapped ISO. */
     if(!doa3_cache_live(blk)||offset<0||!doa3_sector_range(&doa3_cache.core,offset,size))
         return lr_disk_aio_read_view_uncached(blk,offset,size,data,owner,cb,opaque);
-    LR_DSP_EXTERNAL_GUARD;
     for(unsigned i=0;i<LR_DISK_REQS;i++)if(!doa3_cache.views[i].used) {
         unsigned slot,count;
-        unsigned first=doa3_sector_slot(&doa3_cache.core,offset/DOA3_SECTOR_BYTES);
         unsigned sectors=(unsigned)(size/DOA3_SECTOR_BYTES);
         if(doa3_sector_span(&doa3_cache.core,offset/DOA3_SECTOR_BYTES,sectors)!=sectors)break;
-        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
-            doa3_cache.mr_offset+DOA3_SECTOR_TAGS+first*4,sectors*4,false);
         const uint8_t *hit=doa3_sector_acquire(&doa3_cache.core,offset,size,&slot,&count);
         if(!hit)break;
-        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
-            doa3_cache.mr_offset+DOA3_SECTOR_META+slot*DOA3_SECTOR_BYTES,size,false);
         Doa3CacheView *v=&doa3_cache.views[i];*v=(Doa3CacheView){.owner={doa3_cache_view_release},.slot=slot,.count=count,.used=true};
         *data=hit;*owner=v;return lr_disk_submit(blk,0,cb,opaque);
     }
@@ -340,26 +322,17 @@ static BlockAIOCB *doa3_cache_dma_composite(BlockBackend *blk,int64_t offset,siz
     uint64_t sector=(uint64_t)offset/DOA3_SECTOR_BYTES;
     size_t sectors=size/DOA3_SECTOR_BYTES,span=doa3_sector_span(&doa3_cache.core,sector,sectors);
     if(span==sectors||doa3_sector_span(&doa3_cache.core,sector+span,sectors-span)!=sectors-span)return NULL;
-    LR_DSP_EXTERNAL_GUARD;
     for(unsigned i=0;i<LR_DISK_REQS;i++)if(!doa3_cache.views[i].used) {
         unsigned slot=doa3_sector_slot(&doa3_cache.core,sector),count,slot2,count2;
-        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
-            doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot*4,span*4,false);
         const uint8_t *first=doa3_sector_acquire(&doa3_cache.core,offset,span*DOA3_SECTOR_BYTES,&slot,&count);
         if(!first)return NULL;
         slot2=doa3_sector_slot(&doa3_cache.core,sector+span);
-        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
-            doa3_cache.mr_offset+DOA3_SECTOR_TAGS+slot2*4,(sectors-span)*4,false);
         const uint8_t *second=doa3_sector_acquire(&doa3_cache.core,offset+span*DOA3_SECTOR_BYTES,
             size-span*DOA3_SECTOR_BYTES,&slot2,&count2);
         if(!second) {
             bool rolled_back=doa3_sector_release(&doa3_cache.core,slot,count);
             assert(rolled_back);(void)rolled_back;return NULL;
         }
-        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
-            doa3_cache.mr_offset+DOA3_SECTOR_META+slot*DOA3_SECTOR_BYTES,span*DOA3_SECTOR_BYTES,false);
-        lr_dsp_ownership_callback(NULL,doa3_cache.mr,
-            doa3_cache.mr_offset+DOA3_SECTOR_META+slot2*DOA3_SECTOR_BYTES,size-span*DOA3_SECTOR_BYTES,false);
         Doa3CacheView *v=&doa3_cache.views[i];
         *v=(Doa3CacheView){.owner={doa3_cache_view_release},.slot=slot,.count=count,
                             .slot2=slot2,.count2=count2,.used=true};

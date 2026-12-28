@@ -154,8 +154,6 @@ static uint32_t pfifo_reg_r(NV2AState*d,unsigned r){return (uint32_t)d->pfifo.re
 
 static unsigned gpu_releases;
 
-static bool dsp_watched;
-static bool lr_dsp_ownership_match(MemoryRegion*mr,uint32_t pa,uint32_t n){(void)pa;assert(mr==&ram_region&&n);return dsp_watched;}
 static void log_message(const char*f,...){(void)f;assert(!gpu_held);logs++;}
 #define info_report log_message
 #include "memory-runtime.inc"
@@ -268,7 +266,7 @@ static bool doa3_ready_motion_fix_loading(bool(*rd)(void*,uint32_t,void*,unsigne
  (void)i;(void)pair;assert(r->domain==domain&&!memcmp(&r->actual,c,sizeof(*c)));uint32_t b;if(!loading_ok||!rd(m,0x4a0474,&b,4))return false;*p=r->frame;return true;
 }
 static int address_space_write(void*as,uint32_t pa,int attrs,const void*data,unsigned n){
- (void)as;(void)attrs;assert(gpu_held&&self_cpu&&!dsp_watched&&!protected_ahead&&!global_ahead);writes++;
+ (void)as;(void)attrs;assert(gpu_held&&self_cpu&&!protected_ahead&&!global_ahead);writes++;
  if(write_fail==writes)return 1;
  /* Real notified callbacks precede the source memmove. Global cancellation
   * must not release the locally held source while this call still uses it. */
@@ -312,7 +310,7 @@ static void setup(void){
  setup_mot(262,2);cpu.env.eip=0x7e720;cpu.env.regs[R_EBX]=ldl_le_p(input+40);
  nv2a.vram=&ram_region;nv2a.pgraph.renderer=&renderer;nv2a.pgraph.vk_renderer_state=&vk;vk.device=1;nv2a.pfifo.thread_running=1;
  self_cpu=true;lock_busy=false;owner_ok=fix_ok=loading_ok=mot_caller=mot_source=mot_map=read_ok=true;
- source_controls=true;memset(nv2a.pgraph.cpu.ahead,0,sizeof(nv2a.pgraph.cpu.ahead));protected_ahead=global_ahead=dsp_watched=false;write_fail=0;writes=0;copied_count=0;memset(copied,0xa5,sizeof(copied));
+ source_controls=true;memset(nv2a.pgraph.cpu.ahead,0,sizeof(nv2a.pgraph.cpu.ahead));protected_ahead=global_ahead=false;write_fail=0;writes=0;copied_count=0;memset(copied,0xa5,sizeof(copied));
  synthetic_hash=ready_motion_commit_hash(payload,doa3_retain_profile(262)->bytes);
 }
 static void arm(void){
@@ -345,11 +343,11 @@ int main(void){
  assert(mot_fix_frame_calls==old_frames+1);
  assert(!memcmp(copied,payload,copied_count)&&!memcmp(&atfix,&cpu,sizeof(cpu)));
  for(unsigned n=0;n<6;n++){
-  arm();unsigned oldstops=stops;lock_busy=n==0;generation+=n==1;mot_source=n!=2;dsp_watched=n==3;protected_ahead=n==4;if(protected_ahead)memset(nv2a.pgraph.cpu.ahead,255,sizeof(nv2a.pgraph.cpu.ahead));loading_ok=n!=5;
+  if(n==3)continue;arm();unsigned oldstops=stops;lock_busy=n==0;generation+=n==1;mot_source=n!=2;protected_ahead=n==4;if(protected_ahead)memset(nv2a.pgraph.cpu.ahead,255,sizeof(nv2a.pgraph.cpu.ahead));loading_ok=n!=5;
   if(!setjmp(escaped))ready_motion_commit_fix(&cpu);
   assert(stops==oldstops&&!writes&&loans==releases&&!gpu_held&&!ram_refs);
   assert(ready_motion_pending.state==READY_MOTION_RETRY&&cpu.env.eip==0x800b3&&cpu.env.regs[R_ESP]==0x100010);
-  lock_busy=false;dsp_watched=protected_ahead=false;mot_source=loading_ok=true;
+  lock_busy=false;protected_ahead=false;mot_source=loading_ok=true;
   cpu.env.eip=0x7e720;cpu.env.regs[R_ESP]=0x100000;
   bool skip=ready_motion_commit_pre(&cpu,0x7e720);assert(skip&&!xemu_doa3_ready_motion_pending());
   Doa3ReadyMotionBefore b=ready_motion_before(&cpu,0x7e720);ready_motion_commit_after(&cpu,0x7e720,&b,skip);
@@ -374,7 +372,6 @@ int main(void){
  assert(!xemu_doa3_ready_motion_pending()&&loans==oldloans&&cpu.env.eip==0x8007f&&cpu.env.regs[R_EAX]==5);retained_hit=false;
  setup();Doa3ReadyDomainMemory guarded;assert(ready_domain_memory_init(&guarded,&cpu,++ready_motion_commit_epoch));
  unsigned calls=physical_calls;uint32_t word;
- dsp_watched=true;assert(!ready_domain_backend_read(&guarded,0xf000,&word,4)&&physical_calls==calls);dsp_watched=false;
  protected_ahead=true;memset(nv2a.pgraph.cpu.ahead,255,sizeof(nv2a.pgraph.cpu.ahead));assert(!ready_domain_backend_read(&guarded,0xf000,&word,4)&&physical_calls==calls);protected_ahead=false;memset(nv2a.pgraph.cpu.ahead,0,sizeof(nv2a.pgraph.cpu.ahead));
  self_cpu=false;assert(!ready_domain_backend_read(&guarded,0xf000,&word,4)&&physical_calls==calls);self_cpu=true;
  ready_domain_memory_close(&guarded);

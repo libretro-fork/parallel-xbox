@@ -31,7 +31,6 @@
 #include "ui/xemu-settings.h"
 #include "renderer.h"
 #include "hw/xbox/nv2a/pgraph/glsl/motion.h"
-#include "libretro/dsp-ownership.h"
 #include "hw/xbox/nv2a/pgraph/vram-ranges.h"
 #include "hw/xbox/nv2a/pgraph/scanout.h"
 #include <math.h>
@@ -269,8 +268,6 @@ static void store_packed_to_ram(PGRAPHState *pg, VkCommandBuffer cmd,
     VkDeviceSize row =
         (VkDeviceSize)surface->width * surface->fmt.bytes_per_pixel;
 
-    lr_gpu_ram_claim((uintptr_t)cmd,surface->vram_addr,
-        (VkDeviceSize)(surface->height-1)*surface->pitch+row);
     /* Keep the existing zero-copy packed shader when its descriptors fit,
      * even for a single-axis surface. Otherwise linear words need only a
      * transfer to RAM, without the ring and an additional swizzle kernel. */
@@ -857,8 +854,6 @@ static bool download_surface_to_buffer(NV2AState *d, SurfaceBinding *surface,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1,
                              &pre_copy_dst_barrier, 0, NULL);
     }
-    if(direct) lr_gpu_ram_claim((uintptr_t)cmd,surface->vram_addr,
-        surface->swizzle ? ram_size : (VkDeviceSize)(surface->height-1)*surface->pitch+(VkDeviceSize)surface->width*bpp);
     vkCmdCopyImageToBuffer(cmd, surface_image_loc,
                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, copy_buffer,
                            num_copy_regions, copy_regions);
@@ -1942,7 +1937,6 @@ void pgraph_vk_upload_surface_data(NV2AState *d, SurfaceBinding *surface,
     } else {
         VkDeviceSize source_size = (VkDeviceSize)(surface->height - 1) * surface->pitch +
             (VkDeviceSize)surface->width * surface->fmt.bytes_per_pixel;
-        if (from_vram) lr_gpu_ram_claim((uintptr_t)cmd, surface->vram_addr, source_size);
         pgraph_vk_upload_source_barrier(pg, cmd, from_vram,
                                         surface->vram_addr, source_size);
     }
@@ -2891,9 +2885,6 @@ static void upload_scanout_background(NV2AState *d, SurfaceBinding *out,
                 (VkDeviceSize)p->dy * scan->pitch + p->dx * scan->bpp;
             VkDeviceSize buffer_offset = ram_offset;
             if (from_vram) {
-                lr_gpu_ram_claim((uintptr_t)cmd, ram_offset,
-                    (VkDeviceSize)(p->height - 1) * scan->pitch +
-                    (VkDeviceSize)p->width * scan->bpp);
             } else {
                 size_t row_bytes = (size_t)p->width * scan->bpp;
                 memcpy_image(staged + offset - staged_offset,

@@ -55,7 +55,7 @@ RAM for that access, right now (a store to a clean page of data makes it
 dirty there and then, as the soft TLB's slow path does). It is made
 read-only when the soft TLB traps writes again (a device took the dirty
 bits, code was translated from the page) and unmapped when the page is
-watched (a renderer's surface, the audio processor's RAM) or flushed
+watched (a renderer's surface) or flushed
 (INVLPG). Every other access - a device register, a watched page, a page
 with translated code, a page fault of the guest's - leaves the block at
 that instruction, which a one-instruction TCG block runs. An instruction

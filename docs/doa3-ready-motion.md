@@ -38,7 +38,7 @@ held FIX domain and epoch; READ admission and native-retry proofs remain in
 place. No proof receipt or metadata chunk survives the native yield.
 
 The copy boundary holds the CPU owner and a nonblocking GPU ownership loan.
-Every proof read and write span must be outside DSP ownership and GPU surface
+Every proof read and write span must be outside GPU surface
 writeback. Busy ownership or unavailable source data uses a separately proven
 native reread; that fallback can cost an additional native loading opportunity.
 An invalid continuation stops the guest rather than fixing stale data. A

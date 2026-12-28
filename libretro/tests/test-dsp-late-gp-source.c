@@ -4,8 +4,6 @@
 #include "hw/xbox/mcpx/apu/apu_debug.h"
 #include "hw/xbox/mcpx/apu/apu_regs.h"
 #include "hw/xbox/mcpx/apu/sample.h"
-static bool ownership_gp_dma_guard, ownership_enabled, ownership_is_worker;
-static retro_atomic_int_t ownership_ready, ownership_posted, ownership_done;
 typedef struct MCPXAPUState {
     struct {
         DSPState *dsp;

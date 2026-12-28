@@ -19,7 +19,6 @@
 #include "xemu-doa3-checkpoint.h"
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
-#define LR_DSP_EXTERNAL_GUARD ((void)0)
 #define MEMTXATTRS_UNSPECIFIED 0
 #define TARGET_PAGE_SIZE 4096u
 #define TARGET_PAGE_MASK (~(uint64_t)4095)
@@ -62,7 +61,6 @@ static MemoryRegion *address_space_translate(int*s,hwaddr a,hwaddr*off,hwaddr*le
 static bool memory_region_is_ram(MemoryRegion*r){return r!=&absent&&!device;}
 
 static uint8_t *memory_region_get_ram_ptr(MemoryRegion*r){return r->data;}
-static void lr_dsp_ownership_callback(void*p,MemoryRegion*r,hwaddr off,hwaddr size,bool write){assert(!write);(void)p;(void)r;(void)off;(void)size;}
 /* GLOBALS */
 static bool fixture_checkpoint_sources(void);
 /* PRODUCTION */

@@ -42,7 +42,7 @@ typedef struct PGRAPHState {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
 static unsigned error_mode,native_live,native_destroyed,module_destroyed,source_creations;
 static uintptr_t next_handle=1;
 static bool native_handles[8192],wait_guard,wait_returned;
-static unsigned waits,ram_drops,trash_drains;
+static unsigned waits,trash_drains;
 static VkFence expected_fence;
 static PGRAPHVkState *api_renderer;
 static ShaderSource *api_source;
@@ -72,7 +72,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateShadersEXT(VkDevice d,uint32_t n,const Vk
 VKAPI_ATTR void VKAPI_CALL vkDestroyShaderEXT(VkDevice d,VkShaderEXT s,const VkAllocationCallbacks *a){(void)d;(void)a;uintptr_t h=(uintptr_t)s;assert(h<8192&&native_handles[h]);if(wait_guard)assert(wait_returned);native_handles[h]=false;native_live--;native_destroyed++;}
 VKAPI_ATTR void VKAPI_CALL vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks *a){(void)d;(void)a;assert(m);module_destroyed++;}
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice d,uint32_t n,const VkFence *f,VkBool32 all,uint64_t timeout){(void)d;(void)timeout;assert(n==1&&all&&*f==expected_fence);assert(native_live && !wait_returned);waits++;wait_returned=true;return VK_SUCCESS;}
-static void lr_gpu_ram_drop(uintptr_t p){assert(p);ram_drops++;}
 static void trash_drain_retired(PGRAPHVkState *r){(void)r;trash_drains++;}
 static unsigned lru_hash_to_bin(Lru *l,uint64_t hash){(void)l;(void)hash;return 0;}
 static uint64_t xxh3_64(const void *data,size_t size,uint64_t seed){(void)data;(void)size;(void)seed;return 17;}
@@ -138,9 +137,9 @@ static void fences_and_reset(void){
  PGRAPHVkState r=fresh();r.in_command_buffer=true;r.submit_count=7;r.settled_submit=7;ShaderModuleInfo *m=make_owner(&r,VK_SHADER_STAGE_VERTEX_BIT);pgraph_vk_shader_object_use(&r,m);pgraph_vk_unref_shader_module(&r,m);
  /* Waiting all SUBMITTED slots cannot release an owner in an open recording. */
  pgraph_vk_wait_all_slots(&r);assert(alive(m)&&m->object_gpu_ref);
- r.in_command_buffer=false;r.submit_count=8;r.slot_fence_pending[0]=true;r.slot_submit[0]=8;r.slot_fence[0]=(VkFence)(uintptr_t)80;r.slot_main[0]=(VkCommandBuffer)(uintptr_t)1;r.slot_sync[0]=(VkCommandBuffer)(uintptr_t)2;expected_fence=r.slot_fence[0];wait_guard=true;wait_returned=false;waits=ram_drops=0;pgraph_vk_wait_all_slots(&r);assert(wait_returned&&waits==1&&ram_drops==2&&!alive(m)&&!r.shader_objects.gpu_owners&&!r.slot_fence_pending[0]);clean();
+ r.in_command_buffer=false;r.submit_count=8;r.slot_fence_pending[0]=true;r.slot_submit[0]=8;r.slot_fence[0]=(VkFence)(uintptr_t)80;r.slot_main[0]=(VkCommandBuffer)(uintptr_t)1;r.slot_sync[0]=(VkCommandBuffer)(uintptr_t)2;expected_fence=r.slot_fence[0];wait_guard=true;wait_returned=false;waits=0;pgraph_vk_wait_all_slots(&r);assert(wait_returned&&waits==1&&!alive(m)&&!r.shader_objects.gpu_owners&&!r.slot_fence_pending[0]);clean();
  /* Newest same-queue fence covers earlier slots; pins survive until return. */
- r=fresh();r.in_command_buffer=true;r.submit_count=UINT32_MAX;r.settled_submit=UINT32_MAX-2;m=make_owner(&r,VK_SHADER_STAGE_VERTEX_BIT);pgraph_vk_shader_object_use(&r,m);pgraph_vk_unref_shader_module(&r,m);r.in_command_buffer=false;r.submit_count=0;for(unsigned i=0;i<2;i++){r.slot_fence_pending[i]=true;r.slot_submit[i]=i?0:UINT32_MAX;r.slot_fence[i]=(VkFence)(uintptr_t)(90+i);r.slot_main[i]=(VkCommandBuffer)(uintptr_t)(1+i);r.slot_sync[i]=(VkCommandBuffer)(uintptr_t)(3+i);}expected_fence=r.slot_fence[1];wait_guard=true;wait_returned=false;waits=ram_drops=0;pgraph_vk_wait_all_slots(&r);assert(waits==1&&ram_drops==4&&!alive(m)&&!r.shader_objects.gpu_owners&&r.settled_submit==0);clean();
+ r=fresh();r.in_command_buffer=true;r.submit_count=UINT32_MAX;r.settled_submit=UINT32_MAX-2;m=make_owner(&r,VK_SHADER_STAGE_VERTEX_BIT);pgraph_vk_shader_object_use(&r,m);pgraph_vk_unref_shader_module(&r,m);r.in_command_buffer=false;r.submit_count=0;for(unsigned i=0;i<2;i++){r.slot_fence_pending[i]=true;r.slot_submit[i]=i?0:UINT32_MAX;r.slot_fence[i]=(VkFence)(uintptr_t)(90+i);r.slot_main[i]=(VkCommandBuffer)(uintptr_t)(1+i);r.slot_sync[i]=(VkCommandBuffer)(uintptr_t)(3+i);}expected_fence=r.slot_fence[1];wait_guard=true;wait_returned=false;waits=0;pgraph_vk_wait_all_slots(&r);assert(waits==1&&!alive(m)&&!r.shader_objects.gpu_owners&&r.settled_submit==0);clean();
  r=fresh();r.in_command_buffer=true;r.submit_count=11;r.settled_submit=10;m=make_owner(&r,VK_SHADER_STAGE_VERTEX_BIT);pgraph_vk_shader_object_use(&r,m);pgraph_vk_unref_shader_module(&r,m);r.slot_main[0]=(VkCommandBuffer)(uintptr_t)1;r.slot_sync[0]=(VkCommandBuffer)(uintptr_t)2;r.slot_submit[0]=11;PGRAPHState pg={&r};pgraph_vk_slot_retired(&pg,0);assert(alive(m));r.slot_submit[0]=12;pgraph_vk_slot_retired(&pg,0);assert(!alive(m)&&!r.shader_objects.gpu_owners);clean();
  puts("Shader-object fences/reset: open-recording pin, latest same-queue fence before destruction, wrapped completion and actual slot-retired hooks PASS");
 }
