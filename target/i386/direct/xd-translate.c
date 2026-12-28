@@ -1700,6 +1700,221 @@ static void e_fp_save(XDEmit *e, int quick)
           (unsigned int)offsetof(XDFpArea, host_mxcsr));       /* ldmxcsr */
 }
 
+static const unsigned char xd_op_x87_dd[1] = { 0xDD };
+static const unsigned char xd_op_x87_db[1] = { 0xDB };
+
+#define XD_FP_OFF(field) ((unsigned int)offsetof(XDFpArea, field))
+
+/* jcc (short) to somewhere e_here() says later: its place */
+static unsigned int e_jcc8(XDEmit *e, unsigned int cc)
+{
+    e8(e, 0x70 | cc);
+    e8(e, 0);
+    return e->n - 1;
+}
+
+/* (a distance no short jump has is the emitter's mistake: a trap) */
+static void e_here(XDEmit *e, unsigned int at)
+{
+    unsigned int d = e->n - at - 1;
+
+    if (d > 127) {
+        e->p[at - 1] = 0x0F;
+        e->p[at] = 0x0B;
+        return;
+    }
+    e->p[at] = (unsigned char)d;
+}
+
+/* The checks of the 80-bit value at off: a normal number of an exponent
+ * field from lo up to and without lo + n (EAX is spent). A jump each to
+ * where it is not one, in no[0] and no[1]. */
+static void e_fp_normal(XDEmit *e, unsigned int off, unsigned int lo,
+                        unsigned int n, unsigned int no[2])
+{
+    /* cmp byte [x + 7], 0: the integer bit is the sign */
+    e8(e, 0x41);
+    e8(e, 0x80);
+    e8(e, 0xBB);
+    e32(e, off + 7);
+    e8(e, 0);
+    no[0] = e_jcc8(e, 0x9);                                     /* jns */
+    /* movzx eax, word [x + 8]; and eax, 0x7FFF; sub eax, lo; cmp eax, n */
+    e8(e, 0x41);
+    e8(e, 0x0F);
+    e8(e, 0xB7);
+    e8(e, 0x83);
+    e32(e, off + 8);
+    e8(e, 0x25);
+    e32(e, 0x7FFF);
+    e8(e, 0x2D);
+    e32(e, lo);
+    e8(e, 0x3D);
+    e32(e, n);
+    no[1] = e_jcc8(e, 0x3);                                     /* jae */
+}
+
+/* FSIN, FCOS (k: 6, 7) or FPATAN (3) without the whole state's way through
+ * memory (e_fp_save() and FXRSTOR are most of what fp_call_thunk costs):
+ * called as fp_call_thunk, with R10 for it; every register and the flags
+ * are kept. The value or two leave the stack and are looked at in memory;
+ * whatever is not ordinary - a number out of range, one that is none, a
+ * rounding mode, C2 set - goes back on the stack and to fp_call_thunk. */
+static void e_fp_light(XDEmit *e, unsigned int k)
+{
+    const XDConfig *cfg = e->cfg;
+    unsigned int slow[2], back[4], r, zero, go;
+    unsigned int nxmm = cfg->win64 ? 6 : 8;  /* (C code keeps XMM6, XMM7) */
+
+    e_flags_save(e);
+    e8(e, 0x50);                                              /* push rax */
+    e8(e, 0x41);
+    e8(e, 0x50);                                              /* push r8 */
+    e_fp_area(e);
+    /* fnstcw [cw]; test byte [cw + 1], 0x0C: to nearest */
+    e_r11(e, xd_op_x87, 1, 7, XD_FP_OFF(cw));
+    e8(e, 0x41);
+    e8(e, 0xF6);
+    e8(e, 0x83);
+    e32(e, XD_FP_OFF(cw) + 1);
+    e8(e, 0x0C);
+    slow[0] = e_jcc8(e, 0x5);
+    /* fnstsw ax; test ah, 4: C2, which FSIN and FCOS clear and a load and
+     * a store do not */
+    e8(e, 0xDF);
+    e8(e, 0xE0);
+    e8(e, 0xF6);
+    e8(e, 0xC4);
+    e8(e, 0x04);
+    slow[1] = e_jcc8(e, 0x5);
+    e_r11(e, xd_op_x87_db, 1, 7, XD_FP_OFF(x));             /* fstp tword */
+
+    if (k == 3) {
+        unsigned int done;
+
+        e_r11(e, xd_op_x87_db, 1, 7, XD_FP_OFF(y));
+        e_r11(e, xd_op_x87_db, 1, 5, XD_FP_OFF(y));          /* fld tword */
+        e_r11(e, xd_op_x87_db, 1, 5, XD_FP_OFF(x));
+        e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 32, 64, back);
+        e_fp_normal(e, XD_FP_OFF(y), 0x3FFF - 32, 64, back + 2);
+        e8(e, 0xD9);
+        e8(e, 0xF3);                                           /* fpatan */
+        e8(e, 0xEB);
+        done = e->n;
+        e8(e, 0);
+        for (r = 0; r < 4; r++) {
+            e_here(e, back[r]);
+        }
+        e_here(e, slow[0]);
+        e_here(e, slow[1]);
+        /* pop r8; pop rax; the flags; jmp fp_call_thunk */
+        e8(e, 0x41);
+        e8(e, 0x58);
+        e8(e, 0x58);
+        e_flags_restore(e);
+        e_jmp_abs(e, cfg->fp_call_thunk);
+        e_here(e, done);
+    } else {
+        e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 64, 127, back);
+        e8(e, 0xEB);
+        go = e->n;
+        e8(e, 0);
+        /* no integer bit: a zero, or not ordinary */
+        e_here(e, back[0]);
+        /* cmp qword [x], 0; test word [x + 8], 0x7FFF */
+        e8(e, 0x49);
+        e8(e, 0x83);
+        e8(e, 0xBB);
+        e32(e, XD_FP_OFF(x));
+        e8(e, 0);
+        back[0] = e_jcc8(e, 0x5);
+        e8(e, 0x66);
+        e8(e, 0x41);
+        e8(e, 0xF7);
+        e8(e, 0x83);
+        e32(e, XD_FP_OFF(x) + 8);
+        e8(e, 0xFF);
+        e8(e, 0x7F);
+        zero = e_jcc8(e, 0x4);
+        /* back on the stack, and the long way */
+        e_here(e, back[0]);
+        e_here(e, back[1]);
+        e_r11(e, xd_op_x87_db, 1, 5, XD_FP_OFF(x));
+        e_here(e, slow[0]);
+        e_here(e, slow[1]);
+        e8(e, 0x41);
+        e8(e, 0x58);
+        e8(e, 0x58);
+        e_flags_restore(e);
+        e_jmp_abs(e, cfg->fp_call_thunk);
+
+        e_here(e, zero);
+        e_here(e, go);
+        /* C code's MXCSR for the guest's, and its registers put by */
+        e_r11(e, xd_op_fxsr, 2, 3, XD_FP_OFF(mxcsr));        /* stmxcsr */
+        e_r11(e, xd_op_fxsr, 2, 2, XD_FP_OFF(host_mxcsr));   /* ldmxcsr */
+        for (r = 0; r < nxmm; r++) {
+            e_r11(e, xd_op_movaps_st, 2, r, XD_FP_OFF(xmm) + 16 * r);
+        }
+        /* push rcx, rdx, rsi, rdi; sub rsp, 40 */
+        e8(e, 0x51);
+        e8(e, 0x52);
+        e8(e, 0x56);
+        e8(e, 0x57);
+        e8(e, 0x48);
+        e8(e, 0x83);
+        e8(e, 0xEC);
+        e8(e, 0x28);
+        /* lea rdi / rcx, [x] */
+        e8(e, 0x49);
+        e8(e, 0x8D);
+        e8(e, 0x83 | ((cfg->win64 ? 1 : 7) << 3));
+        e32(e, XD_FP_OFF(x));
+        /* mov rax, function; call rax */
+        e8(e, 0x48);
+        e8(e, 0xB8);
+        eaddr(e, cfg->fp_light[k]);
+        e8(e, 0xFF);
+        e8(e, 0xD0);
+        e8(e, 0x48);
+        e8(e, 0x83);
+        e8(e, 0xC4);
+        e8(e, 0x28);
+        e8(e, 0x5F);
+        e8(e, 0x5E);
+        e8(e, 0x5A);
+        e8(e, 0x59);
+        e_fp_area(e);
+        /* movsd [y], xmm0 */
+        e8(e, 0xF2);
+        e8(e, 0x41);
+        e8(e, 0x0F);
+        e8(e, 0x11);
+        e8(e, 0x83);
+        e32(e, XD_FP_OFF(y));
+        if (cfg->avx) {
+            e8(e, 0xC5);
+            e8(e, 0xF8);
+            e8(e, 0x77);
+        }
+        for (r = 0; r < nxmm; r++) {
+            e_r11(e, xd_op_movaps_ld, 2, r, XD_FP_OFF(xmm) + 16 * r);
+        }
+        e_r11(e, xd_op_fxsr, 2, 2, XD_FP_OFF(mxcsr));
+        e_r11(e, xd_op_x87_dd, 1, 0, XD_FP_OFF(y));          /* fld qword */
+    }
+    /* inc dword [light]; pop r8; pop rax; the flags; ret */
+    e8(e, 0x41);
+    e8(e, 0xFF);
+    e8(e, 0x83);
+    e32(e, XD_FP_OFF(light));
+    e8(e, 0x41);
+    e8(e, 0x58);
+    e8(e, 0x58);
+    e_flags_restore(e);
+    e8(e, 0xC3);
+}
+
 static int xd_has_fp(const XDConfig *cfg)
 {
     return cfg->fp_fill.lo || cfg->fp_fill.hi;
@@ -1912,6 +2127,18 @@ unsigned int xd_emit_thunks(XDConfig *cfg, unsigned char *out, XDAddr at)
         }
         e_r11(e, xd_op_fxsr, 2, 1, 0);
         e_bytes(e, pop, sizeof(pop));
+
+        for (r = 0; r < 8; r++) {
+            cfg->fp_light_thunk[r] = cfg->fp_call_thunk;
+            if (r == 3 ? cfg->fp_atan
+                       : (r == 6 || r == 7) &&
+                         (cfg->fp_light[r].lo || cfg->fp_light[r].hi)) {
+                cfg->fp_light_thunk[r].lo = at.lo + e->n;
+                cfg->fp_light_thunk[r].hi =
+                    at.hi + (cfg->fp_light_thunk[r].lo < at.lo ? 1u : 0u);
+                e_fp_light(e, r);
+            }
+        }
     }
     return e->n;
 }
@@ -2705,7 +2932,7 @@ int xd_translate(const XDConfig *cfg, XDBlock *b)
             e8(e, 0x49);
             e8(e, 0xBA);
             eaddr(e, cfg->fp_helper[in->opreg]);
-            if (!e_call_abs(e, cfg->fp_call_thunk)) {
+            if (!e_call_abs(e, cfg->fp_light_thunk[in->opreg])) {
                 return 0;
             }
             break;

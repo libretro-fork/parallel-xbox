@@ -199,8 +199,15 @@ static void counters(void)
     doa3_answer.valid = false; /* what follows is about a whole probe */
     doa3_answer.rest = 0;
 }
+/* Nothing moved */
+static bool doa3_answer_same(void)
+{
+    Doa3AnswerMoved moved;
+    return doa3_answer_compare(&moved) && !moved.byte[0];
+}
 /* The kept answer: it stands for as long as every byte that was read is what
- * it was, where it was, and for no longer. */
+ * it was, where it was, or is one of the sets of changes a whole probe found
+ * clean; and for no longer. */
 static void answer_controls(void)
 {
  static const struct {uint32_t at;unsigned n;} rd[]={{0x500ffe,4},{0x500010,1},{0x500012,2},{0x50003c,9},{0x50003f,1},{0x500100,300},{0x501000,64},{0x600000,4096},{0x700fff,1}};
@@ -208,17 +215,48 @@ static void answer_controls(void)
  memset(doa3_answer_seen,0xff,sizeof doa3_answer_seen); /* a last one's marks do not stay */
  counters();for(unsigned i=0;i<length;i++)ram[i]=(uint8_t)(i*7+(i>>12));
  for(unsigned i=0;i<sizeof rd/sizeof rd[0];i++){assert(doa3_adoption_guest_read(&r,rd[i].at,b,rd[i].n));memset(is+rd[i].at,1,rd[i].n);}
- doa3_answer_keep(&r,120,120,true);assert(doa3_answer.valid&&doa3_answer.pages==4&&doa3_answer_holds());
+ doa3_answer_keep(&r,120,120,true);assert(doa3_answer.valid&&doa3_answer.pages==4&&doa3_answer_same());
  unsigned fell=0,read=0;
  for(uint32_t a=0x4ff000;a<0x702000;a++){
   if(a==0x503000)a=0x5ff000;
   if(a==0x602000)a=0x6ff000;
-  read+=is[a];ram[a]^=0x10;bool holds=doa3_answer_holds();ram[a]^=0x10;fell+=!holds;assert(holds==!is[a]);
+  read+=is[a];ram[a]^=0x10;bool holds=doa3_answer_same();ram[a]^=0x10;fell+=!holds;assert(holds==!is[a]);
  }
- assert(read==fell&&doa3_answer_holds());
+ assert(read==fell&&doa3_answer_same());
+ /* What moved, told exactly: as many as are kept track of and no more, the
+  * same place with another value being another change, each known only once
+  * it has been learnt */
+ static const uint32_t mv[]={0x500012,0x500040,0x500100,0x50022b,0x500ffe,0x501000,0x600000,0x600fff,0x700fff};
+ for(unsigned n=1;n<=9;n++){
+  Doa3AnswerMoved moved,other;
+  for(unsigned i=0;i<n;i++)ram[mv[i]]^=0x40;
+  assert(doa3_answer_compare(&moved)==(n<=DOA3_ANSWER_MOVED));
+  if(n<=DOA3_ANSWER_MOVED){
+   for(unsigned i=0;i<DOA3_ANSWER_MOVED;i++)assert(i<n?(uint8_t)moved.byte[i]==ram[mv[i]]&&moved.byte[i]>>8:!moved.byte[i]);
+   assert(!doa3_answer_known(&moved)&&doa3_answer_learn(&r,120,120,true,&moved)&&doa3_answer_known(&moved));
+   ram[mv[n-1]]^=1;assert(doa3_answer_compare(&other)&&!doa3_answer_known(&other));ram[mv[n-1]]^=1;
+   assert(doa3_answer_compare(&other)&&doa3_answer_known(&other));
+  }
+  for(unsigned i=0;i<n;i++)ram[mv[i]]^=0x40;
+ }
+ /* not for another setting, and not from a probe that read a byte more: in
+  * a page there is, or in one there is not */
+ {
+  Doa3AnswerMoved moved;static uint64_t more[DOA3_ADOPTION_READ_PAGES][DOA3_ADOPTION_PAGE_WORDS];
+  ram[0x500010]^=2;assert(doa3_answer_compare(&moved)&&moved.byte[0]&&!moved.byte[1]);
+  assert(!doa3_answer_learn(&r,60,120,true,&moved)&&!doa3_answer_learn(&r,120,60,true,&moved)&&!doa3_answer_learn(&r,120,120,false,&moved));
+  Doa3AdoptionReadContext q={.seen=more};
+  assert(doa3_adoption_guest_read(&q,0x700fff,b,1)&&doa3_adoption_guest_read(&q,0x500010,b,1));
+  assert(doa3_answer_learn(&q,120,120,true,&moved)&&doa3_answer_known(&moved)); /* fewer bytes, in another order */
+  memset(doa3_answer.known,0,sizeof doa3_answer.known);
+  assert(doa3_adoption_guest_read(&q,0x500011,b,1)&&!doa3_answer_learn(&q,120,120,true,&moved));
+  memset(&q,0,sizeof q);q.seen=more;assert(doa3_adoption_guest_read(&q,0x503000,b,1)&&!doa3_answer_learn(&q,120,120,true,&moved));
+  assert(!doa3_answer_known(&moved));ram[0x500010]^=2;
+ }
+ assert(doa3_answer_same());
  /* another place, no RAM any more, a short page */
- counters();doa3_answer.valid=true;alias_map=2;alias_shift=64;assert(!doa3_answer_holds());
- for(unsigned flags=0;flags<=4;flags=flags?flags*2:1){counters();fail_map=3;bad_flags=flags;assert(!doa3_answer_holds());}
+ counters();doa3_answer.valid=true;alias_map=2;alias_shift=64;assert(!doa3_answer_same());
+ for(unsigned flags=0;flags<=4;flags=flags?flags*2:1){counters();fail_map=3;bad_flags=flags;assert(!doa3_answer_same());}
  /* more than there is room for is not kept */
  counters();memset(&r,0,sizeof r);r.seen=doa3_answer_seen;
  for(unsigned i=0;i<=DOA3_ANSWER_RANGES;i++)assert(doa3_adoption_guest_read(&r,0x100000+i*8,b,1));
@@ -249,6 +287,28 @@ static void answer_actual(void)
   *at^=1u<<(n%8);
   assert(kept==fresh&&(kept==XEMU_DOA3_ADOPTION_REFUSED||effective==bare));changed+=fresh!=was;
  }
+ /* As a game runs: bytes move again and again, all the while with the answers
+  * learnt so far. Each says what a probe with none kept would, and what is
+  * learnt is used. */
+ unsigned hits=0,whole=0;uint32_t seed=1;
+ counters();assert(xemu_doa3_probe_adoption(120,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+ for(unsigned n=0;n<600;n++){
+  uint8_t *at[3];uint8_t old[3];unsigned count=1+n%3;
+  for(unsigned i=0;i<count;i++){
+   seed=seed*1103515245u+12345;unsigned k=(seed>>16)%8*(ranges/8),page=0;
+   while(doa3_answer.page[page].ranges<=k)page++;
+   at[i]=(uint8_t*)doa3_answer.page[page].host+doa3_answer.range[k].at;old[i]=*at[i];*at[i]^=1;
+  }
+  doa3_answer.used=false;
+  XemuDoa3AdoptionStatus kept=xemu_doa3_probe_adoption(120,&effective);
+  hits+=doa3_answer.used;whole+=!doa3_answer.used;
+  static __typeof__(doa3_answer) saved;saved=doa3_answer;
+  counters();XemuDoa3AdoptionStatus fresh=xemu_doa3_probe_adoption(120,&bare);doa3_answer=saved;
+  for(unsigned i=count;i--;)*at[i]=old[i];
+  assert(kept==fresh&&(kept==XEMU_DOA3_ADOPTION_REFUSED||effective==bare));
+ }
+ assert(hits>20&&whole>20);
+ printf("PASS kept answer as bytes move: 600 states, %u of them learnt before, each as a probe with none kept\n",hits);
  counters();
  printf("PASS kept answer on the capture: %u ranges, %u changes tried ended the clean state, none was missed\n",ranges,changed);
 }

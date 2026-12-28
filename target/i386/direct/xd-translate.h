@@ -40,7 +40,7 @@
 #define XD_FP_PART 3
 
 /* The thunks' code is at most this */
-#define XD_THUNKS_SIZE 1024
+#define XD_THUNKS_SIZE 2048
 
 /* What a block may hold beside the integer instructions (XDBlock.fp):
  * x87 and MMX, and SSE. Its caller knows whether the guest may run them
@@ -58,6 +58,13 @@ typedef struct XDFpArea {
     unsigned short host_fcw;
     unsigned short cw;             /* FLDCW's: the control word now */
     unsigned int pad[2];
+    /* the light way for FSIN, FCOS and FPATAN (XDConfig.fp_light) */
+    unsigned char x[16];         /* ST(0), and FPATAN's ST(1): 80 bits */
+    unsigned char y[16];
+    unsigned char xmm[8 * 16];   /* the guest's, around C code */
+    unsigned int mxcsr;
+    unsigned int light;          /* how many went that way */
+    unsigned int pad2[2];
 } XDFpArea;
 
 /* The image's fields */
@@ -143,6 +150,15 @@ typedef struct XDConfig {
     XDAddr fp_call;      /* void (*)(env, helper): runs helper on the
                             guest's floating-point state, which is in
                             fp_area's image before and after */
+    /* What fp_call would give FSIN and FCOS, as double (*)(const unsigned
+     * char *x) of the 80-bit value at x: a normal number from 2^-64 up to
+     * and without 2^63, or a zero. One value leaves the stack and one
+     * comes back; the rest of the guest's state stays the host's. Zero
+     * for the other instructions, and when there is no such function. */
+    XDAddr fp_light[8];
+    int fp_atan;         /* fp_call's FPATAN is the processor's for two
+                            normal numbers from 2^-32 up to and without
+                            2^32, rounding to nearest: a block's may be too */
     XDAddr bail;         /* void (*)(env, tb): the instruction at off_eip
                             is not the block's to run, the guest's state
                             is the CPU state's; it does not come back */
@@ -161,6 +177,7 @@ typedef struct XDConfig {
     /* xd_emit_thunks()'s */
     XDAddr fill, spill;
     XDAddr fp_fill_thunk, fp_call_thunk;
+    XDAddr fp_light_thunk[8];
 } XDConfig;
 
 /* Why a block may not hold an instruction */

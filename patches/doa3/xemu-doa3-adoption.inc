@@ -288,12 +288,24 @@ static bool doa3_adoption_proposed_sources(Doa3AdoptionPlan *p)
     p->full_overlay = false;
     return valid && !p->failed;
 }
-/* The last clean probe: what it was asked, what it answered, and every byte
- * it read. A probe is a function of those bytes, and in play they are the
- * same for tens of frames on end, so the next one compares them instead of
- * working out some forty owners' plans from them again. The host addresses
- * are only compared, never read through: the pages may have moved. */
-enum { DOA3_ANSWER_RANGES = 4096, DOA3_ANSWER_BYTES = 192 * 1024 };
+/* A clean probe: what it was asked, what it answered, and every byte it
+ * read. A probe is a function of those bytes, so a later one compares them
+ * instead of working out some forty owners' plans from them again. In play a
+ * few of the 55,000 move all the time (a phase that goes round in each second
+ * at 0x85ceae, an animation's counters). So each set of moved bytes a whole
+ * probe then found clean is remembered too, as what it differs in. The host
+ * addresses are only compared, never read through: the pages may have moved. */
+enum {
+    DOA3_ANSWER_RANGES = 4096,
+    DOA3_ANSWER_BYTES = 192 * 1024,
+    DOA3_ANSWER_MOVED = 8,
+    DOA3_ANSWER_KNOWN = 256 /* a power of two */
+};
+/* Bytes that moved, in the order of doa3_answer.bytes: their place there
+ * plus one, shifted by 8, and the value. 0 after the last. */
+typedef struct {
+    uint32_t byte[DOA3_ANSWER_MOVED];
+} Doa3AnswerMoved;
 static struct {
     bool valid, used, sources;
     unsigned fps, effective_fps, pages;
@@ -309,13 +321,18 @@ static struct {
         uint16_t at, size;
     } range[DOA3_ANSWER_RANGES];
     uint8_t bytes[DOA3_ANSWER_BYTES];
+    uint64_t seen[DOA3_ADOPTION_READ_PAGES][DOA3_ADOPTION_PAGE_WORDS];
+    Doa3AnswerMoved known[DOA3_ANSWER_KNOWN];
 } doa3_answer;
+/* The marks of the probe under way */
 static uint64_t doa3_answer_seen[DOA3_ADOPTION_READ_PAGES][DOA3_ADOPTION_PAGE_WORDS];
 
 /* The pages are looked up again and are where they were, so none is another's
- * alias either; their owner is told of the reads. */
-static bool doa3_answer_holds(void)
+ * alias either. False: they are not, or more moved than is kept track of. */
+static bool doa3_answer_compare(Doa3AnswerMoved *moved)
 {
+    unsigned count = 0;
+    memset(moved, 0, sizeof(*moved));
     const uint8_t *was = doa3_answer.bytes;
     unsigned k = 0;
     for (unsigned i = 0; i < doa3_answer.pages; i++) {
@@ -333,11 +350,57 @@ static bool doa3_answer_holds(void)
             return false;
         for (; k < doa3_answer.page[i].ranges; k++) {
             unsigned n = doa3_answer.range[k].size;
-            if (memcmp(host + doa3_answer.range[k].at, was, n))
-                return false;
+            const uint8_t *now = host + doa3_answer.range[k].at;
+            for (unsigned j = 0; memcmp(now + j, was + j, n - j); j++) {
+                while (now[j] == was[j])
+                    j++;
+                if (count == DOA3_ANSWER_MOVED)
+                    return false;
+                moved->byte[count++] =
+                    (uint32_t)(was + j - doa3_answer.bytes + 1) << 8 | now[j];
+            }
             was += n;
         }
     }
+    return true;
+}
+static Doa3AnswerMoved *doa3_answer_slot(const Doa3AnswerMoved *moved)
+{
+    uint32_t h = 0;
+    for (unsigned i = 0; i < DOA3_ANSWER_MOVED; i++)
+        h = (h ^ moved->byte[i]) * UINT32_C(2654435761);
+    return &doa3_answer.known[(h >> 16) % DOA3_ANSWER_KNOWN];
+}
+static bool doa3_answer_known(const Doa3AnswerMoved *moved)
+{
+    return !moved->byte[0] ||
+           !memcmp(doa3_answer_slot(moved), moved, sizeof(*moved));
+}
+/* A clean probe of what differs from the kept one in @moved adds to it if
+ * the comparison covers every byte this one read. */
+static bool doa3_answer_learn(const Doa3AdoptionReadContext *r, unsigned fps,
+                              unsigned effective_fps, bool sources,
+                              const Doa3AnswerMoved *moved)
+{
+    if (doa3_answer.fps != fps || doa3_answer.effective_fps != effective_fps ||
+        doa3_answer.sources != sources)
+        return false;
+    for (unsigned i = 0; i < r->count; i++) {
+        unsigned page = i;
+        uint64_t beyond = 0;
+        if (page >= doa3_answer.pages ||
+            doa3_answer.page[page].guest != r->pages[i].guest)
+            for (page = 0; page < doa3_answer.pages; page++)
+                if (doa3_answer.page[page].guest == r->pages[i].guest)
+                    break;
+        if (page == doa3_answer.pages)
+            return false;
+        for (unsigned w = 0; w < DOA3_ADOPTION_PAGE_WORDS; w++)
+            beyond |= r->seen[i][w] & ~doa3_answer.seen[page][w];
+        if (beyond)
+            return false;
+    }
+    *doa3_answer_slot(moved) = *moved;
     return true;
 }
 static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
@@ -378,6 +441,8 @@ static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
         doa3_answer.page[i].host = r->pages[i].host;
         doa3_answer.page[i].ranges = k;
     }
+    memcpy(doa3_answer.seen, r->seen, r->count * sizeof(r->seen[0]));
+    memset(doa3_answer.known, 0, sizeof(doa3_answer.known));
     doa3_answer.pages = r->count;
     doa3_answer.fps = fps;
     doa3_answer.effective_fps = effective_fps;
@@ -390,17 +455,17 @@ XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
 {
     Doa3AdoptionPlan p;
     Doa3AdoptionReadContext reads = { 0 };
+    Doa3AnswerMoved moved;
+    bool near_kept = false;
     /* An answer without the sources is one for a game known to have them */
     if (effective_fps && doa3_answer.valid && doa3_answer.fps == fps &&
         (doa3_answer.sources || doa3_fps_validated)) {
-        if (doa3_answer_holds()) {
+        near_kept = doa3_answer_compare(&moved);
+        if (near_kept && doa3_answer_known(&moved)) {
             doa3_answer.used = true;
             *effective_fps = doa3_answer.effective_fps;
             return XEMU_DOA3_ADOPTION_CLEAN;
         }
-        doa3_answer.valid = false;
-        doa3_answer.pause = doa3_answer.used ? 0 : MIN(2 * doa3_answer.pause + 1, 15);
-        doa3_answer.rest = doa3_answer.pause;
     }
     if (doa3_answer.rest)
         doa3_answer.rest--;
@@ -415,8 +480,14 @@ XemuDoa3AdoptionStatus xemu_doa3_probe_adoption(unsigned fps,
          (dirty && !doa3_adoption_proposed_sources(&p))))
         return XEMU_DOA3_ADOPTION_REFUSED;
     *effective_fps = p.effective_fps;
-    if (reads.seen && !dirty)
+    if (reads.seen && !dirty &&
+        !(near_kept && doa3_answer_learn(&reads, fps, p.effective_fps,
+                                         !doa3_fps_validated, &moved))) {
+        doa3_answer.pause = !doa3_answer.valid || doa3_answer.used ?
+                                0 : MIN(2 * doa3_answer.pause + 1, 15);
+        doa3_answer.rest = doa3_answer.pause;
         doa3_answer_keep(&reads, fps, p.effective_fps, !doa3_fps_validated);
+    }
     return dirty ? XEMU_DOA3_ADOPTION_DIRTY : XEMU_DOA3_ADOPTION_CLEAN;
 }
 bool xemu_doa3_classify_domain(unsigned *domain)

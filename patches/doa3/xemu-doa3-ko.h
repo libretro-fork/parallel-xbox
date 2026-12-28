@@ -53,11 +53,12 @@ static inline bool doa3_ko_word(Doa3KoPlan*p,uint32_t a,uint32_t v)
 {uint8_t b[4];for(unsigned i=0;i<4;i++)b[i]=v>>(8*i);return doa3_ko_add(p,a,b,4,false);}
 static inline bool doa3_ko_plan(Doa3Read read,void*o,unsigned fps,Doa3KoPlan*p)
 {
- p->count=0;bool old=false,helpers=false;uint8_t state,pending;uint32_t phase,kind,remaining,elapsed;
+ p->count=0;bool old=false,helpers=false;uint8_t state,pending;uint32_t phase,kind,remaining=0,elapsed;
  if(!doa3_ko_profile(read,o,&old,&helpers)||!read(o,0x480b70,&state,1)||state>4||
     !doa3_ko_u32(read,o,0x4a0474,&phase)||phase>6||
     !read(o,0x4705c2,&pending,1)||!doa3_ko_u32(read,o,0x4917c8,&kind)||
-    !doa3_ko_u32(read,o,0x4917cc,&remaining)||!doa3_ko_u32(read,o,0x4917d0,&elapsed))return false;
+    /* The counters move every frame: they are read only where they matter */
+    (kind==5&&!doa3_ko_u32(read,o,0x4917cc,&remaining)))return false;
  if(fps&&fps!=60&&fps!=90&&fps!=120)return false;
  bool active=kind==5&&(int32_t)remaining>0;
  bool pending_ko=state==1&&phase==2&&pending==5;
@@ -67,7 +68,7 @@ static inline bool doa3_ko_plan(Doa3Read read,void*o,unsigned fps,Doa3KoPlan*p)
  if(wanted&&!old&&active){
   /* The legacy counter pair carries its construction rate even if the global
    * rate changed later. No host duration or current-rate estimate is used. */
-  if(remaining>120||elapsed>120)return false;
+  if(!doa3_ko_u32(read,o,0x4917d0,&elapsed)||remaining>120||elapsed>120)return false;
   uint32_t origin=remaining+elapsed;
   if(origin!=60&&origin!=90&&origin!=120)return false;
   if(!doa3_ko_word(p,0x4917cc,remaining*(360/origin)))return false;

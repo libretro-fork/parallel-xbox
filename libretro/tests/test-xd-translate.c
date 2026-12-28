@@ -25,6 +25,10 @@
 
 #include "xd-translate.h"
 #include "xd-cases.h"
+#ifdef XD_LIGHT
+#include <math.h>
+#include "xd-light.h"
+#endif
 
 /* Guest memory, at its own address in the host (the mirror's base is 0) */
 #define LOW_BASE   0x20000000u
@@ -234,6 +238,297 @@ static void small_env(Env *env)
     fx_init[24] = 0x80;
     fx_init[25] = 0x1F;
 }
+
+#ifdef XD_LIGHT /* (not in the tests that are made of this file) */
+/* The light way for FSIN, FCOS and FPATAN (e_fp_light()) against the long
+ * one. The C functions are the glue's own (xd-light.h: the script takes
+ * them out of xd-glue.c); what the long way calls is written here from
+ * what TCG's helpers do, on the image. */
+static int light_bad;
+static double (*light_fn)(const uint8_t *);
+
+static double light_c(const uint8_t *x)
+{
+    uint32_t mx;
+    double r;
+
+    /* C code's MXCSR and an aligned stack; and all a call may destroy,
+     * destroyed (the upper halves too, when there are any) */
+    __asm__ volatile("stmxcsr %0" : "=m" (mx));
+    light_bad |= (mx & 0xFFC0) != 0x1F80;
+    light_bad |= ((uintptr_t)__builtin_frame_address(0) & 15) != 0;
+    r = light_fn(x);
+    __asm__ volatile("pcmpeqd %%xmm1, %%xmm1\n movdqa %%xmm1, %%xmm2\n"
+                     "movdqa %%xmm1, %%xmm3\n movdqa %%xmm1, %%xmm4\n"
+                     "movdqa %%xmm1, %%xmm5\n movdqa %%xmm1, %%xmm6\n"
+                     "movdqa %%xmm1, %%xmm7\n mov $-1, %%rax\n"
+                     "mov %%rax, %%rcx\n mov %%rax, %%rdx\n"
+                     "mov %%rax, %%rsi\n mov %%rax, %%rdi\n"
+                     "mov %%rax, %%r8\n mov %%rax, %%r9\n"
+                     "mov %%rax, %%r10\n mov %%rax, %%r11\n add $1, %%eax"
+                     ::: "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6",
+                     "xmm7", "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9",
+                     "r10", "r11", "cc");
+    if (__builtin_cpu_supports("avx")) {
+        __asm__ volatile(".byte 0xC5, 0xF4, 0xC2, 0xC9, 0x0F" ::: "xmm1");
+    }
+    return r;
+}
+
+static unsigned light_long;      /* calls that went the long way */
+
+static void light_call(Env *env, void (*helper)(Env *))
+{
+    uint8_t *img = fp_area.image;
+    unsigned k = (unsigned)(uintptr_t)helper;
+    uint16_t fsw;
+    long double x, y;
+
+    (void)env;
+    light_long++;
+    memcpy(&fsw, img + XD_FX_FSW, 2);
+    memcpy(&x, img + XD_FX_ST, 10);
+    memcpy(&y, img + XD_FX_ST + 16, 10);
+    if (k == 3) {
+        unsigned top = (fsw >> 11) & 7;
+
+        __asm__("fpatan" : "=t"(x) : "0"(x), "u"(y) : "st(1)");
+        /* the stack's top goes; its register is the image's last */
+        memcpy(&y, img + XD_FX_ST, 10);
+        memmove(img + XD_FX_ST, img + XD_FX_ST + 16, 7 * 16);
+        memcpy(img + XD_FX_ST + 7 * 16, &y, 10);
+        memcpy(img + XD_FX_ST, &x, 10);
+        img[XD_FX_FTW] &= ~(1u << top);
+        fsw = (fsw & ~0x3800) | (((top + 1) & 7) << 11);
+    } else {
+        double d = (double)x;
+
+        if (d > 9223372036854775808.0 || d < -9223372036854775808.0) {
+            fsw |= 0x400;
+        } else {
+            x = k == 6 ? sin(d) : cos(d);
+            memcpy(img + XD_FX_ST, &x, 10);
+            fsw &= ~0x400;
+        }
+    }
+    memcpy(img + XD_FX_FSW, &fsw, 2);
+}
+
+static uint64_t light_rand(void)
+{
+    static uint64_t s = 0x9E3779B97F4A7C15u;
+
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    return s * 0x2545F4914F6CDD1Du;
+}
+
+static void light_operand(uint8_t *at)
+{
+    uint64_t r = light_rand(), sig = light_rand() | (uint64_t)1 << 63;
+    unsigned e = 0x3FFF + (int)((r >> 8) % 24) - 16;
+
+    switch (r & 15) {
+    case 0:
+        sig = 0;
+        e = 0;
+        break;
+    case 1:             /* halfway and near it, for the rounding */
+        sig = (sig & ~(uint64_t)0x7FF) | (0x400 + (int)((r >> 32) % 3) - 1);
+        break;
+    case 2:
+        sig = ~(uint64_t)0 << ((r >> 32) % 12);
+        break;
+    case 3:             /* the ends of the ranges */
+        e = 0x3FFF + (int[]){ -65, -64, -63, -33, -32, -31, 31, 32, 33, 61,
+                              62, 63, 64 }[(r >> 32) % 13];
+        break;
+    case 4:             /* any at all: infinities, NaNs, no number */
+        e = (r >> 32) & 1 ? 0x7FFF : (r >> 40) & 0x7FFF;
+        if ((r >> 33) & 1) {
+            sig &= ~((uint64_t)1 << 63);
+        }
+        if ((r >> 34) & 1) {
+            sig &= (uint64_t)1 << 63;
+        }
+        break;
+    case 5:
+        sig = (uint64_t)1 << 63;
+        break;
+    default:
+        break;
+    }
+    e |= (unsigned)(r >> 60 & 1) << 15;
+    memcpy(at, &sig, 8);
+    at[8] = (uint8_t)e;
+    at[9] = (uint8_t)(e >> 8);
+}
+
+static int light_ordinary(const uint8_t *at, int below, int up, int zero)
+{
+    uint64_t sig;
+    int e = (at[8] | (at[9] & 0x7F) << 8) - 0x3FFF;
+
+    memcpy(&sig, at, 8);
+    if (!(sig >> 63)) {
+        return zero && !sig && e == -0x3FFF;
+    }
+    return e >= below && e < up;
+}
+
+
+static int test_light(const XDConfig *plain, uint8_t *thunks)
+{
+    static const uint8_t ops[3] = { 0xFE, 0xFF, 0xF3 };
+    static const uint8_t ks[3] = { 6, 7, 3 };
+    static uint8_t want[512], start[512];
+    XDConfig both[2];
+    XDAddr at;
+    unsigned long it, light = 0, longs = 0, n = 0;
+    unsigned k, i;
+
+    for (i = 0; i < 2; i++) {
+        uint64_t a = (uint64_t)(uintptr_t)light_call;
+
+        both[i] = *plain;
+        both[i].fp_call.lo = (uint32_t)a;
+        both[i].fp_call.hi = (uint32_t)(a >> 32);
+        for (k = 0; k < 3; k++) {
+            both[i].fp_helper[ks[k]].lo = ks[k];
+        }
+        if (i) {
+            a = (uint64_t)(uintptr_t)light_c;
+            both[i].fp_light[6].lo = both[i].fp_light[7].lo = (uint32_t)a;
+            both[i].fp_light[6].hi = both[i].fp_light[7].hi =
+                (uint32_t)(a >> 32);
+            both[i].fp_atan = 1;
+        }
+        a = (uint64_t)(uintptr_t)(thunks + i * XD_THUNKS_SIZE);
+        at.lo = (uint32_t)a;
+        at.hi = (uint32_t)(a >> 32);
+        if (xd_emit_thunks(&both[i], thunks + i * XD_THUNKS_SIZE, at) >
+            XD_THUNKS_SIZE) {
+            fprintf(stderr, "FAIL: the light thunks do not fit\n");
+            return 1;
+        }
+    }
+    for (k = 0; k < 3; k++) {
+        /* cmp eax, ecx; the instruction; adc edx, 0; jmp on */
+        uint8_t code[] = { 0x39, 0xC8, 0xD9, ops[k], 0x83, 0xD2, 0x00,
+                           0xEB, 0x00 };
+        XDBlock b;
+
+        light_fn = k ? xd_fp_cos : xd_fp_sin;
+        for (it = 0; it < 60000; it++) {
+            uint64_t r = light_rand();
+            unsigned top = r & 7, depth = 1 + (r >> 3) % 8, rc = 0;
+            unsigned mask = 0x0200, took;
+            Env env[2];
+            uint16_t w;
+            int ok, ordinary;
+
+            depth += k == 2 && depth == 1;
+            for (i = 0; i < 2; i++) {
+                small_env(&env[i]);
+                env[i].regs[0] = (uint32_t)(r >> 8) & 3;
+                env[i].regs[1] = (uint32_t)(r >> 10) & 3;
+                env[i].regs[2] = 0x1000;
+            }
+            if (!it) {
+                memset(start, 0, 512);
+            }
+            memcpy(start, fx_init, 32);
+            for (i = 0; i < 8; i++) {
+                light_operand(start + XD_FX_ST + 16 * i);
+                ((uint64_t *)(void *)(start + XD_FX_XMM))[2 * i] =
+                    light_rand();
+                ((uint64_t *)(void *)(start + XD_FX_XMM))[2 * i + 1] =
+                    light_rand();
+            }
+            if (!((r >> 16) & 7)) {
+                rc = (r >> 19) & 3;
+            }
+            w = (uint16_t)(0x7F | ((r >> 21) & 1 ? 0x200 : 0x300) |
+                           rc << 10);
+            memcpy(start + XD_FX_FCW, &w, 2);
+            w = (uint16_t)((r >> 24) & 0x4300) | (uint16_t)(top << 11);
+            if (!((r >> 40) & 15)) {
+                w |= 0x400;
+            }
+            memcpy(start + XD_FX_FSW, &w, 2);
+            start[XD_FX_FTW] = 0;
+            for (i = 0; i < depth; i++) {
+                start[XD_FX_FTW] |= (uint8_t)(1u << ((top + i) & 7));
+            }
+            /* the guest's MXCSR: a rounding mode, flush to zero, flags */
+            w = (uint16_t)(0x1F80 | ((r >> 44) & 0xE000) |
+                           ((r >> 32) & 0x3F));
+            memcpy(start + XD_FX_MXCSR, &w, 2);
+            memcpy(fx_init, start, 512);
+
+            light_long = 0;
+            fp_area.light = 0;
+            for (i = 0; i < 2; i++) {
+                if (small_block(&both[i], &b, code, sizeof(code), jit) != 4) {
+                    fprintf(stderr, "FAIL: the light block\n");
+                    return 1;
+                }
+                xd_test_enter(&env[i], jit);
+                if (!i) {
+                    memcpy(want, fx_block, 512);
+                }
+            }
+            took = fp_area.light;
+            /* C1 is the host's; FPATAN leaves the others undefined and
+             * is always inexact (the helpers keep that elsewhere) */
+            if (k == 2) {
+                mask |= 0x4720;
+            }
+            want[XD_FX_FSW + 1] &= (uint8_t)~(mask >> 8);
+            fx_block[XD_FX_FSW + 1] &= (uint8_t)~(mask >> 8);
+            want[XD_FX_FSW] &= (uint8_t)~mask;
+            fx_block[XD_FX_FSW] &= (uint8_t)~mask;
+            /* (the last instruction's address and opcode: a block keeps
+             * those elsewhere) */
+            memset(want + 6, 0, 18);
+            memset(fx_block + 6, 0, 18);
+            memset(want + XD_FX_XMM + 128, 0, 512 - XD_FX_XMM - 128);
+            memset(fx_block + XD_FX_XMM + 128, 0, 512 - XD_FX_XMM - 128);
+            ordinary = !rc && !(start[XD_FX_FSW + 1] & 4) &&
+                (k == 2 ? light_ordinary(start + XD_FX_ST, -32, 32, 0) &&
+                          light_ordinary(start + XD_FX_ST + 16, -32, 32, 0)
+                        : light_ordinary(start + XD_FX_ST, -64, 63, 1));
+            ok = !memcmp(want, fx_block, 512) &&
+                 !memcmp(env[0].regs, env[1].regs, sizeof(env[0].regs)) &&
+                 took == (unsigned)ordinary &&
+                 light_long == 1 + (unsigned)!ordinary && !light_bad;
+            if (!ok) {
+                unsigned j;
+
+                fprintf(stderr, "FAIL: %s the light way (run %lu, light %u, "
+                        "ordinary %d, long %u, bad %d):",
+                        k == 2 ? "FPATAN" : k ? "FCOS" : "FSIN", it, took,
+                        ordinary, light_long, light_bad);
+                for (j = 0; j < 512; j++) {
+                    if (want[j] != fx_block[j]) {
+                        fprintf(stderr, " %u:%02x/%02x", j, want[j],
+                                fx_block[j]);
+                    }
+                }
+                fprintf(stderr, "\n");
+                return 1;
+            }
+            light += took;
+            longs += !ordinary;
+            n++;
+        }
+    }
+    printf("test-xd-translate: %lu FSIN, FCOS and FPATAN the light way as "
+           "the long one, %lu left to it\n", light, longs);
+    return !(light > n / 2 && longs > n / 20);
+}
+#endif
 
 #define MUST(cond, what) \
     do { \
@@ -689,6 +984,12 @@ int main(int argc, char **argv)
         ret_cache[2 + 2 * XD_RET_INDEX(PAD_TAKEN, 0, 4)] =
             (uint64_t)(uintptr_t)(jit + 0x9000);
     }
+
+#ifdef XD_LIGHT
+    if (test_light(&cfg, jit + 0xA000)) {
+        return 1;
+    }
+#endif
 
     for (n = 0; n < sizeof(xd_cases) / sizeof(xd_cases[0]); n++) {
         const XDCase *c = &xd_cases[n];

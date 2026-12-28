@@ -510,16 +510,26 @@ def main():
         out.append('};')
         with open(os.path.join(tmp, 'xd-cases.h'), 'w') as f:
             f.write('\n'.join(out) + '\n')
+        # what the glue has the light thunks call, as it has it
+        glue = open(os.path.join(root, 'accel', 'tcg', 'xd-glue.c')).read()
+        a = glue.index('static double xd_fp_double(')
+        with open(os.path.join(tmp, 'xd-light.h'), 'w') as f:
+            f.write('static uint64_t ldq_le_p(const void *p)\n'
+                    '{ uint64_t v; memcpy(&v, p, 8); return v; }\n'
+                    'static unsigned lduw_le_p(const void *p)\n'
+                    '{ uint16_t v; memcpy(&v, p, 2); return v; }\n' +
+                    glue[a:glue.index('#ifdef _WIN32', a)])
         if os.environ.get('XD_KEEP'):
             import shutil
             shutil.copy(os.path.join(tmp, 'xd-cases.h'), os.environ['XD_KEEP'])
         exe = os.path.join(tmp, 'xd-translate-test')
         flags = os.environ.get('XD_CFLAGS', '').split()
         subprocess.check_call([cc, '-O1', '-g', '-Wall', '-Wextra', '-Werror',
+                               '-DXD_LIGHT',
                                '-I' + src, '-I' + tmp] + flags +
                               ['-o', exe,
                                os.path.join(here, 'test-xd-translate.c'),
-                               os.path.join(src, 'xd-translate.c')])
+                               os.path.join(src, 'xd-translate.c'), '-lm'])
         iters = os.environ.get('XD_ITERS', '48')
         return subprocess.call([exe, iters])
 

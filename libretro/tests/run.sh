@@ -1014,11 +1014,12 @@ x86_64|amd64)
       fi
       # ... by its floating-point instructions as the host's own, their
       # state loaded and stored; the transcendental ones by the
-      # recompiler's helpers from inside the blocks; the two #DEs and
+      # recompiler's helpers from inside the blocks, or with one value
+      # for the whole state where that will do; the two #DEs and
       # the #GP from the host's own faults.
       case $core in
       *.so)
-        if ! grep -q "Direct x86: [1-9][0-9]* blocks with x87, MMX or SSE; the floating-point state loaded [1-9][0-9]* times and refused [1-9][0-9]* times, [1-9][0-9]* helpers called in blocks; [0-9]* instructions left to the recompiler when reached, 3 for a fault that is not the mirror's" \
+        if ! grep -q "Direct x86: [1-9][0-9]* blocks with x87, MMX or SSE; the floating-point state loaded [1-9][0-9]* times and refused [1-9][0-9]* times, [1-9][0-9]* helpers called in blocks and [1-9][0-9]* done lightly; [0-9]* instructions left to the recompiler when reached, 3 for a fault that is not the mirror's" \
              "$work/xd-sysxdfp-disabled-direct.txt"; then
           grep "Direct x86" "$work/xd-sysxdfp-disabled-direct.txt"
           echo "FAIL: direct-fp.asm did not run its floating point, its helpers or its faults directly"
@@ -1612,7 +1613,7 @@ case $r in
    }
    echo "== motion vectors and depth for a temporal upscaler, Vulkan"
    timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $vk_up \
-     --upscaler --frames 5270 --strict \
+     --upscaler --guest-frames 0x30000c --frames 5270 --strict \
      --pixel 5130:400:250 --pixel 5130:10:10 --mv 5130:400:250 \
      --mv 5130:10:10 --mv 5153:440:250 --mv 5185:480:250 \
      --mv 5240:400:250 --mv 5240:10:10 --pixel 5240:400:250 \
@@ -1629,10 +1630,11 @@ case $r in
    # ...at the whole scale nearest the render size an upscaler asks for,
    # twice the Xbox's for one and a half times: the frame is that size, the
    # vectors in its pixels, and what the earlier scenarios read back from
-   # surfaces is the same
+   # surfaces is the same (the guest's frames: on one busy core it is fifty
+   # behind the frontend's here, and the scene ten old)
    echo "== the upscaler's render size, Vulkan"
    timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $vk_up \
-     --upscaler-size 960x720 --frames 5160 --strict \
+     --upscaler-size 960x720 --guest-frames 0x30000c --frames 5160 --strict \
      --pixel 5130:800:500 --pixel 5130:20:20 --mv 5130:800:500 \
      --mv 5130:20:20 --peek 0x300014 --peek 0x300018 --peek 0x300044 \
      --peek 0x3000a0 >"$work/gpu_vk_size.txt"
@@ -1650,7 +1652,8 @@ case $r in
    # shaders to its own: its motion is matched through that.
    echo "== the upscaler turned on and off, Vulkan"
    timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $vk_up \
-     --upscaler-from 5120 --upscaler-until 5170 --frames 5195 --strict \
+     --upscaler-from 5120 --upscaler-until 5170 \
+     --guest-frames 0x30000c --frames 5195 --strict \
      --pixel 5110:300:250 --pixel 5185:480:250 --pixel 5185:10:10 \
      --mv 5130:400:250 --mv 5151:440:250 --mv 5152:440:250 \
      --mv 5153:440:250 --mv 5175:480:250 >"$work/gpu_vk_toggle.txt"
@@ -1835,13 +1838,13 @@ d3d_run() {
      # Palette indices in Morton order: read as rows the centre is red
      echo "== swizzled palettized texture, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
-       --opt xemu_memory=64 --frames 4830 --strict --pixel 4820 \
+       --opt xemu_memory=64 --guest-frames 0x30000c --frames 4830 --strict --pixel 4820 \
        >"$work/gpu_d${dn}_p8.txt"
      d11_want "$work/gpu_d${dn}_p8.txt" "swizzled palette" "pixel_4820=0x00ff00"
      # A 32-pixel point, then the same as a sprite of the texture
      echo "== wide points and point sprites, $dname"
      timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
-       --opt xemu_memory=64 --frames 5030 --strict \
+       --opt xemu_memory=64 --guest-frames 0x30000c --frames 5030 --strict \
        --pixel 4920:328:240 --pixel 4920:345:240 --pixel 5020:320:240 \
        --pixel 5020:328:240 --pixel 5020:345:240 >"$work/gpu_d${dn}_points.txt"
      d11_want "$work/gpu_d${dn}_points.txt" "points" \
@@ -1973,7 +1976,7 @@ d3d_run() {
        # A triangle a constant of the vertex stage moves two pixels a frame
        echo "== motion vectors for a temporal upscaler, Direct3D 12"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
-         --opt xemu_memory=64 --upscaler --frames 5270 --strict \
+         --opt xemu_memory=64 --upscaler --guest-frames 0x30000c --frames 5270 --strict \
          --pixel 5130:400:250 --pixel 5130:10:10 --mv 5130:400:250 \
          --mv 5130:10:10 --mv 5153:440:250 --mv 5185:480:250 \
          --mv 5262:400:250 --mv 5262:460:250 \
@@ -1990,7 +1993,7 @@ d3d_run() {
        # and what the earlier scenarios read back from surfaces is the same
        echo "== the upscaler's render size, Direct3D 12"
        timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $d11 \
-         --opt xemu_memory=64 --upscaler-size 960x720 --frames 5160 --strict \
+         --opt xemu_memory=64 --upscaler-size 960x720 --guest-frames 0x30000c --frames 5160 --strict \
          --pixel 5130:600:375 --pixel 5130:15:15 --mv 5130:600:375 \
          --mv 5130:15:15 --peek 0x300014 --peek 0x300018 --peek 0x300044 \
          --peek 0x3000a0 >"$work/gpu_d12_size.txt"
