@@ -937,6 +937,11 @@ typedef struct PGRAPHVkState {
     /* Snapshots reused by later draws of unchanged content; an entry dies on
      * a newer guest or mirror write, a stale mark, or its arena's reset. */
     VertexCowCacheEntry vertex_cow_cache[512];
+    /* For each page of RAM: 0, no usable entry has bytes of it; or the
+     * index plus one of the last that had, with VERTEX_COW_SHARED when
+     * others may too. The entry may be gone since: it is looked at. */
+#define VERTEX_COW_SHARED 0x8000u
+    uint16_t *vertex_cow_page;
     /* Indices plus one, never pointers: validity/arena epoch are checked
      * on each hit, including after invalidation or arena recycling. */
     unsigned vertex_cow_recent[4];

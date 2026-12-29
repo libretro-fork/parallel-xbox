@@ -4748,10 +4748,43 @@ RETRO_API bool retro_serialize(void *data, size_t size)
     return lr_command(LR_CMD_SAVE);
 }
 
+/* A state cannot replace the machine in the middle of what Fast I/O or the
+ * expansion memory have the game do: in Dead or Alive 3 for its first
+ * seconds, when a frontend loads a state by itself, and here and there
+ * later. What runs is given up for the state anyway. So it runs on, unseen
+ * and unheard, until it gets there: 150 to 400 frames. More where a flip is
+ * held until its picture's shaders are made (Direct3D 12): the game idles
+ * through those, and each takes the host next to nothing. */
+#define LR_LOAD_RUNS 10000
+static void lr_run_to_load(void)
+{
+    int n;
+
+    for (n = 0; n < LR_LOAD_RUNS && lr_state_load_pending(); n++) {
+        lr_advance_service_clock();
+        lr_command(LR_CMD_FRAME);
+        libretro_audio_discard();
+    }
+    if (n) {
+        LRLOG_INFO("[xemu] The game ran %d frames on for the state to be "
+                   "loaded\n", n);
+    }
+}
+
 RETRO_API bool retro_unserialize(const void *data, size_t size)
 {
-    if (!emu_initialized || !data)
+    if (!data)
         return false;
+    if (!emu_initialized) {
+        /* before the first retro_run, which would build the machine. (Not
+         * with OpenGL: that takes the frontend's context, which is only
+         * sure to be current there.) */
+        if (use_gl || !context_ready || !game_loaded ||
+            !lr_command(LR_CMD_START))
+            return false;
+        emu_initialized = true;
+    }
+    lr_run_to_load();
     lr_state_buf = (void *)data;
     lr_state_len = size;
     if (!lr_command(LR_CMD_LOAD))

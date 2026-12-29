@@ -291,8 +291,8 @@ static bool doa3_adoption_proposed_sources(Doa3AdoptionPlan *p)
 /* A clean probe: what it was asked, what it answered, and every byte it
  * read. A probe is a function of those bytes, so a later one compares them
  * instead of working out some forty owners' plans from them again. In play a
- * few of the 55,000 move all the time (a phase that goes round in each second
- * at 0x85ceae, an animation's counters). So each set of moved bytes a whole
+ * few of the 55,000 move all the time (the round timer's subtick, below, an
+ * animation's counters). So each set of moved bytes a whole
  * probe then found clean is remembered too, as what it differs in. The host
  * addresses are only compared, never read through: the pages may have moved. */
 enum {
@@ -301,6 +301,12 @@ enum {
     DOA3_ANSWER_MOVED = 8,
     DOA3_ANSWER_KNOWN = 256 /* a power of two */
 };
+/* The round timer's subtick, 0 up to the frame rate, moves in every frame.
+ * doa3_fps_apply_verified_mode() and doa3_adoption_domain() ask whether it is
+ * below the rate; a clean probe is one where that rate is the effective one,
+ * and the subtick makes no other difference to it. So below the effective
+ * rate it is the same as it was, whatever else moves. */
+#define DOA3_ANSWER_SUBTICK UINT32_C(0x85ceae)
 /* Bytes that moved, in the order of doa3_answer.bytes: their place there
  * plus one, shifted by 8, and the value. 0 after the last. */
 typedef struct {
@@ -309,6 +315,7 @@ typedef struct {
 static struct {
     bool valid, used, sources;
     unsigned fps, effective_fps, pages;
+    unsigned subtick; /* its place in bytes plus one, or 0 */
     /* Answers that did not last a frame: so many probes go by before the
      * next one is kept */
     unsigned pause, rest;
@@ -354,6 +361,10 @@ static bool doa3_answer_compare(Doa3AnswerMoved *moved)
             for (unsigned j = 0; memcmp(now + j, was + j, n - j); j++) {
                 while (now[j] == was[j])
                     j++;
+                if (was + j - doa3_answer.bytes + 1 == doa3_answer.subtick &&
+                    now[j] < doa3_answer.effective_fps &&
+                    was[j] < doa3_answer.effective_fps)
+                    continue;
                 if (count == DOA3_ANSWER_MOVED)
                     return false;
                 moved->byte[count++] =
@@ -408,6 +419,7 @@ static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
 {
     unsigned k = 0, bytes = 0;
     doa3_answer.valid = false;
+    doa3_answer.subtick = 0;
     for (unsigned i = 0; i < r->count; i++) {
         const uint64_t *seen = r->seen[i];
         unsigned at = 0;
@@ -431,6 +443,10 @@ static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
             if (k == DOA3_ANSWER_RANGES ||
                 at - first > DOA3_ANSWER_BYTES - bytes)
                 return;
+            if (DOA3_ANSWER_SUBTICK - r->pages[i].guest >= first &&
+                DOA3_ANSWER_SUBTICK - r->pages[i].guest < at)
+                doa3_answer.subtick =
+                    bytes + DOA3_ANSWER_SUBTICK - r->pages[i].guest - first + 1;
             doa3_answer.range[k].at = first;
             doa3_answer.range[k++].size = at - first;
             memcpy(doa3_answer.bytes + bytes, r->pages[i].host + first,

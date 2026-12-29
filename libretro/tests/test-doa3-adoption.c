@@ -210,12 +210,12 @@ static bool doa3_answer_same(void)
  * clean; and for no longer. */
 static void answer_controls(void)
 {
- static const struct {uint32_t at;unsigned n;} rd[]={{0x500ffe,4},{0x500010,1},{0x500012,2},{0x50003c,9},{0x50003f,1},{0x500100,300},{0x501000,64},{0x600000,4096},{0x700fff,1}};
+ static const struct {uint32_t at;unsigned n;} rd[]={{0x500ffe,4},{0x500010,1},{0x500012,2},{0x50003c,9},{0x50003f,1},{0x500100,300},{0x501000,64},{0x600000,4096},{0x700fff,1},{0x85cea0,32}};
  Doa3AdoptionReadContext r={.seen=doa3_answer_seen};uint8_t b[4096];static uint8_t is[0x1000000];
  memset(doa3_answer_seen,0xff,sizeof doa3_answer_seen); /* a last one's marks do not stay */
  counters();for(unsigned i=0;i<length;i++)ram[i]=(uint8_t)(i*7+(i>>12));
  for(unsigned i=0;i<sizeof rd/sizeof rd[0];i++){assert(doa3_adoption_guest_read(&r,rd[i].at,b,rd[i].n));memset(is+rd[i].at,1,rd[i].n);}
- doa3_answer_keep(&r,120,120,true);assert(doa3_answer.valid&&doa3_answer.pages==4&&doa3_answer_same());
+ doa3_answer_keep(&r,120,120,true);assert(doa3_answer.valid&&doa3_answer.pages==5&&doa3_answer_same());
  unsigned fell=0,read=0;
  for(uint32_t a=0x4ff000;a<0x702000;a++){
   if(a==0x503000)a=0x5ff000;
@@ -254,6 +254,19 @@ static void answer_controls(void)
   assert(!doa3_answer_known(&moved));ram[0x500010]^=2;
  }
  assert(doa3_answer_same());
+ /* the round timer's subtick may be anything below the rate, its neighbours
+  * and the same byte from the rate up may not */
+ {
+  Doa3AnswerMoved moved;uint8_t *tick=ram+DOA3_ANSWER_SUBTICK,was=*tick;
+  assert(doa3_answer.subtick);
+  doa3_answer.bytes[doa3_answer.subtick-1]=120;*tick=5;assert(doa3_answer_compare(&moved)&&moved.byte[0]);*tick=was;
+  doa3_answer.bytes[doa3_answer.subtick-1]=119;
+  for(unsigned v=0;v<256;v++){*tick=v;assert(doa3_answer_compare(&moved)&&(moved.byte[0]==0)==(v<120)&&!moved.byte[1]);}
+  *tick=7;
+  for(int d=-1;d<=1;d+=2){tick[d]^=1;assert(doa3_answer_compare(&moved)&&moved.byte[0]&&!moved.byte[1]);tick[d]^=1;}
+  doa3_answer.effective_fps=0;assert(doa3_answer_compare(&moved)&&moved.byte[0]);doa3_answer.effective_fps=120;
+  *tick=was;doa3_answer.bytes[doa3_answer.subtick-1]=was;
+ }
  /* another place, no RAM any more, a short page */
  counters();doa3_answer.valid=true;alias_map=2;alias_shift=64;assert(!doa3_answer_same());
  for(unsigned flags=0;flags<=4;flags=flags?flags*2:1){counters();fail_map=3;bad_flags=flags;assert(!doa3_answer_same());}
@@ -286,6 +299,34 @@ static void answer_actual(void)
   counters();XemuDoa3AdoptionStatus fresh=xemu_doa3_probe_adoption(120,&bare);
   *at^=1u<<(n%8);
   assert(kept==fresh&&(kept==XEMU_DOA3_ADOPTION_REFUSED||effective==bare));changed+=fresh!=was;
+ }
+ /* The round timer's subtick: every value it can have, with and without other
+  * bytes moved, against a probe with none kept */
+ {
+  counters();assert(xemu_doa3_probe_adoption(120,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+  unsigned own=effective,free_values=0;assert(doa3_answer.subtick);
+  uint8_t *tick=ram+0,*other;
+  for(unsigned i=0;i<doa3_answer.pages;i++)if(doa3_answer.page[i].guest==(DOA3_ANSWER_SUBTICK&~0xfffu))tick=(uint8_t*)doa3_answer.page[i].host+(DOA3_ANSWER_SUBTICK&0xfff);
+  assert(tick!=ram);
+  uint8_t before=*tick;
+  for(unsigned n=0;n<8;n++){
+   unsigned k=n*(ranges/8),page=0;while(doa3_answer.page[page].ranges<=k)page++;
+   other=(uint8_t*)doa3_answer.page[page].host+doa3_answer.range[k].at;
+   if(other==tick)continue;
+   if(n)*other^=1;
+   for(unsigned v=0;v<256;v++){
+    *tick=v;doa3_answer.used=false;doa3_answer.rest=0;
+    XemuDoa3AdoptionStatus kept=xemu_doa3_probe_adoption(120,&effective);
+    if(!n){free_values+=doa3_answer.used;assert(doa3_answer.used==(v<own));}
+    static __typeof__(doa3_answer) saved;saved=doa3_answer;
+    counters();XemuDoa3AdoptionStatus fresh=xemu_doa3_probe_adoption(120,&bare);doa3_answer=saved;
+    assert(kept==fresh&&(kept==XEMU_DOA3_ADOPTION_REFUSED||effective==bare));
+   }
+   if(n)*other^=1;
+   *tick=before;
+  }
+  assert(free_values==own);
+  printf("PASS kept answer over the round timer: %u of 256 values are the kept one's, none that is not\n",free_values);
  }
  /* As a game runs: bytes move again and again, all the while with the answers
   * learnt so far. Each says what a probe with none kept would, and what is

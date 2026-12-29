@@ -111,6 +111,7 @@ python3 "$here/test-doa3-cloth.py" "$here/../.." "$cc"
 python3 "$here/test-guest-walk.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence.py" "$here/../.." "$cc"
 python3 "$here/test-title-cadence-state.py" "$here/../.." "$cc"
+python3 "$here/test-state-load-early.py" "$cc"
 python3 "$here/test-rcu-startup.py" "$here/../.." "$cc"
 python3 "$here/test-rcu-owner.py" "$here/../.." "$cc"
 python3 "$here/test-rcu-callbacks.py" "$here/../.." "$cc"
@@ -3211,6 +3212,20 @@ t "the sections of the state are those of older ones" \
   python3 "$here/test-state-sections.py" "$work/busy.state"
 t "load in another process" $h "$(path "$core")" "$(path "$work/sysb")" $vp --frames 100 --strict \
   --load 50 --state-in "$(path "$work/busy.state")" --verify-load
+
+# ... and before the first frame, as a frontend that loads the last state by
+# itself does
+set +e
+$h "$(path "$core")" "$(path "$work/sysb")" $vp --vulkan --opt xemu_renderer=vulkan \
+  --frames 60 --strict --load 0 --state-in "$(path "$work/busy.state")" \
+  --verify-load >"$work/load_first.txt" 2>&1
+r=$?
+set -e
+case $r in
+0) echo "load before the first frame: ok" ;;
+3) echo "no Vulkan device: load before the first frame not tested" ;;
+*) tail -5 "$work/load_first.txt"; echo "FAIL: load before the first frame"; exit 1 ;;
+esac
 
 # Savestate, load and reset between frames.
 t "save, load, reset" $h "$(path "$core")" "$(path "$work/sys")" $vp --frames 900 --strict \

@@ -49,13 +49,16 @@ A clean probe keeps its answer with a copy of every byte it read (some 55 KB
 in 2,000 ranges of 365 pages). The next probe for the same rate translates
 the pages again and compares: a probe is a function of those bytes, so while
 they are the same and where they were the answer is too. In a running game a
-few of them move in every frame (the phase at `0x85ceae`, an animation's
+few of them move in every frame (the round timer's subtick, an animation's
 counters at `0x4917cc`). So the exact set of up to eight bytes that moved, and
 to what, is looked up among those a whole probe has found clean since the
 answer was kept: found, the answer is the kept one; not found, everything is
 worked out, and if that is clean and read nothing the kept copy does not hold,
 the set is remembered. A changed byte is never taken for harmless because of
-where it is. (An earlier version of this file said that nothing moved in nineteen
+where it is, but for one: the round timer's subtick (`0x85ceae`), of which a
+clean probe only asks whether it is below the frame rate, may be any value below
+it. Remembered with the others it was 120 more sets each time one of those
+changed. (An earlier version of this file said that nothing moved in nineteen
 frames of twenty. That was a game waiting for a slow software GPU.)
 
 A refusal leaves patch bytes and DOA3 owner keys unchanged. Required read-side

@@ -58,6 +58,7 @@ code = r'''
 enum { BUFFER_VERTEX_RAM, VK_FINISH_REASON_NEED_BUFFER_SPACE,
        VK_FINISH_REASON_VERTEX_BUFFER_DIRTY };
 typedef uint64_t hwaddr, VkDeviceSize;
+#define VERTEX_COW_SHARED 0x8000u
 typedef struct { hwaddr addr, size; } MemorySyncRequirement;
 typedef struct {
     uint8_t *mapped;
@@ -74,6 +75,7 @@ typedef struct {
     uint8_t vertex_attr_cow_slot[16];
     VkDeviceSize vertex_attr_cow_offset[16];
     VertexCowCacheEntry vertex_cow_cache[512];
+    uint16_t vertex_cow_page[4096];
     unsigned vertex_cow_recent[4], vertex_cow_tail[2], vertex_cow_cache_rr;
     uint32_t vertex_arena_epoch[2], submit_count, settled_submit;
     struct {
@@ -159,7 +161,8 @@ static void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *r, hwaddr a,
     'pgraph_vk_vertex_cow_cache_invalidate']) + \
     ''.join(function(draw, n) for n in [
         'compare_memory_sync_requirement_by_addr', 'vertex_cow_remember',
-        'vertex_cow_contains', 'vertex_cow_lookup', 'vertex_cow_store',
+        'vertex_cow_contains', 'vertex_cow_lookup', 'vertex_cow_cover',
+        'vertex_cow_store',
         'vertex_cow_extendable'] + ahead_names + [
         'vertex_arena_free', 'vertex_cow_snapshot',
         'vertex_cow_bind_attributes', 'merge_vertex_sync_ranges',

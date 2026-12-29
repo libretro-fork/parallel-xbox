@@ -5,12 +5,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#define TARGET_PAGE_SIZE 256 /* small, for entries that share pages */
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 typedef uint64_t hwaddr;
 typedef uint64_t VkDeviceSize;
 /* ENTRY */
 typedef struct {
     VertexCowCacheEntry vertex_cow_cache[512];
+    uint16_t vertex_cow_page[1024];
     unsigned vertex_cow_recent[4], vertex_cow_cache_rr;
     unsigned vertex_cow_tail[2];
     unsigned vertex_arena_epoch[2];
@@ -102,9 +104,22 @@ int main(void)
         }
         check_lookup(&r, addr, addr + size);
         check_lookup(&r, addr + 1, addr + size - 1);
+        addr = (random_value() % 1024) * 64;
+        check_lookup(&r, addr, addr + 1 + random_value() % 300);
+        /* what an invalidation is to end, it ended */
+        if (!(i % 7)) {
+            size = 1 + random_value() % 700;
+            pgraph_vk_vertex_cow_cache_invalidate(&r, addr, size);
+            for (unsigned k = 0; k < ARRAY_SIZE(r.vertex_cow_cache); k++) {
+                const VertexCowCacheEntry *o = &r.vertex_cow_cache[k];
+                assert(!o->valid ||
+                       o->epoch != r.vertex_arena_epoch[o->slot] ||
+                       o->addr >= addr + size || addr >= o->addr + o->size);
+            }
+        }
     }
     memset(r.vertex_cow_cache, 0, sizeof(r.vertex_cow_cache));
     check_lookup(&r, 100, 120);
-    puts("vertex snapshot cache: invalidation, arena epochs and 80000 randomized lookups passed");
+    puts("vertex snapshot cache: invalidation, arena epochs and 120000 randomized lookups passed");
     return 0;
 }

@@ -156,11 +156,34 @@ void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg, hwaddr offset,
 void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *r, hwaddr addr,
                                            VkDeviceSize size)
 {
-    for (int i = 0; i < ARRAY_SIZE(r->vertex_cow_cache); i++) {
+    size_t page = addr / TARGET_PAGE_SIZE;
+    size_t end = (addr + size + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE;
+    bool all = false;
+
+    for (size_t p = page; p < end && !all; p++) {
+        unsigned key = r->vertex_cow_page[p];
+
+        if (key & VERTEX_COW_SHARED) {
+            all = true;
+        } else if (key) {
+            VertexCowCacheEntry *e = &r->vertex_cow_cache[key - 1];
+            if (e->addr < addr + size && addr < e->addr + e->size) {
+                e->valid = false;
+            }
+        }
+    }
+    for (int i = 0; all && i < ARRAY_SIZE(r->vertex_cow_cache); i++) {
         VertexCowCacheEntry *e = &r->vertex_cow_cache[i];
         if (e->valid && e->addr < addr + size && addr < e->addr + e->size) {
             e->valid = false;
         }
+    }
+    /* Nothing has bytes of the pages that are in the range as a whole */
+    page = (addr + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE;
+    end = (addr + size) / TARGET_PAGE_SIZE;
+    if (page < end) {
+        memset(r->vertex_cow_page + page, 0,
+               (end - page) * sizeof(*r->vertex_cow_page));
     }
 }
 

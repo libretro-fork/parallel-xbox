@@ -257,6 +257,13 @@ bool lr_state_save(void *data, size_t size, Error **errp)
     return ret == 0;
 }
 
+bool lr_state_load_pending(void)
+{
+    return ngb_ram_state_pending() || xemu_doa3_fast_io_pending() ||
+           xemu_ngb_retire_pending() || xemu_doa3_retire_pending() ||
+           xemu_doa3_kernel_pending();
+}
+
 /* The frontend thread, under the BQL, the guest between frames. *disk_newer:
  * whether the game has written to the HDD since the state was saved, as far
  * as this process knows (states from an earlier one cannot tell). */

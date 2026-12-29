@@ -4283,6 +4283,18 @@ static VertexCowCacheEntry *vertex_cow_lookup(PGRAPHVkState *r, hwaddr lo,
             return e;
         }
     }
+    unsigned at = r->vertex_cow_page[lo / TARGET_PAGE_SIZE];
+    if (!at) {
+        return NULL;
+    }
+    unsigned key = at & ~VERTEX_COW_SHARED;
+    if (vertex_cow_contains(r, &r->vertex_cow_cache[key - 1], lo, end)) {
+        vertex_cow_remember(r, key - 1);
+        return &r->vertex_cow_cache[key - 1];
+    }
+    if (!(at & VERTEX_COW_SHARED)) {
+        return NULL;
+    }
     for (unsigned c = 0; c < ARRAY_SIZE(r->vertex_cow_cache); c++) {
         VertexCowCacheEntry *e = &r->vertex_cow_cache[c];
         if (vertex_cow_contains(r, e, lo, end)) {
@@ -4293,26 +4305,49 @@ static VertexCowCacheEntry *vertex_cow_lookup(PGRAPHVkState *r, hwaddr lo,
     return NULL;
 }
 
+/* The pages entry index has bytes of, from the page of from on, are its */
+static void vertex_cow_cover(PGRAPHVkState *r, unsigned index, hwaddr from)
+{
+    const VertexCowCacheEntry *e = &r->vertex_cow_cache[index];
+    size_t page = from / TARGET_PAGE_SIZE;
+    size_t end = (e->addr + e->size + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE;
+
+    for (; page < end; page++) {
+        unsigned was = r->vertex_cow_page[page];
+        unsigned shared = was & VERTEX_COW_SHARED;
+        unsigned key = was & ~VERTEX_COW_SHARED;
+
+        if (key && key != index + 1) {
+            const VertexCowCacheEntry *o = &r->vertex_cow_cache[key - 1];
+            hwaddr at = (hwaddr)page * TARGET_PAGE_SIZE;
+
+            if (o->valid && o->epoch == r->vertex_arena_epoch[o->slot] &&
+                o->addr < at + TARGET_PAGE_SIZE && at < o->addr + o->size) {
+                shared = VERTEX_COW_SHARED;
+            }
+        }
+        r->vertex_cow_page[page] = (index + 1) | shared;
+    }
+}
+
 /* Cache the snapshot of [lo, lo + size) at arena offset dst for reuse by
  * later draws of any contained window. */
 static void vertex_cow_store(PGRAPHVkState *r, hwaddr lo, VkDeviceSize size,
                              VkDeviceSize dst, unsigned slot)
 {
-    VertexCowCacheEntry *store = NULL;
-    for (int c = 0; c < ARRAY_SIZE(r->vertex_cow_cache); c++) {
-        VertexCowCacheEntry *e = &r->vertex_cow_cache[c];
-        if (e->valid && e->addr == lo && e->size == size) {
-            store = e;
+    /* The next unused one of the oldest few, or the oldest */
+    unsigned first = r->vertex_cow_cache_rr, k = 0;
+    for (; k < 16; k++) {
+        const VertexCowCacheEntry *e = &r->vertex_cow_cache[
+            (first + k) % ARRAY_SIZE(r->vertex_cow_cache)];
+        if (!e->valid || e->epoch != r->vertex_arena_epoch[e->slot]) {
             break;
         }
-        if (!store && !e->valid) {
-            store = e;
-        }
     }
-    if (!store) {
-        store = &r->vertex_cow_cache[r->vertex_cow_cache_rr++ %
-                                     ARRAY_SIZE(r->vertex_cow_cache)];
-    }
+    first += k < 16 ? k : 0;
+    r->vertex_cow_cache_rr = first + 1;
+    VertexCowCacheEntry *store =
+        &r->vertex_cow_cache[first % ARRAY_SIZE(r->vertex_cow_cache)];
     *store = (VertexCowCacheEntry){
         .addr = lo,
         .size = size,
@@ -4321,6 +4356,7 @@ static void vertex_cow_store(PGRAPHVkState *r, hwaddr lo, VkDeviceSize size,
         .slot = slot,
         .valid = true,
     };
+    vertex_cow_cover(r, store - r->vertex_cow_cache, lo);
     r->vertex_cow_tail[slot] = store - r->vertex_cow_cache + 1;
     vertex_cow_remember(r, store - r->vertex_cow_cache);
 }
@@ -4597,7 +4633,9 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         memcpy(arena->mapped + arena->buffer_offset,
                d->vram_ptr + lo + extend->size, tail);
         arena->buffer_offset += tail;
+        VkDeviceSize was = extend->size;
         extend->size = copy_size;
+        vertex_cow_cover(r, extend - r->vertex_cow_cache, lo + was);
         vertex_cow_remember(r, extend - r->vertex_cow_cache);
         *out = (VertexCowDispatch){
             .cow = true,

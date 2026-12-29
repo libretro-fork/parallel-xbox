@@ -26,9 +26,9 @@ def function(source, name):
     return source[match.start():end]
 
 entry = re.search(r'typedef struct VertexCowCacheEntry \{.*?\} VertexCowCacheEntry;', header, re.S).group()
-production = '\n'.join(function(draw, name) for name in [
+production = re.search(r'#define VERTEX_COW_SHARED .*', header)[0] + '\n' + '\n'.join(function(draw, name) for name in [
     'vertex_cow_remember', 'vertex_cow_contains', 'vertex_cow_lookup',
-    'vertex_cow_store'])
+    'vertex_cow_cover', 'vertex_cow_store'])
 production += '\n' + function(vertex, 'pgraph_vk_vertex_cow_cache_invalidate')
 code = Path(__file__).with_suffix('.c').read_text()
 code = code.replace('/* ENTRY */', entry).replace('/* PRODUCTION */', production)

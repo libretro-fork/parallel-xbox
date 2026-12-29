@@ -110,13 +110,12 @@ static inline bool uniform_update(ShaderUniformLayout *layout, int idx,
     assert(idx > 0 && (size_t)idx <= layout->num_uniforms);
     const ShaderUniform *u = &layout->uniforms[idx - 1];
     size_t element = sizeof(uint32_t) * u->dim_v;
-    assert(element && bytes % element == 0);
-    size_t count = bytes / element;
-    assert(count <= u->dim_a);
+    /* (no division: this runs some fifty times a draw) */
+    assert(element && bytes <= element * u->dim_a);
     size_t stride = u->stride ? u->stride : element;
     char *dst = (char *)layout->allocation + u->offset;
     const char *src = values;
-    if (stride == element || count <= 1) {
+    if (stride == element || bytes <= element) {
         assert(u->offset <= layout->total_size &&
                bytes <= layout->total_size - u->offset);
         if (force || memcmp(dst, src, bytes)) {
@@ -126,12 +125,11 @@ static inline bool uniform_update(ShaderUniformLayout *layout, int idx,
         return false;
     }
     bool changed = false;
-    for (size_t i = 0; i < count; i++) {
-        assert(u->offset + i * stride <= layout->total_size &&
-               element <= layout->total_size - (u->offset + i * stride));
-        if (force || !uniform_element_equal(dst + i * stride,
-                                            src + i * element, element)) {
-            uniform_element_copy(dst + i * stride, src + i * element, element);
+    for (size_t at = 0, to = 0; at < bytes; at += element, to += stride) {
+        assert(at + element <= bytes &&
+               u->offset + to + element <= layout->total_size);
+        if (force || !uniform_element_equal(dst + to, src + at, element)) {
+            uniform_element_copy(dst + to, src + at, element);
             changed = true;
         }
     }

@@ -19,13 +19,14 @@
 #define RAMSIZE 131072u
 #define ARENASIZE 65536u
 typedef uint64_t hwaddr,VkDeviceSize;
+#define VERTEX_COW_SHARED 0x8000u
 /* TYPES */
 typedef struct {uint8_t *mapped;VkDeviceSize buffer_offset,buffer_size;} StorageBuffer;
 typedef struct {hwaddr addr,size;} Span;
 typedef struct {
  StorageBuffer vertex_arena[2];bool vertex_arena_coherent[2],vertex_arena_used;unsigned vertex_arena_pending,vertex_arena_cur;uint32_t vertex_arena_reader[2];VkDeviceSize vertex_arena_dirty_start[2];
  Span vertex_attr_span[16];int vertex_attribute_to_description_location[16];hwaddr vertex_attribute_offsets[16];
- VertexCowCacheEntry vertex_cow_cache[512];unsigned vertex_cow_recent[4],vertex_cow_tail[2],vertex_cow_cache_rr;uint32_t vertex_arena_epoch[2],submit_count,settled_submit;unsigned slot;
+ VertexCowCacheEntry vertex_cow_cache[512];uint16_t vertex_cow_page[4096];unsigned vertex_cow_recent[4],vertex_cow_tail[2],vertex_cow_cache_rr;uint32_t vertex_arena_epoch[2],submit_count,settled_submit;unsigned slot;
  struct{struct{uint64_t nonCoherentAtomSize;} limits;} device_props;
  uint64_t vertex_stale_bitmap[1];
  struct{uint32_t serial;} ahead;

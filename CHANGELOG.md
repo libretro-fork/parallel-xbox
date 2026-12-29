@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Savestates, Dead or Alive 3 with Fast I/O: a state can be loaded at any time. For the first seconds after the game was started it was refused, as the game's start could not be replaced halfway, so a frontend that loads the last state by itself never could. The core lets the game get there first, unseen, which takes a second or so. A state also loads before the first frame now, with every game (not with OpenGL).
+- Dead or Alive 3, Unlocked FPS: the check every frame no longer works everything out again for each value of the round timer whenever something else moved. Later in a fight that was up to every third frame.
+- Vulkan: less work for each draw: the copies of vertices in use are found by their page, no longer by going over all 512, and handing a shader its values takes no divisions. The thread that draws works 2 to 3% less.
 - CPU Core Direct x86: sines, cosines and arc tangents no longer take the whole floating-point state through memory for one number. A Dead or Alive 3 fight has some 3,000 of them a frame. The results are the same to the bit. With the next change a frame of a fight takes about a tenth less time where the processor is what it waits for.
 - Dead or Alive 3, Unlocked FPS: the check every frame that the patch still fits the game knows the few bytes that move while a game runs, and works everything out again only when others do. It was meant to before, but in a running game some byte it had read moved in nearly every frame: it takes 2 to 4% of the emulated CPU's thread now instead of 4 to 9%.
 - Tests: the upscaler's scenarios count the guest's frames too, and so do the last ones of the Direct3D renderers. On one busy core the guest is fifty frames behind, and the picture was looked for before it was drawn.
