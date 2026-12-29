@@ -131,7 +131,10 @@ times within 128,000 guest instructions) is given to TCG as well, and so
 on backwards, until the code that runs together is of one kind. Not so
 for floating-point code, which TCG runs many times slower than the host
 does: a block that has three x87, MMX or SSE instructions before one the
-translator does not take ends before that instruction, and a block with
+translator does not take ends before that instruction. Nor for a block that
+only came to the end of its page, with the next instruction cut by it or
+starting on the next one: that instruction is a direct block of its own, and
+the one before it ends there. A block with
 floating-point instructions is never given to TCG for leaving. An integer
 block observed leaving with live floating-point context remembers that
 affinity for its translated lifetime. Later integer-only visits do not

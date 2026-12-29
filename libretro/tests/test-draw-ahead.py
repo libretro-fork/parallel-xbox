@@ -80,13 +80,31 @@ static PGRAPHRenderer renderer = { { latch } };
 #define retro_atomic_load_relaxed_int(p) (*(p))
 #define retro_atomic_store_relaxed_int(p, v) (*(p) = (v))
 #define retro_atomic_thread_fence_release() ((void)0)
+#define retro_atomic_thread_fence_seq_cst() ((void)0)
 #define pgraph_reg_r(pg, r) ((pg)->regs[r])
 #define pfifo_reg_r(s, r) ((s)->pfifo.regs[r])
 #define pfifo_reg_w(s, r, v) ((s)->pfifo.regs[r] = (v))
 #define pgraph_pending_bit(pg, b) (((pg)->pending & (b)) != 0)
 #define can_fifo_access(s) true
 #define is_flip_stall_complete(s) flip_done
-static uint32_t ldl_le_p(const void *p) { return *(const uint32_t *)p; }
+/* D3D's wait for a fence, right after the thread's look number race_at: the
+ * spare method becomes one that interrupts, and the game sleeps if DMA_GET
+ * is not there yet */
+static uint32_t *race_word;
+static uint32_t race_get;
+static int race_at, looks;
+static bool asleep;
+static uint32_t ldl_le_p(const void *p)
+{
+    uint32_t v = *(const uint32_t *)p;
+
+    if (race_word && looks++ == race_at) {
+        race_word[-1] = NV097_NO_OPERATION | 1u << 18;
+        race_word[0] = 0x310;
+        asleep = d.pfifo.regs[NV_PFIFO_CACHE1_DMA_GET] < race_get;
+    }
+    return v;
+}
 static void stl_le_p(void *p, uint32_t v)
 {
     *(uint32_t *)p = v;
@@ -234,6 +252,38 @@ int main(void)
                   order[1] == 32 && d.pfifo.regs[0] == 18 * 4 &&
                   !d.pfifo.ahead.on && latched == 1, "the rest is not told");
     }
+    /* the same at any moment while the thread looks: the game does not sleep,
+     * or is woken */
+    for (i = 0; i < 12; i++) {
+        reset();
+        CHECK(run(11, 0, 0x1d70, 31) && run(13, 0, NV097_NO_OPERATION, 0) &&
+                  run(15, 0, NV097_NO_OPERATION, 0) &&
+                  run(17, 0, 0x1d70, 32), "spare methods stop it");
+        flip_done = true;
+        race_word = &ring[13 + 2 * (i & 1)];
+        race_get = (13 + 2 * (i & 1)) * 4;
+        race_at = i >> 1;
+        looks = 0;
+        asleep = false;
+        if (!pfifo_ahead_done(&d)) {
+            d.pgraph.pending = 0;
+            pfifo_ahead_done(&d);
+        }
+        race_word = NULL;
+        CHECK(!asleep || interrupts,
+              "a game asleep for good (look %u, method %u)", i >> 1, i & 1);
+    }
+
+    /* and between the thread's looks at the method and at its parameter */
+    ring[20] = NV097_NO_OPERATION | 1u << 18;
+    CHECK(pfifo_made_interrupt(NV097_SET_COLOR_CLEAR_VALUE, &ring[21], 84) &&
+              !pfifo_made_interrupt(0x300, &ring[21], 84) &&
+              !pfifo_made_interrupt(NV097_SET_COLOR_CLEAR_VALUE, ring, 0),
+          "a method changed under the thread");
+    ring[20] = NV097_SET_COLOR_CLEAR_VALUE | 1u << 18;
+    CHECK(!pfifo_made_interrupt(NV097_SET_COLOR_CLEAR_VALUE, &ring[21], 84),
+          "a clear colour interrupts");
+
     /* another clear colour is not one, nor a method's parameter that looks
      * like it */
     reset();
@@ -267,6 +317,17 @@ int main(void)
     return 0;
 }
 '''
+pusher = (root / 'hw/xbox/nv2a/pfifo.c').read_text()
+pusher = pusher[pusher.index('static void pfifo_run_pusher'):]
+if 'pfifo_made_interrupt(method, word_ptr' not in pusher:
+    print('FAIL: the pusher runs a method the guest changed as it was')
+    sys.exit(1)
+user = (root / 'hw/xbox/nv2a/user.c').read_text()
+user = user[user.index('case NV_USER_DMA_GET:'):]
+if not 0 < user.find('retro_atomic_thread_fence_seq_cst()') < user.index(
+        'r = pfifo_reg_r'):
+    print('FAIL: the guest reads DMA_GET ahead of its own writes')
+    sys.exit(1)
 with tempfile.TemporaryDirectory() as work:
     c, exe = Path(work) / 't.c', Path(work) / 't'
     c.write_text(code)

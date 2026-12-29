@@ -54,6 +54,10 @@ uint64_t user_read(void *opaque, hwaddr addr, unsigned int size)
                 r = pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_PUT);
                 break;
             case NV_USER_DMA_GET:
+                /* what the guest wrote into the pushbuffer before it asks
+                 * is there for the thread that moves GET (pfifo.c,
+                 * ahead_show_get) */
+                retro_atomic_thread_fence_seq_cst();
                 r = pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_GET);
                 /* A game waiting for room in its pushbuffer reads this
                  * again and again while the GPU works through it: it

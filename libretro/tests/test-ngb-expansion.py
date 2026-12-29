@@ -137,8 +137,9 @@ for compiler in compilers:
                 if index:
                     relative, before, after = mutations[index-1]
                     original = originals[relative]
-                    expected = 2 if ((suite == 'expansion-envelope' and index <= 2) or
-                                     (suite == 'common-consumer' and index in (2, 8))) else 1
+                    # save, load and lr_state_load_pending ask
+                    expected = (3 if suite == 'expansion-envelope' and index <= 2 else
+                                2 if suite == 'common-consumer' and index in (2, 8) else 1)
                     assert original.count(before) == expected, (suite, before)
                     (directory/relative).write_text(original.replace(before, after))
                 executable = directory/'test'

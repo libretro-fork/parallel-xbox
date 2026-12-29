@@ -2664,6 +2664,7 @@ int xd_translate(const XDConfig *cfg, XDBlock *b)
     int nfp = 0;
     int n = 0, nfb = 0, nlv = 0, i, slot = 0;
     int ended = 0, stored = 0, flags_live = 1, flags_seen = 0, quiet_check;
+    int cut = 0;
     int countdown;
     int max = b->max_insns;
 
@@ -2678,6 +2679,13 @@ int xd_translate(const XDConfig *cfg, XDBlock *b)
         }
         if (!xd_decode(b->code + off, b->code_len - off, b->pc + off,
                        xd_has_fp(cfg) ? b->fp : 0, cfg, in)) {
+            unsigned int left = b->code_len - off, length;
+
+            cut = !left ||
+                  (left < 15 &&
+                   xd_first_insn_probe(cfg, b->code + off, left, b->pc + off,
+                                       xd_has_fp(cfg) ? b->fp : 0,
+                                       &length) == XD_DECODE_MORE);
             break;
         }
         if (in->fp) {
@@ -2713,14 +2721,16 @@ int xd_translate(const XDConfig *cfg, XDBlock *b)
             break;
         }
     }
-    if (n == 0 || (!ended && n < max && nfp < XD_FP_PART)) {
+    if (n == 0 || (!ended && !cut && n < max && nfp < XD_FP_PART)) {
         /* The block is taken whole or not at all: one that stopped at an
          * instruction the translator leaves alone would hand the rest to
          * the other translator every time it runs, and the guest's state
          * with it, which costs more than the block saves. But not when
          * what it has so far is floating-point code, which the other
          * translator runs many times slower: that part is taken, and
-         * the block ends before the instruction. */
+         * the block ends before the instruction. Nor when it only came to
+         * the end of the page: what is there, or goes on in the next one,
+         * is a block of its own, and this translator's as a rule. */
         return 0;
     }
     countdown = b->use_budget && xd_countdown(b, off);

@@ -17,6 +17,11 @@ not see it:
   in the pushbuffer, into one that interrupts. Such methods are looked at again
   when the guest is told; one that was changed interrupts then, and the rest
   waits until the guest is done with it.
+  The order matters: D3D changes the method, then reads `DMA_GET`. The thread
+  moves `DMA_GET` past the method, then looks at it, with a full fence between
+  the two on both sides, so that one of them sees the other. Looking first
+  left a moment in which the game went to sleep for an interrupt that never
+  came.
 - What cannot be held back stops the thread until the flip: a flip, an
   interrupt, a report, a blit, a change of object, or more than 256 such
   values.

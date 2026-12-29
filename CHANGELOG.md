@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Dead or Alive 3 with Draw Ahead of the Flip (Vulkan and Direct3D 12): the game could freeze in a fight, with the picture standing still and the sound going on. It changes a command it handed over long ago to have the GPU wake it; the thread that had drawn ahead looked at that command a moment before it let the game see how far it was, and a change in between was missed. The game then slept for good, in about one run of twenty of half a minute.
+- CPU Core Direct x86: a block of code that ends only because its page does is no longer left to the other translator. The guest's registers and floating-point state went over to that and back each time it ran: up to 40% of such trips in a Dead or Alive 3 fight.
+- Tests: `test-ngb-expansion` passes again. It counts the places that ask about a pending handover, and loading states early had added one.
 - Savestates, Dead or Alive 3 with Fast I/O: a state can be loaded at any time. For the first seconds after the game was started it was refused, as the game's start could not be replaced halfway, so a frontend that loads the last state by itself never could. The core lets the game get there first, unseen, which takes a second or so. A state also loads before the first frame now, with every game (not with OpenGL).
 - Dead or Alive 3, Unlocked FPS: the check every frame no longer works everything out again for each value of the round timer whenever something else moved. Later in a fight that was up to every third frame.
 - Vulkan: less work for each draw: the copies of vertices in use are found by their page, no longer by going over all 512, and handing a shader its values takes no divisions. The thread that draws works 2 to 3% less.

@@ -1724,6 +1724,26 @@ int main(int argc, char **argv)
              fx_block[XD_FX_FTW] == 0x80 && fp_spills == 1,
              "the block that ends before CPUID");
     }
+    /* One that only came to the end of its page is taken: what is there may
+     * be cut, or the next instruction may start on the next page */
+    {
+        static const uint8_t code[] = { 0x40, 0x41, 0xB8, 0x11, 0x22 };
+        static const uint8_t not_ours[] = { 0x40, 0x41, 0x0F, 0xA2 };
+        XDBlock b;
+        Env env;
+        unsigned len;
+
+        for (len = 2; len <= sizeof(code); len++) {
+            MUST(small_block(&cfg, &b, code, len, jit) == 2 &&
+                 b.guest_len == 2, "a block at the end of a page");
+            small_env(&env);
+            xd_test_enter(&env, jit);
+            MUST(env.eip == CODE_PC + 2 && env.budget_low == 998,
+                 "running a block at the end of a page");
+        }
+        MUST(small_block(&cfg, &b, not_ours, sizeof(not_ours), jit) == 0,
+             "CPUID as the last instruction of a page");
+    }
     printf("xd-translate: %u runs of %u cases match the processor (%u refused as expected); "
            "%u of them with the floating-point state, %u left at an FLDCW or a REP going backwards\n",
            total, (unsigned)(sizeof(xd_cases) / sizeof(xd_cases[0])), skipped,

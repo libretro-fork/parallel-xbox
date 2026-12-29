@@ -22,6 +22,9 @@ typedef struct {struct {int regs[0x2000];} pfifo;} NV2AState;
 typedef struct {bool lr_poll_any;} CPUState;
 static CPUState cpu,*current_cpu;
 static unsigned kicks,stores,release_stores;
+/* D3D changes a method in the pushbuffer, then asks where the GPU is. */
+static unsigned fences;
+static void retro_atomic_thread_fence_seq_cst(void){fences++;}
 #define ctz32(v) __builtin_ctz(v)
 static uint32_t pfifo_reg_r(NV2AState*d,unsigned reg){assert(reg<0x2000);return (uint32_t)d->pfifo.regs[reg];}
 static void pfifo_reg_w(NV2AState*d,unsigned reg,uint32_t val){
@@ -45,7 +48,7 @@ static void one(unsigned channel,unsigned offset,bool dma,unsigned active,bool h
  bool audit=offset%1024==0||offset==NV_USER_DMA_PUT||offset==NV_USER_DMA_GET||offset==NV_USER_REF;
  if(audit)memcpy(before,d.pfifo.regs,sizeof(before));
  current_cpu=have_cpu?&cpu:NULL;cpu.lr_poll_any=false;
- kicks=stores=release_stores=0;
+ kicks=stores=release_stores=fences=0;
  bool selected=channel<32&&dma&&channel==active;
  bool known=offset==NV_USER_DMA_PUT||offset==NV_USER_DMA_GET||offset==NV_USER_REF;
  uint64_t expected=!selected?0:offset==NV_USER_DMA_PUT?put:offset==NV_USER_DMA_GET?get:offset==NV_USER_REF?ref:0;
@@ -53,6 +56,7 @@ static void one(unsigned channel,unsigned offset,bool dma,unsigned active,bool h
  assert(user_read(&d,addr,4)==expected);
  assert(cpu.lr_poll_any==(have_cpu&&selected&&offset==NV_USER_DMA_GET&&busy));
  assert(!stores&&!kicks);
+ assert(fences==(selected&&offset==NV_USER_DMA_GET));
  if(audit)assert(!memcmp(before,d.pfifo.regs,sizeof(before)));
  uint64_t val=UINT64_C(0xdeadbeefcafebabe);
  user_write(&d,addr,val,4);
@@ -103,6 +107,7 @@ with tempfile.TemporaryDirectory(prefix='nv-user-') as d:
   runner=shlex.split(os.environ.get('NV_USER_RUNNER',''))
   subprocess.run(runner+[exe],check=True,timeout=120)
   for label,old,new in [
+   ('GET read ahead of the guest\'s writes','                retro_atomic_thread_fence_seq_cst();\n', '                if (!d) retro_atomic_thread_fence_seq_cst();\n'),
    ('out-of-range channel abort','if (channel_id >= NV2A_NUM_CHANNELS)', 'assert(channel_id < NV2A_NUM_CHANNELS); if (channel_id >= NV2A_NUM_CHANNELS)'),
    ('unsupported writes kick FIFO','/* Unsupported register: do not publish work to PFIFO. */\n                return;', 'break;'),
    ('GET polling detection lost','current_cpu->lr_poll_any = true;', 'current_cpu->lr_poll_any = false;')]:

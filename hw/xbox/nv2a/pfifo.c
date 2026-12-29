@@ -174,6 +174,16 @@ static void ahead_event(NV2AState *d, int what, uint8_t *at, uint32_t value)
 
 #define METHOD_HEADER_ONE (1u << 18) /* a header's count: one parameter */
 
+/* Whether D3D made the method whose parameter is at word one that interrupts,
+ * since the thread read what it was: D3D writes the method, then the
+ * parameter, which the caller saw. */
+static bool pfifo_made_interrupt(unsigned method, const uint32_t *word,
+                                 uint32_t get)
+{
+    return method == NV097_SET_COLOR_CLEAR_VALUE && get >= 4 &&
+           ldl_le_p(word - 1) == (NV097_NO_OPERATION | METHOD_HEADER_ONE);
+}
+
 /* Whether a method can run ahead of the flip: not one with an effect the
  * guest sees and that cannot be held back. word: where its parameter is. */
 static bool pfifo_go_ahead(NV2AState *d, unsigned subchannel,
@@ -218,8 +228,13 @@ static bool pfifo_go_ahead(NV2AState *d, unsigned subchannel,
         d->pfifo.ahead.scanout = d->pcrtc.start;
         d->pfifo.ahead.scanout_held = false;
     }
-    if (spare && d->pfifo.ahead.get >= 4 &&
-        ldl_le_p(word - 1) == (method | METHOD_HEADER_ONE)) {
+    /* (looked at again in pfifo_ahead_tell, whichever it is by now) */
+    if ((spare && d->pfifo.ahead.get >= 4 &&
+         ldl_le_p(word - 1) == (method | METHOD_HEADER_ONE)) ||
+        (GET_MASK(pgraph_reg_r(&d->pgraph,
+                               NV_PGRAPH_CTX_CACHE1 + subchannel * 4),
+                  NV_PGRAPH_CTX_SWITCH1_GRCLASS) == NV_KELVIN_PRIMITIVE &&
+         pfifo_made_interrupt(method, word, d->pfifo.ahead.get))) {
         ahead_event(d, AHEAD_SPARE, (uint8_t *)word, 0);
     }
     return true;
@@ -243,6 +258,11 @@ void pfifo_tell_guest(NV2AState *d, uint8_t *at, uint32_t value)
     }
 }
 
+/* D3D changes a method into one that interrupts, then looks at DMA_GET, and
+ * sleeps if the GPU is not there yet. Here DMA_GET says that it is, then the
+ * method is looked at: with a full fence between the two on both sides
+ * (user_read), D3D does not sleep or the thread sees the change. The other
+ * way round the game slept for good, once in some minutes. */
 static void ahead_show_get(NV2AState *d, uint32_t get)
 {
     /* unless the guest moved it itself */
@@ -250,6 +270,7 @@ static void ahead_show_get(NV2AState *d, uint32_t get)
         pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_GET, get);
         d->pfifo.ahead.get_held = get;
     }
+    retro_atomic_thread_fence_seq_cst();
 }
 
 /* The guest hears of what ran since the flip, up to a method that interrupts
@@ -269,12 +290,12 @@ bool pfifo_ahead_tell(NV2AState *d, bool all)
             tell_guest_now(d, at, value);
             continue;
         }
+        ahead_show_get(d, d->pfifo.ahead.events[i].get);
         value = ldl_le_p((uint32_t *)at);
         if (value &&
             ldl_le_p((uint32_t *)at - 1) ==
                 (NV097_NO_OPERATION | METHOD_HEADER_ONE) &&
             !pgraph_pending_bit(&d->pgraph, NV_PGRAPH_INTR_ERROR)) {
-            ahead_show_get(d, d->pfifo.ahead.events[i].get);
             pgraph_method(d, 0, NV097_NO_OPERATION, value, &value, 1, 1, true);
             if (!all) {
                 return false;
@@ -631,6 +652,10 @@ static void pfifo_run_pusher(NV2AState *d)
             pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_DATA_SHADOW, word);
 
             assert((method & 3) == 0);
+            if (word && method_count == 1 &&
+                pfifo_made_interrupt(method, word_ptr, dma_get_v - 4)) {
+                method = NV097_NO_OPERATION;
+            }
             uint32_t method_entry = 0;
             SET_MASK(method_entry, NV_PFIFO_CACHE1_METHOD_ADDRESS, method >> 2);
             SET_MASK(method_entry, NV_PFIFO_CACHE1_METHOD_TYPE, method_type);
