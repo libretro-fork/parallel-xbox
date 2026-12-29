@@ -2914,6 +2914,22 @@ static void lr_wait_for_device(void)
     main_loop_wait(false);
 }
 
+/* Between two runs of lr_run_to_load(): what the GPU has of the game's is
+ * waited for, once, not until it is done: what the GPU's thread asks of the
+ * game's CPU the next run sees to. */
+static void lr_wait_between_runs(void)
+{
+    bql_lock();
+    /* the handshake of lr_idle_wait */
+    retro_atomic_store_relaxed_int(&nv2a_libretro_waiter, 1);
+    retro_atomic_thread_fence_seq_cst();
+    if (lr_devices_busy()) {
+        lr_wait_for_device();
+    }
+    retro_atomic_store_relaxed_int(&nv2a_libretro_waiter, 0);
+    bql_unlock();
+}
+
 /* Recheck completion after a parked slice before advancing idle time. */
 static void lr_idle_wait(CPUState *cpu, int64_t now, int64_t until)
 {
@@ -4752,19 +4768,23 @@ RETRO_API bool retro_serialize(void *data, size_t size)
  * expansion memory have the game do: in Dead or Alive 3 for its first
  * seconds, when a frontend loads a state by itself, and here and there
  * later. What runs is given up for the state anyway. So it runs on, unseen
- * and unheard, until it gets there: 150 to 400 frames. More where a flip is
- * held until its picture's shaders are made (Direct3D 12): the game idles
- * through those, and each takes the host next to nothing. */
+ * and unheard, until it gets there: 80 to 400 frames. Each waits for the
+ * GPU's thread, and that for a flip held by the driver or until its shaders
+ * are made: a game that polls for a fence spun through all of these in 2 s
+ * while a slow driver was at its first frames, and the load was refused. */
 #define LR_LOAD_RUNS 10000
 static void lr_run_to_load(void)
 {
     int n;
 
+    retro_atomic_store_relaxed_int(&nv2a_libretro_waits_for_flips, 1);
     for (n = 0; n < LR_LOAD_RUNS && lr_state_load_pending(); n++) {
         lr_advance_service_clock();
         lr_command(LR_CMD_FRAME);
+        lr_wait_between_runs();
         libretro_audio_discard();
     }
+    retro_atomic_store_relaxed_int(&nv2a_libretro_waits_for_flips, 0);
     if (n) {
         LRLOG_INFO("[xemu] The game ran %d frames on for the state to be "
                    "loaded\n", n);

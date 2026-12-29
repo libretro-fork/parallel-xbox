@@ -7,9 +7,9 @@
 #include <limits.h>
 typedef struct {struct {bool host_flip_pending,reports_pending;int scanout_changed;}pgraph;
  struct {int lock,fifo_kick,fifo_ec,park_requests,frame_end_req,frame_end_done,guest_done,guest_seen;unsigned unlocked_work;}pfifo;int exiting;}NV2AState;
-typedef struct {struct {int (*poll_pending_report)(NV2AState*);}ops;}PGRAPHRenderer;
+typedef struct {struct {int (*poll_pending_report)(NV2AState*);bool (*guest_waits)(NV2AState*);}ops;}PGRAPHRenderer;
 static PGRAPHRenderer renderer;
-static int nv2a_libretro_waiter,status,race;
+static int nv2a_libretro_waiter,nv2a_libretro_waits_for_flips,status,race;
 static bool locked,prepared,poll_scope;
 static unsigned checks,cancels,parks,yields,notifies,displays;
 static NV2AState *active;
@@ -38,15 +38,19 @@ static void pgraph_process_pending(NV2AState*d){assert(d==active&&locked);displa
 static void setup(NV2AState*d){memset(d,0,sizeof(*d));active=d;d->pfifo.guest_seen=17;d->pfifo.guest_done=16;
  locked=true;prepared=false;checks=cancels=parks=yields=notifies=displays=0;nv2a_libretro_waiter=1;renderer.ops.poll_pending_report=poll_report;}
 int main(void){NV2AState d;unsigned cases=0;
- for(unsigned reports=0;reports<2;reports++)for(unsigned flip=0;flip<2;flip++)for(status=-1;status<=1;status++)for(race=0;race<5;race++){
+ for(unsigned reports=0;reports<2;reports++)for(unsigned flip=0;flip<2;flip++)for(status=-1;status<=1;status++)for(race=0;race<5;race++)
+ for(nv2a_libretro_waits_for_flips=0;nv2a_libretro_waits_for_flips<2;nv2a_libretro_waits_for_flips++){
   setup(&d);d.pgraph.reports_pending=reports;d.pgraph.host_flip_pending=flip;
   pfifo_idle_wait(&d);assert(!d.pfifo.unlocked_work&&!poll_scope);assert(locked&&!prepared);bool checked=reports&&!flip;assert(checks==checked);
   if(checked&&status==1){assert(!cancels&&!parks&&!yields&&!displays&&d.pfifo.guest_done==16);}
   else if(race){assert(cancels==1&&!parks&&!yields&&d.pfifo.guest_done==16);assert(displays==(race==4));if(race==4)assert(d.pfifo.frame_end_done==d.pfifo.frame_end_req&&notifies==0);}
   else if(checked&&status==0){assert(yields==1&&cancels==1&&!parks&&!notifies&&d.pfifo.guest_done==16);}
+  /* a flip held while a state load waits: work under way, as a report */
+  else if(flip&&nv2a_libretro_waits_for_flips){assert(yields==1&&cancels==1&&!parks&&!notifies&&d.pfifo.guest_done==16);}
   else{assert(parks==1&&!yields&&d.pfifo.guest_done==17&&notifies==1);}
   cases++;
  }
+ nv2a_libretro_waits_for_flips=0;
  /* A report completes after yielding without another guest submission. The
   * next owner pass serves it before guest work is acknowledged. */
  setup(&d);race=0;status=0;d.pgraph.reports_pending=true;

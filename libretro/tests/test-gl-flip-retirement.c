@@ -28,6 +28,7 @@ static PGRAPHRenderer *pgraph_renderer(PGRAPHState *p){(void)p;return &renderer;
 static unsigned created,deleted,polls,flushes,services,closes,finishes,predownloads,refreshes,report_waits,deadlines;
 static unsigned displays,unlocks,locks,maintenance;
 static unsigned gpu_done,required,expected_scale;static bool dead[12000],complete_on_flush,profile,fail_fence;
+static retro_atomic_int_t nv2a_libretro_waits_for_flips;
 static int xemu_cost_segn;static bool xemu_cost_q_open,xemu_cost_q2_open;
 static int pgraph_gl_cost_ops;
 static unsigned errors;

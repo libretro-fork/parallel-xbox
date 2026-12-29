@@ -2852,8 +2852,9 @@ LRU visits now stop after the entry-time active count, even when callbacks evict
 ### Interruptible idle report retirement
 
 `test-pfifo-report-retirement.py CHECKOUT [CC]` extracts the complete production
-idle path. Sixty schedules cover submitted/unsubmitted/ready reports, pending
-flips, kicks, park requests, shutdown and frame-end races. A thousand delayed
+idle path. 120 schedules cover submitted/unsubmitted/ready reports, pending
+flips (also with a state load waiting for them), kicks, park requests, shutdown
+and frame-end races. A thousand delayed
 retries retain outstanding guest work without waking the emulator for unchanged
 results, then complete without another guest submission. Frame-end requests are
 acknowledged while results remain unavailable. UBSan is enabled by default.

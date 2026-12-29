@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """A state loaded while the game's start still has work under way that a
 state cannot replace (Fast I/O, the expansion memory), and before the first
-retro_run: retro_unserialize() lets the game run on until it is done.
+retro_run: retro_unserialize() lets the game run on until it is done, each
+run with the GPU's thread done with the one before.
 
   test-state-load-early.py [CC]
 """
@@ -55,6 +56,29 @@ static bool starts, use_gl;
 static void *lr_state_buf;
 static size_t lr_state_len;
 static int pending, frames, loads, begun, discards, clocks;
+/* the GPU's thread still has the game's first work, which the game polls for */
+static int gpu, waits, nv2a_libretro_waiter;
+static int nv2a_libretro_waits_for_flips;
+static bool bql, fenced;
+static void bql_lock(void) { assert(!bql); bql = true; }
+static void bql_unlock(void) { assert(bql); bql = false; }
+static void retro_atomic_store_relaxed_int(int *p, int v)
+{
+    *p = v;
+    fenced = false;
+}
+static void retro_atomic_thread_fence_seq_cst(void) { fenced = true; }
+static bool lr_devices_busy(void)
+{
+    assert(bql && nv2a_libretro_waiter && fenced);
+    return gpu > 0;
+}
+static void lr_wait_for_device(void)
+{
+    assert(bql && gpu > 0);
+    waits++;
+    gpu = 0;
+}
 static bool lr_state_load_pending(void) { return pending > 0; }
 static void lr_advance_service_clock(void) { clocks++; }
 static void libretro_audio_discard(void) { discards++; }
@@ -63,21 +87,24 @@ static bool lr_command(int c)
     if (c == LR_CMD_START) { begun++; return starts; }
     assert(emu_initialized && begun <= 1);
     if (c == LR_CMD_FRAME) {
-        assert(!loads);
+        assert(!loads && nv2a_libretro_waits_for_flips);
         frames++;
-        if (pending != 99999) pending--;
+        if (pending != 99999 && !gpu) pending--;
         return true;
     }
+    assert(!bql && !nv2a_libretro_waiter &&
+           !nv2a_libretro_waits_for_flips);
     loads++;
     return !lr_state_load_pending() && lr_state_buf && lr_state_len == 4;
 }
-''' + limit + '\n' + function(ui, 'static void lr_run_to_load(') + '\n' + \
+''' + limit + '\n' + function(ui, 'static void lr_wait_between_runs(') + '\n' + \
+    function(ui, 'static void lr_run_to_load(') + '\n' + \
     function(ui, 'RETRO_API bool retro_unserialize(') + r'''
 static bool run(bool init, bool ctx, bool game, bool start, int wait)
 {
     emu_initialized = init; context_ready = ctx; game_loaded = game;
     starts = start; pending = wait;
-    frames = loads = begun = discards = clocks = 0;
+    frames = loads = begun = discards = clocks = waits = 0;
     return retro_unserialize("data", 4);
 }
 int main(void)
@@ -99,6 +126,10 @@ int main(void)
     assert(!run(false, true, true, true, 0) && !begun && !loads);
     assert(run(true, true, true, true, 3) && frames == 3 && loads == 1);
     use_gl = false;
+    /* the GPU's thread still starting up: waited for once, not run past */
+    gpu = 1;
+    assert(run(true, true, true, true, 20) && frames == 21 && waits == 1 &&
+           loads == 1);
     /* what does not end is given up on, and the load says no */
     assert(!run(true, true, true, true, 99999) &&
            frames == LR_LOAD_RUNS &&

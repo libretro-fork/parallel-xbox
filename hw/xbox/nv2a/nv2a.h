@@ -42,6 +42,8 @@ bool nv2a_libretro_switch_renderer(int type);
 /* 1 while the emulator thread waits: the GPU's thread wakes it when it
  * parks (pfifo.c) */
 extern retro_atomic_int_t nv2a_libretro_waiter;
+/* 1 while a held flip is work the emulator thread waits for (pfifo.c) */
+extern retro_atomic_int_t nv2a_libretro_waits_for_flips;
 /* Whether the GPU has work of the guest's, and how much it has finished */
 bool nv2a_libretro_guest_busy(void);
 unsigned nv2a_libretro_guest_completed(void);

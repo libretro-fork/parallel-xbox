@@ -374,13 +374,17 @@ static bool pfifo_puller_should_stall(NV2AState *d, unsigned subchannel,
 /* The core's emulator thread waits with the guest's time stopped while the
  * GPU works (ui/libretro.c), and is woken when this thread parks */
 retro_atomic_int_t nv2a_libretro_waiter;
+/* While it is set a flip held for the host's GPU is work under way, looked
+ * at until it is through (ui/libretro.c lr_run_to_load): the game's frames
+ * do not go by meanwhile */
+retro_atomic_int_t nv2a_libretro_waits_for_flips;
 
 /* Idle report checks never wait inside the graphics driver. Submitted
  * reports are retried after yielding, without a host-time polling interval. */
 static inline void pfifo_idle_wait(NV2AState *d)
 {
     const PGRAPHRenderer *renderer = pgraph_renderer(&d->pgraph);
-    bool report_pending = false;
+    bool retry = false;
 
     if (!d->pgraph.host_flip_pending &&
         d->pgraph.reports_pending && renderer &&
@@ -393,7 +397,11 @@ static inline void pfifo_idle_wait(NV2AState *d)
         if (status > 0) {
             return;
         }
-        report_pending = status == 0;
+        retry = status == 0;
+    }
+    if (d->pgraph.host_flip_pending &&
+        retro_atomic_load_relaxed_int(&nv2a_libretro_waits_for_flips)) {
+        retry = true;
     }
     /* The wait is prepared under the lock and committed without it: a
      * kick between the two (the flag set after the prepare) cancels it,
@@ -425,23 +433,24 @@ static inline void pfifo_idle_wait(NV2AState *d)
          * this pass took marked done, a full fence, then the look at the
          * waiter flag, which that thread stores and fences before it looks
          * (nv2a_libretro_guest_busy) */
-        bool guest_waits = !report_pending && renderer &&
+        bool guest_waits = !retry && renderer &&
                            renderer->ops.guest_waits &&
                            renderer->ops.guest_waits(d);
-        if (!report_pending && !guest_waits) {
+        if (!retry && !guest_waits) {
             retro_atomic_store_release_int(&d->pfifo.guest_done,
                                            d->pfifo.guest_seen);
         }
         retro_atomic_thread_fence_seq_cst();
-        if (!report_pending && !guest_waits &&
+        if (!retry && !guest_waits &&
             retro_atomic_load_relaxed_int(&nv2a_libretro_waiter)) {
             qemu_notify_event();
         }
         qemu_mutex_unlock(&d->pfifo.lock);
-        if (report_pending) {
-            /* Query APIs expose no completion callback. Yield and retry the
-             * readiness check without a host-time interval. A kick remains
-             * published for the next pass; guest_done stays unchanged. */
+        if (retry) {
+            /* Fences and queries expose no completion callback. Yield and
+             * retry the readiness check without a host-time interval. A kick
+             * remains published for the next pass; guest_done stays
+             * unchanged. */
             retro_eventcount_cancel_wait(&d->pfifo.fifo_ec);
             sthread_yield();
         } else {

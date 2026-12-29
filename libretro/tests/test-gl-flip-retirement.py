@@ -20,7 +20,7 @@ b=p.index('    if (g_config.display.renderer',a)
 functions.append('static void owner_dispatch(NV2AState *d) {\n'+p[a:b]+'\n}')
 a=f.index('    const PGRAPHRenderer *renderer',f.index('static inline void pfifo_idle_wait'))
 b=f.index('    /* The wait is prepared',a)
-functions.append('static void idle_report_prefix(NV2AState *d) {\n'+f[a:b]+'\n(void)report_pending;\n}')
+functions.append('static void idle_report_prefix(NV2AState *d) {\n'+f[a:b]+'\n(void)retry;\n}')
 h=(r/'hw/xbox/nv2a/pgraph/gl/texture-recycle.h').read_text()
 pool=re.search(r'typedef struct SampledTexturePool \{.*?\} SampledTexturePool;',h,re.S).group()
 pool='typedef unsigned GLuint;\n#define SAMPLED_TEXTURE_POOL_COUNT 16\n'+pool

@@ -18,7 +18,7 @@ typedef struct {struct {int (*poll_pending_report)(NV2AState*); bool (*guest_wai
 static PGRAPHRenderer renderer;
 static bool held,poll_scope;
 static unsigned prepared,cancelled,committed,yielded,notified,polled,processed,race;
-static int poll_status,nv2a_libretro_waiter;
+static int poll_status,nv2a_libretro_waiter,nv2a_libretro_waits_for_flips;
 static NV2AState *active;
 static const PGRAPHRenderer *pgraph_renderer(void*p){(void)p;return &renderer;}
 static int poll_report(NV2AState*d){assert(d==active&&!held&&d->pfifo.unlocked_work==1);poll_scope=true;polled++;return poll_status;}
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix='pfifo-notifications-') as t:
  mutants={'missing-publisher':('d->pfifo.unlocked_work++;','(void)d;'),
           'missing-retirement':('d->pfifo.unlocked_work--;','(void)d;'),
           'lost-notification':('static void qemu_notify_event(void){notified++;}','static void qemu_notify_event(void){(void)notified;}'),
-          'false-guest-ack':('if (!report_pending && !guest_waits) {','if (true) {')}
+          'false-guest-ack':('if (!retry && !guest_waits) {','if (true) {')}
  for name,(before,after) in mutants.items():
   assert before in code;run(code.replace(before,after),True);print('Rejected '+name,flush=True)
 
