@@ -22,7 +22,9 @@
  * The rest of the DSP's registers are read and written in place.
  * Condition codes are computed as the interpreter computes them; they
  * depend on the scaling mode (SR's S1 S0). Blocks are also specialized
- * for LF: without an active DO loop they omit instruction-level LA checks.
+ * for LF: in an active DO loop a block looks at its entry whether LA is
+ * before its last instruction, and is made again to end there if so, and
+ * after its last whether the loop ends with it. Without one it does neither.
  * SR-changing control paths select the matching table or return through
  * dispatch when that identity changes. A REP repeats its instruction in a loop of its own
  * (rep_blocks). Interrupt pipelines use native single-instruction retirement
@@ -125,6 +127,7 @@ struct DspJit {
     dsp_core_t *core;
     bool run_until_halt;
     uint32_t deadline_step;
+    uint32_t loop_split;    /* the block at the PC has a DO loop's end in its middle */
     uint16_t dirty_tables; /* normal 0-7, interrupt 8-11, REP 12-15 */
     uint8_t *cache;
     size_t cache_len;
@@ -256,6 +259,11 @@ static void dspjit_code_written(void *buf, size_t len)
 _Static_assert(sizeof(bool) == 1, "native stop flags require byte booleans");
 _Static_assert(offsetof(dsp_core_t, jit_code_changed) == offsetof(dsp_core_t, is_idle) + 1,
                "native stop flags must be adjacent");
+#ifdef X86_CORE_BIAS
+_Static_assert(OFF(registers) + 4 * DSP_REG_X0 + 128 == X86_CORE_BIAS &&
+               OFF(jit_stop_flags) + 2 <= X86_CORE_BIAS + 128,
+               "the state the code works on must be within one-byte offsets");
+#endif
 #define REGOFF(i) (OFF(registers) + 4 * (i))
 
 /* the registers the generated code works in (host.h) */
@@ -346,6 +354,7 @@ struct Tr {
     uint32_t insn_cycle_base;
     bool rep_active;
     uint32_t rep_cycles;
+    uint32_t last_at;   /* the last instruction's address */
     bool wrote_memory;  /* the instruction being translated writes X or Y */
     int mode;           /* the scaling mode the block is for */
     bool loop_active;   /* LF is part of the block cache identity */
@@ -398,14 +407,13 @@ static void acc_load(Tr *t, int n)
         return;
     }
     h_ld32(e, r, REG_CORE, REGOFF(DSP_REG_A2 + n));
-    h_shl_ri(e, 1, r, 48);
+    h_shl_ri(e, 1, r, 56);
     h_ld32(e, T0, REG_CORE, REGOFF(DSP_REG_A1 + n));
-    h_shl_ri(e, 1, T0, 24);
+    h_sar_ri(e, 1, r, 32);
     h_or_rr(e, 1, r, T0);
     h_ld32(e, T0, REG_CORE, REGOFF(DSP_REG_A0 + n));
+    h_shl_ri(e, 1, r, 24);
     h_or_rr(e, 1, r, T0);
-    h_shl_ri(e, 1, r, 8);
-    h_sar_ri(e, 1, r, 8);
     t->loaded[n] = true;
     t->dirty[n] = false;
 }
@@ -459,7 +467,6 @@ static void emit_charge(Emitter *e, uint32_t cyc)
     }
     h_sub_mem32_imm(e, REG_CORE, OFF(jit_cycles), cyc);
     h_add_mem32_imm(e, REG_CORE, OFF(cycle_count), cyc);
-    h_add_mem32_imm(e, REG_CORE, OFF(num_inst), cyc);
 }
 
 static void emit_jump_to_epilogue(Tr *t)
@@ -486,7 +493,6 @@ static void emit_chain(Tr *t, uint32_t cyc)
     }
     if (cyc) {
         h_add_mem32_imm(e, REG_CORE, OFF(cycle_count), cyc);
-        h_add_mem32_imm(e, REG_CORE, OFF(num_inst), cyc);
         h_sub_mem32_imm(e, REG_CORE, OFF(jit_cycles), cyc);
     } else {
         h_cmp_mem32_imm(e, REG_CORE, OFF(jit_cycles), 0);
@@ -514,7 +520,6 @@ static void emit_chain_to(Tr *t, uint32_t target, uint32_t cyc)
     }
     if (cyc) {
         h_add_mem32_imm(e, REG_CORE, OFF(cycle_count), cyc);
-        h_add_mem32_imm(e, REG_CORE, OFF(num_inst), cyc);
         h_sub_mem32_imm(e, REG_CORE, OFF(jit_cycles), cyc);
     } else {
         h_cmp_mem32_imm(e, REG_CORE, OFF(jit_cycles), 0);
@@ -680,18 +685,23 @@ static void emit_write_mem(Tr *t, int space, int addr, int val)
 
 /* --- address registers --- */
 
-/* Rn += modifier the interpreter's way: in line when Mn is linear */
-static void emit_rn_update(Tr *t, int n, int modkind, int32_t imm)
+/* Rn += modifier the interpreter's way: in line when Mn is linear. rn: the
+ * register Rn was read into already, or -1. */
+static void emit_rn_update(Tr *t, int n, int modkind, int32_t imm, int rn)
 {
     Emitter *e = &t->e;
     size_t j;
 
     h_cmp_mem16_imm(e, REG_CORE, REGOFF(DSP_REG_M0 + n), 0xFFFF);
     j = h_jcc(e, HC_NE);
-    h_ld32(e, T0, REG_CORE, REGOFF(DSP_REG_R0 + n));
+    if (rn < 0) {
+        h_ld32(e, T0, REG_CORE, REGOFF(DSP_REG_R0 + n));
+    } else if (modkind != MOD_IMM) {
+        h_mov_rr(e, 0, T0, rn);
+    }
     switch (modkind) {
     case MOD_IMM:
-        h_add_ri(e, 0, T0, imm);
+        h_lea(e, 0, T0, rn < 0 ? T0 : rn, imm);
         break;
     case MOD_PLUS_N:
         h_add_r_mem32(e, T0, REG_CORE, REGOFF(DSP_REG_N0 + n));
@@ -733,19 +743,19 @@ static void emit_calc_ea(Tr *t, uint32_t ea6, uint32_t ext, int reg, Ea *ea)
     switch (mode) {
     case 0:
         h_ld32(e, reg, REG_CORE, REGOFF(DSP_REG_R0 + n));
-        emit_rn_update(t, n, MOD_MINUS_N, 0);
+        emit_rn_update(t, n, MOD_MINUS_N, 0, reg);
         break;
     case 1:
         h_ld32(e, reg, REG_CORE, REGOFF(DSP_REG_R0 + n));
-        emit_rn_update(t, n, MOD_PLUS_N, 0);
+        emit_rn_update(t, n, MOD_PLUS_N, 0, reg);
         break;
     case 2:
         h_ld32(e, reg, REG_CORE, REGOFF(DSP_REG_R0 + n));
-        emit_rn_update(t, n, MOD_IMM, -1);
+        emit_rn_update(t, n, MOD_IMM, -1, reg);
         break;
     case 3:
         h_ld32(e, reg, REG_CORE, REGOFF(DSP_REG_R0 + n));
-        emit_rn_update(t, n, MOD_IMM, 1);
+        emit_rn_update(t, n, MOD_IMM, 1, reg);
         break;
     case 4:
         h_ld32(e, reg, REG_CORE, REGOFF(DSP_REG_R0 + n));
@@ -776,7 +786,7 @@ static void emit_calc_ea(Tr *t, uint32_t ea6, uint32_t ext, int reg, Ea *ea)
         break;
     case 7:
         t->cyc += 2;
-        emit_rn_update(t, n, MOD_IMM, -1);
+        emit_rn_update(t, n, MOD_IMM, -1, -1);
         h_ld32(e, reg, REG_CORE, REGOFF(DSP_REG_R0 + n));
         break;
     }
@@ -4361,6 +4371,15 @@ static void emit_insn_checks(Tr *t, const Insn *in, uint32_t cycles)
         stub_set_insn(t, stub_new(t, STUB_WRITE_EXIT, j), in, cycles, t->cyc - cycles);
         t->wrote_memory = false;
     }
+}
+
+/* the block's last instruction, when it runs on into the next word: a DO
+ * loop may end with it. No loop ends with one before it (emit_entry). */
+static void emit_loop_check(Tr *t, const Insn *in, uint32_t cycles)
+{
+    Emitter *e = &t->e;
+    size_t j;
+
     if (t->loop_active) {
         h_cmp_mem32_imm(e, REG_CORE, REGOFF(DSP_REG_LA), in->next - 1);
         j = h_jcc(e, HC_EQ);
@@ -4692,6 +4711,7 @@ static void translate_begin(DspJit *jit, int mode)
     t->wrote_memory = false;
     t->interrupt_retirement = false;
     t->end = 0;
+    t->last_at = 0;
     t->nstubs = 0;
     t->core = jit->core;
     t->mode = mode & 3;
@@ -4727,6 +4747,45 @@ static dspjit_block_fn translate_end(DspJit *jit)
     return (dspjit_block_fn)e->buf;
 }
 
+/* A block's entry. It is emitted with nothing known about the block, to be
+ * emitted again over that, in the same number of bytes, when it is made.
+ * A DSP instruction may finish across a deadline, but its successor must
+ * wait for the next source tick: the block runs when even its last
+ * instruction starts within the remaining budget. And no DO loop may end
+ * before its last instruction, or the block is made again, up to there. */
+static void emit_entry(DspJit *jit, uint32_t pc, uint32_t last_start, size_t *stubs)
+{
+    Tr *t = jit->tr;
+    Emitter *e = &t->e;
+    size_t deadline, split = 0;
+
+    h_cmp_mem32_imm12(e, REG_CORE, OFF(jit_cycles), last_start);
+    deadline = h_jcc(e, HC_LE);
+    if (t->loop_active) {
+        h_ld32(e, T0, REG_CORE, REGOFF(DSP_REG_LA));
+        h_sub_ri12(e, 0, T0, pc);
+        h_cmp_ri12(e, 0, T0, t->last_at - pc);
+        split = h_jcc(e, HC_B);
+    }
+    if (!stubs) {
+        return;
+    }
+    size_t body = e->len;
+    e->len = *stubs;
+    h_patch(e, deadline, e->len);
+    h_mov_ri(e, T0, (uintptr_t)&jit->deadline_step);
+    h_st32_imm(e, T0, 0, 1);
+    emit_jump_to_epilogue(t);
+    if (t->loop_active) {
+        h_patch(e, split, e->len);
+        h_mov_ri(e, T0, (uintptr_t)&jit->loop_split);
+        h_st32_imm(e, T0, 0, 1);
+        emit_jump_to_epilogue(t);
+    }
+    *stubs = e->len;
+    e->len = body;
+}
+
 /* The block at pc, for the scaling mode */
 static dspjit_block_fn dspjit_translate(DspJit *jit, int mode, uint32_t pc)
 {
@@ -4738,7 +4797,13 @@ retry:
     at = pc;
     translate_begin(jit, mode);
     uint32_t last_start = 0;
-    size_t entry = 0;
+    uint32_t la = core->registers[DSP_REG_LA];
+    Insn last;
+    uint32_t last_cycles = 0;
+
+    t->last_at = pc;
+    emit_entry(jit, pc, 0, NULL);
+    size_t body = t->e.len;
 
     for (int n = 0; n < DSPJIT_BLOCK_MAX_INSNS; n++) {
         Insn in;
@@ -4752,6 +4817,7 @@ retry:
             /* A preceding DMA write may populate this word at run time.
              * Do not fault or execute a guessed instruction speculatively. */
             if (n == 0) return NULL;
+            emit_loop_check(t, &last, last_cycles);
             t->end = at;
             acc_spill_all(t, false);
             emit_chain_to(t, at, t->cyc);
@@ -4762,6 +4828,7 @@ retry:
         cyc_before = t->cyc;
         last_start = cyc_before;
         t->insn_cycle_base = cyc_before;
+        t->last_at = at;
         t->end = at + in.len;
 
         if (insn_native(&in)) {
@@ -4817,8 +4884,12 @@ retry:
         if (done) {
             break;
         }
-        if (n == DSPJIT_BLOCK_MAX_INSNS - 1 || at == 0) {
+        last = in;
+        last_cycles = t->cyc - cyc_before;
+        if (n == DSPJIT_BLOCK_MAX_INSNS - 1 || at == 0 ||
+            (t->loop_active && la >= in.at && la < in.at + in.len)) {
             /* the block's end: the next word */
+            emit_loop_check(t, &last, last_cycles);
             acc_spill_all(t, false);
             emit_chain_to(t, at, t->cyc);
             t->cyc = 0;
@@ -4827,27 +4898,24 @@ retry:
     }
     if (t->cyc) {
         /* ran out of P: the next word */
+        emit_loop_check(t, &last, last_cycles);
         acc_spill_all(t, false);
         emit_chain_to(t, at & (DSP_PRAM_SIZE - 1), t->cyc);
     }
 
-    /* A DSP instruction may finish across a deadline, but its successor
-     * must wait for the next source tick. Chain directly into the body
-     * when even the last instruction starts within the remaining budget. */
-    if (last_start) {
-        entry = t->e.len;
-        h_cmp_mem32_imm(&t->e, REG_CORE, OFF(jit_cycles), last_start);
-        h_jcc_abs(&t->e, HC_G, t->e.buf);
-        h_mov_ri(&t->e, T0, (uintptr_t)&jit->deadline_step);
-        h_st32_imm(&t->e, T0, 0, 1);
-        emit_jump_to_epilogue(t);
+    {
+        size_t stubs = t->e.len;
+        t->e.len = 0;
+        emit_entry(jit, pc, last_start, &stubs);
+        assert(t->e.len == body);
+        t->e.len = stubs;
     }
     dspjit_block_fn fn = translate_end(jit);
     if (!fn && t->e.overflow && jit->cache_committed < jit->cache_len &&
         dspjit_commit_exec(jit, jit->cache_committed + DSPJIT_COMMIT_BYTES)) {
         goto retry;
     }
-    return fn ? (dspjit_block_fn)(t->e.buf + entry) : NULL;
+    return fn;
 }
 
 /* Interrupt pipelines require retirement after every instruction. These
@@ -4902,7 +4970,6 @@ static void emit_rep_charge(Emitter *e, uint32_t cycles, int less)
     }
     h_mul_rri(e, 0, T0, T0, cycles);
     h_add_mem32_r(e, REG_CORE, OFF(cycle_count), T0);
-    h_add_mem32_r(e, REG_CORE, OFF(num_inst), T0);
 }
 
 /* The instruction at pc as a REP repeats it: the DSP is in the REP
@@ -5278,6 +5345,11 @@ void dspjit_run(DspJit *jit, int cycles)
         int mode = ((sr >> DSP_SR_S0) & 3) |
                    (((sr >> DSP_SR_LF) & 1) << 2);
         dspjit_prepare_mode(jit, mode);
+        if (jit->loop_split) {
+            /* made again, it ends where the loop does: shorter each time */
+            jit->loop_split = 0;
+            jit->blocks[mode][pc] = NULL;
+        }
 
         /* REP bodies defer interrupts until their final retirement. Setup
          * and ordinary pipeline stages retire a single native instruction. */

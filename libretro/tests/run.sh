@@ -120,6 +120,7 @@ python3 "$here/test-dsp-execution-migration.py" "$here/../.." "$cc"
 python3 "$here/test-dsp-frame-timer.py" "$here/../.." "$cc"
 python3 "$here/test-dsp-x-holes.py" "$here/../.." "$cc"
 python3 "$here/test-dsp-late-gp-source.py" "$here/../.." "$cc"
+python3 "$here/test-dsp-loop-end.py" "$here/../.." "$cc"
 python3 "$here/test-chihiro-dimm-stream.py" "$here/../.." "$cc"
 python3 "$here/test-init-publication.py" "$here/../.." "$cc"
 case $core in
@@ -2663,6 +2664,8 @@ elif [ "$r" != 3 ]; then
 fi
 
 # Mip selection, CPU edits and sampler state across a load, with LOD0 on/off.
+# (The picture changes every 60 frames, at 3450, 3510 ...: 15 later each, so
+# that a guest a frame behind is still in it.)
 for lod_api in gl vk; do
   lod_args="--opt xemu_renderer=opengl"
   [ "$lod_api" = vk ] && lod_args="--vulkan --opt xemu_renderer=vulkan"
@@ -2671,17 +2674,17 @@ for lod_api in gl vk; do
     lod_file="$work/gpu-lod-$lod_api-$lod_option"
     set +e
     timeout 300 $h "$(path "$core")" "$(path "$work/sysg")" $gpu $lod_args \
-      --opt xemu_force_texture_lod0=$lod_option --frames 3675 --strict \
+      --opt xemu_force_texture_lod0=$lod_option --frames 3690 --strict \
       --save 3520 --load 3620 --verify-load --state-out "$(path "$lod_file.state")" \
-      --pixel 3450 --pixel 3510 --pixel 3570 --pixel 3625 --pixel 3670 >"$lod_file.txt"
+      --pixel 3465 --pixel 3525 --pixel 3585 --pixel 3625 --pixel 3685 >"$lod_file.txt"
     r=$?
     set -e
     if [ "$r" = 3 ] && [ "$lod_api" = vk ]; then lod_available=false; break; fi
     [ "$r" = 0 ] || { echo "FAIL: $lod_api LOD0 $lod_option exited $r"; exit 1; }
     if [ "$lod_option" = enabled ]; then
-      lod_wants="pixel_3450=0xff0000 pixel_3510=0xffff00 pixel_3570=0xffff00 pixel_3625=0xffff00 pixel_3670=0xffff00"
+      lod_wants="pixel_3465=0xff0000 pixel_3525=0xffff00 pixel_3585=0xffff00 pixel_3625=0xffff00 pixel_3685=0xffff00"
     else
-      lod_wants="pixel_3450=0x00ff00 pixel_3510=0x00ff00 pixel_3570=0x0000ff pixel_3625=0x00ff00 pixel_3670=0x0000ff"
+      lod_wants="pixel_3465=0x00ff00 pixel_3525=0x00ff00 pixel_3585=0x0000ff pixel_3625=0x00ff00 pixel_3685=0x0000ff"
     fi
     for want in $lod_wants; do
       grep -q "^$want$" "$lod_file.txt" || { echo "FAIL: $lod_api LOD0 $lod_option: $want"; exit 1; }

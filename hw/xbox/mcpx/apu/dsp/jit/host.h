@@ -138,6 +138,8 @@ typedef size_t HLabel;
  *   h_add_mem32_r(e, base, off, s)
  *   h_cmp_mem32_imm/h_cmp_mem16_imm/h_cmp_mem8_imm(e, base, off, imm)
  *   h_test_mem8_imm(e, base, off, imm)
+ *   h_cmp_mem32_imm12/h_sub_ri12/h_cmp_ri12   as those without the 12, for
+ *                                    0..4095, the same length for each value
  * control
  *   h_jcc(e, cc) -> HLabel           a conditional jump, target patched in
  *   h_jmp(e) -> HLabel

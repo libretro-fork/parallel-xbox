@@ -429,7 +429,7 @@ static void check_remaining_y_program(Machine *a, Machine *b, unsigned mode)
                     if (!engine) { m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle; }
                     else { m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1); }
                     c->read_y_peripheral = saved_read; c->write_y_peripheral = saved_write;
-                    if (c->pc != target + 1 || c->cycle_count != (self ? 0 : 2) + (absolute ? 8 : 6) + 2 ||
+                    if (c->pc != target + 1 || c->cycle_count != (self ? 0 : 1) + (absolute ? 8 : 6) + 1 /* a CLR is one */ ||
                         c->registers[DSP_REG_A0] != 0x123456 || c->registers[DSP_REG_A1] != 0x234567 || c->registers[DSP_REG_A2] ||
                         c->registers[DSP_REG_B0] || c->registers[DSP_REG_B1] || c->registers[DSP_REG_B2] ||
                         c->pram[target] != 0x20001b || qq_reads != 1 || qq_writes || qq_read_address != 0xffff80 + ports[p]) {

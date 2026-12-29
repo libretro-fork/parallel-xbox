@@ -1462,8 +1462,8 @@ static void check_register_bitcall_forms(Machine *a, Machine *b, unsigned mode, 
                     m->dsp->ops->step(m->dsp);
                     c->cycle_count += c->instr_cycle;
                 }
-            } else m->dsp->ops->run(m->dsp, 8);
-            if (c->pc != (set ? relative ? 0x21 : 0x20 : 3) || c->cycle_count != 8 ||
+            } else m->dsp->ops->run(m->dsp, 7);
+            if (c->pc != (set ? relative ? 0x21 : 0x20 : 3) || c->cycle_count != 7 /* CLR A is one */ ||
                 !(c->registers[DSP_REG_SR] & (1u << DSP_SR_Z)) ||
                 c->registers[DSP_REG_SP] != (set ? 3 : 2) ||
                 (set && (c->stack[0][3] != 3 || c->stack[1][3] != (c->registers[DSP_REG_SR] & 0x1ffff)))) {
@@ -1667,8 +1667,8 @@ static void check_control_register_bitbranches(Machine *a, Machine *b, unsigned 
                 m->dsp->ops->write_memory(m->dsp, 'P', 2, 0x20);
                 if (!engine) {
                     for (unsigned step = 0; step < 2; step++) { m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle; }
-                } else m->dsp->ops->run(m->dsp, 8);
-                if (c->pc != (set ? relative ? 0x21 : 0x20 : 3) || c->cycle_count != 8 ||
+                } else m->dsp->ops->run(m->dsp, 7);
+                if (c->pc != (set ? relative ? 0x21 : 0x20 : 3) || c->cycle_count != 7 /* CLR A is one */ ||
                     !(c->registers[DSP_REG_SR] & (1u << DSP_SR_Z)) || c->registers[DSP_REG_SP] != 2 ||
                     memcmp(stack, c->stack, sizeof(stack))) {
                     fputs("Control bit-branch status dependency regression\n", stderr);
@@ -4795,7 +4795,7 @@ static void check_native_interrupt_sequence(Machine *a, Machine *b, unsigned mod
             Machine *m = machines[engine]; dsp_core_t *c = m->dsp->backend;
             if (!engine) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
-            if (c->pc != expected_pc[step] || c->cycle_count != 2 * (step + 1)) {
+            if (c->pc != expected_pc[step] || c->cycle_count != step + 1) {
                 fprintf(stderr, "interrupt sequence engine=%u step=%u PC=%x/%x cycles=%u\n",
                         engine, step, c->pc, expected_pc[step], c->cycle_count); exit(1);
             }
@@ -4808,7 +4808,7 @@ static void check_native_interrupt_sequence(Machine *a, Machine *b, unsigned mod
 static void check_native_long_interrupt(Machine *a, Machine *b, unsigned mode)
 {
     static const uint32_t pcs[] = {0x41, 0x42, 8, 0x20, 0x21, 0x43, 0x44};
-    static const uint32_t cycles[] = {2, 4, 6, 10, 12, 16, 18};
+    static const uint32_t cycles[] = {1, 2, 3, 7, 8, 12, 13}; /* a NOP is one */
     static const unsigned depths[] = {2, 2, 3, 3, 3, 2, 2};
     Machine *machines[] = {a, b};
     for (unsigned combined = 0; combined < 2; combined++) {
@@ -4825,7 +4825,7 @@ static void check_native_long_interrupt(Machine *a, Machine *b, unsigned mode)
             m->dsp->ops->write_memory(m->dsp, 'P', 8, 0x0d0020);
             c->registers[DSP_REG_SP] = 2;
             c->registers[DSP_REG_SSH] = 0x20; c->registers[DSP_REG_SSL] = 0;
-            c->pc = 0x40; c->cycle_count = 0; c->num_inst = 0;
+            c->pc = 0x40; c->cycle_count = 0;
             c->registers[DSP_REG_SR] = (mode << DSP_SR_S0) | 0xa5;
             c->interrupt_counter = 1; c->interrupt_is_pending[DSP_INTER_TRAP] = 1;
             c->interrupt_ipl[DSP_INTER_TRAP] = 3;
@@ -4837,7 +4837,7 @@ static void check_native_long_interrupt(Machine *a, Machine *b, unsigned mode)
                 Machine *m = machines[engine]; dsp_core_t *c = m->dsp->backend;
                 if (!engine) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
                 else if (!combined) {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
-                else if (step == ARRAY_SIZE(pcs) - 1) m->dsp->ops->run(m->dsp, 17);
+                else if (step == ARRAY_SIZE(pcs) - 1) m->dsp->ops->run(m->dsp, 13);
                 else continue;
                 if (c->pc != pcs[step] || c->cycle_count != cycles[step] ||
                     c->registers[DSP_REG_SP] != depths[step] ||
@@ -4933,13 +4933,13 @@ static void check_native_interrupt_rep(Machine *a, Machine *b, unsigned mode)
                 }
             } else {
                 m->dsp->save_cycles = 0;
-                m->dsp->ops->run(m->dsp, 2 * repetitions - 1);
+                m->dsp->ops->run(m->dsp, repetitions);
             }
             unsigned expected_stage = stage < 6 ? (stage ? stage - 1 : 0) : stage == 7 ? 5 : 0;
             unsigned expected_state = stage > 0 && stage < 6 ? DSP_INTERRUPT_DISABLED :
                                       stage == 7 ? DSP_INTERRUPT_DISABLED : DSP_INTERRUPT_NONE;
             if (c->pc != (stage == 4 ? 0x20u : 0x42u) || c->loop_rep || c->pc_on_rep ||
-                c->registers[DSP_REG_LC] != 9 || c->cycle_count != 4 + 2 * repetitions ||
+                c->registers[DSP_REG_LC] != 9 || c->cycle_count != 4 + repetitions ||
                 c->interrupt_pipeline_count != expected_stage || c->interrupt_state != expected_state ||
                 c->interrupt_counter != (stage == 6 ? 1 : 0)) {
                 fprintf(stderr, "REP completion engine=%u mode=%u stage=%u count=%x loop=%u PC=%x cycles=%u\n",
@@ -5077,11 +5077,11 @@ static void check_native_memory_rep_completion(Machine *a, Machine *b, unsigned 
                 Machine *m = machines[engine]; dsp_core_t *c = m->dsp->backend;
                 if (!engine) {
                     for (unsigned i = 0; i < iterations; i++) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
-                } else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 2 * iterations - 1);}
+                } else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, iterations);}
                 bool ended = phase || total == 1;
                 if (c->pc != (ended ? 0x42u : 0x41u) || c->loop_rep != !ended ||
                     c->registers[DSP_REG_LC] != (ended ? 9u : total - 1) ||
-                    c->cycle_count != 4 + 2 * (phase ? total : 1) ||
+                    c->cycle_count != 4 + (phase ? total : 1) ||
                     c->interrupt_pipeline_count != (irq ? ended ? 4 : 5 : 0)) {
                     fprintf(stderr, "memory REP completion engine=%u mode=%u space=%u count=%x irq=%u phase=%u LC=%x cycles=%u\n",
                             engine, mode, space, counts[n], irq, phase, c->registers[DSP_REG_LC], c->cycle_count); exit(1);
@@ -5216,7 +5216,7 @@ static void check_native_rep_status_cache(Machine *a, Machine *b, unsigned mode)
             c->pc = 0x40; c->loop_rep = 1; c->pc_on_rep = 0;
             c->registers[DSP_REG_LC] = raw ? 0x10003 : 3;
             c->registers[DSP_REG_LCSAVE] = 9; c->registers[DSP_REG_SR] = mode << DSP_SR_S0;
-            c->registers[DSP_REG_A1] = word; c->cycle_count = 0; c->num_inst = 0;
+            c->registers[DSP_REG_A1] = word; c->cycle_count = 0;
             c->interrupt_state = irq ? DSP_INTERRUPT_DISABLED : DSP_INTERRUPT_NONE;
             c->interrupt_pipeline_count = irq ? 5 : 0;
             if (!engine) {for (unsigned i = 0; i < 3; i++) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}}
@@ -5304,7 +5304,7 @@ static void check_native_ill_sequence(Machine *a, Machine *b, unsigned mode)
         c->pc = 0x41; c->registers[DSP_REG_SR] = mode << DSP_SR_S0;
         if (!engine) m->dsp->ops->step(m->dsp);
         else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
-        c->pc = 0x40; c->cycle_count = 0; c->num_inst = 0;
+        c->pc = 0x40; c->cycle_count = 0;
         c->exception_debugging = false; c->interrupt_ipl[DSP_INTER_ILLEGAL] = 3;
     }
     dspjit_test_reset_fallback_count();
@@ -5313,7 +5313,7 @@ static void check_native_ill_sequence(Machine *a, Machine *b, unsigned mode)
             Machine *m = machines[engine]; dsp_core_t *c = m->dsp->backend;
             if (!engine) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
-            if (c->pc != pcs[step] || c->cycle_count != 2 * (step + 1) || c->is_idle ||
+            if (c->pc != pcs[step] || c->cycle_count != step + 2 /* ILLEGAL, NOPs */ || c->is_idle ||
                 c->registers[DSP_REG_SP] != 2 || c->registers[DSP_REG_SR] != mode << DSP_SR_S0) exit(1);
         }
         if (dspjit_test_fallback_count() || compare_machines(a, b)) exit(1);
@@ -5398,7 +5398,7 @@ static void check_native_rep_first_cache(Machine *a, Machine *b, unsigned mode)
             c->interrupt_state = DSP_INTERRUPT_DISABLED; c->interrupt_pipeline_count = 5;
             DspDecoded decoded; dsp56k_decode(c, 0x40, &decoded);
             c->registers[DSP_REG_LA] = 0x40 + decoded.len - 1;
-            c->cycle_count = 0; c->num_inst = 0;
+            c->cycle_count = 0;
             if (!engine) {m->dsp->ops->step(m->dsp); c->cycle_count += c->instr_cycle;}
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
         }
@@ -5544,7 +5544,7 @@ static void check_native_rep_cold_cache(Machine *a, Machine *b, unsigned mode)
             c->pc = 0x40; c->loop_rep = 1; c->pc_on_rep = 0;
             c->registers[DSP_REG_LC] = 2; c->registers[DSP_REG_LCSAVE] = 9;
             c->registers[DSP_REG_SR] = (mode << DSP_SR_S0) | (lf << DSP_SR_LF);
-            c->cycle_count = 0; c->num_inst = 0;
+            c->cycle_count = 0;
             c->power_state = DSP_POWER_RUNNING;
             c->interrupt_counter = 0; memset(c->interrupt_is_pending, 0, sizeof(c->interrupt_is_pending));
             c->interrupt_state = irq ? DSP_INTERRUPT_DISABLED : DSP_INTERRUPT_NONE;
@@ -5639,7 +5639,7 @@ static void check_native_rep_event_resume(Machine *a, Machine *b, unsigned mode)
             m->dsp->ops->write_memory(m->dsp, 'P', 0x41, 0x20);
             if (!engine) m->dsp->ops->step(m->dsp);
             else {m->dsp->save_cycles = 0; m->dsp->ops->run(m->dsp, 1);}
-            c->is_idle = false; c->cycle_count = 0; c->num_inst = 0;
+            c->is_idle = false; c->cycle_count = 0;
             c->registers[DSP_REG_LC] = 2; c->pc = 0x40;
             c->interrupt_counter = 0; memset(c->interrupt_is_pending, 0, sizeof(c->interrupt_is_pending));
             c->interrupt_state = irq ? DSP_INTERRUPT_DISABLED : DSP_INTERRUPT_NONE;

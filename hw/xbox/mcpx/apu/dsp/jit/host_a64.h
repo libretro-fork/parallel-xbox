@@ -489,6 +489,11 @@ static inline void h_cmp_mem32_imm(Emitter *e, int base, int32_t off, int32_t im
     a64_addsub_imm(e, 0, true, true, A64_ZR, A64_IP1, imm);
 }
 
+/* (an arithmetic immediate is one instruction) */
+#define h_cmp_mem32_imm12(e, b, o, i) h_cmp_mem32_imm(e, b, o, i)
+#define h_sub_ri12(e, w, d, i) h_sub_ri(e, w, d, i)
+#define h_cmp_ri12(e, w, d, i) h_cmp_ri(e, w, d, i)
+
 static inline void h_cmp_mem16_imm(Emitter *e, int base, int32_t off, uint16_t imm)
 {
     a64_ldst(e, 0x79400000, 0x78600800, 1, A64_IP1, AR(base), off);

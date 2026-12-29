@@ -513,6 +513,8 @@ jobs:
         env:
           DSP_LATE_GP_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
         run: python3 libretro/tests/test-dsp-late-gp-source.py . cc
+      - name: DSP loops that end inside code made for another loop
+        run: python3 libretro/tests/test-dsp-loop-end.py . cc
       - name: EP block publication and complete output state under sanitizers
         env:
           EP_OUTPUT_STREAM_CFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -585,6 +587,10 @@ jobs:
           DSP_LATE_GP_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error
           DSP_LATE_GP_RUNNER: qemu-aarch64
         run: python3 libretro/tests/test-dsp-late-gp-source.py . aarch64-linux-gnu-gcc
+      - name: DSP loops that end inside code made for another loop, on emulated ARM64
+        env:
+          DSP_PROGRAM_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: python3 libretro/tests/test-dsp-loop-end.py . aarch64-linux-gnu-gcc
       - name: EP block publication and complete output state on emulated ARM64
         env:
           EP_OUTPUT_STREAM_CFLAGS: -static -fsanitize=undefined -fsanitize-undefined-trap-on-error

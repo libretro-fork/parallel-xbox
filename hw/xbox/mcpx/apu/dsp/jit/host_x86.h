@@ -25,6 +25,13 @@ static const uint8_t hreg_x86[H_NREGS] = {
 #define XR(h) (hreg_x86[h])
 #define X86_SCRATCH RSI
 
+/* rbx is this far into dsp_core_t: what the code works on all the time is
+ * then within a one-byte offset of it, three bytes fewer an access. The
+ * code of the programs a game runs is larger than the first-level caches,
+ * and its size is much of what it costs. (dspjit.c checks the number) */
+#define X86_CORE_BIAS 0xA0
+#define XO(base, off) ((off) - ((base) == H_CORE ? X86_CORE_BIAS : 0))
+
 static const uint8_t hcc_x86[] = {
     [HC_EQ] = CC_E, [HC_NE] = CC_NE,
     [HC_B] = CC_B, [HC_AE] = CC_AE, [HC_A] = CC_A, [HC_BE] = CC_BE,
@@ -44,6 +51,12 @@ static const uint8_t hcc_x86[] = {
 
 static inline void h_mov_rr(Emitter *e, int w, int d, int s)
 {
+    if (s == H_CORE) {
+        emit_rex(e, 1, XR(d), RBX);
+        emit_byte(e, 0x8D);
+        emit_modrm_disp(e, XR(d), RBX, -X86_CORE_BIAS);
+        return;
+    }
     x86_mov_rr(e, w, XR(d), XR(s));
 }
 
@@ -58,54 +71,54 @@ static inline void h_mov_ri(Emitter *e, int d, uint64_t imm)
 
 static inline void h_ld32(Emitter *e, int d, int base, int32_t off)
 {
-    x86_mov_r32_mem(e, XR(d), XR(base), off);
+    x86_mov_r32_mem(e, XR(d), XR(base), XO(base, off));
 }
 
 static inline void h_ld64(Emitter *e, int d, int base, int32_t off)
 {
-    x86_mov_r64_mem(e, XR(d), XR(base), off);
+    x86_mov_r64_mem(e, XR(d), XR(base), XO(base, off));
 }
 
 static inline void h_ldz16(Emitter *e, int d, int base, int32_t off)
 {
-    x86_movzx_r32_mem16(e, XR(d), XR(base), off);
+    x86_movzx_r32_mem16(e, XR(d), XR(base), XO(base, off));
 }
 
 static inline void h_st32(Emitter *e, int base, int32_t off, int s)
 {
-    x86_mov_mem_r32(e, XR(base), off, XR(s));
+    x86_mov_mem_r32(e, XR(base), XO(base, off), XR(s));
 }
 
 static inline void h_st32_imm(Emitter *e, int base, int32_t off, uint32_t imm)
 {
-    x86_mov_mem32_imm(e, XR(base), off, imm);
+    x86_mov_mem32_imm(e, XR(base), XO(base, off), imm);
 }
 
 static inline void h_st16_imm(Emitter *e, int base, int32_t off, uint16_t imm)
 {
-    x86_mov_mem16_imm(e, XR(base), off, imm);
+    x86_mov_mem16_imm(e, XR(base), XO(base, off), imm);
 }
 
 static inline void h_ld32_idx4(Emitter *e, int d, int base, int idx, int32_t off)
 {
-    x86_mov_r32_mem_idx4(e, XR(d), XR(base), XR(idx), off);
+    x86_mov_r32_mem_idx4(e, XR(d), XR(base), XR(idx), XO(base, off));
 }
 
 static inline void h_st32_idx4(Emitter *e, int base, int idx, int32_t off, int s)
 {
-    x86_mov_mem_idx4_r32(e, XR(base), XR(idx), off, XR(s));
+    x86_mov_mem_idx4_r32(e, XR(base), XR(idx), XO(base, off), XR(s));
 }
 
 static inline void h_ld64_idx8(Emitter *e, int d, int base, int idx, int32_t off)
 {
-    x86_mov_r64_mem_idx8(e, XR(d), XR(base), XR(idx), off);
+    x86_mov_r64_mem_idx8(e, XR(d), XR(base), XR(idx), XO(base, off));
 }
 
 static inline void h_lea(Emitter *e, int w, int d, int s, int32_t imm)
 {
     emit_rex(e, w, XR(d), XR(s));
     emit_byte(e, 0x8D);
-    emit_modrm_disp32(e, XR(d), XR(s), imm);
+    emit_modrm_disp(e, XR(d), XR(s), imm);
 }
 
 static inline void h_setcc(Emitter *e, int cc, int d)
@@ -169,22 +182,25 @@ static inline void h_mul_rri(Emitter *e, int w, int d, int s, int32_t imm)
     emit_u32(e, (uint32_t)imm);
 }
 
-#define h_add_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x03, XR(d), XR(b), o)
-#define h_sub_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x2B, XR(d), XR(b), o)
-#define h_and_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x23, XR(d), XR(b), o)
-#define h_or_r_mem32(e, d, b, o)  x86_alu_rm32(e, 0x0B, XR(d), XR(b), o)
-#define h_xor_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x33, XR(d), XR(b), o)
-#define h_cmp_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x3B, XR(d), XR(b), o)
+#define h_add_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x03, XR(d), XR(b), XO(b, o))
+#define h_sub_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x2B, XR(d), XR(b), XO(b, o))
+#define h_and_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x23, XR(d), XR(b), XO(b, o))
+#define h_or_r_mem32(e, d, b, o)  x86_alu_rm32(e, 0x0B, XR(d), XR(b), XO(b, o))
+#define h_xor_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x33, XR(d), XR(b), XO(b, o))
+#define h_cmp_r_mem32(e, d, b, o) x86_alu_rm32(e, 0x3B, XR(d), XR(b), XO(b, o))
 
-#define h_add_mem32_imm(e, b, o, i) x86_add_mi32(e, XR(b), o, i)
-#define h_sub_mem32_imm(e, b, o, i) x86_sub_mi32(e, XR(b), o, i)
-#define h_or_mem32_imm(e, b, o, i)  x86_or_mi32(e, XR(b), o, i)
-#define h_and_mem32_imm(e, b, o, i) x86_and_mi32(e, XR(b), o, i)
-#define h_cmp_mem32_imm(e, b, o, i) x86_cmp_mi32(e, XR(b), o, i)
-#define h_add_mem32_r(e, b, o, s)   x86_alu_mr32(e, 0x01, XR(b), o, XR(s))
-#define h_cmp_mem16_imm(e, b, o, i) x86_cmp_mi16(e, XR(b), o, i)
-#define h_cmp_mem8_imm(e, b, o, i)  x86_cmp_mi8(e, XR(b), o, i)
-#define h_test_mem8_imm(e, b, o, i) x86_test_mi8(e, XR(b), o, i)
+#define h_add_mem32_imm(e, b, o, i) x86_add_mi32(e, XR(b), XO(b, o), i)
+#define h_sub_mem32_imm(e, b, o, i) x86_sub_mi32(e, XR(b), XO(b, o), i)
+#define h_or_mem32_imm(e, b, o, i)  x86_or_mi32(e, XR(b), XO(b, o), i)
+#define h_and_mem32_imm(e, b, o, i) x86_and_mi32(e, XR(b), XO(b, o), i)
+#define h_cmp_mem32_imm(e, b, o, i) x86_cmp_mi32(e, XR(b), XO(b, o), i)
+#define h_add_mem32_r(e, b, o, s)   x86_alu_mr32(e, 0x01, XR(b), XO(b, o), XR(s))
+#define h_cmp_mem16_imm(e, b, o, i) x86_cmp_mi16(e, XR(b), XO(b, o), i)
+#define h_cmp_mem8_imm(e, b, o, i)  x86_cmp_mi8(e, XR(b), XO(b, o), i)
+#define h_test_mem8_imm(e, b, o, i) x86_test_mi8(e, XR(b), XO(b, o), i)
+#define h_cmp_mem32_imm12(e, b, o, i) x86_alu_mi32_long(e, 7, XR(b), XO(b, o), i)
+#define h_sub_ri12(e, w, d, i) x86_alu_ri_long(e, 5, w, XR(d), i)
+#define h_cmp_ri12(e, w, d, i) x86_alu_ri_long(e, 7, w, XR(d), i)
 
 /* --- control --- */
 
@@ -268,7 +284,9 @@ static inline void h_enter(Emitter *e)
     x86_push_r64(e, R14);
     x86_push_r64(e, R15);
     x86_sub_rsp_imm8(e, X86_FRAME);
-    x86_mov_r64_r64(e, RBX, ARG0);
+    emit_rex(e, 1, RBX, ARG0);
+    emit_byte(e, 0x8D);
+    emit_modrm_disp(e, RBX, ARG0, X86_CORE_BIAS);
     x86_jmp_r64(e, ARG1);
 }
 

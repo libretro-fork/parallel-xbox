@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Audio processor (DSP JIT): the code made for a game's sound program takes 0.9 MB where it took 1.7, so that more of it, and of the rest of the emulator's, stays in the processor's fast caches. What it works on is within reach of short instructions on x86-64, and a block of code in a loop looks once whether the loop ends in it, no longer after each instruction. The emulation thread takes 2 to 4% less processor time in a Dead or Alive 3 fight; on ARM64 only the loop's part of this applies.
+- Tests: three of the four DSP instruction suites and the DSP cache test pass again. They still counted two clocks for instructions that have taken one since that was corrected. The test of mipmaps with Force Texture LOD0 looks in the middle of each picture, no longer at the frame it changes in.
 - Dead or Alive 3 with Draw Ahead of the Flip (Vulkan and Direct3D 12): the game could freeze in a fight, with the picture standing still and the sound going on. It changes a command it handed over long ago to have the GPU wake it; the thread that had drawn ahead looked at that command a moment before it let the game see how far it was, and a change in between was missed. The game then slept for good, in about one run of twenty of half a minute.
 - CPU Core Direct x86: a block of code that ends only because its page does is no longer left to the other translator. The guest's registers and floating-point state went over to that and back each time it ran: up to 40% of such trips in a Dead or Alive 3 fight.
 - Tests: `test-ngb-expansion` passes again. It counts the places that ask about a pending handover, and loading states early had added one.

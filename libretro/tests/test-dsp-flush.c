@@ -486,19 +486,23 @@ int main(int argc, char **argv)
                 REQUIRE(c->registers[DSP_REG_A1] == (phase ? 0 : 0x123456));
             }
         }
-        REQUIRE(dspjit_test_entry_count() == entries + 128);
+        /* One clock does not last for a block of 64, but for its first
+         * instruction, made on its own: two entries at each address except
+         * the last, whose block is one instruction. */
+        const unsigned made = 2 * 128 - 1;
+        REQUIRE(dspjit_test_entry_count() == entries + made);
         REQUIRE(dspjit_test_flush_resets() == resets + phase);
         bytes = dspjit_test_flush_pointer_bytes();
         bitmap_words = dspjit_test_flush_bitmap_words();
         coverage_words = dspjit_test_flush_coverage_words();
         dspjit_flush(c->jit);
-        REQUIRE(dspjit_test_flush_pointer_bytes() == bytes + 128 * entry_bytes);
-        REQUIRE(dspjit_test_flush_bitmap_words() == bitmap_words + 2);
+        REQUIRE(dspjit_test_flush_pointer_bytes() == bytes + made * entry_bytes);
+        REQUIRE(dspjit_test_flush_bitmap_words() == bitmap_words + 4);
         REQUIRE(dspjit_test_flush_coverage_words() == coverage_words + 3);
         REQUIRE(dspjit_test_flush_resets() == resets + phase + 1);
         dspjit_flush(c->jit);
-        REQUIRE(dspjit_test_flush_pointer_bytes() == bytes + 128 * entry_bytes);
-        REQUIRE(dspjit_test_flush_bitmap_words() == bitmap_words + 2);
+        REQUIRE(dspjit_test_flush_pointer_bytes() == bytes + made * entry_bytes);
+        REQUIRE(dspjit_test_flush_bitmap_words() == bitmap_words + 4);
         REQUIRE(dspjit_test_flush_coverage_words() == coverage_words + 3);
     }
     dispose(m);

@@ -53,22 +53,36 @@ static inline void emit_modrm_rr(Emitter *e, int reg, int rm)
     emit_byte(e, 0xC0 | ((reg & 7) << 3) | (rm & 7));
 }
 
-/* ModRM: [base + disp32] (rsp/r12 as the base need a SIB) */
-static inline void emit_modrm_disp32(Emitter *e, int reg, int base, int32_t disp)
+/* a displacement's mod field, and its one byte or four */
+static inline uint8_t emit_mod(int32_t disp)
 {
-    emit_byte(e, 0x80 | ((reg & 7) << 3) | (base & 7));
+    return disp >= -128 && disp <= 127 ? 0x40 : 0x80;
+}
+static inline void emit_disp(Emitter *e, int32_t disp)
+{
+    if (emit_mod(disp) == 0x40) {
+        emit_byte(e, (uint8_t)disp);
+    } else {
+        emit_u32(e, (uint32_t)disp);
+    }
+}
+
+/* ModRM: [base + disp] (rsp/r12 as the base need a SIB) */
+static inline void emit_modrm_disp(Emitter *e, int reg, int base, int32_t disp)
+{
+    emit_byte(e, emit_mod(disp) | ((reg & 7) << 3) | (base & 7));
     if ((base & 7) == RSP) {
         emit_byte(e, 0x24);
     }
-    emit_u32(e, (uint32_t)disp);
+    emit_disp(e, disp);
 }
 
-/* ModRM + SIB: [base + index*4 + disp32] */
+/* ModRM + SIB: [base + index*4 + disp] */
 static inline void emit_modrm_idx4(Emitter *e, int reg, int base, int index, int32_t disp)
 {
-    emit_byte(e, 0x80 | ((reg & 7) << 3) | 4);
+    emit_byte(e, emit_mod(disp) | ((reg & 7) << 3) | 4);
     emit_byte(e, (2 << 6) | ((index & 7) << 3) | (base & 7));
-    emit_u32(e, (uint32_t)disp);
+    emit_disp(e, disp);
 }
 
 /* --- moves --- */
@@ -78,7 +92,7 @@ static inline void x86_mov_mem32_imm(Emitter *e, int base, int32_t disp, uint32_
 {
     emit_rex(e, 0, 0, base);
     emit_byte(e, 0xC7);
-    emit_modrm_disp32(e, 0, base, disp);
+    emit_modrm_disp(e, 0, base, disp);
     emit_u32(e, imm);
 }
 
@@ -88,7 +102,7 @@ static inline void x86_mov_mem16_imm(Emitter *e, int base, int32_t disp, uint16_
     emit_byte(e, 0x66);
     emit_rex(e, 0, 0, base);
     emit_byte(e, 0xC7);
-    emit_modrm_disp32(e, 0, base, disp);
+    emit_modrm_disp(e, 0, base, disp);
     emit_u16(e, imm);
 }
 
@@ -97,7 +111,7 @@ static inline void x86_mov_r32_mem(Emitter *e, int reg, int base, int32_t disp)
 {
     emit_rex(e, 0, reg, base);
     emit_byte(e, 0x8B);
-    emit_modrm_disp32(e, reg, base, disp);
+    emit_modrm_disp(e, reg, base, disp);
 }
 
 /* mov dword [base + disp], r32 */
@@ -105,7 +119,7 @@ static inline void x86_mov_mem_r32(Emitter *e, int base, int32_t disp, int reg)
 {
     emit_rex(e, 0, reg, base);
     emit_byte(e, 0x89);
-    emit_modrm_disp32(e, reg, base, disp);
+    emit_modrm_disp(e, reg, base, disp);
 }
 
 /* movzx r32, word [base + disp] */
@@ -114,10 +128,10 @@ static inline void x86_movzx_r32_mem16(Emitter *e, int reg, int base, int32_t di
     emit_rex(e, 0, reg, base);
     emit_byte(e, 0x0F);
     emit_byte(e, 0xB7);
-    emit_modrm_disp32(e, reg, base, disp);
+    emit_modrm_disp(e, reg, base, disp);
 }
 
-/* mov r32, dword [base + index*4 + disp32] */
+/* mov r32, dword [base + index*4 + disp] */
 static inline void x86_mov_r32_mem_idx4(Emitter *e, int reg, int base, int index, int32_t disp)
 {
     emit_rex_x(e, 0, reg, index, base);
@@ -125,7 +139,7 @@ static inline void x86_mov_r32_mem_idx4(Emitter *e, int reg, int base, int index
     emit_modrm_idx4(e, reg, base, index, disp);
 }
 
-/* mov dword [base + index*4 + disp32], r32 */
+/* mov dword [base + index*4 + disp], r32 */
 static inline void x86_mov_mem_idx4_r32(Emitter *e, int base, int index, int32_t disp, int reg)
 {
     emit_rex_x(e, 0, reg, index, base);
@@ -199,12 +213,12 @@ static inline void x86_cmov_rr(Emitter *e, int cc, int w, int dst, int src)
     emit_modrm_rr(e, dst, src);
 }
 
-/* lea r32, [base + disp32] */
+/* lea r32, [base + disp] */
 static inline void x86_lea_r32_mem(Emitter *e, int reg, int base, int32_t disp)
 {
     emit_rex(e, 0, reg, base);
     emit_byte(e, 0x8D);
-    emit_modrm_disp32(e, reg, base, disp);
+    emit_modrm_disp(e, reg, base, disp);
 }
 
 /* --- arithmetic --- */
@@ -246,17 +260,33 @@ static inline void x86_alu_ri(Emitter *e, int ext, int w, int dst, int32_t imm)
 #define x86_xor_ri(e, w, d, i) x86_alu_ri(e, 6, w, d, i)
 #define x86_cmp_ri(e, w, d, i) x86_alu_ri(e, 7, w, d, i)
 
+/* the same with a four-byte immediate whatever its value */
+static inline void x86_alu_ri_long(Emitter *e, int ext, int w, int dst, int32_t imm)
+{
+    emit_rex(e, w, 0, dst);
+    emit_byte(e, 0x81);
+    emit_modrm_rr(e, ext, dst);
+    emit_u32(e, (uint32_t)imm);
+}
+static inline void x86_alu_mi32_long(Emitter *e, int ext, int base, int32_t disp, int32_t imm)
+{
+    emit_rex(e, 0, 0, base);
+    emit_byte(e, 0x81);
+    emit_modrm_disp(e, ext, base, disp);
+    emit_u32(e, (uint32_t)imm);
+}
+
 /* op dword [base + disp], imm32 */
 static inline void x86_alu_mi32(Emitter *e, int ext, int base, int32_t disp, int32_t imm)
 {
     emit_rex(e, 0, 0, base);
     if (imm >= -128 && imm <= 127) {
         emit_byte(e, 0x83);
-        emit_modrm_disp32(e, ext, base, disp);
+        emit_modrm_disp(e, ext, base, disp);
         emit_byte(e, (uint8_t)imm);
     } else {
         emit_byte(e, 0x81);
-        emit_modrm_disp32(e, ext, base, disp);
+        emit_modrm_disp(e, ext, base, disp);
         emit_u32(e, (uint32_t)imm);
     }
 }
@@ -272,7 +302,7 @@ static inline void x86_cmp_mi16(Emitter *e, int base, int32_t disp, uint16_t imm
     emit_byte(e, 0x66);
     emit_rex(e, 0, 0, base);
     emit_byte(e, 0x81);
-    emit_modrm_disp32(e, 7, base, disp);
+    emit_modrm_disp(e, 7, base, disp);
     emit_u16(e, imm);
 }
 
@@ -281,7 +311,7 @@ static inline void x86_cmp_mi8(Emitter *e, int base, int32_t disp, uint8_t imm)
 {
     emit_rex(e, 0, 0, base);
     emit_byte(e, 0x80);
-    emit_modrm_disp32(e, 7, base, disp);
+    emit_modrm_disp(e, 7, base, disp);
     emit_byte(e, imm);
 }
 
@@ -290,7 +320,7 @@ static inline void x86_test_mi8(Emitter *e, int base, int32_t disp, uint8_t imm)
 {
     emit_rex(e, 0, 0, base);
     emit_byte(e, 0xF6);
-    emit_modrm_disp32(e, 0, base, disp);
+    emit_modrm_disp(e, 0, base, disp);
     emit_byte(e, imm);
 }
 
@@ -308,7 +338,7 @@ static inline void x86_alu_mr32(Emitter *e, uint8_t op, int base, int32_t disp, 
 {
     emit_rex(e, 0, reg, base);
     emit_byte(e, op);
-    emit_modrm_disp32(e, reg, base, disp);
+    emit_modrm_disp(e, reg, base, disp);
 }
 
 /* op r32, dword [base + disp]: add 03, or 0B, and 23, sub 2B, cmp 3B */
@@ -316,7 +346,7 @@ static inline void x86_alu_rm32(Emitter *e, uint8_t op, int reg, int base, int32
 {
     emit_rex(e, 0, reg, base);
     emit_byte(e, op);
-    emit_modrm_disp32(e, reg, base, disp);
+    emit_modrm_disp(e, reg, base, disp);
 }
 
 /* shifts by imm8: shl 4, shr 5, sar 7 (C1 /ext) */
@@ -452,22 +482,22 @@ static inline void x86_ret(Emitter *e)
     emit_byte(e, 0xC3);
 }
 
-/* mov r64, qword [base + disp32] */
+/* mov r64, qword [base + disp] */
 static inline void x86_mov_r64_mem(Emitter *e, int reg, int base, int32_t disp)
 {
     emit_rex(e, 1, reg, base);
     emit_byte(e, 0x8B);
-    emit_modrm_disp32(e, reg, base, disp);
+    emit_modrm_disp(e, reg, base, disp);
 }
 
-/* mov r64, qword [base + index*8 + disp32] */
+/* mov r64, qword [base + index*8 + disp] */
 static inline void x86_mov_r64_mem_idx8(Emitter *e, int reg, int base, int index, int32_t disp)
 {
     emit_rex_x(e, 1, reg, index, base);
     emit_byte(e, 0x8B);
-    emit_byte(e, 0x80 | ((reg & 7) << 3) | 4);
+    emit_byte(e, emit_mod(disp) | ((reg & 7) << 3) | 4);
     emit_byte(e, (3 << 6) | ((index & 7) << 3) | (base & 7));
-    emit_u32(e, (uint32_t)disp);
+    emit_disp(e, disp);
 }
 
 /* jmp rel32 to an absolute address (within 2 GB of the code) */

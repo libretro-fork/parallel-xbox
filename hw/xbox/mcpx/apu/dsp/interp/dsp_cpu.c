@@ -454,7 +454,6 @@ void dsp56k_reset_cpu(dsp_core_t* dsp)
 
     /* runtime shit */
 
-    dsp->num_inst = 0;
 
     dsp->exception_debugging = true;
 }
@@ -614,7 +613,6 @@ void dsp56k_execute_instruction(dsp_core_t* dsp)
     dsp_postexecute_interrupts(dsp);
 
 
-    dsp->num_inst += dsp->instr_cycle;
 
 }
 
@@ -1485,7 +1483,6 @@ void dsp56k_post(dsp_core_t *dsp)
 {
     dsp_postexecute_update_pc(dsp);
     dsp_postexecute_interrupts(dsp);
-    dsp->num_inst += dsp->instr_cycle;
     dsp->cycle_count += dsp->instr_cycle;
     dsp->jit_cycles -= dsp->instr_cycle;
 }

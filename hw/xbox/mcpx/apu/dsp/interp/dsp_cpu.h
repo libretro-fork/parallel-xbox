@@ -42,16 +42,7 @@ typedef struct dsp_core_s dsp_core_t;
 
 struct dsp_core_s {
     bool is_gp;
-    /* One aligned native post-write guard; the change flag is not VM state. */
-    union {
-        struct {
-            bool is_idle;
-            bool jit_code_changed;
-        };
-        uint16_t jit_stop_flags;
-    };
     uint32_t power_state;
-    uint32_t cycle_count;
     /* Native blocks batch retirement. Only while an X callback is running,
      * expose its instruction's preceding cycles without charging them twice.
      * This transient call-stack position is never saved as VM state. */
@@ -61,8 +52,21 @@ struct dsp_core_s {
     uint16_t instr_cycle;
 
     /* Registers */
-    uint32_t pc;
+    /* From registers[DSP_REG_X0] to the stop flags: what the JIT's code
+     * works on, within the reach of x86's one-byte offsets (jit/host_x86.h) */
     uint32_t registers[DSP_REG_MAX];
+    uint32_t pc;
+    /* while the JIT runs, the cycles left of dsp_run()'s */
+    int32_t jit_cycles;
+    uint32_t cycle_count;
+    /* One aligned native post-write guard; the change flag is not VM state. */
+    union {
+        struct {
+            bool is_idle;
+            bool jit_code_changed;
+        };
+        uint16_t jit_stop_flags;
+    };
 
     /* stack[0=ssh], stack[1=ssl] */
     uint32_t stack[2][16];
@@ -73,9 +77,8 @@ struct dsp_core_s {
     const void *pram_opcache[DSP_PRAM_SIZE];
     uint64_t pram_opcache_words; /* populated 64-entry groups since last clear */
     /* the JIT (jit/dspjit.c), when the engine is it: its context (told of
-     * every write to P) and, while it runs, the cycles left of dsp_run()'s */
+     * every write to P) */
     struct DspJit *jit;
-    int32_t jit_cycles;
 
     uint32_t mixbuffer[DSP_MIXBUFFER_SIZE];
     /* The other GP bank uses the otherwise hidden X:$C00 backing words. */
@@ -107,14 +110,6 @@ struct dsp_core_s {
     void (*write_y_peripheral)(dsp_core_t *core, uint32_t address, uint32_t value);
     uint32_t (*read_peripheral)(dsp_core_t* core, uint32_t address);
     void (*write_peripheral)(dsp_core_t* core, uint32_t address, uint32_t value);
-
-    /* runtime data */
-
-    /* Instructions per second */
-#ifdef DSP_COUNT_IPS
-    uint32_t start_time;
-#endif
-    uint32_t num_inst;
 
     /* Length of current instruction */
     uint32_t cur_inst_len; /* =0:jump, >0:increment */
