@@ -64,6 +64,7 @@ static TCGTBCPUState x86_tb_cpu_state(CPUState*c){(void)c;return query;}
 static uint32_t curr_cflags(CPUState*c){return c->tcg_cflags|forced_cflags;}
 static uint32_t xemu_lookup_cflags(CPUState*c){(void)c;return query.cflags;}
 static bool check_for_breakpoints(CPUState*c,vaddr pc,uint32_t*cf){(void)c;(void)pc;(void)cf;return false;}
+static bool breakpoint_near(CPUState*c,vaddr pc){(void)pc;return c->breakpoints;}
 static void cpu_loop_exit(CPUState*c){(void)c;assert(0);}
 static TranslationBlock *tb_lookup(CPUState*c,TCGTBCPUState s){(void)c;(void)s;return found;}
 static void xd_lookup_count(int tcg,int cached){(void)tcg;(void)cached;counted++;}
@@ -113,12 +114,12 @@ int main(void) {
   }
  }
  for(uint32_t pc=0x123400;pc<0x123420;pc++) {
-  prepare(pc);xd_tcg_cache_put(XD_RET_W(0),pc,xd_ret_flags[0],&target);
-  uint64_t generation=XD_RET_W(0),budget=cpu.budget;
+  prepare(pc);xd_tcg_cache_put(XD_TCG_W(0),pc,xd_ret_flags[0],&target);
+  uint64_t generation=XD_TCG_W(0),budget=cpu.budget;
   assert(second_hit(pc,0));
   assert(xd_lookup_tb_ptr(&cpu,&source)==tcg_code_gen_epilogue);
   assert(target.cflags&CF_INVALID);assert(!counted && inserts==0);
-  assert(!second_hit(pc,0) && generation!=(uint64_t)XD_RET_W(0));
+  assert(!second_hit(pc,0) && generation!=(uint64_t)XD_TCG_W(0));
   assert(cpu.budget==budget && cpu.cflags_next_tb==(uint32_t)-1);
   assert(!xd_site_stop(NULL,pc) && xd_site_fp_affinity(pc));
   target.cflags=CF_INVALID|CF_PCREL;target.pc=0;

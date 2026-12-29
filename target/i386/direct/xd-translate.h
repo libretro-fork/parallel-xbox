@@ -83,6 +83,8 @@ typedef struct XDFpArea {
 /* Where in XDConfig.ret_cache the block at pc is, for blocks of ret_id id
  * and a table of 1 << bits pairs */
 #define XD_RET_MIX 0x9E5u
+/* ret_ids there are at most */
+#define XD_RET_IDS 64
 #define XD_RET_INDEX(pc, id, bits) \
     ((((pc) ^ ((pc) >> (bits))) ^ ((unsigned)(id) * XD_RET_MIX)) & \
      ((1u << (bits)) - 1))
@@ -156,9 +158,11 @@ typedef struct XDConfig {
      * comes back; the rest of the guest's state stays the host's. Zero
      * for the other instructions, and when there is no such function. */
     XDAddr fp_light[8];
-    int fp_atan;         /* fp_call's FPATAN is the processor's for two
-                            normal numbers from 2^-32 up to and without
-                            2^32, rounding to nearest: a block's may be too */
+    int fp_own;          /* fp_call's FPATAN and FYL2X are the processor's
+                            for two normal numbers from 2^-32 up to and
+                            without 2^32 (FYL2X's x: positive, 2^-64 to
+                            2^64, no power of two), rounding to nearest: a
+                            block's may be too */
     XDAddr bail;         /* void (*)(env, tb): the instruction at off_eip
                             is not the block's to run, the guest's state
                             is the CPU state's; it does not come back */
@@ -167,8 +171,9 @@ typedef struct XDConfig {
      * then as many for the caller's other blocks (entered once the
      * guest's state is spilled), a key and the address of the code.
      * A key is the guest address, with the high half of a 64-bit word
-     * above it: the word XDBlock.ret_id + 1 words before the table.
-     * Changing the words forgets them all. A block's pair is the one
+     * above it: the word XDBlock.ret_id + 1 words before the table, and
+     * XD_RET_IDS more for the second half's. Changing a half's words
+     * forgets all of that half. A block's pair is the one
      * XD_RET_INDEX gives for its address and ret_id: functions are
      * aligned and a game's sections far apart, so the address's low bits
      * alone put many of them in each other's place. */

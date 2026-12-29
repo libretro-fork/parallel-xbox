@@ -376,14 +376,29 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
 
 
 #if XD_AVAILABLE
+/* Whether one is in pc's page */
+static bool breakpoint_near(CPUState *cpu, vaddr pc)
+{
+    CPUBreakpoint *bp;
+
+    QTAILQ_FOREACH(bp, &cpu->breakpoints, entry) {
+        if (!((pc ^ bp->pc) & TARGET_PAGE_MASK)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The same for a direct block's computed jump, whose target it remembers
  * when that is a direct block too (xd-glue.c). */
 const void *xd_lookup_tb_ptr(CPUArchState *env, TranslationBlock *from)
 {
     CPUState *cpu = env_cpu(env);
     uint64_t generation = xd_ret_cache_generation();
+    uint64_t tcg_generation = xd_tcg_cache_generation();
     TranslationBlock *tb;
     TCGTBCPUState s;
+    bool keep;
 
     cpu->neg.can_do_io = true;
     s = xemu_get_tb_cpu_state(cpu);
@@ -403,15 +418,16 @@ const void *xd_lookup_tb_ptr(CPUArchState *env, TranslationBlock *from)
     if (!tb->xd_entry) {
         xd_left_by_lookup(env, from);
     }
-    xd_lookup_count(!tb->xd_entry,
-                    s.cflags == cpu->tcg_cflags &&
-                    QTAILQ_EMPTY(&cpu->breakpoints) && s.cs_base == 0);
-    if (s.cflags == cpu->tcg_cflags && QTAILQ_EMPTY(&cpu->breakpoints) &&
-        s.cs_base == 0) {
+    /* A breakpoint elsewhere is no reason to ask each time (a hook of ours
+     * keeps one for whole scenes): one made later forgets the table. */
+    keep = s.cflags == cpu->tcg_cflags && s.cs_base == 0 &&
+           !breakpoint_near(cpu, s.pc);
+    xd_lookup_count(!tb->xd_entry, keep);
+    if (keep) {
         if (tb->xd_entry) {
             xd_ret_cache_put(generation, s.pc, s.flags, tb);
         } else {
-            xd_tcg_cache_put(generation, s.pc, s.flags, tb);
+            xd_tcg_cache_put(tcg_generation, s.pc, s.flags, tb);
         }
     }
     return tb->tc.ptr;

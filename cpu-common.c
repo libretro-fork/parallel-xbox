@@ -264,9 +264,9 @@ void process_queued_cpu_work(CPUState *cpu)
 
 /* A breakpoint is found where a block is looked up. The direct CPU
  * core's computed jumps go to blocks it remembers without looking them
- * up: it forgets them here (and remembers none while there is a
- * breakpoint), or a return to a new breakpoint's address ran past it for
- * as long as the block was remembered. */
+ * up: it forgets them here (and remembers none in a breakpoint's page),
+ * or a return to a new breakpoint's address ran past it for as long as the
+ * block was remembered. */
 static void breakpoint_inserted(void)
 {
 #if XD_AVAILABLE

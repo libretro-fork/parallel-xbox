@@ -2448,9 +2448,44 @@ void helper_fyl2xp1(CPUX86State *env)
     merge_exception_flags(env, old_flags);
 }
 
+#if defined(__x86_64__) && defined(USE_HARD_FPU) && \
+    __LDBL_MANT_DIG__ == 64
+/* The same for FYL2X of two normal operands, rounding to nearest: x from
+ * 2^-64 up to 2^64 and no power of two (whose result can be exact), y from
+ * 2^-32 up to 2^32. The direct core runs the same ones in its blocks
+ * (e_fp_light() in xd-translate.c): keep the two alike. */
+static bool fyl2x_hard_value(CPUX86State *env, floatx80 *out)
+{
+    int32_t e0 = extractFloatx80Exp(ST0), e1 = extractFloatx80Exp(ST1);
+    uint64_t s0 = extractFloatx80Frac(ST0), s1 = extractFloatx80Frac(ST1);
+    long double r;
+
+    if (extractFloatx80Sign(ST0) || !(s0 >> 63) || !(s0 << 1) ||
+        !(s1 >> 63) || e0 < 0x3fff - 64 || e0 >= 0x3fff + 64 ||
+        e1 < 0x3fff - 32 || e1 >= 0x3fff + 32 ||
+        env->fp_status.float_rounding_mode != float_round_nearest_even) {
+        return false;
+    }
+    __asm__ ("fyl2x" : "=t"(r) : "0"(ST0.fval), "u"(ST1.fval) : "st(1)");
+    out->fval = r;
+    return true;
+}
+#endif
+
 void helper_fyl2x(CPUX86State *env)
 {
     int old_flags = save_exception_flags(env);
+#if defined(__x86_64__) && defined(USE_HARD_FPU) && \
+    __LDBL_MANT_DIG__ == 64
+    floatx80 hard_r;
+    if (xemu_cpu_boost && fyl2x_hard_value(env, &hard_r)) {
+        float_raise(float_flag_inexact, &env->fp_status);
+        ST1 = hard_r;
+        fpop(env);
+        merge_exception_flags(env, old_flags);
+        return;
+    }
+#endif
     uint64_t arg0_sig = extractFloatx80Frac(ST0);
     int32_t arg0_exp = extractFloatx80Exp(ST0);
     bool arg0_sign = extractFloatx80Sign(ST0);

@@ -1727,10 +1727,11 @@ static void e_here(XDEmit *e, unsigned int at)
 }
 
 /* The checks of the 80-bit value at off: a normal number of an exponent
- * field from lo up to and without lo + n (EAX is spent). A jump each to
- * where it is not one, in no[0] and no[1]. */
+ * field from lo up to and without lo + n (EAX is spent), and
+ * positive when asked. A jump each to where it is not one, in no[0] and
+ * no[1]. */
 static void e_fp_normal(XDEmit *e, unsigned int off, unsigned int lo,
-                        unsigned int n, unsigned int no[2])
+                        unsigned int n, int positive, unsigned int no[2])
 {
     /* cmp byte [x + 7], 0: the integer bit is the sign */
     e8(e, 0x41);
@@ -1739,14 +1740,17 @@ static void e_fp_normal(XDEmit *e, unsigned int off, unsigned int lo,
     e32(e, off + 7);
     e8(e, 0);
     no[0] = e_jcc8(e, 0x9);                                     /* jns */
-    /* movzx eax, word [x + 8]; and eax, 0x7FFF; sub eax, lo; cmp eax, n */
+    /* movzx eax, word [x + 8]; and eax, 0x7FFF; sub eax, lo; cmp eax, n:
+     * without the AND, a negative number is out of range */
     e8(e, 0x41);
     e8(e, 0x0F);
     e8(e, 0xB7);
     e8(e, 0x83);
     e32(e, off + 8);
-    e8(e, 0x25);
-    e32(e, 0x7FFF);
+    if (!positive) {
+        e8(e, 0x25);
+        e32(e, 0x7FFF);
+    }
     e8(e, 0x2D);
     e32(e, lo);
     e8(e, 0x3D);
@@ -1754,7 +1758,7 @@ static void e_fp_normal(XDEmit *e, unsigned int off, unsigned int lo,
     no[1] = e_jcc8(e, 0x3);                                     /* jae */
 }
 
-/* FSIN, FCOS (k: 6, 7) or FPATAN (3) without the whole state's way through
+/* FSIN, FCOS (k: 6, 7), FPATAN (3) or FYL2X (1) without the whole state's way through
  * memory (e_fp_save() and FXRSTOR are most of what fp_call_thunk costs):
  * called as fp_call_thunk, with R10 for it; every register and the flags
  * are kept. The value or two leave the stack and are looked at in memory;
@@ -1763,7 +1767,7 @@ static void e_fp_normal(XDEmit *e, unsigned int off, unsigned int lo,
 static void e_fp_light(XDEmit *e, unsigned int k)
 {
     const XDConfig *cfg = e->cfg;
-    unsigned int slow[2], back[4], r, zero, go;
+    unsigned int slow[2], back[5], r, zero, go;
     unsigned int nxmm = cfg->win64 ? 6 : 8;  /* (C code keeps XMM6, XMM7) */
 
     e_flags_save(e);
@@ -1789,20 +1793,34 @@ static void e_fp_light(XDEmit *e, unsigned int k)
     slow[1] = e_jcc8(e, 0x5);
     e_r11(e, xd_op_x87_db, 1, 7, XD_FP_OFF(x));             /* fstp tword */
 
-    if (k == 3) {
-        unsigned int done;
+    if (k == 3 || k == 1) {
+        unsigned int done, nback = 4;
 
         e_r11(e, xd_op_x87_db, 1, 7, XD_FP_OFF(y));
         e_r11(e, xd_op_x87_db, 1, 5, XD_FP_OFF(y));          /* fld tword */
         e_r11(e, xd_op_x87_db, 1, 5, XD_FP_OFF(x));
-        e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 32, 64, back);
-        e_fp_normal(e, XD_FP_OFF(y), 0x3FFF - 32, 64, back + 2);
+        if (k == 3) {
+            e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 32, 64, 0, back);
+        } else {
+            e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 64, 128, 1, back);
+            /* mov rax, [x]; add rax, rax: more than the integer bit */
+            e8(e, 0x49);
+            e8(e, 0x8B);
+            e8(e, 0x83);
+            e32(e, XD_FP_OFF(x));
+            e8(e, 0x48);
+            e8(e, 0x01);
+            e8(e, 0xC0);
+            back[4] = e_jcc8(e, 0x4);
+            nback = 5;
+        }
+        e_fp_normal(e, XD_FP_OFF(y), 0x3FFF - 32, 64, 0, back + 2);
         e8(e, 0xD9);
-        e8(e, 0xF3);                                           /* fpatan */
+        e8(e, k == 3 ? 0xF3 : 0xF1);                   /* fpatan / fyl2x */
         e8(e, 0xEB);
         done = e->n;
         e8(e, 0);
-        for (r = 0; r < 4; r++) {
+        for (r = 0; r < nback; r++) {
             e_here(e, back[r]);
         }
         e_here(e, slow[0]);
@@ -1815,7 +1833,7 @@ static void e_fp_light(XDEmit *e, unsigned int k)
         e_jmp_abs(e, cfg->fp_call_thunk);
         e_here(e, done);
     } else {
-        e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 64, 127, back);
+        e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 64, 127, 0, back);
         e8(e, 0xEB);
         go = e->n;
         e8(e, 0);
@@ -2130,8 +2148,7 @@ unsigned int xd_emit_thunks(XDConfig *cfg, unsigned char *out, XDAddr at)
 
         for (r = 0; r < 8; r++) {
             cfg->fp_light_thunk[r] = cfg->fp_call_thunk;
-            if (r == 3 ? cfg->fp_atan
-                       : (r == 6 || r == 7) &&
+            if (r == 3 || r == 1 ? cfg->fp_own : (r == 6 || r == 7) &&
                          (cfg->fp_light[r].lo || cfg->fp_light[r].hi)) {
                 cfg->fp_light_thunk[r].lo = at.lo + e->n;
                 cfg->fp_light_thunk[r].hi =
@@ -2313,7 +2330,7 @@ ask:
         e8(e, 0x4D);
         e8(e, 0x8B);
         e8(e, 0x9B);
-        e32(e, (unsigned int)(-8 * (e->b->ret_id + 1)));
+        e32(e, (unsigned int)(-8 * (XD_RET_IDS + e->b->ret_id + 1)));
         e8(e, 0x49);
         e8(e, 0x09);
         e8(e, 0xC3);

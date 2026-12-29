@@ -10,13 +10,13 @@ def fn(path,n):
  while d:d+=(s[e]=='{')-(s[e]=='}');e+=1
  return s[m.start():e]
 g='accel/tcg/xd-glue.c';c='accel/tcg/cpu-exec.c';t='accel/tcg/tb-maint.c'
-cache='\n'.join(fn(g,n) for n in ('xd_ret_id','xd_ret_page_mark','xd_ret_cache_purge','xd_ret_cache_forget','xd_tcg_cache_put','xd_tcg_cache_forget','xd_ret_cache_generation'))
+cache='\n'.join(fn(g,n) for n in ('xd_ret_id','xd_ret_page_mark','xd_ret_half_purge','xd_ret_cache_purge','xd_ret_cache_forget','xd_tcg_cache_put','xd_tcg_cache_forget','xd_ret_cache_generation','xd_tcg_cache_generation'))
 cache+='\n'+'\n'.join(fn(t,n) for n in ('do_tb_phys_invalidate','tb_phys_invalidate_impl','tb_phys_invalidate_recompile'))
 parent=(r/'libretro/tests/test-xd-tcg-cache-invalidation.c').read_text()
 parent=parent.replace('typedef uint64_t tb_page_addr_t;','typedef int64_t tb_page_addr_t;')
 parent=parent.replace('struct {void *ptr;} tc;','struct {void *ptr;unsigned size;} tc;uint64_t ihash;unsigned size;retro_atomic_64_t jmp_dest[2];')
 parent=parent.replace('.tc={code}', '.tc={.ptr=code}')
-parent=parent.replace('static struct {unsigned purges,forgets;} xd_stats;','static struct {unsigned purges,forgets,left,sites;} xd_stats;')
+parent=parent.replace('static struct {unsigned purges,tcg_purges,forgets;} xd_stats;','static struct {unsigned purges,tcg_purges,forgets,left,sites;} xd_stats;')
 transport='''static void qemu_thread_jit_write(void){} static void qemu_thread_jit_execute(void){}
 static void tb_lock_pages(TranslationBlock*t){(void)t;} static void tb_unlock_pages(TranslationBlock*t){(void)t;}
 '''

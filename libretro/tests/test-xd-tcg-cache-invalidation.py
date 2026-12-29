@@ -16,7 +16,7 @@ def function(path,name):
  end=s.index('{',m.start())+1;depth=1
  while depth:depth+=(s[end]=='{')-(s[end]=='}');end+=1
  return s[m.start():end]
-body='\n'.join(function('accel/tcg/xd-glue.c',n) for n in ('xd_ret_id','xd_ret_page_mark','xd_ret_cache_purge','xd_ret_cache_forget','xd_tcg_cache_put','xd_tcg_cache_forget'))
+body='\n'.join(function('accel/tcg/xd-glue.c',n) for n in ('xd_ret_id','xd_ret_page_mark','xd_ret_half_purge','xd_ret_cache_purge','xd_ret_cache_forget','xd_tcg_cache_put','xd_tcg_cache_forget'))
 body+='\n'+function('accel/tcg/tb-maint.c','do_tb_phys_invalidate')
 code=Path(__file__).with_suffix('.c').read_text(encoding='utf-8-sig').replace('/* PRODUCTION */',body)
 with tempfile.TemporaryDirectory(prefix='xd-tcg-cache-invalidation-') as d:
@@ -25,7 +25,8 @@ with tempfile.TemporaryDirectory(prefix='xd-tcg-cache-invalidation-') as d:
   src.write_text(text);subprocess.run(args+[str(src),'-o',str(p/'test')],check=True)
  build(code);subprocess.run([str(p/'test')],check=True,timeout=60)
  for name,old,new in (
-  ('stale TCG pointer generation','        xd_ret_cache_purge();','        /* missing TCG generation retirement */'),
+  ('stale TCG pointer generation','        xd_ret_half_purge(1);','        /* missing TCG generation retirement */'),
+  ('direct half forgotten too','        xd_ret_half_purge(1);','        xd_ret_cache_purge();'),
   ('unpublished retirement purges','== 0xFE','!= 0xFD'),
   ('invalidated publication survives','if (tb_cflags(tb) & CF_INVALID) {','if (0) {'),
   ('paired fence missing','retro_atomic_thread_fence_seq_cst();','/* missing paired fence */'),

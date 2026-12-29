@@ -27,7 +27,7 @@ here=r/'libretro/tests';source=(here/'test-xd-translate.c').read_text()
 source=source[:source.index('    for (n = 0; n < sizeof(xd_cases)')]
 source+='    (void)n;(void)total;(void)skipped;(void)fp_total;(void)bailed;(void)host_daz;(void)iters;return policy_tests(cfg);\n}\n'
 source=source.replace('#define CODE_PC    (LOW_BASE + 0x1000u)','#define CODE_PC (LOW_BASE+0x9000u)')
-source=source.replace('ret_cache[1 + 4 * 16]','ret_cache[1 + 4 * 256]')
+source=source.replace('XD_RET_IDS + 1 + 4 * 16]','XD_RET_IDS + 1 + 4 * 256]')
 source=source.replace('#if defined(__SANITIZE_ADDRESS__)',
  '#ifndef __has_feature\n#define __has_feature(x) 0\n#endif\n#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)')
 source=source.replace('static void run32(void)','__attribute__((noinline,no_sanitize("address","undefined"))) static void run32(void)')
@@ -37,6 +37,10 @@ source=source.replace('memcpy(fp_area.image, fx_init, 512);','memcpy(fp_area.ima
 source=source.replace('int main(int argc, char **argv)',(here/'test-xd-boundary-cache.c').read_text()+'\nint main(int argc, char **argv)')
 gd=git_directory(r)
 baseline=subprocess.check_output(['git','--git-dir',gd,'--work-tree',str(r),'show','11cf9c1713c:target/i386/direct/xd-translate.c'],text=True)
+# (since then the table's second half has key words of its own)
+word='(unsigned int)(-8 * (e->b->ret_id + 1))'
+half=baseline.index(word,baseline.index('16u << e->cfg->ret_cache_bits'))
+baseline=baseline[:half]+word.replace('(e->b','(XD_RET_IDS + e->b')+baseline[half+len(word):]
 production=(r/'target/i386/direct/xd-translate.c').read_text()
 with tempfile.TemporaryDirectory(prefix='xd-boundary-cache-') as d:
  p=Path(d);(p/'test.c').write_text(source);(p/'parent.c').write_text(baseline)

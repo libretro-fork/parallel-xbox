@@ -18,7 +18,7 @@ static XDAddr policy_addr(const void *p)
 static void policy_rel(uint8_t **p,uint8_t op,const void *to)
 {*(*p)++=op;int32_t rel=(int32_t)((const uint8_t*)to-(*p+4));put32(p,(uint32_t)rel);}
 static void policy_cache(uint32_t pc,const void *entry,uint64_t generation)
-{uint64_t *pair=&ret_cache[1+2*XD_RET_INDEX(pc,0,8)];pair[0]=pc|(generation<<32);pair[1]=(uintptr_t)entry;}
+{uint64_t *pair=&ret_table[1+2*XD_RET_INDEX(pc,0,8)];pair[0]=pc|(generation<<32);pair[1]=(uintptr_t)entry;}
 static XDBlock policy_block(XDConfig *cfg,uint32_t pc,uint8_t *bytes,unsigned len,
                             uint8_t *out,unsigned max,int cached)
 {
@@ -131,7 +131,7 @@ static int policy_tests(XDConfig cfg)
             int n=xd_translate(&cfg,&x),m=parent_xd_translate(&cfg,&y);
             assert(n==m&&x.out_len==y.out_len&&!memcmp(a,b,x.out_len));identity++;
         }
-        memset(ret_cache,0,sizeof(ret_cache));ret_cache[0]=(uint64_t)7<<32;
+        memset(ret_words,0,sizeof(ret_words));ret_table[0]=(uint64_t)7<<32;
         policy_cache(policy_target,callee.out+callee.n_entry,hit?7:6);
         policy_cache(policy_after,policy_return?retb.out+retb.n_entry:sink_entry,7);
         if(policy_return)policy_cache(policy_return,sink_entry,7);

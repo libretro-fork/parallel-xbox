@@ -110,7 +110,9 @@ static void check_imul_flag_oracle(void)
 static uint8_t *low, *high;
 static uint8_t *jit;
 static uint8_t *snap_low, *snap_high;
-static uint64_t ret_cache[1 + 4 * 16];
+/* (the second half's word is XD_RET_IDS before the first's) */
+static uint64_t ret_words[XD_RET_IDS + 1 + 4 * 16];
+#define ret_table (ret_words + XD_RET_IDS)
 static unsigned long left_calls;
 
 /* The floating-point state: what a case starts from, and what the block
@@ -240,7 +242,7 @@ static void small_env(Env *env)
 }
 
 #ifdef XD_LIGHT /* (not in the tests that are made of this file) */
-/* The light way for FSIN, FCOS and FPATAN (e_fp_light()) against the long
+/* The light way for FSIN, FCOS, FPATAN and FYL2X (e_fp_light()) against the long
  * one. The C functions are the glue's own (xd-light.h: the script takes
  * them out of xd-glue.c); what the long way calls is written here from
  * what TCG's helpers do, on the image. */
@@ -289,10 +291,14 @@ static void light_call(Env *env, void (*helper)(Env *))
     memcpy(&fsw, img + XD_FX_FSW, 2);
     memcpy(&x, img + XD_FX_ST, 10);
     memcpy(&y, img + XD_FX_ST + 16, 10);
-    if (k == 3) {
+    if (k == 3 || k == 1) {
         unsigned top = (fsw >> 11) & 7;
 
-        __asm__("fpatan" : "=t"(x) : "0"(x), "u"(y) : "st(1)");
+        if (k == 3) {
+            __asm__("fpatan" : "=t"(x) : "0"(x), "u"(y) : "st(1)");
+        } else {
+            __asm__("fyl2x" : "=t"(x) : "0"(x), "u"(y) : "st(1)");
+        }
         /* the stack's top goes; its register is the image's last */
         memcpy(&y, img + XD_FX_ST, 10);
         memmove(img + XD_FX_ST, img + XD_FX_ST + 16, 7 * 16);
@@ -377,11 +383,20 @@ static int light_ordinary(const uint8_t *at, int below, int up, int zero)
     return e >= below && e < up;
 }
 
+/* a positive number, and no power of two */
+static int light_log(const uint8_t *at)
+{
+    uint64_t sig;
+
+    memcpy(&sig, at, 8);
+    return !(at[9] & 0x80) && (sig << 1);
+}
 
 static int test_light(const XDConfig *plain, uint8_t *thunks)
 {
-    static const uint8_t ops[3] = { 0xFE, 0xFF, 0xF3 };
-    static const uint8_t ks[3] = { 6, 7, 3 };
+    static const uint8_t ops[4] = { 0xFE, 0xFF, 0xF3, 0xF1 };
+    static const uint8_t ks[4] = { 6, 7, 3, 1 };
+    static const char *const names[4] = { "FSIN", "FCOS", "FPATAN", "FYL2X" };
     static uint8_t want[512], start[512];
     XDConfig both[2];
     XDAddr at;
@@ -394,7 +409,7 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
         both[i] = *plain;
         both[i].fp_call.lo = (uint32_t)a;
         both[i].fp_call.hi = (uint32_t)(a >> 32);
-        for (k = 0; k < 3; k++) {
+        for (k = 0; k < 4; k++) {
             both[i].fp_helper[ks[k]].lo = ks[k];
         }
         if (i) {
@@ -402,7 +417,7 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
             both[i].fp_light[6].lo = both[i].fp_light[7].lo = (uint32_t)a;
             both[i].fp_light[6].hi = both[i].fp_light[7].hi =
                 (uint32_t)(a >> 32);
-            both[i].fp_atan = 1;
+            both[i].fp_own = 1;
         }
         a = (uint64_t)(uintptr_t)(thunks + i * XD_THUNKS_SIZE);
         at.lo = (uint32_t)a;
@@ -413,13 +428,13 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
             return 1;
         }
     }
-    for (k = 0; k < 3; k++) {
+    for (k = 0; k < 4; k++) {
         /* cmp eax, ecx; the instruction; adc edx, 0; jmp on */
         uint8_t code[] = { 0x39, 0xC8, 0xD9, ops[k], 0x83, 0xD2, 0x00,
                            0xEB, 0x00 };
         XDBlock b;
 
-        light_fn = k ? xd_fp_cos : xd_fp_sin;
+        light_fn = k == 1 ? xd_fp_cos : xd_fp_sin;
         for (it = 0; it < 60000; it++) {
             uint64_t r = light_rand();
             unsigned top = r & 7, depth = 1 + (r >> 3) % 8, rc = 0;
@@ -428,7 +443,7 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
             uint16_t w;
             int ok, ordinary;
 
-            depth += k == 2 && depth == 1;
+            depth += k >= 2 && depth == 1;
             for (i = 0; i < 2; i++) {
                 small_env(&env[i]);
                 env[i].regs[0] = (uint32_t)(r >> 8) & 3;
@@ -480,9 +495,9 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
                 }
             }
             took = fp_area.light;
-            /* C1 is the host's; FPATAN leaves the others undefined and
-             * is always inexact (the helpers keep that elsewhere) */
-            if (k == 2) {
+            /* C1 is the host's; FPATAN and FYL2X leave the others undefined
+             * and are always inexact (the helpers keep that elsewhere) */
+            if (k >= 2) {
                 mask |= 0x4720;
             }
             want[XD_FX_FSW + 1] &= (uint8_t)~(mask >> 8);
@@ -496,7 +511,10 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
             memset(want + XD_FX_XMM + 128, 0, 512 - XD_FX_XMM - 128);
             memset(fx_block + XD_FX_XMM + 128, 0, 512 - XD_FX_XMM - 128);
             ordinary = !rc && !(start[XD_FX_FSW + 1] & 4) &&
-                (k == 2 ? light_ordinary(start + XD_FX_ST, -32, 32, 0) &&
+                (k == 3 ? light_ordinary(start + XD_FX_ST, -64, 64, 0) &&
+                          light_log(start + XD_FX_ST) &&
+                          light_ordinary(start + XD_FX_ST + 16, -32, 32, 0)
+                 : k == 2 ? light_ordinary(start + XD_FX_ST, -32, 32, 0) &&
                           light_ordinary(start + XD_FX_ST + 16, -32, 32, 0)
                         : light_ordinary(start + XD_FX_ST, -64, 63, 1));
             ok = !memcmp(want, fx_block, 512) &&
@@ -508,7 +526,7 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
 
                 fprintf(stderr, "FAIL: %s the light way (run %lu, light %u, "
                         "ordinary %d, long %u, bad %d):",
-                        k == 2 ? "FPATAN" : k ? "FCOS" : "FSIN", it, took,
+                        names[k], it, took,
                         ordinary, light_long, light_bad);
                 for (j = 0; j < 512; j++) {
                     if (want[j] != fx_block[j]) {
@@ -524,8 +542,8 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
             n++;
         }
     }
-    printf("test-xd-translate: %lu FSIN, FCOS and FPATAN the light way as "
-           "the long one, %lu left to it\n", light, longs);
+    printf("test-xd-translate: %lu FSIN, FCOS, FPATAN and FYL2X the light "
+           "way as the long one, %lu left to it\n", light, longs);
     return !(light > n / 2 && longs > n / 20);
 }
 #endif
@@ -944,8 +962,9 @@ int main(int argc, char **argv)
 
     /* computed jumps: a table that knows the taken pad alone, as a block
      * that stores the state back and leaves */
-    ret_cache[0] = (uint64_t)7 << 32;
-    a = (uint64_t)(uintptr_t)&ret_cache[1];
+    ret_table[0] = (uint64_t)7 << 32;
+    ret_words[0] = (uint64_t)9 << 32;
+    a = (uint64_t)(uintptr_t)&ret_table[1];
     cfg.ret_cache.lo = (uint32_t)a; cfg.ret_cache.hi = (uint32_t)(a >> 32);
     cfg.ret_cache_bits = 4;
 
@@ -979,9 +998,9 @@ int main(int argc, char **argv)
         *p++ = 0xE9;
         rel = (int32_t)((uint8_t *)xd_test_ret0 - (p + 4));
         put32(&p, (uint32_t)rel);
-        ret_cache[1 + 2 * XD_RET_INDEX(PAD_TAKEN, 0, 4)] =
+        ret_table[1 + 2 * XD_RET_INDEX(PAD_TAKEN, 0, 4)] =
             PAD_TAKEN | ((uint64_t)7 << 32);
-        ret_cache[2 + 2 * XD_RET_INDEX(PAD_TAKEN, 0, 4)] =
+        ret_table[2 + 2 * XD_RET_INDEX(PAD_TAKEN, 0, 4)] =
             (uint64_t)(uintptr_t)(jit + 0x9000);
     }
 
@@ -1384,7 +1403,7 @@ int main(int argc, char **argv)
         static const uint8_t ret[] = { 0xC3 };
         uint8_t *code = (uint8_t *)(uintptr_t)CODE_PC;
         uint32_t to = PAD_TAKEN + 0x23;
-        uint64_t *half = &ret_cache[1 + 2 * (16 + XD_RET_INDEX(to, 0, 4))];
+        uint64_t *half = &ret_table[1 + 2 * (16 + XD_RET_INDEX(to, 0, 4))];
         XDBlock b;
         Env env;
         int k;
@@ -1407,7 +1426,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "FAIL: the block of the return\n");
             return 1;
         }
-        half[0] = to | ((uint64_t)7 << 32);
+        half[0] = to | ((uint64_t)9 << 32);
         half[1] = (uint64_t)(uintptr_t)xd_test_ret1;
         for (k = 1; k <= XD_LEAVES + 4; k++) {
             uint64_t by;

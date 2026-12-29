@@ -70,13 +70,12 @@ static XDFpArea xd_fp QEMU_ALIGNED(64);
 static bool xd_fp_on;
 static uint32_t xd_mxcsr_mask;
 
-/* The direct blocks entered by a computed jump (XDConfig.ret_cache), for
- * blocks of one kind: the TB flags of the first direct block made. The
- * word before the table is the generation its keys carry: a new one
- * forgets every entry, from any thread. */
+/* The blocks entered by a computed jump (XDConfig.ret_cache): the direct
+ * ones, then the recompiler's. The words before the table are the
+ * generations their keys carry, each half's own: a new one forgets every
+ * entry of the half, from any thread. */
 #define XD_RET_BITS 16
-#define XD_RET_IDS 64
-static retro_atomic_64_t xd_ret_cache[XD_RET_IDS + (4 << XD_RET_BITS)];
+static retro_atomic_64_t xd_ret_cache[2 * XD_RET_IDS + (4 << XD_RET_BITS)];
 /* The guest pages a block of the table was ever at, a bit each: a page
  * the guest flushes from its TLB (it does that to pages of data, a few
  * times a frame) takes the table's blocks with it only when it has some.
@@ -90,7 +89,7 @@ static int xd_ret_ids;
 static struct {
     uint64_t blocks, insns, refused, maps, dirtied, steps, sites, left;
     uint64_t flushes, kept;
-    uint64_t lookups, lookups_tcg, purges, nocache;
+    uint64_t lookups, lookups_tcg, purges, tcg_purges, nocache;
     uint64_t fp_blocks, fp_fills, fp_refused, fp_calls, bails, others;
     uint64_t forgets;
 } xd_stats;
@@ -905,8 +904,10 @@ void xd_lookup_count(int to_tcg, int cached)
  * blocks were made for (XD_RET_IDS of them at most; a block's computed
  * jumps look with their form's), the keys' high half - the generation,
  * 24 bits, under the form's number. */
-#define XD_RET_W(id) xd_ret_cache[XD_RET_IDS - 1 - (id)]
-#define XD_RET_T(i)  xd_ret_cache[XD_RET_IDS + (i)]
+#define XD_RET_W(id) xd_ret_cache[2 * XD_RET_IDS - 1 - (id)]
+#define XD_RET_T(i)  xd_ret_cache[2 * XD_RET_IDS + (i)]
+/* ... of the recompiler's blocks */
+#define XD_TCG_W(id) XD_RET_W(XD_RET_IDS + (id))
 
 static int xd_ret_id(uint32_t flags, bool make)
 {
@@ -942,36 +943,48 @@ void xd_ret_cache_purge_page(unsigned long long vaddr)
     }
 }
 
-void xd_ret_cache_purge(void)
+static void xd_ret_half_purge(int half)
 {
     int id;
     bool wrapped = false;
 
-    xd_stats.purges++;
-    for (id = 0; id < XD_RET_IDS; id++) {
+    for (id = half * XD_RET_IDS; id < (half + 1) * XD_RET_IDS; id++) {
         uint64_t was = (uint64_t)retro_atomic_fetch_add_64(
                            &XD_RET_W(id), (int64_t)1 << 32);
 
         if (((was >> 32) & 0xFFFFFF) == 0xFFFFFF) {
             /* (the count went into the number: back out of it) */
-            retro_atomic_store_relaxed_64(&XD_RET_W(id),
-                                          (int64_t)((uint64_t)id << 56));
+            retro_atomic_store_relaxed_64(
+                &XD_RET_W(id),
+                (int64_t)((uint64_t)(id % XD_RET_IDS) << 56));
             wrapped = true;
         }
     }
     if (wrapped) {
         /* every generation was used once: none of them is left in a key */
-        size_t i;
+        size_t i, first = (size_t)half << XD_RET_BITS;
 
-        for (i = 0; i < (size_t)2 << XD_RET_BITS; i++) {
+        for (i = first; i < first + ((size_t)1 << XD_RET_BITS); i++) {
             retro_atomic_store_relaxed_64(&XD_RET_T(2 * i), 0);
         }
     }
 }
 
+void xd_ret_cache_purge(void)
+{
+    xd_stats.purges++;
+    xd_ret_half_purge(0);
+    xd_ret_half_purge(1);
+}
+
 uint64_t xd_ret_cache_generation(void)
 {
     return (uint64_t)retro_atomic_load_acquire_64(&XD_RET_W(0));
+}
+
+uint64_t xd_tcg_cache_generation(void)
+{
+    return (uint64_t)retro_atomic_load_acquire_64(&XD_TCG_W(0));
 }
 
 void xd_ret_cache_put(uint64_t generation, vaddr pc, uint32_t flags,
@@ -1051,13 +1064,17 @@ void xd_tcg_cache_put(uint64_t generation, vaddr pc, uint32_t flags,
     }
 }
 
-/* A raw TCG pointer may have several virtual aliases. Never-published
- * owners need no generation retirement. Atomic byte access preserves xd_fp. */
+/* A raw TCG pointer may have several virtual aliases, so its half of the
+ * table goes. The direct blocks' half stays: a game that keeps data beside
+ * its code has a few blocks of TCG's invalidated each frame, and hundreds
+ * of its jumps asked the lookup again after each. Never-published owners
+ * need no generation retirement. Atomic byte access preserves xd_fp. */
 void xd_tcg_cache_forget(const TranslationBlock *tb)
 {
     retro_atomic_thread_fence_seq_cst();
     if (__atomic_load_n(&tb->xd_ret, __ATOMIC_RELAXED) == 0xFE) {
-        xd_ret_cache_purge();
+        xd_stats.tcg_purges++;
+        xd_ret_half_purge(1);
     }
 }
 
@@ -1186,8 +1203,8 @@ size_t xd_prologue(void *buf, const void *tb_ret)
                 xd_cfg.fp_light[7] = xd_addr(xd_fp_cos);
             }
 #if __LDBL_MANT_DIG__ == 64
-            /* (fpatan_hard_value()'s condition) */
-            xd_cfg.fp_atan = g_config.perf.native_sse;
+            /* (fpatan_hard_value()'s and fyl2x_hard_value()'s condition) */
+            xd_cfg.fp_own = g_config.perf.native_sse;
 #endif
         }
     }
@@ -1206,9 +1223,9 @@ size_t xd_prologue(void *buf, const void *tb_ret)
     {
         int id;
 
-        for (id = 0; id < XD_RET_IDS; id++) {
+        for (id = 0; id < 2 * XD_RET_IDS; id++) {
             retro_atomic_store_relaxed_64(
-                &XD_RET_W(id), (int64_t)(((uint64_t)id << 56) |
+                &XD_RET_W(id), (int64_t)(((uint64_t)(id % XD_RET_IDS) << 56) |
                                          ((uint64_t)1 << 32)));
         }
     }
@@ -1458,9 +1475,9 @@ void xd_stats_report(void)
         info_report("CPU Core: Direct x86: %" PRIu64 " computed jumps looked "
                     "up (%" PRIu64 " to the recompiler's blocks, %" PRIu64
                     " not kept), %" PRIu64 " times all forgotten, %" PRIu64
-                    " times one",
+                    " times the recompiler's, %" PRIu64 " times one",
                     xd_stats.lookups, xd_stats.lookups_tcg, xd_stats.nocache,
-                    xd_stats.purges, xd_stats.forgets);
+                    xd_stats.purges, xd_stats.tcg_purges, xd_stats.forgets);
     }
 }
 

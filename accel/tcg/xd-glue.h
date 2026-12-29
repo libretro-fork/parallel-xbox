@@ -40,7 +40,10 @@ void xd_ret_cache_purge_page(unsigned long long vaddr);
 /* ... one block's entry, when the block is invalidated */
 void xd_ret_cache_forget(const TranslationBlock *tb);
 void xd_tcg_cache_forget(const TranslationBlock *tb);
+/* ... and of the recompiler's blocks, the table's other half, which are
+ * forgotten all at once when one of them is invalidated */
 uint64_t xd_ret_cache_generation(void);
+uint64_t xd_tcg_cache_generation(void);
 void xd_ret_cache_put(uint64_t generation, vaddr pc, uint32_t flags,
                       const TranslationBlock *tb);
 void xd_tcg_cache_put(uint64_t generation, vaddr pc, uint32_t flags,

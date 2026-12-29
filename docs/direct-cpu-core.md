@@ -119,6 +119,12 @@ used to forget the whole table - 88 times a frame in a fight of Dead or
 Alive 3, each followed by a few hundred returns that had to ask the
 lookup.)
 
+The second table has a generation of its own: its entries are code that may
+be known under several addresses, so an invalidated block of the
+recompiler's takes all of them with it, but none of the first table's.
+Adding a breakpoint forgets both; while there is one, a target is remembered
+unless it is in the breakpoint's page.
+
 TCG also runs what the translator does not take: anything privileged,
 far control transfers, 16-bit addressing, the instructions a Pentium III
 does not have, a few of floating point's (below), the string
@@ -204,14 +210,16 @@ is.
   calls TCG's helper on the CPU state's x87 half, with the image stored
   and loaded around it, and stays a block. (A fight of Dead or Alive 3
   runs 3,500 of them a frame.)
-- **FSIN, FCOS and FPATAN the light way.** Those are five of six there, and
+- **FSIN, FCOS, FPATAN and FYL2X the light way.** Those are nearly all, and
   storing and loading the whole state for one number cost more than the
   number. With Hard FPU on, a thunk of their own (`e_fp_light`) takes ST(0)
   off the stack into memory and looks at it. An ordinary number goes to
   the same `sin()` or `cos()` the helper calls, around which only the
   XMM registers and MXCSR are put by; the result goes back on the stack.
   FPATAN of two ordinary numbers is run where it is: with CPU Boost the
-  helper's own way for them is the host's instruction. Out of range, no
+  helper's own way for them is the host's instruction. So is FYL2X of a
+  positive one that is no power of two (the logarithm of those can be
+  exact, which the processor's flags do not tell). Out of range, no
   number, a rounding mode other than to nearest or C2 set: back on the
   stack and to the helper as before. On Windows the C library's `sin()`
   is x87 code itself; that it gets by with the one register the thunk
@@ -269,8 +277,8 @@ direct block and QEMU's in a TCG block.
   longer when the block has left; the host's own control words are back;
   a block refused the state, or come to an FLDCW of another precision,
   leaves with nothing done; FIP and FDP; the registers and flags around
-  a called helper; FSIN, FCOS and FPATAN the light way and the long one
-  from 180,000 states (any depth, top, rounding, MXCSR and operands), which
+  a called helper; FSIN, FCOS, FPATAN and FYL2X the light way and the long
+  one from 240,000 states (any depth, top, rounding, MXCSR and operands), which
   must end the same and must have taken the way the operands ask for; REP MOVSD cut by the budget; a fault's registers
   inside REP MOVS. x86-64 Linux.
 - `libretro/tests/test-xd-host.py`: the mirror, and its protection by
@@ -382,8 +390,8 @@ above add bounded cross-page execution; the figures below are historical,
 not a ranking of the current build:
 
 - the transcendental instructions' helpers: the whole state goes through
-  the image for one register's sake (no longer for FSIN, FCOS and FPATAN,
-  above; FYL2X, one in nine, still does);
+  the image for one register's sake (no longer for FSIN, FCOS, FPATAN and
+  FYL2X, above);
 - instructions that crossed a page (830 a frame in that fight ended a
   block with floating-point state in the host's); eligible first
   instructions can now use the bounded two-page path described above;
