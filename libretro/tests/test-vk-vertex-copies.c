@@ -27,7 +27,7 @@ typedef struct {uint8_t *mapped;VkDeviceSize buffer_offset,buffer_size;} Storage
 typedef struct {
  uint64_t guard1;MemorySyncRequirement vertex_ram_buffer_syncs[16];uint64_t guard2;
  size_t num_vertex_ram_buffer_syncs;MemorySyncRequirement vertex_attr_span[16];
- uint64_t vertex_stale_bitmap[4],vertex_consumed_bitmap[4];
+ uint64_t vertex_stale_bitmap[4],readers[4];
  StorageBuffer storage_buffers[1];VkDeviceSize vertex_attribute_offsets[16];
 } PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
@@ -44,6 +44,8 @@ static uint32_t rnd(void){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return see
 static bool bit(const uint64_t *p,size_t n){return (p[n/64]>>(n%64))&1;}
 static size_t find_next_bit(const uint64_t *p,size_t end,size_t start){while(start<end&&!bit(p,start))start++;return start;}
 static void bitmap_set(uint64_t *p,size_t start,size_t n){for(size_t i=start;i<start+n;i++)p[i/64]|=UINT64_C(1)<<(i%64);}
+static void pgraph_vk_vertex_mirror_read(PGRAPHVkState *state,size_t page,size_t end){assert(state==&r);bitmap_set(r.readers,page,end-page);}
+static bool pgraph_vk_vertex_mirror_busy(PGRAPHVkState *state,size_t page,size_t end){assert(state==&r);return find_next_bit(r.readers,end,page)<end;}
 static bool pgraph_vk_vertex_range_dirty(NV2AState *s,hwaddr addr,hwaddr size,bool again){
  assert(s==&d&&!again&&nquery<nexpected);assert(addr==expected[nquery].addr&&size==expected[nquery].size);nquery++;
  bool found=false;for(size_t i=addr/4096;i<(addr+size)/4096;i++){found|=dirty[i];dirty[i]=false;}return found;
@@ -81,9 +83,9 @@ int main(void){
  }
  for(unsigned trial=0;trial<100000;trial++){
   memset(&r,0,sizeof(r));r.guard1=r.guard2=UINT64_C(0x182fe0ac19387e);memset(touch,0,sizeof(touch));memset(action,0,sizeof(action));
-  uint64_t initial_consumed[4]={0};bool initial_dirty[256];
-  for(unsigned p=0;p<256;p++){dirty[p]=initial_dirty[p]=(rnd()&7)==0;if((rnd()&7)==0)bitmap_set(r.vertex_stale_bitmap,p,1);if((rnd()&7)==0)bitmap_set(r.vertex_consumed_bitmap,p,1);}
-  memcpy(initial_consumed,r.vertex_consumed_bitmap,sizeof(initial_consumed));
+  uint64_t initial_readers[4]={0};bool initial_dirty[256];
+  for(unsigned p=0;p<256;p++){dirty[p]=initial_dirty[p]=(rnd()&7)==0;if((rnd()&7)==0)bitmap_set(r.vertex_stale_bitmap,p,1);if((rnd()&7)==0)bitmap_set(r.readers,p,1);}
+  memcpy(initial_readers,r.readers,sizeof(initial_readers));
   unsigned n=trial%17;r.num_vertex_ram_buffer_syncs=n;
   for(unsigned i=0;i<n;i++){
    unsigned addr=rnd()%(sizeof(ram)-65536),size=1+rnd()%65536;
@@ -91,9 +93,9 @@ int main(void){
    unsigned first=addr/4096,last=(addr+size+4095)/4096;for(unsigned p=first;p<last;p++)touch[p]=true;
   }
   /* Independent union: walk covered pages, not sorted input intervals. */
-  nexpected=0;for(unsigned p=0;p<256;){if(!touch[p]){p++;continue;}unsigned first=p;bool di=false,st=false,co=false;while(p<256&&touch[p]){di|=dirty[p];st|=bit(r.vertex_stale_bitmap,p);co|=bit(r.vertex_consumed_bitmap,p);p++;}expected[nexpected]=(MemorySyncRequirement){first*4096,(p-first)*4096};expected_dirty[nexpected]=di;expected_action[nexpected++]=(di||st)?(co?2:1):0;}
+  nexpected=0;for(unsigned p=0;p<256;){if(!touch[p]){p++;continue;}unsigned first=p;bool di=false,st=false,co=false;while(p<256&&touch[p]){di|=dirty[p];st|=bit(r.vertex_stale_bitmap,p);co|=bit(r.readers,p);p++;}expected[nexpected]=(MemorySyncRequirement){first*4096,(p-first)*4096};expected_dirty[nexpected]=di;expected_action[nexpected++]=(di||st)?(co?2:1):0;}
   nquery=nbind=0;sync_vertex_ram_buffer(&d.pgraph);assert(!r.num_vertex_ram_buffer_syncs&&nquery==nexpected&&nbind==(n?1u:0u));
-  for(unsigned p=0;p<256;p++){assert(bit(r.vertex_consumed_bitmap,p)==(touch[p]||bit(initial_consumed,p)));assert(dirty[p]==(touch[p]?false:initial_dirty[p]));}
+  for(unsigned p=0;p<256;p++){bool copied_page=false;for(unsigned i=0;i<nexpected;i++)copied_page|=expected_action[i]==2&&p>=expected[i].addr/4096&&p<(expected[i].addr+expected[i].size)/4096;assert(bit(r.readers,p)==((touch[p]&&!copied_page)||bit(initial_readers,p)));assert(dirty[p]==(touch[p]?false:initial_dirty[p]));}
   assert(r.guard1==UINT64_C(0x182fe0ac19387e)&&r.guard2==r.guard1);
  }
  static const unsigned widths[]={1,2,3,4,6,8,12,16,20};uint64_t old_calls=0,new_calls=0,total_bytes=0,old_bytes=0;

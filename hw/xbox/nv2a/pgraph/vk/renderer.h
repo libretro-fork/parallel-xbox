@@ -876,11 +876,12 @@ typedef struct PGRAPHVkState {
 
     MemorySyncRequirement vertex_ram_buffer_syncs[NV2A_VERTEXSHADER_ATTRIBUTES];
     size_t num_vertex_ram_buffer_syncs;
-    /* Vertex RAM copy on write. consumed: pages unsettled work reads, never
-     * overwritten in the mirror; stale: mirror pages behind guest RAM (after
+    /* Vertex RAM copy on write. A page's last submission that reads it in the
+     * mirror (its number; submit_count + 1 is the open recording): not
+     * overwritten there until that has run. stale: mirror pages behind guest RAM (after
      * a COW, or when another consumer took the NV2A dirty bit). New content
-     * of a consumed page goes to an arena, for the draw being built only. */
-    unsigned long *vertex_consumed_bitmap;
+     * of such a page goes to an arena, for the draw being built only. */
+    uint32_t *vertex_mirror_reader;
     unsigned long *vertex_stale_bitmap;
     size_t bitmap_size;
     /* Pages of vertices the game writes every frame (vertex.c
@@ -1308,6 +1309,11 @@ bool pgraph_vk_vertex_range_dirty(NV2AState *d, hwaddr addr, hwaddr size,
                                   bool again);
 void pgraph_vk_vertex_mark_stale(PGRAPHState *pg, hwaddr addr,
                                  VkDeviceSize size);
+/* A draw of the open recording reads pages of the mirror; and whether any
+ * that has not run yet reads one of them (asks the GPU, does not wait). */
+void pgraph_vk_vertex_mirror_read(PGRAPHVkState *r, size_t page, size_t end);
+bool pgraph_vk_vertex_mirror_busy(PGRAPHVkState *r, size_t page, size_t end);
+void pgraph_vk_poll_submissions(PGRAPHVkState *r);
 void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *r, hwaddr addr,
                                            VkDeviceSize size);
 VkDeviceSize pgraph_vk_update_index_buffer(PGRAPHState *pg, void *data,

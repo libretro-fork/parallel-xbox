@@ -47,7 +47,7 @@ static void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *,hwaddr,VkDevic
 static void pgraph_vk_download_surfaces_in_range_if_dirty(PGRAPHState *pg,hwaddr lo,VkDeviceSize size){
  assert(pg==&d.pgraph&&lo+size<=RAMSIZE);downloads++;
  if(rotate_download){r.slot^=1;rotate_download=false;}
- if(cpu_write_download){ram[lo+4096]^=0x73;late_dirty=true;cpu_write_download=false;}
+ if(cpu_write_download){ram[lo]^=0x73;late_dirty=true;cpu_write_download=false;}
  if(writeback_download){ram[lo]^=0xa7;pgraph_vk_vertex_cow_cache_invalidate(&r,lo,1);writeback_download=false;}
 }
 static bool pgraph_vk_vertex_range_dirty(NV2AState *s,hwaddr addr,hwaddr size,bool again){assert(s==&d&&again&&addr+size<=RAMSIZE&&size);bool found=late_dirty;late_dirty=false;return found;}
@@ -71,7 +71,7 @@ static void reset(void){
 static VertexCowDispatch snapshot(hwaddr addr,VkDeviceSize size,hwaddr lo,bool dirty){
  r.vertex_attr_span[0]=(Span){addr,size};r.vertex_attribute_to_description_location[0]=0;r.vertex_attribute_offsets[0]=lo;
  VertexCowDispatch out={0};vertex_cow_snapshot(&d.pgraph,addr,size,dirty,&out);check_readers();
- if(out.cow){const uint8_t *p=r.vertex_arena[out.slot].mapped+out.arena_offset;assert(out.lo<=addr&&addr+size-out.lo<=ARENASIZE);assert(!memcmp(p+(addr-out.lo),ram+addr,size));}
+ if(out.cow){const uint8_t *p=r.vertex_arena[out.slot].mapped+out.arena_offset;assert(out.lo<=addr&&addr+size-out.lo<=ARENASIZE);/* the array's begin is in the arena too */assert(out.arena_offset+addr-out.lo>=addr-lo);assert(!memcmp(p+(addr-out.lo),ram+addr,size));}
  else assert(!memcmp(mirror+addr,ram+addr,size));
  return out;
 }
@@ -80,24 +80,24 @@ static void hold(VertexCowDispatch out,hwaddr end){
  assert(nreaders<ARRAY_SIZE(readers));size_t size=end-out.lo;readers[nreaders].data=r.vertex_arena[out.slot].mapped+out.arena_offset;readers[nreaders].size=size;memcpy(readers[nreaders].expected,readers[nreaders].data,size);nreaders++;r.vertex_arena_pending=0;r.vertex_arena_used=true;r.vertex_arena_reader[out.slot]=r.submit_count+1;
 }
 int main(void){
- reset();r.vertex_arena_coherent[0]=false;VertexCowDispatch a=snapshot(4096,4096,0,true);assert(r.vertex_arena_dirty_start[0]==0);hold(a,8192);r.vertex_arena_dirty_start[0]=UINT64_MAX;size_t before=copied;uint64_t stale=*r.vertex_stale_bitmap;
+ reset();r.vertex_arena_coherent[0]=false;VertexCowDispatch a=snapshot(4096,4096,0,true);assert(r.vertex_arena_dirty_start[0]==4096&&copied==4096);hold(a,8192);r.vertex_arena_dirty_start[0]=UINT64_MAX;size_t before=copied;uint64_t stale=*r.vertex_stale_bitmap;
  VertexCowDispatch b=snapshot(4096,8192,0,false);assert(r.vertex_arena_dirty_start[0]==8192);assert(b.arena_offset==a.arena_offset&&b.slot==a.slot&&copied-before==4096&&*r.vertex_stale_bitmap==stale);hold(b,12288);
  before=copied;VertexCowDispatch c=snapshot(4096,16384,0,false);assert(c.arena_offset==a.arena_offset&&copied-before==8192);hold(c,20480);
  before=copied;(void)snapshot(8192,4096,0,false);assert(copied==before); /* contained reuse */
- ram[4096]^=0x19;before=copied;VertexCowDispatch changed=snapshot(4096,16384,0,true);assert(changed.arena_offset!=a.arena_offset&&copied-before==20480);hold(changed,20480);
+ ram[4096]^=0x19;before=copied;VertexCowDispatch changed=snapshot(4096,16384,0,true);assert(changed.arena_offset!=a.arena_offset&&copied-before==16384);hold(changed,20480);
  reset();(void)snapshot(4096,4096,0,true);assert(r.vertex_arena_dirty_start[0]==UINT64_MAX);
  /* Dirt in an artificial binding prefix outside this draw's fetches
   * must stay pending, not force a read or be cleared by revalidation. */
  reset();a=snapshot(4096,4096,0,true);hold(a,8192);ram[100]^=0x61;late_dirty=true;before=copied;b=snapshot(8192,4096,0,false);assert(b.arena_offset==a.arena_offset&&copied-before==4096&&late_dirty);hold(b,12288);
  /* The non-coherent boundary is enforced even when the entry otherwise fits. */
- reset();r.vertex_arena_coherent[0]=false;a=snapshot(4096,4096,13,true);hold(a,8192);before=copied;b=snapshot(4096,8192,13,false);assert(b.arena_offset!=a.arena_offset&&copied-before==12288-13);
+ reset();r.vertex_arena_coherent[0]=false;r.device_props.limits.nonCoherentAtomSize=8192;a=snapshot(4096,4096,13,true);hold(a,8192);before=copied;b=snapshot(4096,8192,13,false);assert(b.arena_offset!=a.arena_offset&&copied-before==8192);
  reset();r.vertex_arena_coherent[0]=false;a=snapshot(4096,4096,0,true);hold(a,8192);before=copied;b=snapshot(4096,8192,0,false);assert(b.arena_offset==a.arena_offset&&copied-before==4096);
  /* Atoms larger than the old 256-byte alignment must not share a fresh
   * snapshot's flush atom with an existing immutable reader. */
  for(unsigned atom=512;atom<=8192;atom*=2){reset();r.vertex_arena_coherent[0]=false;r.device_props.limits.nonCoherentAtomSize=atom;a=snapshot(4096,4096,300,true);hold(a,8192);r.vertex_arena_dirty_start[0]=UINT64_MAX;b=snapshot(16384,4096,16384,true);assert(b.arena_offset%atom==0&&r.vertex_arena_dirty_start[0]==b.arena_offset);hold(b,20480);}
  /* Download callbacks may invalidate the prefix or rotate to another slot. */
- reset();a=snapshot(4096,4096,0,true);hold(a,8192);writeback_download=true;before=copied;b=snapshot(4096,8192,0,false);assert(b.arena_offset!=a.arena_offset&&copied-before==12288);
- reset();a=snapshot(4096,4096,0,true);hold(a,8192);cpu_write_download=true;before=copied;b=snapshot(4096,8192,0,false);assert(b.arena_offset!=a.arena_offset&&copied-before==12288&&(*r.vertex_stale_bitmap&(UINT64_C(1)<<2)));
+ reset();a=snapshot(4096,4096,0,true);hold(a,8192);writeback_download=true;before=copied;b=snapshot(4096,8192,0,false);assert(b.arena_offset!=a.arena_offset&&copied-before==8192);
+ reset();a=snapshot(4096,4096,0,true);hold(a,8192);cpu_write_download=true;before=copied;b=snapshot(4096,8192,0,false);assert(b.arena_offset!=a.arena_offset&&copied-before==8192&&(*r.vertex_stale_bitmap&(UINT64_C(1)<<2)));
  reset();a=snapshot(4096,4096,0,true);hold(a,8192);rotate_download=true;before=copied;b=snapshot(4096,8192,0,false);assert(r.slot==1&&b.slot==a.slot&&b.arena_offset==a.arena_offset&&copied-before==4096);
  /* Pending snapshots cannot be recycled merely because earlier GPU work
   * settled: this draw has not bound them yet. */
@@ -192,7 +192,7 @@ int main(void){
   reset();r.submit_count=2;r.settled_submit=1;r.vertex_arena[0].buffer_offset=ARENASIZE;r.vertex_arena_used=true;r.vertex_arena_cur=0;
   a=snapshot(4096,4096,0,true);assert(a.cow&&a.slot==1);hold(a,8192);
   cpu_write_download=cpu_write;writeback_download=!cpu_write;before=copied;
-  b=snapshot(4096,8192,0,false);assert(b.cow&&b.slot==1&&b.arena_offset!=a.arena_offset&&copied-before==12288);
+  b=snapshot(4096,8192,0,false);assert(b.cow&&b.slot==1&&b.arena_offset!=a.arena_offset&&copied-before==8192);
   check_readers();
  }
  /* Selector adversaries: stale epochs, overwritten entries, wrong base/slot,
@@ -202,14 +202,14 @@ int main(void){
   r.device_props.limits.nonCoherentAtomSize=1u<<(rnd()%11);r.vertex_arena[slot].buffer_size=ARENASIZE;
   VertexCowCacheEntry *e=&r.vertex_cow_cache[key-1];e->valid=(rnd()&7)!=0;e->slot=(rnd()&7)?slot:slot^1;e->epoch=rnd()%3;r.vertex_arena_epoch[slot]=rnd()%3;e->addr=13+rnd()%3;e->arena_offset=rnd()%1024;e->size=1+rnd()%10000;
   r.vertex_arena[slot].buffer_offset=e->arena_offset+e->size+((rnd()&7)?0:1);VkDeviceSize want=1+rnd()%70000;hwaddr lo=13+rnd()%3;
-  bool eligible=e->valid&&e->slot==slot&&e->epoch==r.vertex_arena_epoch[slot]&&e->addr==lo&&want>e->size&&e->arena_offset+e->size==r.vertex_arena[slot].buffer_offset&&e->arena_offset+want<=ARENASIZE&&(r.vertex_arena_coherent[slot]||r.vertex_arena[slot].buffer_offset%r.device_props.limits.nonCoherentAtomSize==0);
+  bool eligible=e->valid&&e->slot==slot&&e->epoch==r.vertex_arena_epoch[slot]&&e->addr<=lo&&e->addr+e->size>=lo&&lo+want>e->addr+e->size&&e->arena_offset+e->size==r.vertex_arena[slot].buffer_offset&&e->arena_offset+lo+want-e->addr<=ARENASIZE&&(r.vertex_arena_coherent[slot]||r.vertex_arena[slot].buffer_offset%r.device_props.limits.nonCoherentAtomSize==0);
   assert(vertex_cow_extendable(&r,lo,want,slot)==(eligible?e:NULL));
  }
  reset();
  for(unsigned n=0;n<10000;n++){
   if(nreaders==ARRAY_SIZE(readers)){check_readers();nreaders=0;r.vertex_arena_used=false;}
   if(n%97==0)r.vertex_arena_cur^=1;
-  hwaddr addr=(1+rnd()%12)*4096;VkDeviceSize size=(1+rnd()%4)*4096;hwaddr lo=addr-(rnd()%2?0:4096);
+  hwaddr addr=(1+rnd()%12)*4096;VkDeviceSize size=(1+rnd()%4)*4096;hwaddr lo=rnd()&1?addr:rnd()%(addr+1);
   bool dirty=(rnd()&3)==0;if(dirty)ram[addr+rnd()%size]^=0x5d;
   VertexCowDispatch out=snapshot(addr,size,lo,dirty);hold(out,addr+size);
  }

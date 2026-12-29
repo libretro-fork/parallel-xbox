@@ -81,7 +81,8 @@ typedef struct {
     struct {
         struct { uint64_t nonCoherentAtomSize; } limits;
     } device_props;
-    unsigned long vertex_stale_bitmap[2], vertex_consumed_bitmap[2];
+    unsigned long vertex_stale_bitmap[2];
+    uint32_t vertex_mirror_reader[64];
     size_t bitmap_size;
     bool vertex_ram_coherent;
     MemorySyncRequirement vertex_ram_dirty;
@@ -148,6 +149,7 @@ static void pgraph_vk_download_surfaces_in_range_if_dirty(PGRAPHState *pg,
     (void)pg; (void)a; (void)n;
 }
 static void poll_completed_draw_submissions(PGRAPHVkState *s) { (void)s; }
+static void pgraph_vk_poll_submissions(PGRAPHVkState *s) { (void)s; }
 static void pgraph_vk_finish(PGRAPHState *pg, int why)
 {
     (void)pg; (void)why;
@@ -157,12 +159,13 @@ static void pgraph_vk_settle_all_slots(PGRAPHState *pg) { (void)pg; }
 static void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *r, hwaddr a,
                                                   VkDeviceSize n);
 ''' + ''.join(function(vertex, n) for n in [
+    'pgraph_vk_vertex_mirror_read', 'pgraph_vk_vertex_mirror_busy',
     'pgraph_vk_update_vertex_ram_buffer',
     'pgraph_vk_vertex_cow_cache_invalidate']) + \
     ''.join(function(draw, n) for n in [
         'compare_memory_sync_requirement_by_addr', 'vertex_cow_remember',
         'vertex_cow_contains', 'vertex_cow_lookup', 'vertex_cow_cover',
-        'vertex_cow_store',
+        'vertex_cow_store', 'vertex_cow_reaches',
         'vertex_cow_extendable'] + ahead_names + [
         'vertex_arena_free', 'vertex_cow_snapshot',
         'vertex_cow_bind_attributes', 'merge_vertex_sync_ranges',
@@ -175,7 +178,7 @@ static struct Read {
     uint32_t serial;
     uint8_t want[12288];
 } reads[4096];
-static unsigned n_reads;
+static unsigned n_reads, copied_draws, mirror_draws;
 
 static void draw(void)
 {
@@ -187,7 +190,9 @@ static void draw(void)
     memset(r.vertex_attr_cow, 0, sizeof(r.vertex_attr_cow));
     r.vertex_attr_span[0].addr = addr;
     r.vertex_attr_span[0].size = size;
-    r.vertex_attribute_offsets[0] = addr;
+    /* the array may begin well before what is read of it */
+    r.vertex_attribute_offsets[0] = addr - (rnd() & 1 ? 0 :
+                                            rnd() % (addr / 16 + 1) * 16);
     r.vertex_ram_buffer_syncs[0] = r.vertex_attr_span[0];
     r.num_vertex_ram_buffer_syncs = 1;
     sync_vertex_ram_buffer(&d.pgraph);
@@ -195,11 +200,15 @@ static void draw(void)
     if (r.vertex_attr_cow[0]) {
         unsigned slot = r.vertex_attr_cow_slot[0];
 
-        q->at = arena[slot] + r.vertex_attr_cow_offset[0];
+        assert(r.vertex_attr_cow_offset[0] < ARENA);
+        q->at = arena[slot] + r.vertex_attr_cow_offset[0] +
+                (addr - r.vertex_attribute_offsets[0]);
+        copied_draws++;
         r.vertex_arena_used = true;
         r.vertex_arena_reader[slot] = r.submit_count + 1;
     } else {
         q->at = mirror + addr;
+        mirror_draws++;
     }
     q->addr = addr;
     q->size = size;
@@ -326,8 +335,6 @@ int main(void)
             retire();
             r.settled_submit = r.submit_count;
             n_reads = 0;
-            memset(r.vertex_consumed_bitmap, 0,
-                   sizeof(r.vertex_consumed_bitmap));
         }
     }
     if (checked < 20000 || first > PAGES * 8) {
@@ -336,15 +343,62 @@ int main(void)
         return 1;
     }
     printf("PASS: %u draws ahead read what was there at the flip\n", checked);
+    /* Vertices written once while a submission read them, and drawn in every
+     * frame after: a snapshot until that has run, and then the mirror again,
+     * with the GPU always two submissions behind. */
+    for (n = 0; n < PAGES - 4; n++) {
+        for (frame = 0; frame < 12; frame++) {
+            if (frame == 1) {
+                ram[n * 4096 + 5]++;
+                written[n] = true;
+            }
+            r.vertex_attr_cow[0] = false;
+            r.vertex_attr_span[0].addr = n * 4096;
+            r.vertex_attr_span[0].size = 4096;
+            r.vertex_attribute_offsets[0] = n * 4096;
+            r.vertex_ram_buffer_syncs[0] = r.vertex_attr_span[0];
+            r.num_vertex_ram_buffer_syncs = 1;
+            sync_vertex_ram_buffer(&d.pgraph);
+            r.vertex_arena_pending = 0;
+            if (frame == 1 && !r.vertex_attr_cow[0]) {
+                puts("FAIL: vertices overwritten under a submission");
+                return 1;
+            }
+            if (frame > 6 && r.vertex_attr_cow[0]) {
+                puts("FAIL: vertices written once are copied for good");
+                return 1;
+            }
+            submit();
+            retire();
+        }
+    }
+    puts("PASS: vertices written once are read in place again");
     return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as work:
     c, exe = Path(work) / 't.c', Path(work) / 't'
-    c.write_text(code)
-    subprocess.run([cc, '-std=gnu11', '-O1', '-g', '-Wall', '-Werror',
-                    '-Wno-unused-variable',
-                    '-fsanitize=address,undefined',
-                    '-fno-sanitize-recover=all', str(c), '-o', str(exe)],
-                   check=True)
-    sys.exit(subprocess.run([str(exe)]).returncode)
+
+    def run(text):
+        c.write_text(text)
+        subprocess.run([cc, '-std=gnu11', '-O1', '-g', '-Wall', '-Werror',
+                        '-Wno-unused-variable', '-Wno-unused-function',
+                        '-fsanitize=address,undefined',
+                        '-fno-sanitize-recover=all', str(c), '-o', str(exe)],
+                       check=True)
+        return subprocess.run([str(exe)], capture_output=True, text=True)
+
+    result = run(code)
+    print(result.stdout + result.stderr, end='')
+    if result.returncode:
+        sys.exit(1)
+    for name, old, new in (
+            ('a draw with a snapshot marks the mirror read',
+             'if (!dispatch[i].cow) {', 'if (true) {'),
+            ('the mirror written under a submission',
+             'return ahead != 0;', 'return false;')):
+        assert code.count(old) == 1, name
+        if not run(code.replace(old, new)).returncode:
+            print('FAIL: passes with', name)
+            sys.exit(1)
+        print('Negative control rejected:', name)

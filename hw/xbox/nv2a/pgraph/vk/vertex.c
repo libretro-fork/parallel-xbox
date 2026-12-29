@@ -109,6 +109,32 @@ VkDeviceSize pgraph_vk_update_vertex_inline_buffer(PGRAPHState *pg, void **data,
                                       sizes, count, 1);
 }
 
+void pgraph_vk_vertex_mirror_read(PGRAPHVkState *r, size_t page, size_t end)
+{
+    uint32_t reader = r->submit_count + 1;
+
+    for (; page < end; page++) {
+        r->vertex_mirror_reader[page] = reader;
+    }
+}
+
+bool pgraph_vk_vertex_mirror_busy(PGRAPHVkState *r, size_t page, size_t end)
+{
+    uint32_t settled = r->settled_submit, ahead = 0;
+
+    for (; page < end; page++) {
+        uint32_t n = r->vertex_mirror_reader[page] - settled;
+
+        ahead = (int32_t)n > 0 ? MAX(ahead, n) : ahead;
+    }
+    if (ahead && ahead <= r->submit_count - settled) {
+        /* (the open recording's draws cannot have run) */
+        pgraph_vk_poll_submissions(r);
+        return (int32_t)(settled + ahead - r->settled_submit) > 0;
+    }
+    return ahead != 0;
+}
+
 void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg, hwaddr offset,
                                         void *data, VkDeviceSize size)
 {
@@ -122,8 +148,7 @@ void pgraph_vk_update_vertex_ram_buffer(PGRAPHState *pg, hwaddr offset,
 
     /* The mirror is never overwritten under an unsettled reader: the draw
      * path sends such ranges to the arena, other callers settle here. */
-    if (find_next_bit(r->vertex_consumed_bitmap, start_bit + nbits,
-                      start_bit) < end_bit) {
+    if (pgraph_vk_vertex_mirror_busy(r, start_bit, end_bit)) {
         pgraph_vk_finish(pg, VK_FINISH_REASON_VERTEX_BUFFER_DIRTY);
         /* finish() is a no-op without an open recording (flush/loadvm
          * path); pending fences must still settle before the overwrite. */

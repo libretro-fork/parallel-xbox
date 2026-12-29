@@ -297,7 +297,7 @@ void pgraph_vk_init_buffers(NV2AState *d)
     };
 
     r->bitmap_size = memory_region_size(d->vram) / TARGET_PAGE_SIZE;
-    r->vertex_consumed_bitmap = bitmap_new(r->bitmap_size);
+    r->vertex_mirror_reader = g_new0(uint32_t, r->bitmap_size);
     r->vertex_stale_bitmap = bitmap_new(r->bitmap_size);
     pgraph_vk_vertex_hot_init(r);
     r->vertex_cow_page = g_new0(uint16_t, r->bitmap_size);
@@ -442,8 +442,8 @@ void pgraph_vk_finalize_buffers(NV2AState *d)
         destroy_buffer(pg, &r->vertex_arena[i]);
     }
 
-    g_free(r->vertex_consumed_bitmap);
-    r->vertex_consumed_bitmap = NULL;
+    g_free(r->vertex_mirror_reader);
+    r->vertex_mirror_reader = NULL;
     g_free(r->vertex_stale_bitmap);
     g_free(r->vertex_cow_page);
     r->vertex_stale_bitmap = NULL;

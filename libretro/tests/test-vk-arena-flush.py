@@ -34,7 +34,7 @@ prefix=r'''
 typedef uint64_t hwaddr;
 /* RANGE TYPE */
 typedef struct {VkBuffer buffer;uintptr_t allocation;VkDeviceSize buffer_offset;unsigned char *mapped;} StorageBuffer;
-typedef struct {void *allocator;StorageBuffer storage_buffers[1],vertex_arena[2];bool vertex_arena_coherent[2];VkDeviceSize vertex_arena_dirty_start[2];bool vertex_ram_coherent;MemorySyncRequirement vertex_ram_dirty;uint64_t *vertex_consumed_bitmap,*vertex_stale_bitmap;} PGRAPHVkState;
+typedef struct {void *allocator;StorageBuffer storage_buffers[1],vertex_arena[2];bool vertex_arena_coherent[2];VkDeviceSize vertex_arena_dirty_start[2];bool vertex_ram_coherent;MemorySyncRequirement vertex_ram_dirty;uint64_t *readers,*vertex_stale_bitmap;} PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
 static unsigned calls[3],barriers;static VkDeviceSize offsets[3],sizes[3];
 static VkResult xemu_vk_flush_allocation(void *allocator,uintptr_t allocation,VkDeviceSize offset,VkDeviceSize size){assert(allocator==(void*)(uintptr_t)7&&allocation>=1&&allocation<=3);unsigned i=allocation-1;calls[i]++;offsets[i]=offset;sizes[i]=size;return VK_SUCCESS;}
@@ -43,10 +43,10 @@ static bool download_flush;
 static unsigned finishes,settles,invalidations;
 static void flush_memory_buffer(PGRAPHState *);
 static void pgraph_vk_download_surfaces_in_range_if_dirty(PGRAPHState *pg,hwaddr offset,VkDeviceSize size){assert(offset+size<=16384);if(download_flush){download_flush=false;flush_memory_buffer(pg);}}
-static size_t find_next_bit(const uint64_t *bits,size_t end,size_t start){for(size_t i=start;i<end;i++)if(*bits&(UINT64_C(1)<<i))return i;return end;}
+static bool pgraph_vk_vertex_mirror_busy(PGRAPHVkState *r,size_t start,size_t end){for(size_t i=start;i<end;i++)if(*r->readers&(UINT64_C(1)<<i))return true;return false;}
 static void bitmap_clear(uint64_t *bits,size_t start,size_t count){assert(start+count<=4);for(size_t i=start;i<start+count;i++)*bits&=~(UINT64_C(1)<<i);}
 static void pgraph_vk_finish(PGRAPHState *pg,unsigned reason){assert(reason==VK_FINISH_REASON_VERTEX_BUFFER_DIRTY);flush_memory_buffer(pg);finishes++;}
-static void pgraph_vk_settle_all_slots(PGRAPHState *pg){*pg->vk_renderer_state->vertex_consumed_bitmap=0;settles++;}
+static void pgraph_vk_settle_all_slots(PGRAPHState *pg){*pg->vk_renderer_state->readers=0;settles++;}
 static void nv2a_profile_inc_counter(unsigned counter){assert(counter==NV2A_PROF_GEOM_BUFFER_UPDATE_1);}
 static void pgraph_vk_vertex_cow_cache_invalidate(PGRAPHVkState *r,hwaddr offset,VkDeviceSize size){(void)r;assert(offset+size<=16384);invalidations++;}
 '''
@@ -60,7 +60,7 @@ int main(void){quiet_test_errors();PGRAPHVkState r={.allocator=(void*)(uintptr_t
  r.vertex_arena[1].buffer_offset=100;r.vertex_arena_dirty_start[1]=0;flush_memory_buffer(&pg);assert(calls[2]==1&&offsets[2]==0&&sizes[2]==100);
  assert(!calls[0]&&barriers==0);puts("Vertex flush: clean/coherent arenas skip allocator calls; non-coherent dirty tails and recycled arenas use exact byte ranges; no recorded HOST barriers");
  unsigned char mirror[16384]={0},source[16384];for(unsigned i=0;i<sizeof(source);i++)source[i]=(unsigned char)(i*37+11);
- uint64_t consumed=0,stale=15;r.storage_buffers[0].mapped=mirror;r.vertex_consumed_bitmap=&consumed;r.vertex_stale_bitmap=&stale;
+ uint64_t consumed=0,stale=15;r.storage_buffers[0].mapped=mirror;r.readers=&consumed;r.vertex_stale_bitmap=&stale;
  pgraph_vk_update_vertex_ram_buffer(&pg,1024,source+1024,128);pgraph_vk_update_vertex_ram_buffer(&pg,4096,source+4096,64);pgraph_vk_update_vertex_ram_buffer(&pg,800,source+800,32);
  assert(r.vertex_ram_dirty.addr==800&&r.vertex_ram_dirty.size==3360&&!calls[0]);assert(!memcmp(mirror+1024,source+1024,128)&&!memcmp(mirror+4096,source+4096,64)&&!memcmp(mirror+800,source+800,32));flush_memory_buffer(&pg);assert(calls[0]==1&&offsets[0]==800&&sizes[0]==3360&&!r.vertex_ram_dirty.size);flush_memory_buffer(&pg);assert(calls[0]==1);
  pgraph_vk_update_vertex_ram_buffer(&pg,200,source+200,32);download_flush=true;pgraph_vk_update_vertex_ram_buffer(&pg,8000,source+8000,100);assert(calls[0]==2&&offsets[0]==200&&sizes[0]==32&&r.vertex_ram_dirty.addr==8000&&r.vertex_ram_dirty.size==100);flush_memory_buffer(&pg);assert(calls[0]==3&&offsets[0]==8000&&sizes[0]==100);

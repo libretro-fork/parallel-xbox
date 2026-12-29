@@ -3382,6 +3382,11 @@ static void poll_completed_draw_submissions(PGRAPHVkState *r)
     }
 }
 
+void pgraph_vk_poll_submissions(PGRAPHVkState *r)
+{
+    poll_completed_draw_submissions(r);
+}
+
 /* An allocation retry can run midway through binding a texture or surface.
  * Observe completed work and free only its deferred garbage; the normal
  * settle path also tears down current bindings and must not run here. */
@@ -3523,10 +3528,6 @@ static void teardown_after_settle(PGRAPHState *pg)
     /* Every submission so far has retired. */
     r->settled_submit = r->submit_count;
 
-    /* Nothing unsettled reads the mirror now: a draw between sync and bind
-     * re-marks its spans at bind. Arena snapshots survive (append-only). */
-    bitmap_clear(r->vertex_consumed_bitmap, 0, r->bitmap_size);
-
     if (r->budget_check_pending) {
         r->budget_check_pending = false;
         pgraph_vk_check_memory_budget(pg);
@@ -3534,7 +3535,7 @@ static void teardown_after_settle(PGRAPHState *pg)
 }
 
 /* Settle every in-flight submission and, outside a recording, run the
- * global teardown (clears the vertex consumed marks). */
+ * global teardown. */
 void pgraph_vk_settle_all_slots(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -4361,7 +4362,17 @@ static void vertex_cow_store(PGRAPHVkState *r, hwaddr lo, VkDeviceSize size,
     vertex_cow_remember(r, store - r->vertex_cow_cache);
 }
 
-/* Only an arena's last allocation can grow without moving bytes.
+/* Whether the bindings can point into a snapshot: at where their arrays
+ * begin, which is gap bytes below addr, may be before the snapshot and is
+ * then somewhere else in the arena, but not before that. */
+static bool vertex_cow_reaches(const VertexCowCacheEntry *e, hwaddr addr,
+                               VkDeviceSize gap)
+{
+    return e->arena_offset + (addr - e->addr) >= gap;
+}
+
+/* Only an arena's last allocation can grow without moving bytes: it has the
+ * first bytes of [lo, lo + size), or ends where they begin.
  * Earlier draws keep their immutable prefix. On non-coherent memory, the
  * tail must start in a separate atom from any existing reader. */
 static VertexCowCacheEntry *vertex_cow_extendable(PGRAPHVkState *r,
@@ -4376,11 +4387,11 @@ static VertexCowCacheEntry *vertex_cow_extendable(PGRAPHVkState *r,
     VertexCowCacheEntry *e = &r->vertex_cow_cache[key - 1];
     StorageBuffer *arena = &r->vertex_arena[slot];
     if (!e->valid || e->slot != slot ||
-        e->epoch != r->vertex_arena_epoch[slot] || e->addr != lo ||
-        size <= e->size || e->arena_offset > arena->buffer_offset ||
+        e->epoch != r->vertex_arena_epoch[slot] || e->addr > lo ||
+        e->addr + e->size < lo || lo + size <= e->addr + e->size || e->arena_offset > arena->buffer_offset ||
         e->size != arena->buffer_offset - e->arena_offset ||
         e->arena_offset > arena->buffer_size ||
-        size > arena->buffer_size - e->arena_offset) {
+        lo + size - e->addr > arena->buffer_size - e->arena_offset) {
         return NULL;
     }
     if (!r->vertex_arena_coherent[slot] &&
@@ -4553,30 +4564,30 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
     size_t start_bit = addr / TARGET_PAGE_SIZE;
     size_t end_bit = (addr + size) / TARGET_PAGE_SIZE;
 
-    /* Extend the copy downwards so every attribute binding into this range
-     * gets a non-negative buffer offset. */
-    hwaddr lo = addr;
+    /* The arrays begin at most gap bytes below what the draw reads of them.
+     * Those are not read, and not copied. */
+    VkDeviceSize gap = 0;
     for (int a = 0; a < NV2A_VERTEXSHADER_ATTRIBUTES; a++) {
         if (!r->vertex_attr_span[a].size ||
             r->vertex_attribute_to_description_location[a] < 0) {
             continue;
         }
         hwaddr span_page = r->vertex_attr_span[a].addr & TARGET_PAGE_MASK;
-        if (span_page >= addr && span_page < addr + size) {
-            lo = MIN(lo, r->vertex_attribute_offsets[a]);
+        if (span_page >= addr && span_page < addr + size &&
+            r->vertex_attribute_offsets[a] < addr) {
+            gap = MAX(gap, addr - r->vertex_attribute_offsets[a]);
         }
     }
-    VkDeviceSize copy_size = (addr + size) - lo;
 
     /* Reuse a snapshot when the range is not dirty: its bytes still equal
      * guest RAM (a newer write invalidates it). */
     VertexCowCacheEntry *hit = dirty ? NULL :
-                               vertex_cow_lookup(r, lo, addr + size);
+                               vertex_cow_lookup(r, addr, addr + size);
     if (hit && !vertex_ahead_can_use(d, hit, start_bit, end_bit)) {
-        pgraph_vk_vertex_cow_cache_invalidate(r, lo, copy_size);
+        pgraph_vk_vertex_cow_cache_invalidate(r, addr, size);
         hit = NULL;
     }
-    if (hit) {
+    if (hit && vertex_cow_reaches(hit, addr, gap)) {
         out->cow = true;
         out->lo = hit->addr;
         out->slot = hit->slot;
@@ -4590,11 +4601,11 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
     if (dirty) {
         /* Snapshots overlapping a guest write hold old content a later
          * contained window would reuse. */
-        pgraph_vk_vertex_cow_cache_invalidate(r, lo, copy_size);
+        pgraph_vk_vertex_cow_cache_invalidate(r, addr, size);
     }
     /* Before the arena is picked: a surface download may finish the
      * recording, and under rotation that moves on to the other slot. */
-    pgraph_vk_download_surfaces_in_range_if_dirty(pg, lo, copy_size);
+    pgraph_vk_download_surfaces_in_range_if_dirty(pg, addr, size);
 
     /* Snapshots persist across frames: the arena is append-only, so
      * appending needs no fence wait. Above 3/4 full, recycle only when all
@@ -4603,18 +4614,23 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
     StorageBuffer *arena = &r->vertex_arena[arena_slot];
     VertexCowCacheEntry *extend = NULL;
     if (!dirty) {
-        extend = vertex_cow_extendable(r, lo, copy_size, arena_slot);
+        extend = vertex_cow_extendable(r, addr, size, arena_slot);
         if (!extend) {
-            extend = vertex_cow_extendable(r, lo, copy_size, arena_slot ^ 1);
+            extend = vertex_cow_extendable(r, addr, size, arena_slot ^ 1);
         }
     }
-    if (extend && lo + extend->size > addr &&
-        pgraph_vk_vertex_range_dirty(d, addr, lo + extend->size - addr,
+    if (extend && (!vertex_cow_reaches(extend, addr, gap) ||
+                   !vertex_ahead_can_use(d, extend, start_bit, end_bit))) {
+        extend = NULL;
+    }
+    if (extend && extend->addr + extend->size > addr &&
+        pgraph_vk_vertex_range_dirty(d, addr,
+                                     extend->addr + extend->size - addr,
                                      true)) {
         /* A CPU write during a download/settle must not reuse an older
          * prefix. Only recheck prefix pages that this draw actually reads. */
         dirty = true;
-        pgraph_vk_vertex_cow_cache_invalidate(r, lo, copy_size);
+        pgraph_vk_vertex_cow_cache_invalidate(r, addr, size);
         extend = NULL;
     }
     if (extend) {
@@ -4622,20 +4638,18 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         arena = &r->vertex_arena[arena_slot];
         /* Downloads above may rotate the slot or invalidate the prefix:
          * select it only afterwards. Never overwrite the old allocation. */
-        VkDeviceSize tail = copy_size - extend->size;
-        vertex_ahead_copied(d, lo + extend->size, tail, arena->buffer_offset,
-                            arena_slot);
+        hwaddr from = extend->addr + extend->size;
+        VkDeviceSize tail = addr + size - from;
+        vertex_ahead_copied(d, from, tail, arena->buffer_offset, arena_slot);
         nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_1);
         if (!r->vertex_arena_coherent[arena_slot]) {
             r->vertex_arena_dirty_start[arena_slot] =
                 MIN(r->vertex_arena_dirty_start[arena_slot], arena->buffer_offset);
         }
-        memcpy(arena->mapped + arena->buffer_offset,
-               d->vram_ptr + lo + extend->size, tail);
+        memcpy(arena->mapped + arena->buffer_offset, d->vram_ptr + from, tail);
         arena->buffer_offset += tail;
-        VkDeviceSize was = extend->size;
-        extend->size = copy_size;
-        vertex_cow_cover(r, extend - r->vertex_cow_cache, lo + was);
+        extend->size += tail;
+        vertex_cow_cover(r, extend - r->vertex_cow_cache, from);
         vertex_cow_remember(r, extend - r->vertex_cow_cache);
         *out = (VertexCowDispatch){
             .cow = true,
@@ -4650,10 +4664,10 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
      * it visible cannot flush an older in-flight reader's atom again. */
     VkDeviceSize alignment = r->vertex_arena_coherent[arena_slot] ? 256 :
         MAX((VkDeviceSize)256, r->device_props.limits.nonCoherentAtomSize);
-    VkDeviceSize dst = ROUND_UP(arena->buffer_offset, alignment);
-    /* The recording can still read the mirror: retain its consumed marks.
+    VkDeviceSize dst = ROUND_UP(MAX(arena->buffer_offset, gap), alignment);
+    /* The recording can still read the mirror: what reads it stays marked.
      * Only arena readers are absent here, so no global teardown is needed. */
-    if (dst + copy_size > (arena->buffer_size / 4) * 3 &&
+    if (dst + size > (arena->buffer_size / 4) * 3 &&
         !r->vertex_arena_pending && !r->vertex_arena_used &&
         (int32_t)(r->submit_count - r->settled_submit) <= 0) {
         for (int s = 0; s < 2; s++) {
@@ -4662,10 +4676,10 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
             r->vertex_arena_epoch[s]++;
             r->vertex_cow_tail[s] = 0;
         }
-        dst = 0;
+        dst = ROUND_UP(gap, alignment);
     }
-    if (dst + copy_size > arena->buffer_size &&
-        copy_size <= r->vertex_arena[arena_slot ^ 1].buffer_size &&
+    if (dst + size > arena->buffer_size &&
+        size <= r->vertex_arena[arena_slot ^ 1].buffer_size &&
         vertex_arena_free(r, arena_slot ^ 1)) {
         /* Full: on in the other one, from its start. No draw finds what is
          * in this one any more, so that it is free once the last that did
@@ -4679,25 +4693,26 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         r->vertex_arena_epoch[arena_slot]++;
         r->vertex_cow_tail[arena_slot] = 0;
         r->vertex_arena_cur = arena_slot;
-        dst = 0;
+        dst = ROUND_UP(gap, alignment);
     }
-    if (dst + copy_size > arena->buffer_size) {
+    if (dst + size > arena->buffer_size) {
         /* Both arenas are append-only and bindings carry their arena index.
          * Use the other unused tail before settling any live readers. */
         unsigned other = arena_slot ^ 1;
         StorageBuffer *spare = &r->vertex_arena[other];
         VkDeviceSize spare_alignment = r->vertex_arena_coherent[other] ? 256 :
             MAX((VkDeviceSize)256, r->device_props.limits.nonCoherentAtomSize);
-        VkDeviceSize spare_dst = ROUND_UP(spare->buffer_offset, spare_alignment);
+        VkDeviceSize spare_dst = ROUND_UP(MAX(spare->buffer_offset, gap),
+                                          spare_alignment);
         if (spare_dst <= spare->buffer_size &&
-            copy_size <= spare->buffer_size - spare_dst) {
+            size <= spare->buffer_size - spare_dst) {
             arena_slot = other;
             arena = spare;
             dst = spare_dst;
         }
     }
-    if (dst + copy_size > arena->buffer_size) {
-        /* Both arenas exhausted: settle everything (consumed marks clear), then
+    if (dst + size > arena->buffer_size) {
+        /* Both arenas exhausted: settle everything, then
          * the mirror path is legal again. */
         pgraph_vk_finish(pg, VK_FINISH_REASON_NEED_BUFFER_SPACE);
         pgraph_vk_settle_all_slots(pg);
@@ -4711,10 +4726,10 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
         r->vertex_arena_dirty_start[arena_slot] =
             MIN(r->vertex_arena_dirty_start[arena_slot], dst);
     }
-    memcpy(arena->mapped + dst, d->vram_ptr + lo, copy_size);
-    arena->buffer_offset = dst + copy_size;
+    memcpy(arena->mapped + dst, d->vram_ptr + addr, size);
+    arena->buffer_offset = dst + size;
     out->cow = true;
-    out->lo = lo;
+    out->lo = addr;
     out->slot = arena_slot;
     out->arena_offset = dst;
     r->vertex_arena_pending |= 1u << arena_slot;
@@ -4723,8 +4738,8 @@ static void vertex_cow_snapshot(PGRAPHState *pg, hwaddr addr,
     if (dirty) {
         bitmap_set(r->vertex_stale_bitmap, start_bit, end_bit - start_bit);
     }
-    vertex_cow_store(r, lo, copy_size, dst, arena_slot);
-    if (vertex_ahead_copied(d, lo, copy_size, dst, arena_slot)) {
+    vertex_cow_store(r, addr, size, dst, arena_slot);
+    if (vertex_ahead_copied(d, addr, size, dst, arena_slot)) {
         r->vertex_cow_cache[r->vertex_cow_tail[arena_slot] - 1].ahead =
             r->ahead.serial;
     }
@@ -4869,8 +4884,8 @@ static void sync_vertex_ram_buffer(PGRAPHState *pg)
         bool dirty = pgraph_vk_vertex_range_dirty(d, addr, size, false);
         bool stale = find_next_bit(r->vertex_stale_bitmap, end_bit,
                                    start_bit) < end_bit;
-        bool consumed = find_next_bit(r->vertex_consumed_bitmap, end_bit,
-                                      start_bit) < end_bit;
+        bool consumed = (dirty || stale || d->pfifo.ahead.on) &&
+                        pgraph_vk_vertex_mirror_busy(r, start_bit, end_bit);
 
         if (d->pfifo.ahead.on) {
             stale |= vertex_ahead_read(r, start_bit, end_bit, dirty, consumed);
@@ -4883,7 +4898,13 @@ static void sync_vertex_ram_buffer(PGRAPHState *pg)
                 vertex_cow_snapshot(pg, addr, size, dirty, &dispatch[i]);
             }
         }
-        bitmap_set(r->vertex_consumed_bitmap, start_bit, end_bit - start_bit);
+        /* A draw that has a snapshot does not read the mirror. (Marked as
+         * if it did, a page once written while it was read stayed so for
+         * good: what the game never wrote again was copied frame after
+         * frame.) */
+        if (!dispatch[i].cow) {
+            pgraph_vk_vertex_mirror_read(r, start_bit, end_bit);
+        }
     }
 
     vertex_cow_bind_attributes(r, merged, dispatch, num_syncs);
@@ -5102,8 +5123,7 @@ static void bind_vertex_buffer(PGRAPHState *pg, uint16_t inline_map,
         } else {
             buffers[i] = r->storage_buffers[BUFFER_VERTEX_RAM].buffer;
             offsets[i] = offset + r->vertex_attribute_offsets[attr_idx];
-            /* Self-healing consumed marks: a teardown between sync and
-             * bind cleared them; restore before this draw records. */
+            /* (the recording may be another one than at the sync) */
             if (r->vertex_attr_span[attr_idx].size) {
                 size_t sb = (r->vertex_attr_span[attr_idx].addr &
                              TARGET_PAGE_MASK) / TARGET_PAGE_SIZE;
@@ -5111,7 +5131,7 @@ static void bind_vertex_buffer(PGRAPHState *pg, uint16_t inline_map,
                                 r->vertex_attr_span[attr_idx].addr +
                                 r->vertex_attr_span[attr_idx].size) /
                             TARGET_PAGE_SIZE;
-                bitmap_set(r->vertex_consumed_bitmap, sb, eb - sb);
+                pgraph_vk_vertex_mirror_read(r, sb, eb);
             }
         }
     }
