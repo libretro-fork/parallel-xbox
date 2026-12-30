@@ -84,7 +84,8 @@ struct TranslationBlock {
      * code other direct blocks enter it at. 0: TCG's. */
     uint16_t xd_entry;
     /* FP affinity: own x87/MMX/SSE instructions, or an observed FP context.
-     * Advisory for Direct's integer deoptimization learner only. */
+     * Advisory for Direct's integer deoptimization learner only. For TCG
+     * owners: TCG's for a page that trapped, which the learner forgets. */
     uint8_t xd_fp;
     /* ... and which of the direct core's forms of the CPU state's flags
      * it was made for (its place in the table of computed jumps). For TCG

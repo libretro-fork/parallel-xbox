@@ -684,7 +684,9 @@ static void do_interrupt_protected(CPUX86State *env, int intno, int is_int,
         set_rf = false;
     } else {
         old_eip = env->eip;
-        set_rf = exception_is_fault(intno);
+        /* a hardware interrupt is no fault, whatever its vector: it pushes
+         * RF as it is (set between a REP's iterations) */
+        set_rf = !is_hw && exception_is_fault(intno);
     }
 
     dt = &env->idt;

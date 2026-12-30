@@ -675,6 +675,9 @@ nasm -f bin -I"$here/rom/" -o "$work/sysc/parallel-xbox/Complex_4627v1.03.bin" "
 mkdir -p "$work/syscs/parallel-xbox"
 cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/syscs/parallel-xbox/"
 nasm -f bin -DSTI_BOUNDARY -I"$here/rom/" -o "$work/syscs/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/cf.asm"
+mkdir -p "$work/sysrf/parallel-xbox"
+cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/sysrf/parallel-xbox/"
+nasm -f bin -I"$here/rom/" -o "$work/sysrf/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/interrupt-rf.asm"
 mkdir -p "$work/systwo/parallel-xbox"
 cp "$work/sys/parallel-xbox/mcpx_1.0.bin" "$work/systwo/parallel-xbox/"
 nasm -f bin -I"$here/rom/" -o "$work/systwo/parallel-xbox/Complex_4627v1.03.bin" "$here/rom/two-page.asm"
@@ -886,6 +889,21 @@ for boost in enabled disabled; do
   fi
 done
 
+# RF in the EFLAGS image of an interrupt, a fault and INT n. A hardware
+# interrupt that sets it costs a one-off block each time it returns.
+for boost in enabled disabled; do
+  for cpu in recompiler direct; do
+    t "RF pushed by events, CPU Core $cpu, CPU Boost $boost" $h "$(path "$core")" "$(path "$work/sysrf")" \
+      $vp --opt "xemu_cpu_boost=$boost" --opt "xemu_cpu_core=$cpu" --frames 30 --strict \
+      --peek 0x300000 --peek 0x300004 >"$work/rf-$boost-$cpu.txt"
+    if ! grep -q "peek_0x300000=0x4b4f4652" "$work/rf-$boost-$cpu.txt"; then
+      cat "$work/rf-$boost-$cpu.txt"
+      echo "FAIL: RF pushed by events ($cpu, $boost): case $(grep -o 'peek_0x300004=.*' "$work/rf-$boost-$cpu.txt")"
+      exit 1
+    fi
+  done
+done
+
 # Cached two-page entries must honor both page invalidations and remapping.
 for boost in enabled disabled; do
   t "two-page remap/SMC/fault, CPU Boost $boost" $h "$(path "$core")" "$(path "$work/systwo")" \
@@ -973,7 +991,7 @@ xd_compare() { # rom, boost, Hard FPU option or nothing, frames
 }
 case $(uname -m) in
 x86_64|amd64)
-  for rom in sysxd sysxdfp sysxdbp sysngb sysr sysf sysc syscs systwo sysshuf sysft0 sysmmx \
+  for rom in sysxd sysxdfp sysxdbp sysngb sysr sysf sysrf sysc syscs systwo sysshuf sysft0 sysmmx \
              sysmmxscalar sysfsw sysfcmov80 sysfpload syspf sysapd syssb \
              sysec sysei sysaddzero syssubzero sysselfsub sysahf sysdl; do
     for boost in enabled disabled; do

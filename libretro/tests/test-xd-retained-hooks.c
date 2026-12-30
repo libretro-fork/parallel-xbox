@@ -26,7 +26,9 @@ static int xd_mmu_idx=3,live_mmu=3;
 static int cpu_mmu_index(CPUState*c,bool data){(void)c;(void)data;return live_mmu;}
 #define XD_SITES 65536
 #define XD_SITE_TCG 255
-static struct {uint32_t pc;unsigned char n;}xd_sites[XD_SITES];
+enum {XD_SITE_LEFT=1,XD_SITE_PAGE=16};
+static struct {uint32_t pc;unsigned char n,reasons;}xd_sites[XD_SITES];
+static bool xd_stopped_page;
 static bool tb_io_insn_known(uint32_t pc){(void)pc;return false;}
 enum {DISAS_NEXT=0,DISAS_TOO_MANY=1};
 static unsigned helper_count;

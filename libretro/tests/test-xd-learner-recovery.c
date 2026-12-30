@@ -26,6 +26,9 @@
 #define CF_BP_PAGE 0x4000000u
 #define XD_LEAVE_EVERY 2000
 #define QTAILQ_EMPTY(p) (!*(p))
+#ifndef MIN
+#define MIN(a,b) ((a)<(b)?(a):(b))
+#endif
 typedef struct CPUState {
  struct {unsigned xd_fp_left,xd_fp_live,can_do_io;} neg;
  uint32_t tcg_cflags,cflags_next_tb,breakpoints,mmu,eip;
@@ -48,7 +51,8 @@ static TranslationBlock *found;
 static int xd_mmu_idx;
 static vaddr xemu_doa3_mm_init_entry,xemu_xbe_runtime_entry,xemu_xbe_runtime_entry2;
 static uint32_t io_pc;
-static unsigned counted,hash_reads,clock_now;
+static unsigned counted,hash_reads;
+static uint64_t clock_now;
 static const char epilogue_byte;
 static const void *tcg_code_gen_epilogue=&epilogue_byte;
 #define env_cpu(e) (e)
@@ -85,7 +89,20 @@ static void prepare(uint32_t pc) {
  xemu_doa3_mm_init_entry=xemu_xbe_runtime_entry=xemu_xbe_runtime_entry2=0;
  xd_mmu_idx=0;forced_cflags=0;xemu_cpu_boost=false;xemu_doa3_retain_hooks=false;
  ngb_fixture_live=ngb_mm_empty_installed=false;xemu_ngb_mm_init_entry=0;
- xd_site_hit(pc,XD_SITE_LEFT);
+ xd_site_hit(pc,XD_SITE_LEFT,clock_now);
+}
+/* A TCG block of 32 bytes whose instruction at +8 met a trapping page. */
+static void page_site(uint32_t pc) {
+ for(unsigned i=0;i<2;i++)assert(!xd_site_hit(pc,XD_SITE_PAGE,clock_now));
+ assert(xd_site_hit(pc,XD_SITE_PAGE,clock_now));
+}
+static void page_prepare(uint32_t pc) {
+ prepare(pc);xd_sites[xd_site_slot(pc)].n=0;xd_sites[xd_site_slot(pc)].reasons=0;
+ memset(xd_site_pages,0,sizeof(xd_site_pages));xd_stopped_page=false;
+ target.size=32;page_site(pc+8);
+ assert(xd_site_stop(NULL,pc+8) && xd_stopped_page);
+ assert(!xd_site_stop(NULL,pc) && !xd_stopped_page);
+ target.xd_fp=1;
 }
 static bool recover(void){return xd_recover_fp_site(&cpu,&source,&target,query.pc,query.flags,query.cs_base,query.cflags);}
 static bool reuse(TranslationBlock*t){return xd_reuse_allowed(&cpu,t,query.pc,query.flags,query.cs_base,query.cflags);}
@@ -129,13 +146,13 @@ int main(void) {
   /* Clearing advisory state prevents a retry loop, even if a different
    * live TCG variant remains. It may still execute; that is an efficacy
    * limitation, never a dangling-pointer return. */
-  target.cflags=0;assert(!recover());assert(!xd_site_hit(pc,XD_SITE_FAULT));
+  target.cflags=0;assert(!recover());assert(!xd_site_hit(pc,XD_SITE_FAULT,clock_now));
   assert(reuse(&target));assert(!recover());cases++;
   for(unsigned reason=XD_SITE_BAIL;reason<=XD_SITE_IO;reason<<=1) {
-   prepare(pc);assert(xd_site_hit(pc,reason));assert(!recover());
+   prepare(pc);assert(xd_site_hit(pc,reason,clock_now));assert(!recover());
    assert(!(target.cflags&CF_INVALID));cases++;
    prepare(pc);xd_sites[xd_site_slot(pc)].n=0;xd_sites[xd_site_slot(pc)].reasons=0;
-   xd_site_hit(pc,reason);xd_site_hit(pc,XD_SITE_LEFT);
+   xd_site_hit(pc,reason,clock_now);xd_site_hit(pc,XD_SITE_LEFT,clock_now);
    assert(!recover());assert((xd_sites[xd_site_slot(pc)].reasons&reason)!=0);cases++;
   }
   prepare(pc);assert(recover());source.xd_fp=0;cpu.neg.xd_fp_left=0;
@@ -143,13 +160,13 @@ int main(void) {
   for(unsigned j=0;j<4;j++)xd_left(&cpu,&source,XD_LEFT_COMPUTED);
   assert(source.xd_fp && !xd_site_stop(NULL,pc));
   /* Fault thresholds remain effective despite the recovered affinity. */
-  assert(!xd_site_hit(pc,XD_SITE_BAIL));assert(!xd_site_hit(pc,XD_SITE_BAIL));
-  assert(xd_site_hit(pc,XD_SITE_BAIL));assert(xd_site_stop(NULL,pc));
+  assert(!xd_site_hit(pc,XD_SITE_BAIL,clock_now));assert(!xd_site_hit(pc,XD_SITE_BAIL,clock_now));
+  assert(xd_site_hit(pc,XD_SITE_BAIL,clock_now));assert(xd_site_stop(NULL,pc));
   target.cflags=0;cpu.neg.xd_fp_left=1;assert(!recover());cases++;
   prepare(pc);assert(recover());uint32_t collision=pc^(1u<<16)^1u;
   assert(xd_site_slot(collision)==xd_site_slot(pc));
-  xd_site_hit(pc,XD_SITE_BAIL);
-  xd_site_hit(collision,XD_SITE_FAULT);assert(!xd_site_fp_affinity(pc));
+  xd_site_hit(pc,XD_SITE_BAIL,clock_now);
+  xd_site_hit(collision,XD_SITE_FAULT,clock_now);assert(!xd_site_fp_affinity(pc));
   assert(!xd_sites[xd_site_slot(pc)].fp_affinity);cases++;
   assert(xd_sites[xd_site_slot(pc)].reasons==XD_SITE_FAULT && xd_sites[xd_site_slot(pc)].n==1);
  }
@@ -182,13 +199,13 @@ int main(void) {
    case 9:cpu.neg.xd_fp_left=0;break;case 10:cpu.neg.xd_fp_live=1;break;
    case 11:cpu.cflags_next_tb=CF_NOIRQ|1;break;
    case 12:cpu.breakpoints=1;break;case 13:forced_cflags=CF_NO_GOTO_TB;break;
-   case 14:xd_site_hit(query.pc,XD_SITE_FAULT);break;
+   case 14:xd_site_hit(query.pc,XD_SITE_FAULT,clock_now);break;
    case 15:io_pc=query.pc;break;
    case 16:target.cflags^=1;break;case 17:target.cs_base=1;break;
    case 18:target.flags^=HF_LMA_MASK;break;
    case 19:target.pc++;break;
    case 20:target.flags|=XEMU_TB_CF_ANY;break;
-   case 21:xd_site_hit(query.pc^(1u<<16)^1u,XD_SITE_FAULT);break;
+   case 21:xd_site_hit(query.pc^(1u<<16)^1u,XD_SITE_FAULT,clock_now);break;
   }
   unsigned before=removes;uint64_t budget=cpu.budget;
   assert(!xd_recover_fp_link(&cpu,&source,slot));
@@ -224,6 +241,44 @@ int main(void) {
   if(control>=10){xd_sites[slot].fp_affinity=1;xd_sites[slot].n=0;xd_sites[slot].reasons=0;assert(reuse(&target));}
   cases++;
  }
+ /* A page that trapped: TCG's for a while, then tried again, the while
+  * twice as long each time; with floating-point state or without. */
+ const uint64_t wait=(uint64_t)XD_PAGE_WAIT<<XD_PAGE_SHIFT;
+ for(unsigned fp=0;fp<2;fp++) {
+  page_prepare(0x56780);cpu.neg.xd_fp_left=fp;
+  uint64_t start=0;
+  for(unsigned turn=0;turn<6;turn++) {
+   clock_now=start+(wait<<turn)-1;assert(!recover() && !(target.cflags&CF_INVALID));
+   assert(xd_site_stop(NULL,0x56788));
+   clock_now++;assert(recover() && (target.cflags&CF_INVALID));
+   assert(!xd_site_stop(NULL,0x56788) && !xd_stopped_page);
+   target.cflags=0;start=clock_now;page_site(0x56788);cases++;
+  }
+  /* another instruction in the slot starts anew */
+  uint32_t other=0x56788^(1u<<16)^1u;
+  page_site(other);page_site(0x56788);
+  clock_now+=wait;assert(recover());cases++;
+ }
+ /* every such instruction of the block, and none that is TCG's for more */
+ page_prepare(0x56780);clock_now=wait/2;page_site(0x56790);
+ clock_now=wait;assert(!recover());clock_now=wait+wait/2;assert(recover());
+ assert(!xd_site_stop(NULL,0x56788) && !xd_site_stop(NULL,0x56790));cases++;
+ page_prepare(0x56780);clock_now=wait;target.xd_fp=0;assert(!recover());cases++;
+ page_prepare(0x56780);clock_now=wait;cpu.neg.xd_fp_live=1;assert(!recover());cases++;
+ page_prepare(0x56780);clock_now=wait;io_pc=0x56788;
+ assert(xd_site_stop(NULL,0x56788) && !xd_stopped_page);assert(!recover());cases++;
+ for(unsigned reason=XD_SITE_BAIL;reason<=XD_SITE_IO;reason<<=1) {
+  page_prepare(0x56780);xd_site_hit(0x56788,reason,clock_now);clock_now=wait;
+  assert(xd_site_stop(NULL,0x56788) && !xd_stopped_page);
+  assert(!recover() && xd_site_stop(NULL,0x56788));cases++;
+ }
+ page_prepare(0x56780);xd_site_hit(0x56788,XD_SITE_LEFT,clock_now);clock_now=wait;assert(recover());cases++;
+ /* a fixed exit without floating-point state: the target goes, the source stays */
+ page_prepare(0x56780);cpu.neg.xd_fp_left=0;target.cflags=query.cflags;target.flags=query.flags;
+ source.jmp_dest[0]=(uintptr_t)&target;clock_now=wait;stq_le_p(source_code+44,wait);
+ xd_left(&cpu,&source,0);
+ assert((target.cflags&CF_INVALID) && !(source.cflags&CF_INVALID) && !source.xd_fp);
+ assert(!xd_site_stop(NULL,0x76540));cases++;
  printf("Learner recovery: %u policy/owner/context sequences PASS\n",cases);
  return 0;
 }

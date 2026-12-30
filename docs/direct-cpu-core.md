@@ -60,7 +60,15 @@ watched (a renderer's surface) or flushed
 with translated code, a page fault of the guest's - leaves the block at
 that instruction, which a one-instruction TCG block runs. An instruction
 that does this three times (a device access: once) has its block left to
-TCG from then on.
+TCG from then on. Not when all it met was RAM whose page trapped just then,
+being watched or having code in it: that may be over in a moment, and when a
+surface's watch goes depends on the GPU's thread. Such an instruction is
+TCG's for 64 x 2^20 of the guest's instructions, and twice as long each time
+it happens again. When a direct block next leaves for a TCG block with such
+instructions only, all past their time, that block is retired and translated
+anew. (Direct3D's writes to its push buffer were TCG's for a whole session
+when a surface had once shared the buffer's page, some 2,600 times a frame
+with the floating-point state stored and loaded each time.)
 
 A store from another page to a page with translated code empties the page of
 it, under both cores, so that the stores after it are plain ones. Dead or

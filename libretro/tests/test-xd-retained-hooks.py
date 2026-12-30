@@ -16,7 +16,7 @@ prepare=prepare.replace('xd_block_prepare(','xd_block_prepare_admission(',1)+'  
 header=(r/'hw/xbox/xbe-runtime.h').read_text()
 a=header.index('static inline bool xemu_doa3_file_pc(');b=header.index('\n}',a)+2
 predicate=header[a:b]
-stop=function('static unsigned xd_site_slot(')+'\n'+function('static int xd_site_stop(')
+stop=function('static unsigned xd_site_slot(')+'\n'+function('static bool xd_site_page_only(')+'\n'+function('static int xd_site_stop(')
 guard='xemu_doa3_retain_hooks &&'
 assert guard in context and guard in prepare
 # The runtime helper being preserved must still cover these exact three PCs.

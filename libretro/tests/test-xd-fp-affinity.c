@@ -31,6 +31,9 @@ static uint64_t now;
 static unsigned invalidations;
 static uint32_t io_pc;
 #define env_cpu(e) (e)
+#ifndef MIN
+#define MIN(a,b) ((a)<(b)?(a):(b))
+#endif
 #define tb_cflags(t) ((t)->flags)
 static uint32_t ldl_le_p(const void *p) { uint32_t n; memcpy(&n,p,4); return n; }
 static uint64_t ldq_le_p(const void *p) { uint64_t n; memcpy(&n,p,8); return n; }
@@ -69,8 +72,8 @@ int main(void) {
         for(unsigned j=0;j<130;j++) xd_left_by_lookup(&c,&t);
         assert(!invalidations && !xd_site_stop(NULL,pc));
         /* Affinity does not override the independent fault/IO learners. */
-        assert(!xd_site_hit(pc,XD_SITE_FAULT)); assert(!xd_site_hit(pc,XD_SITE_FAULT));
-        assert(xd_site_hit(pc,XD_SITE_FAULT)); assert(xd_site_stop(NULL,pc));
+        assert(!xd_site_hit(pc,XD_SITE_FAULT,now)); assert(!xd_site_hit(pc,XD_SITE_FAULT,now));
+        assert(xd_site_hit(pc,XD_SITE_FAULT,now)); assert(xd_site_stop(NULL,pc));
         setup(&t,m,pc); c.neg.xd_fp_left=0;
         xd_left_by_lookup(&c,&t);
         assert(invalidations==1 && !t.xd_fp && xd_site_stop(NULL,pc));
@@ -89,6 +92,13 @@ int main(void) {
             assert(c.cflags_next_tb==((0x123400 & ~CF_COUNT_MASK)|CF_XD_OFF|1));
         }
         assert(invalidations==1 && xd_stats.bails==3 && xd_site_stop(NULL,pc));
+        /* TCG's for a page that trapped, and only for that: marked */
+        for(unsigned page=0;page<2;page++) {
+            setup(&t,m,pc);
+            for(unsigned j=0;j<3;j++) xd_site_hit(pc,page?XD_SITE_PAGE:XD_SITE_FAULT,now);
+            assert(xd_site_stop(NULL,pc)); xd_block_done(&t,NULL);
+            assert(t.xd_fp==page && !t.xd_entry);
+        }
         /* Rebuilding seeds affinity from instructions, not the old owner. */
         for(unsigned own=0;own<2;own++) {
             XDBlock b={.n_insns=3,.has_fp=own,.n_entry=1,.ret_cache=1,
