@@ -48,6 +48,7 @@ typedef struct {
     unsigned queries_submitted,num_queries_in_flight,command_buffer_start_time;
     unsigned descriptor_set_base,descriptor_set_index;
     VkDescriptorSet descriptor_sets[32];
+    uint16_t descriptor_last[16];
     VkQueryPool cost_stats_pool,cost_occl_pool;
     void *allocator;
     double submit_us,cb_begin_us;
@@ -135,7 +136,10 @@ int main(void) {
             r.slot_fence[s]=(VkFence)(uintptr_t)(30+s);
         }
         for(unsigned frame=0;frame<1000;frame++) {
+            /* the sets written for the last recording are not this one's */
+            memset(r.descriptor_last,1,sizeof(r.descriptor_last));
             pgraph_vk_begin_command_buffer(pg);
+            for(unsigned h=0;h<16;h++)assert(!r.descriptor_last[h]);
             assert(r.command_buffer_start_time==(unsigned)pg->draw_time);
             /* The last draw writes the surface and uses a cached pipeline. */
             unsigned stamp=++pg->draw_time;

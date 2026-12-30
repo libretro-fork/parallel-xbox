@@ -479,8 +479,8 @@ static ssize_t pfifo_run_puller(NV2AState *d, uint32_t method_entry,
 
     // TODO think more about locking
 
-    if (!GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_PULL0), NV_PFIFO_CACHE1_PULL0_ACCESS) ||
-        (pfifo_reg_r(d, NV_PFIFO_CACHE1_STATUS) & NV_PFIFO_CACHE1_STATUS_LOW_MARK)) {
+    /* (the pusher has just taken the low mark away) */
+    if (!GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_PULL0), NV_PFIFO_CACHE1_PULL0_ACCESS)) {
         return -1;
     }
 
@@ -522,7 +522,8 @@ static ssize_t pfifo_run_puller(NV2AState *d, uint32_t method_entry,
             //bql_unlock();
         }
 
-        enum FIFOEngine engine = GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_ENGINE), 3 << (4*subchannel));
+        enum FIFOEngine engine =
+            (pfifo_reg_r(d, NV_PFIFO_CACHE1_ENGINE) >> (4 * subchannel)) & 3;
         assert(engine == ENGINE_GRAPHICS);
         PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_PULL1, NV_PFIFO_CACHE1_PULL1_ENGINE, engine);
 
@@ -644,14 +645,16 @@ static void pfifo_run_pusher(NV2AState *d)
         uint32_t word = ldl_le_p(word_ptr);
         dma_get_v += 4;
 
+        /* read once and written once a word: this is every word's way */
+        uint32_t dma_state = pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE);
         uint32_t method_type =
-            GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE), NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE);
+            GET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE);
         uint32_t method_subchannel =
-            GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE), NV_PFIFO_CACHE1_DMA_STATE_SUBCHANNEL);
+            GET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_SUBCHANNEL);
         uint32_t method =
-            GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE), NV_PFIFO_CACHE1_DMA_STATE_METHOD) << 2;
+            GET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD) << 2;
         uint32_t method_count =
-            GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE), NV_PFIFO_CACHE1_DMA_STATE_METHOD_COUNT);
+            GET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD_COUNT);
 
         uint32_t subroutine_state =
             GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_SUBROUTINE), NV_PFIFO_CACHE1_DMA_SUBROUTINE_STATE);
@@ -686,12 +689,15 @@ static void pfifo_run_pusher(NV2AState *d)
 
             dma_get_v += (num_words_processed-1)*4;
 
+            /* (the method may have let the lock go) */
+            dma_state = pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE);
             if (method_type == NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_INC) {
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD,
+                SET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD,
                          (method + 4*num_words_processed) >> 2);
             }
-            PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD_COUNT,
+            SET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD_COUNT,
                      method_count - MIN(method_count, num_words_processed));
+            pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_STATE, dma_state);
 
             pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_DCOUNT, pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_DCOUNT) + num_words_processed);
         } else {
@@ -734,27 +740,19 @@ static void pfifo_run_pusher(NV2AState *d)
                              NV_PFIFO_CACHE1_DMA_SUBROUTINE_STATE, 0);
                     NV2A_DPRINTF("pb RET 0x%x\n", dma_get_v);
                 }
-            } else if ((word & 0xe0030003) == 0) {
-                /* increasing methods */
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD,
-                         (word & 0x1fff) >> 2 );
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_SUBCHANNEL,
+            } else if ((word & 0xe0030003) == 0 ||
+                       (word & 0xe0030003) == 0x40000000) {
+                /* methods, increasing or not */
+                SET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD,
+                         (word & 0x1fff) >> 2);
+                SET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_SUBCHANNEL,
                          (word >> 13) & 7);
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD_COUNT,
+                SET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD_COUNT,
                          (word >> 18) & 0x7ff);
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE,
-                         NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_INC);
-                pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_DCOUNT, 0);
-            } else if ((word & 0xe0030003) == 0x40000000) {
-                /* non-increasing methods */
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD,
-                         (word & 0x1fff) >> 2 );
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_SUBCHANNEL,
-                         (word >> 13) & 7);
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD_COUNT,
-                         (word >> 18) & 0x7ff);
-                PFIFO_REG_SET_MASK(d, NV_PFIFO_CACHE1_DMA_STATE, NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE,
-                         NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_NON_INC);
+                SET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE,
+                         word >> 30 ? NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_NON_INC
+                                    : NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_INC);
+                pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_STATE, dma_state);
                 pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_DCOUNT, 0);
             } else {
                 NV2A_DPRINTF("pb reserved cmd 0x%x - 0x%x\n",

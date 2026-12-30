@@ -207,6 +207,52 @@ static bool uniform_snapshot_valid(PGRAPHVkState *r, ShaderModuleInfo *mod)
            pgraph_vk_ready_vertex_upload_extent(r, mod) <= end - mod->uniform_staged_offset;
 }
 
+static void descriptor_set_key(const PGRAPHVkState *r,
+                               ShaderUniformLayout *const layouts[3],
+                               unsigned num_uniforms, DescriptorSetKey *k)
+{
+    memset(k, 0, sizeof(*k));
+    for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
+        /* Split samplers: the sampler rides the unit, not the image
+         * node (falls back to the node's sampler while unset). */
+        k->samplers[i] = r->texture_unit_sampler[i] ?
+                             r->texture_unit_sampler[i] :
+                             r->texture_bindings[i]->sampler;
+        k->views[i] = r->texture_bindings[i]->image_view;
+    }
+    k->buffer = r->storage_buffers[BUFFER_UNIFORM].buffer;
+    for (unsigned i = 0; i < num_uniforms; i++) {
+        k->sizes[i] = layouts[i]->total_size;
+    }
+}
+
+static unsigned descriptor_set_hash(const DescriptorSetKey *k)
+{
+    uint64_t h = 0;
+
+    for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
+        h = (h ^ (uint64_t)k->views[i]) * 0x9E3779B97F4A7C15ull;
+        h = (h ^ (h >> 29) ^ (uint64_t)k->samplers[i]) * 0x9E3779B97F4A7C15ull;
+    }
+    return (unsigned)(h >> 40) & (PGRAPH_VK_DESCRIPTOR_HASHES - 1);
+}
+
+/* A set of this recording's written with the same: games go back and forth
+ * between their textures, every other set was one of before. -1: none */
+static int descriptor_set_find(const PGRAPHVkState *r,
+                               const DescriptorSetKey *k, unsigned hash)
+{
+    int tries = 8;
+
+    for (unsigned at = r->descriptor_last[hash]; at && tries--;
+         at = r->descriptor_before[at - 1]) {
+        if (!memcmp(&r->descriptor_keys[at - 1], k, sizeof(*k))) {
+            return r->descriptor_set_base + (int)at - 1;
+        }
+    }
+    return -1;
+}
+
 void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -254,6 +300,19 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
         r->descriptor_uniform_sizes[1] != layouts[1]->total_size ||
         (r->has_gs_ubo_binding && r->descriptor_uniform_sizes[2] != VK_READY_GEOMETRY_BYTES);
 
+    DescriptorSetKey key;
+
+    if (need_descriptor_write) {
+        descriptor_set_key(r, layouts, num_uniforms, &key);
+        int set = descriptor_set_find(r, &key, descriptor_set_hash(&key));
+        if (set >= 0) {
+            r->descriptor_set_bound = set;
+            r->descriptor_uniform_buffer = key.buffer;
+            memcpy(r->descriptor_uniform_sizes, key.sizes, sizeof(key.sizes));
+            need_descriptor_write = false;
+        }
+    }
+
     if (!need_uniform_write && !need_descriptor_write) {
         r->uniforms_changed = 0;
         return;
@@ -275,8 +334,8 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
                                         ubo_buffer_total_size,
                                         r->device_props.limits.minUniformBufferOffsetAlignment);
 
-    /* the slot's half of the sets used up: a synchronous finish, after
-     * which the next begin starts the slot's half over */
+    /* the slot's half of the sets used up, or the values' buffer: a
+     * synchronous finish */
     bool need_descriptor_write_reset =
         need_descriptor_write && (r->descriptor_set_index >=
          r->descriptor_set_base +
@@ -284,6 +343,10 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
 
     if (need_descriptor_write_reset || need_ubo_staging_buffer_reset) {
         pgraph_vk_finish(pg, VK_FINISH_REASON_NEED_BUFFER_SPACE);
+        /* The next recording starts its half of the sets over: now, not
+         * after this one is written (it was bound from under the draw) */
+        pgraph_vk_ensure_command_buffer(pg);
+        descriptor_set_key(r, layouts, num_uniforms, &key);
         r->uniform_upload_epoch++;
         need_uniform_write = true;
         uniform_uploads = all_uniforms;
@@ -322,10 +385,8 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
     if (!need_descriptor_write) {
         return;
     }
-    r->descriptor_uniform_buffer = r->storage_buffers[BUFFER_UNIFORM].buffer;
-    for (unsigned i = 0; i < num_uniforms; i++) {
-        r->descriptor_uniform_sizes[i] = layouts[i]->total_size;
-    }
+    r->descriptor_uniform_buffer = key.buffer;
+    memcpy(r->descriptor_uniform_sizes, key.sizes, sizeof(key.sizes));
     assert(r->descriptor_set_index < ARRAY_SIZE(r->descriptor_sets));
 
     VkDescriptorBufferInfo ubo_buffer_infos[3];
@@ -349,15 +410,10 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
 
     VkDescriptorImageInfo image_infos[NV2A_MAX_TEXTURES];
     for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
-        /* Split samplers: the sampler rides the unit, not the image
-         * node (falls back to the node's sampler while unset). */
-        VkSampler smp = r->texture_unit_sampler[i] ?
-                            r->texture_unit_sampler[i] :
-                            r->texture_bindings[i]->sampler;
         image_infos[i] = (VkDescriptorImageInfo){
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            .imageView = r->texture_bindings[i]->image_view,
-            .sampler = smp,
+            .imageView = key.views[i],
+            .sampler = key.samplers[i],
         };
         descriptor_writes[2 + i] = (VkWriteDescriptorSet){
             .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -373,7 +429,13 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
     vkUpdateDescriptorSets(r->device, 2 + NV2A_MAX_TEXTURES + r->has_gs_ubo_binding,
                            descriptor_writes, 0, NULL);
 
-    r->descriptor_set_index++;
+    /* found again by the draws of this recording that have the same */
+    unsigned hash = descriptor_set_hash(&key);
+    int at = r->descriptor_set_index - r->descriptor_set_base;
+    r->descriptor_keys[at] = key;
+    r->descriptor_before[at] = r->descriptor_last[hash];
+    r->descriptor_last[hash] = (uint16_t)(at + 1);
+    r->descriptor_set_bound = r->descriptor_set_index++;
 }
 
 /* Where the vertex stage's block takes the constants of the frame before

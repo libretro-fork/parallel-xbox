@@ -16,7 +16,9 @@ typedef struct {size_t total_size;void *allocation;} ShaderUniformLayout;
 typedef struct ShaderModuleInfo {unsigned ready_vertex_index,ready_fragment_index;ShaderUniformLayout uniforms;VkDeviceSize uniform_staged_offset;uint64_t uniform_staged_epoch;bool uniform_staged_valid;} ShaderModuleInfo;
 typedef struct {struct{ShaderModuleInfo *module_info;int uniform_locs[1];}vsh,psh;struct{int vsh;}state;} ShaderBinding;
 typedef struct {size_t buffer_offset,buffer_size;uint64_t buffer;} StorageBuffer;
-typedef struct {bool motion;StorageBuffer storage_buffers[1];uint64_t uniform_upload_epoch;unsigned uniforms_changed;bool shader_bindings_changed,texture_bindings_changed,has_gs_ubo_binding;int descriptor_sets[32],descriptor_set_index,descriptor_set_base;ShaderBinding *shader_binding;struct{struct{size_t minUniformBufferOffsetAlignment;}limits;}device_props;size_t uniform_buffer_offsets[3];uint64_t descriptor_uniform_buffer;VkDeviceSize descriptor_uniform_sizes[3];const ShaderModuleInfo *uni_last_pushed[3];struct{int values;}vsh_uni_src;uint8_t gpu[512];unsigned copies[2],finishes;} PGRAPHVkState;
+/* no textures here: a set for each buffer and pair of sizes */
+typedef struct {uint64_t buffer;VkDeviceSize sizes[3];} DescriptorSetKey;
+typedef struct {bool motion;StorageBuffer storage_buffers[1];uint64_t uniform_upload_epoch;unsigned uniforms_changed;bool shader_bindings_changed,texture_bindings_changed,has_gs_ubo_binding;int descriptor_sets[32],descriptor_set_index,descriptor_set_base,descriptor_set_bound;bool in_command_buffer;ShaderBinding *shader_binding;struct{struct{size_t minUniformBufferOffsetAlignment;}limits;}device_props;size_t uniform_buffer_offsets[3];uint64_t descriptor_uniform_buffer;VkDeviceSize descriptor_uniform_sizes[3];const ShaderModuleInfo *uni_last_pushed[3];struct{int values;}vsh_uni_src;uint8_t gpu[512];unsigned copies[2],finishes;} PGRAPHVkState;
 typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;
 typedef int PshUniformValues;
 static const int VshUniformInfo[1]={0},PshUniformInfo[1]={0};
@@ -31,7 +33,14 @@ static bool vk_apply_uniform_updates(PGRAPHVkState*r,ShaderUniformLayout*l,const
 static bool pgraph_vk_buffer_has_space_for(PGRAPHState*p,int index,VkDeviceSize n,size_t align)
 {StorageBuffer*b=&p->vk_renderer_state->storage_buffers[index];return ROUND_UP(b->buffer_offset,align)+n<=b->buffer_size;}
 static void pgraph_vk_finish(PGRAPHState*p,int reason)
-{PGRAPHVkState*r=p->vk_renderer_state;r->finishes++;r->storage_buffers[0].buffer_offset=0;r->descriptor_set_index=r->descriptor_set_base=0;memset(r->gpu,0xcd,sizeof(r->gpu));}
+{PGRAPHVkState*r=p->vk_renderer_state;r->finishes++;r->storage_buffers[0].buffer_offset=0;r->in_command_buffer=false;memset(r->gpu,0xcd,sizeof(r->gpu));}
+static void pgraph_vk_ensure_command_buffer(PGRAPHState*p)
+{PGRAPHVkState*r=p->vk_renderer_state;if(!r->in_command_buffer){r->in_command_buffer=true;r->descriptor_set_index=r->descriptor_set_base=0;}}
+/* Sets found again are test-vk-geometry-descriptors': none here */
+static void descriptor_set_key(const PGRAPHVkState*r,ShaderUniformLayout*const l[3],unsigned n,DescriptorSetKey*k)
+{memset(k,0,sizeof(*k));k->buffer=r->storage_buffers[0].buffer;for(unsigned i=0;i<n;i++)k->sizes[i]=l[i]->total_size;}
+static unsigned descriptor_set_hash(const DescriptorSetKey*k){return 0;}
+static int descriptor_set_find(const PGRAPHVkState*r,const DescriptorSetKey*k,unsigned h){return -1;}
 static size_t pgraph_vk_append_to_buffer(PGRAPHState*p,int index,void**data,VkDeviceSize*sizes,size_t n,size_t align)
 {assert(n==1);PGRAPHVkState*r=p->vk_renderer_state;StorageBuffer*b=&r->storage_buffers[index];size_t at=ROUND_UP(b->buffer_offset,align);assert(at+sizes[0]<=b->buffer_size);memcpy(r->gpu+at,data[0],sizes[0]);b->buffer_offset=at+sizes[0];r->copies[data[0]==r->shader_binding->psh.module_info->uniforms.allocation]++;return at;}
 /* This fixture retains the ordinary upload corpus. The prepared transport's
@@ -63,7 +72,7 @@ int main(void)
 {
  uint8_t blocks[4][51];ShaderModuleInfo mods[4]={0};for(unsigned i=0;i<4;i++){memset(blocks[i],i+1,sizeof(blocks[i]));mods[i].uniforms=(ShaderUniformLayout){i%2?51:19,blocks[i]};}
  ShaderBinding b={.vsh.module_info=&mods[0],.psh.module_info=&mods[1]};
- PGRAPHVkState r={.shader_binding=&b,.device_props.limits.minUniformBufferOffsetAlignment=16,.storage_buffers={{0,512,1}}};PGRAPHState pg={&r};
+ PGRAPHVkState r={.in_command_buffer=true,.shader_binding=&b,.device_props.limits.minUniformBufferOffsetAlignment=16,.storage_buffers={{0,512,1}}};PGRAPHState pg={&r};
  pending[0]=pending[1]=false;update_shader_uniforms_tracked(&pg);assert(r.uniforms_changed==3);pgraph_vk_update_descriptor_sets(&pg);assert(r.copies[0]==1&&r.copies[1]==1);
  /* Mutating only one stage must not duplicate its unchanged partner. */
  for(unsigned stage=0;stage<2;stage++){

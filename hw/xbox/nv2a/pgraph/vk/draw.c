@@ -2753,7 +2753,8 @@ static void push_vertex_attr_values(PGRAPHState *pg)
 static void bind_descriptor_sets(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
-    assert(r->descriptor_set_index >= r->descriptor_set_base + 1);
+    assert(r->descriptor_set_bound >= r->descriptor_set_base &&
+           r->descriptor_set_bound < r->descriptor_set_index);
     /* The optional geometry descriptor is last in binding-number order.
      * Its ABI survives a pressure decline to ordinary native pipelines. */
     assert(VSH_UBO_BINDING < PSH_UBO_BINDING && PSH_UBO_BINDING < GSH_UBO_BINDING);
@@ -2768,7 +2769,7 @@ static void bind_descriptor_sets(PGRAPHState *pg)
         create_pipeline_layout(r, &r->shader_binding->state) : r->pipeline_binding->layout;
     vkCmdBindDescriptorSets(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             layout, 0, 1,
-                            &r->descriptor_sets[r->descriptor_set_index - 1],
+                            &r->descriptor_sets[r->descriptor_set_bound],
                             r->has_gs_ubo_binding ? 3 : 2, offsets);
 }
 
@@ -3583,6 +3584,7 @@ void pgraph_vk_begin_command_buffer(PGRAPHState *pg)
     r->descriptor_set_base =
         r->slot * (ARRAY_SIZE(r->descriptor_sets) / PGRAPH_VK_SLOTS);
     r->descriptor_set_index = r->descriptor_set_base;
+    memset(r->descriptor_last, 0, sizeof(r->descriptor_last));
     VK_CHECK(vkBeginCommandBuffer(r->command_buffer,
                                   &command_buffer_begin_info));
 
@@ -5331,6 +5333,31 @@ static VertexBufferRemap remap_unaligned_attributes(PGRAPHState *pg,
     return remap;
 }
 
+/* Whether the draw has an array the device cannot read as it is, which few
+ * games do: remap_unaligned_attributes() has something to do */
+static bool attributes_need_remap(const PGRAPHVkState *r)
+{
+    for (int attr_id = 0; attr_id < NV2A_VERTEXSHADER_ATTRIBUTES; attr_id++) {
+        int desc_loc = r->vertex_attribute_to_description_location[attr_id];
+        size_t element_size, element_count;
+
+        if (desc_loc < 0) {
+            continue;
+        }
+        VkFormat format = r->vertex_attribute_descriptions[desc_loc].format;
+        get_size_and_count_for_format(format, &element_size, &element_count);
+        /* (of 1, 2 or 4 bytes) */
+        if (((r->vertex_attribute_offsets[attr_id] |
+              r->vertex_binding_descriptions[desc_loc].stride) &
+             (element_size - 1)) ||
+            (r->vertex_conversion_required &&
+             r->vertex_format_conversion[format])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void copy_remapped_attributes_to_inline_buffer(PGRAPHState *pg,
                                                       const VertexBufferRemap *remap,
                                                       uint32_t start_vertex,
@@ -5538,7 +5565,11 @@ void pgraph_vk_flush_draw(NV2AState *d)
         /* DRAW_ARRAYS maintains this bound as batches are appended/connected. */
         uint32_t max_element = pg->draw_arrays_max_count;
         sync_vertex_ram_buffer(pg);
-        VertexBufferRemap remap = remap_unaligned_attributes(pg, max_element);
+        VertexBufferRemap remap;
+        remap.attributes = 0;
+        if (attributes_need_remap(r)) {
+            remap = remap_unaligned_attributes(pg, max_element);
+        }
 
         begin_pre_draw(pg);
         copy_remapped_attributes_to_inline_buffer(
@@ -5580,7 +5611,11 @@ void pgraph_vk_flush_draw(NV2AState *d)
             d, min_element, max_element, false, 0,
             pg->inline_elements[pg->inline_elements_length - 1]);
         sync_vertex_ram_buffer(pg);
-        VertexBufferRemap remap = remap_unaligned_attributes(pg, max_element + 1);
+        VertexBufferRemap remap;
+        remap.attributes = 0;
+        if (attributes_need_remap(r)) {
+            remap = remap_unaligned_attributes(pg, max_element + 1);
+        }
 
         begin_pre_draw(pg);
         copy_remapped_attributes_to_inline_buffer(pg, &remap, min_element,

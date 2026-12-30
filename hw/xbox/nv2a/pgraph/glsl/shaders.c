@@ -114,7 +114,7 @@ bool pgraph_glsl_check_shader_state_dirty(PGRAPHState *pg,
         return true;
     }
 
-    unsigned int regs[] = {
+    static const unsigned int regs[] = {
         NV_PGRAPH_COMBINECTL,      NV_PGRAPH_COMBINESPECFOG0,
         NV_PGRAPH_COMBINESPECFOG1, NV_PGRAPH_CSV0_C,
         NV_PGRAPH_CSV0_D,          NV_PGRAPH_CSV1_A,

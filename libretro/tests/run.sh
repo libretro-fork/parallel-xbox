@@ -829,6 +829,7 @@ done
 python3 "$here/check-stream-address.py" "$work/stream-normal.wav" "$work/stream-zero.wav"
 
 python3 "$here/test-pfifo-no-progress.py" "$here/../.."
+python3 "$here/test-pfifo-pusher.py" "$here/../.." "$cc"
 python3 "$here/test-blit-copy.py" "$here/../.."
 python3 "$here/test-gl-cache-strings.py" "$here/../.."
 python3 "$here/test-tb-store-overlap.py" "$here/../.."

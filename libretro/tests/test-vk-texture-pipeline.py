@@ -82,10 +82,10 @@ with tempfile.TemporaryDirectory(prefix='vk-texture-pipeline-') as tmp:
     fixture = Path(__file__).with_name('test-vk-geometry-descriptors.c').read_text()
     needle = '  upload(&pg,optional?7:3);assert(r.descriptor_set_index==1&&r.copies[0]==1&&r.copies[1]==1&&r.copies[2]==optional);'
     assert needle in fixture
-    extra = needle + '\n  { unsigned before=writes,copies0=r.copies[0],copies1=r.copies[1];r.uniforms_changed=0;r.shader_bindings_changed=false;r.texture_bindings_changed=true;pgraph_vk_update_descriptor_sets(&pg);assert(writes==before+1&&r.copies[0]==copies0&&r.copies[1]==copies1);r.texture_bindings_changed=false;r.descriptor_set_index--; }\n'
+    extra = needle + '\n  { unsigned before=writes,copies0=r.copies[0],copies1=r.copies[1];r.uniforms_changed=0;r.shader_bindings_changed=false;r.texture_bindings_changed=true;textures[1].image_view=(VkImageView)(uintptr_t)55;pgraph_vk_update_descriptor_sets(&pg);assert(writes==before+1&&r.copies[0]==copies0&&r.copies[1]==copies1);r.texture_bindings_changed=false; }\n'
     fixture = fixture.replace(needle, extra)
-    funcs = '\n'.join(fn(s, n) for n in ['create_descriptor_pool', 'create_descriptor_set_layout', 'uniform_snapshot_valid', 'pgraph_vk_update_descriptor_sets'])+'\n'+'\n'.join(fn(d, n) for n in ['bind_descriptor_sets', 'sync_staging_buffers'])
-    text = fixture.replace('/* PRODUCTION */', funcs)
+    funcs = '\n'.join(fn(s, n) for n in ['create_descriptor_pool', 'create_descriptor_set_layout', 'uniform_snapshot_valid', 'descriptor_set_key', 'descriptor_set_hash', 'descriptor_set_find', 'pgraph_vk_update_descriptor_sets'])+'\n'+'\n'.join(fn(d, n) for n in ['bind_descriptor_sets', 'sync_staging_buffers'])
+    text = fixture.replace('/* PRODUCTION */', funcs).replace('/* DESCRIPTOR KEY */', re.search(r'typedef struct DescriptorSetKey \{.*?\} DescriptorSetKey;',(root/'hw/xbox/nv2a/pgraph/vk/renderer.h').read_text(),re.S)[0])
     command = [cc, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(root/'deps/vulkan-headers'), str(src), '-o', str(exe)]
     run(text)
     mutated = text.replace('bool need_descriptor_write = r->texture_bindings_changed ||', 'bool need_descriptor_write = false ||', 1)

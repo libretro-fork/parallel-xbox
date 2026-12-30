@@ -580,6 +580,16 @@ typedef struct PipelineLibraryLookup {
     unsigned index_plus_one; /* zero means no cached entry */
 } PipelineLibraryLookup;
 
+#define PGRAPH_VK_DESCRIPTOR_SETS 8192
+#define PGRAPH_VK_DESCRIPTOR_HASHES 1024 /* a power of two */
+
+typedef struct DescriptorSetKey {
+    VkImageView views[NV2A_MAX_TEXTURES];
+    VkSampler samplers[NV2A_MAX_TEXTURES];
+    VkBuffer buffer;
+    VkDeviceSize sizes[3];
+} DescriptorSetKey;
+
 typedef struct PGRAPHVkState {
     uint32_t vk_api_version;
     VkInstance instance;
@@ -865,9 +875,18 @@ typedef struct PGRAPHVkState {
     /* Each slot writes its own half of these, from descriptor_set_base,
      * once its last submission has retired (pgraph_vk_begin_command_buffer):
      * the other half may be read by the submission in flight. */
-    VkDescriptorSet descriptor_sets[8192];
+    VkDescriptorSet descriptor_sets[PGRAPH_VK_DESCRIPTOR_SETS];
     int descriptor_set_base;
     int descriptor_set_index;
+    int descriptor_set_bound; /* the draw's: written now or before */
+    /* What the sets of the open recording were written with, by their place
+     * in its half, and by a hash the last of them, then the one before (1 +
+     * its place, 0: none). Views and samplers live as long as the recording
+     * (pgraph_vk_trash_push), so a handle means one of them all along. */
+    DescriptorSetKey descriptor_keys[PGRAPH_VK_DESCRIPTOR_SETS /
+                                     PGRAPH_VK_SLOTS];
+    uint16_t descriptor_before[PGRAPH_VK_DESCRIPTOR_SETS / PGRAPH_VK_SLOTS];
+    uint16_t descriptor_last[PGRAPH_VK_DESCRIPTOR_HASHES];
 
     StorageBuffer storage_buffers[BUFFER_COUNT];
     bool vertex_ram_coherent;
