@@ -1070,7 +1070,8 @@ void xd_ret_cache_put(uint64_t generation, vaddr pc, uint32_t flags,
     e = &XD_RET_T(2 * XD_RET_INDEX((uint32_t)pc, id, XD_RET_BITS));
     retro_atomic_store_relaxed_64(&e[0], 0);
     retro_atomic_store_relaxed_64(&e[1], (int64_t)((uintptr_t)tb->tc.ptr +
-                                                   tb->xd_entry));
+                                                   tb->xd_entry +
+                                                   XD_FLAGS_SIZE));
     retro_atomic_store_release_64(&e[0], (int64_t)(pc | (generation +
                                                    ((uint64_t)id << 56))));
     /* ... unless the block was invalidated meanwhile, by a thread that
@@ -1099,7 +1100,7 @@ void xd_ret_cache_forget(const TranslationBlock *tb)
     e = &XD_RET_T(2 * XD_RET_INDEX(pc, tb->xd_ret, XD_RET_BITS));
     retro_atomic_thread_fence_seq_cst();
     if ((uint64_t)retro_atomic_load_acquire_64(&e[1]) ==
-        (uint64_t)((uintptr_t)tb->tc.ptr + tb->xd_entry)) {
+        (uint64_t)((uintptr_t)tb->tc.ptr + tb->xd_entry + XD_FLAGS_SIZE)) {
         retro_atomic_store_relaxed_64(&e[0], 0);
         xd_stats.forgets++;
     }

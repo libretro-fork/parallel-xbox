@@ -90,7 +90,7 @@ int main(void){
   assert(removes==1&&inserts==reusable&&page_removes==1&&ordinary_invalidations==1&&jmp_removes==2&&unlinks==1);cases++;
  }
  reset();TranslationBlock direct={.pc=0x1b7ffa,.page0=0x1b7ffa,.xd_entry=8,.xd_ret=0,.tc={code}};
- int64_t *first=pair((uint32_t)direct.pc,0,0);first[0]=direct.pc|(uint64_t)XD_RET_W(0);first[1]=(uintptr_t)code+8;
+ int64_t *first=pair((uint32_t)direct.pc,0,0);first[0]=direct.pc|(uint64_t)XD_RET_W(0);first[1]=(uintptr_t)code+8+XD_FLAGS_SIZE;
  uint64_t gen=(uint64_t)XD_RET_W(0);do_tb_phys_invalidate(&direct,false,false,NULL);
  assert(xd_stats.forgets==1&&!xd_stats.purges&&!xd_stats.tcg_purges&&!first[0]&&(uint64_t)XD_RET_W(0)==gen);cases++;
  reset();xd_active=0;TranslationBlock inactive={.pc=0x1000,.page0=0x1000,.xd_ret=0xFE,.tc={code}};gen=(uint64_t)XD_TCG_W(0);

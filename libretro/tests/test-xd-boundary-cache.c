@@ -97,10 +97,12 @@ static int policy_tests(XDConfig cfg)
     for(unsigned window=8;window<14;window++) {
     policy_target=LOW_BASE+0x9ff2+window;policy_after=policy_target+7;
     policy_target_code=jit+0x2000;policy_ret_code=jit+0x4000;
-    policy_sink_primary=jit+0x6000;uint8_t *sink_entry=jit+0x6200;
+    policy_sink_primary=jit+0x6000;uint8_t *sink_entry=jit+0x6200,*sink_flags=sink_entry-6;
     uint8_t *p=policy_sink_primary;
     policy_rel(&p,0xe8,(void*)(uintptr_t)((uint64_t)cfg.fill.hi<<32|cfg.fill.lo));
-    policy_rel(&p,0xe9,sink_entry);p=sink_entry;
+    policy_rel(&p,0xe9,sink_entry);
+    /* add al, 0x7F; sahf; mov rax, r8: the way in with the flags aside */
+    memcpy(sink_flags,"\x04\x7f\x9e\x4c\x89\xc0",6);p=sink_entry;
     /* Fixture endpoint materializes exactly once, separate from handoffs. */
     *p++=0x49;*p++=0xbb;uint64_t flag=(uintptr_t)&policy_final;memcpy(p,&flag,8);p+=8;
     *p++=0x41;*p++=0xc7;*p++=0x03;put32(&p,1);
@@ -132,9 +134,9 @@ static int policy_tests(XDConfig cfg)
             assert(n==m&&x.out_len==y.out_len&&!memcmp(a,b,x.out_len));identity++;
         }
         memset(ret_words,0,sizeof(ret_words));ret_table[0]=(uint64_t)7<<32;
-        policy_cache(policy_target,callee.out+callee.n_entry,hit?7:6);
-        policy_cache(policy_after,policy_return?retb.out+retb.n_entry:sink_entry,7);
-        if(policy_return)policy_cache(policy_return,sink_entry,7);
+        policy_cache(policy_target,callee.out+callee.n_entry+XD_FLAGS_SIZE,hit?7:6);
+        policy_cache(policy_after,policy_return?retb.out+retb.n_entry+XD_FLAGS_SIZE:sink_flags,7);
+        if(policy_return)policy_cache(policy_return,sink_flags,7);
         State32 initial={0},*s=(void*)(uintptr_t)STATE;
         for(unsigned r=0;r<8;r++)initial.regs[r]=rnd();
         initial.regs[0]=0;initial.regs[4]=STACK_TOP-0x100;

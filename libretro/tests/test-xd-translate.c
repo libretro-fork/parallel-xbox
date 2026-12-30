@@ -989,7 +989,11 @@ int main(int argc, char **argv)
             fprintf(stderr, "FAIL: the thunks are larger than XD_THUNKS_SIZE\n");
             return 1;
         }
-        /* mov dword [r14 + eip], PAD_TAKEN; call spill; jmp xd_test_ret0 */
+        /* A block's third way in: the flags and RAX are aside.
+         * add al, 0x7F; sahf; mov rax, r8;
+         * mov dword [r14 + eip], PAD_TAKEN; call spill; jmp xd_test_ret0 */
+        *p++ = 0x04; *p++ = 0x7F; *p++ = 0x9E;
+        *p++ = 0x4C; *p++ = 0x89; *p++ = 0xC0;
         *p++ = 0x41; *p++ = 0xC7; *p++ = 0x46; *p++ = offsetof(Env, eip);
         put32(&p, PAD_TAKEN);
         *p++ = 0xE8;

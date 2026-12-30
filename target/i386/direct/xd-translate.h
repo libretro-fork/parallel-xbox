@@ -39,6 +39,10 @@
  * worth taking up to an instruction the translator does not take */
 #define XD_FP_PART 3
 
+/* A block's third way in is this far past its second (XDBlock.n_entry):
+ * with the guest's flags and RAX put aside already (e_flags_save) */
+#define XD_FLAGS_SIZE 7
+
 /* The thunks' code is at most this */
 #define XD_THUNKS_SIZE 2048
 
@@ -86,7 +90,7 @@ typedef struct XDFpArea {
 /* ret_ids there are at most */
 #define XD_RET_IDS 64
 #define XD_RET_INDEX(pc, id, bits) \
-    ((((pc) ^ ((pc) >> (bits))) ^ ((unsigned)(id) * XD_RET_MIX)) & \
+    ((((((pc) ^ ((pc) >> (bits))) >> 2) ^ ((unsigned)(id) * XD_RET_MIX))) & \
      ((1u << (bits)) - 1))
 
 /* Guest register n's host register */
@@ -167,7 +171,7 @@ typedef struct XDConfig {
                             is not the block's to run, the guest's state
                             is the CPU state's; it does not come back */
     /* The blocks entered by a computed jump: 1 << ret_cache_bits pairs of
-     * 64-bit words, a key and the address of that block's second way in;
+     * 64-bit words, a key and the address of that block's third way in;
      * then as many for the caller's other blocks (entered once the
      * guest's state is spilled), a key and the address of the code.
      * A key is the guest address, with the high half of a 64-bit word
@@ -176,7 +180,9 @@ typedef struct XDConfig {
      * forgets all of that half. A block's pair is the one
      * XD_RET_INDEX gives for its address and ret_id: functions are
      * aligned and a game's sections far apart, so the address's low bits
-     * alone put many of them in each other's place. */
+     * alone put many of them in each other's place. The lowest two do not
+     * count: returns to places near each other then share the host's
+     * cache lines. */
     XDAddr ret_cache;
     int ret_cache_bits;
     /* xd_emit_thunks()'s */

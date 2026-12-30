@@ -2223,10 +2223,10 @@ static void e_leave(XDEmit *e, XDLeave *lv, int *nlv, int *slot,
     }
 }
 
-/* shl r9d, 4 of the address in src's (R10D or EAX) index in the table of
+/* Four times the address in src's (R10D or EAX) index in the table of
  * blocks entered by computed jumps (XD_RET_INDEX):
- * mov r9d, src; shr r9d, bits; xor r9d, src; xor r9d, mix; and r9d, mask;
- * shl r9d, 4 */
+ * mov r9d, src; shr r9d, bits; xor r9d, src; xor r9d, mix * 4;
+ * and r9d, mask * 4 */
 static void e_ret_index(XDEmit *e, int src_r10)
 {
     unsigned int mix = (unsigned int)e->b->ret_id * XD_RET_MIX;
@@ -2245,21 +2245,17 @@ static void e_ret_index(XDEmit *e, int src_r10)
         e8(e, 0x41);
         e8(e, 0x81);
         e8(e, 0xF1);
-        e32(e, mix);
+        e32(e, mix << 2);
     }
     e8(e, 0x41);
     e8(e, 0x81);
     e8(e, 0xE1);
-    e32(e, (1u << e->cfg->ret_cache_bits) - 1);
-    e8(e, 0x41);
-    e8(e, 0xC1);
-    e8(e, 0xE1);
-    e8(e, 0x04);
+    e32(e, ((1u << e->cfg->ret_cache_bits) - 1) << 2);
 }
 
 /* Leaves for the block at the address in R10D: its code from the table of
  * blocks entered this way, else by the lookup, which enters it there. The
- * flags are the guest's throughout. */
+ * flags are the guest's, or put aside for the block found. */
 static int e_leave_r10(XDEmit *e)
 {
     unsigned int miss;
@@ -2269,13 +2265,14 @@ static int e_leave_r10(XDEmit *e)
     }
     e_flags_save(e);
     e_ret_index(e, 1);
-    /* mov r11, table; add r9, r11 */
+    /* mov r11, table; lea r9, [r11 + r9 * 4] */
     e8(e, 0x49);
     e8(e, 0xBB);
     eaddr(e, e->cfg->ret_cache);
-    e8(e, 0x4D);
-    e8(e, 0x01);
-    e8(e, 0xD9);
+    e8(e, 0x4F);
+    e8(e, 0x8D);
+    e8(e, 0x0C);
+    e8(e, 0x8B);
     /* mov r11, [r11 - 8]: the key's high half; or r11, r10;
      * cmp [r9], r11; jne miss */
     e8(e, 0x4D);
@@ -2291,8 +2288,7 @@ static int e_leave_r10(XDEmit *e)
     e8(e, 0x75);
     miss = e->n;
     e8(e, 0);
-    e_flags_restore(e);
-    /* jmp [r9 + 8] */
+    /* jmp [r9 + 8]: the third way in, the flags still aside */
     e8(e, 0x41);
     e8(e, 0xFF);
     e8(e, 0x61);
@@ -2317,7 +2313,7 @@ ask:
 
         e_env_load(e, 0, e->cfg->off_eip);
         e_ret_index(e, 0);
-        /* mov r11, table; lea r9, [r9 + r11 + its half]; mov r11,
+        /* mov r11, table; lea r9, [r11 + r9 * 4 + its half]; mov r11,
          * [r11 - 8]; or r11, rax; cmp [r9], r11; jne miss */
         e8(e, 0x49);
         e8(e, 0xBB);
@@ -2325,7 +2321,7 @@ ask:
         e8(e, 0x4F);
         e8(e, 0x8D);
         e8(e, 0x8C);
-        e8(e, 0x19);
+        e8(e, 0x8B);
         e32(e, 16u << e->cfg->ret_cache_bits);
         e8(e, 0x4D);
         e8(e, 0x8B);
@@ -2791,17 +2787,16 @@ int xd_translate(const XDConfig *cfg, XDBlock *b)
      * the block's instructions come off, and a negative count or a
      * request leaves before any of them ran. The guest's flags are put
      * aside for it: leaving, they are the guest's state; staying, they
-     * are put back unless the block sets them before it needs them. */
+     * are put back unless the block sets them before it needs them. From
+     * another block's computed jump: after that, which it did itself. */
     b->n_entry = (int)e->n;
-    if (b->use_budget || b->irq_check || quiet_check || has_fp) {
-        e_flags_save(e);
-    }
+    e_flags_save(e);    /* XD_FLAGS_SIZE bytes: the third way in */
     if (b->use_budget) {
         /* sub r15d, n; js leave */
         e8(e, 0x41);
-        e8(e, 0x81);
+        e8(e, 0x83);
         e8(e, 0xEF);
-        e32(e, (unsigned int)n);
+        e8(e, (unsigned int)n);
         e8(e, 0x0F);
         e8(e, 0x88);
         fix_budget[nfb++] = e->n;
@@ -2856,15 +2851,13 @@ int xd_translate(const XDConfig *cfg, XDBlock *b)
         fix_quiet = e->n;
         e32(e, 0);
     }
-    if (b->use_budget || b->irq_check || quiet_check || has_fp) {
-        if (flags_live) {
-            e_flags_restore(e);
-        } else {
-            /* mov rax, r8: the block sets the flags before it needs them */
-            e8(e, 0x4C);
-            e8(e, 0x89);
-            e8(e, 0xC0);
-        }
+    if (flags_live) {
+        e_flags_restore(e);
+    } else {
+        /* mov rax, r8: the block sets the flags before it needs them */
+        e8(e, 0x4C);
+        e8(e, 0x89);
+        e8(e, 0xC0);
     }
 
     for (i = 0; i < n; i++) {

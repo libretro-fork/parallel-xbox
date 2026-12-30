@@ -117,7 +117,12 @@ flags the block was made for - the processor mode, the FPU's
 lazy-switching bits and precision) and jumps to its code; failing that,
 once the registers are stored, in a second table of the recompiler's
 blocks entered from direct ones; failing that it asks the recompiler's
-lookup, which fills them in. A block's place in the table is told from
+lookup, which fills them in. The jump puts the guest's flags aside to
+compare, and so does every block to count its instructions: a block entered
+from the table is entered past that, with the flags still aside. The lowest
+two bits of an address do not choose its place, so that returns to places
+near each other share the host's cache lines. A block's place
+in the table is told from
 all of its address (functions are aligned and a game's sections far
 apart: by the low bits alone they kept taking each other's place), and
 the table lasts: an invalidated block takes its own entry with it, and a
