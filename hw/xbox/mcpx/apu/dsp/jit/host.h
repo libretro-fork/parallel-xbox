@@ -50,7 +50,7 @@ enum HCond {
     HC_B, HC_AE, HC_A, HC_BE,       /* unsigned below, above or equal ... */
     HC_L, HC_GE, HC_G, HC_LE,       /* signed */
     HC_S, HC_NS,                    /* negative */
-    HC_O,                           /* signed overflow */
+    HC_NO,                          /* no signed overflow */
     HC_CARRY,                       /* an add carried out */
     HC_BORROW,                      /* a sub borrowed */
 };

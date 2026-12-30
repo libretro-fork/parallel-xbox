@@ -37,7 +37,7 @@ static const uint8_t hcc_x86[] = {
     [HC_B] = CC_B, [HC_AE] = CC_AE, [HC_A] = CC_A, [HC_BE] = CC_BE,
     [HC_L] = CC_L, [HC_GE] = CC_GE, [HC_G] = CC_G, [HC_LE] = CC_LE,
     [HC_S] = CC_S, [HC_NS] = CC_NS,
-    [HC_O] = CC_O,
+    [HC_NO] = CC_NO,
     [HC_CARRY] = CC_B, [HC_BORROW] = CC_B,
 };
 #define XCC(c) (hcc_x86[c])

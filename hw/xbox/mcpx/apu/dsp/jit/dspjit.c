@@ -123,6 +123,10 @@ typedef struct DspJitModeCache {
     DspJitPublication published[4];
 } DspJitModeCache;
 
+/* bits 45 to 55 in the widest case, scaled up; in the others the top ones
+ * are copies of bit 55 */
+#define EUN_BITS 11
+
 struct DspJit {
     dsp_core_t *core;
     bool run_until_halt;
@@ -149,6 +153,8 @@ struct DspJit {
     uint64_t coverage_words; /* touched coverage words, conservative until flush */
     uint64_t covered[(DSP_PRAM_SIZE + 63) / 64];
     struct Tr *tr;      /* the translator's state, made once */
+    /* SR's E, U and N by a value's bits from the one below E's lowest up */
+    uint32_t eun[1 << EUN_BITS];
 };
 
 #ifdef DSPJIT_TEST
@@ -366,6 +372,7 @@ struct Tr {
     int nstubs;
     const void *leave;  /* the way out of the code (DspJit's) */
     const bool *run_until_halt;
+    const uint32_t *eun;    /* DspJit's */
     dspjit_block_fn *table; /* the blocks for the block's scaling/loop mode */
     dspjit_block_fn *loop_table; /* same scaling mode, LF set */
 };
@@ -1123,29 +1130,27 @@ static void emit_eunz(Tr *t, int res, int sr)
     h_setcc(e, HC_EQ, T0);
     h_shl_ri(e, 0, T0, DSP_SR_Z);
     h_or_rr(e, 0, sr, T0);
-    /* N: bit 55 */
-    h_mov_rr(e, 1, T0, res);
-    h_shr_ri(e, 1, T0, 55 - DSP_SR_N);
-    h_and_ri(e, 0, T0, SR_N);
-    h_or_rr(e, 0, sr, T0);
-    /* E */
-    h_mov_rr(e, 1, T0, res);
-    h_sar_ri(e, 1, T0, b);
-    h_add_ri(e, 1, T0, 1);
-    h_cmp_ri(e, 1, T0, 1);
-    h_setcc(e, HC_A, T0);
-    h_shl_ri(e, 0, T0, DSP_SR_E);
-    h_or_rr(e, 0, sr, T0);
-    /* U */
+    /* the others, bit 55 for N, are the bits' from b - 1 up (eun_fill) */
     h_mov_rr(e, 1, T0, res);
     h_shr_ri(e, 1, T0, b - 1);
-    h_mov_rr(e, 0, T2, T0);
-    h_shr_ri(e, 0, T2, 1);
-    h_xor_rr(e, 0, T0, T2);
-    h_not(e, 0, T0);
-    h_and_ri(e, 0, T0, 1);
-    h_shl_ri(e, 0, T0, DSP_SR_U);
+    h_and_ri(e, 0, T0, (1 << EUN_BITS) - 1);
+    h_mov_ri(e, T2, (uintptr_t)t->eun);
+    h_ld32_idx4(e, T0, T2, T0, 0);
     h_or_rr(e, 0, sr, T0);
+}
+
+static void eun_fill(uint32_t eun[1 << EUN_BITS])
+{
+    uint32_t i;
+
+    for (i = 0; i < 1 << EUN_BITS; i++) {
+        uint32_t above = i >> 1;    /* what E goes by */
+
+        eun[i] = (above != 0 && above != (1 << (EUN_BITS - 1)) - 1 ?
+                      1u << DSP_SR_E : 0) |
+                 (((i ^ above) & 1) ? 0 : 1u << DSP_SR_U) |
+                 (i >> (EUN_BITS - 1) ? SR_N : 0);
+    }
 }
 
 /* E, U, N, Z computed from the accumulator they are owed to, into SR
@@ -1211,6 +1216,8 @@ static void emit_sext56(Emitter *e, int res)
  * 56-bit add's. Uses rax, rdx. */
 static void emit_addsub56(Emitter *e, int dst, int src, bool sub)
 {
+    size_t fits;
+
     h_mov_rr(e, 1, T3, dst);
     h_shl_ri(e, 1, T3, 8);
     h_mov_rr(e, 1, T4, src);
@@ -1221,12 +1228,11 @@ static void emit_addsub56(Emitter *e, int dst, int src, bool sub)
         h_add_rr(e, 1, T3, T4);
     }
     h_setcc(e, sub ? HC_BORROW : HC_CARRY, T4);
-    h_setcc(e, HC_O, T2);
+    /* (a setcc leaves the flags) hardly any sound overflows 56 bits */
+    fits = h_jcc(e, HC_NO);
+    h_or_ri(e, 0, T4, 1 << DSP_SR_V | 1 << DSP_SR_L);
+    h_patch(e, fits, e->len);
     h_sar_ri(e, 1, T3, 8);
-    h_shl_ri(e, 0, T2, DSP_SR_V);
-    h_or_rr(e, 0, T4, T2);
-    h_shl_ri(e, 0, T2, DSP_SR_L - DSP_SR_V);
-    h_or_rr(e, 0, T4, T2);
 }
 
 /* dsp_rnd56 in the block's scaling mode, on res; uses rax */
@@ -4719,6 +4725,7 @@ static void translate_begin(DspJit *jit, int mode)
     t->lazy_acc = -1;
     t->leave = jit->leave;
     t->run_until_halt = &jit->run_until_halt;
+    t->eun = jit->eun;
     t->table = jit->blocks[mode];
     t->loop_table = jit->blocks[(mode & 3) | 4];
     /* the cache writable to this thread until translate_end (macOS) */
@@ -5132,6 +5139,7 @@ DspJit *dspjit_create(dsp_core_t *core)
     /* Eligibility can reject REP/interrupt code before translate_begin.
      * Dispatch must see a defined, non-overflowing emitter in that case. */
     emit_init(&jit->tr->e, NULL, 0);
+    eun_fill(jit->eun);
     emit_trampolines(jit);
 #endif
     return jit;

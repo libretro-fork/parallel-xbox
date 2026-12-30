@@ -80,7 +80,7 @@ static void walk(void *opaque,uint32_t address,size_t len,bool output,dsp_dma_ru
  CHECK(opaque==&m && output==m.output && address<=sizeof(m.host) && len<=sizeof(m.host)-address);
  unsigned chunk=0;
  while(len) {
-  size_t bound=(1+chunk%3)*(byte_fragments?1:m.width);chunk++;
+  size_t bound=(1+chunk%4)*(byte_fragments?1:m.width);chunk++;
   size_t n=MIN(len,bound);
   m.in_run=true;fn(user,m.host+address,n);m.in_run=false;
   address+=n;len-=n;
@@ -242,15 +242,15 @@ static void msb_lanes(void)
 }
 static void overlapping_lends(void)
 {
- static const int steps[]={-1,0,2};
- for(unsigned step=0;step<3;step++)for(unsigned direct=0;direct<2;direct++)
- for(unsigned output=0;output<2;output++)for(unsigned requested=1;requested<=8;requested*=2)for(unsigned offset=0;offset<2;offset++) {
+ static const int steps[]={-1,0,1,2};
+ for(unsigned step=0;step<4;step++)for(unsigned direct=0;direct<2;direct++)
+ for(unsigned output=0;output<2;output++)for(unsigned requested=1;requested<=8;requested*=2)for(unsigned offset=0;offset<12;offset++) {
   bool msb=requested==8;unsigned width=msb?4:requested;
   memset(&m,0,sizeof(m));
   for(unsigned i=0;i<6144;i++)m.memory[0][i]=((i*0x10307u+7)&0xffffff)|(msb?0xa5000000:0);
   memcpy(m.expected,m.memory,sizeof(m.memory));
   m.dma=(DSPDMAState){.mem_opaque=&m,.mem_read=read_word,.mem_write=write_word};
-  int stride=steps[step];uint32_t low=stride<0?0x1fd:0x200,span=stride<0?4:stride==0?1:7;
+  int stride=steps[step];uint32_t low=stride<0?0x1fd:0x200,span=stride<0?4:stride==0?1:stride*3+1;
   DmaTransfer t={.s=&m.dma,.item_size=width,.item_mask=0xffffff,.to_host=output,
    .step=stride,.flat_addr=0x200,.borrow_base=low,.borrow_words=span,
    .mem=direct?m.memory[0]+low:NULL};

@@ -398,26 +398,80 @@ static void dma_strided_run(void *user, uint8_t *host, size_t bytes)
     }
 }
 
+/* Format 2 between the host and DSP words in place: item by item in order,
+ * for the two may overlap, or two at a time where they do not */
+static void dma_msb_lent(DmaTransfer *t, uint8_t *host, size_t items)
+{
+    uint32_t channel = t->interleave ? t->n % t->channels : 0;
+    int64_t first = t->interleave ? t->n / t->channels :
+                                    (int64_t)t->n * t->step;
+    int64_t at = (int64_t)t->flat_addr - t->borrow_base;
+    int64_t index = at + first + (int64_t)channel * t->step;
+    size_t i = 0;
+
+    t->n += items;
+    if (!t->interleave && t->step == 1) {
+        uint32_t *mem = t->mem + index;
+        uintptr_t a = (uintptr_t)host, b = (uintptr_t)mem;
+
+        assert(index >= 0 && index + (int64_t)items <= t->borrow_words);
+        if (a >= b ? a - b >= items * 4 : b - a >= items * 4) {
+            for (; i + 2 <= items; i += 2) {
+                uint64_t two;
+                if (t->to_host) {
+                    memcpy(&two, mem + i, 8);
+                    two = (two << 8) & UINT64_C(0xffffff00ffffff00);
+                    memcpy(host + i * 4, &two, 8);
+                } else {
+                    memcpy(&two, host + i * 4, 8);
+                    two = (two >> 8) & UINT64_C(0x00ffffff00ffffff);
+                    memcpy(mem + i, &two, 8);
+                }
+            }
+            index += (int64_t)i;
+        }
+    }
+    for (; i < items; i++) {
+        uint32_t value;
+
+        assert(index >= 0 && index < t->borrow_words);
+        if (t->to_host) {
+            value = t->mem[index] << 8;
+            memcpy(host + i * 4, &value, 4);
+        } else {
+            memcpy(&value, host + i * 4, 4);
+            t->mem[index] = value >> 8;
+        }
+        index += t->step;
+        if (t->interleave && ++channel == t->channels) {
+            channel = 0;
+            index = at + ++first;
+        }
+    }
+}
+
 /* Format 2 aligns the 24-bit word above a padding byte. Keep the whole item
  * in a scalar before publishing, including when host and DSP lends overlap. */
 static void dma_msb_run(void *user, uint8_t *host, size_t bytes)
 {
     DmaTransfer *t = user;
     assert(bytes % 4 == 0);
+    if (t->mem) {
+        dma_msb_lent(t, host, bytes / 4);
+        return;
+    }
     for (size_t i = 0; i < bytes / 4; i++) {
         uint32_t n = t->n++;
         int64_t delta = t->interleave ?
             (int64_t)(n / t->channels) + (int64_t)(n % t->channels) * t->step :
             (int64_t)n * t->step;
         uint32_t addr = t->flat_addr + (uint32_t)delta;
-        uint32_t index = addr - t->borrow_base;
         int space = 0;
         uint32_t offset = 0;
-        assert(!t->mem || index < t->borrow_words);
-        bool mapped = !t->mem && dma_map_span(addr, 1, &space, &offset);
+        bool mapped = dma_map_span(addr, 1, &space, &offset);
         uint8_t *slot = host + i * 4;
         if (t->to_host) {
-            uint32_t value = t->mem ? t->mem[index] : mapped ?
+            uint32_t value = mapped ?
                 t->s->mem_read(t->s->mem_opaque, space, offset) : 0;
             slot[0] = 0;
             slot[1] = value;
@@ -426,8 +480,7 @@ static void dma_msb_run(void *user, uint8_t *host, size_t bytes)
         } else {
             uint32_t value = (uint32_t)slot[1] | (uint32_t)slot[2] << 8 |
                              (uint32_t)slot[3] << 16;
-            if (t->mem) t->mem[index] = value;
-            else if (mapped) t->s->mem_write(t->s->mem_opaque, space, offset, value);
+            if (mapped) t->s->mem_write(t->s->mem_opaque, space, offset, value);
         }
     }
 }

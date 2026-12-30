@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Audio processor (DSP JIT): flags take less work after each of the DSP's operations: whether a sum overflowed is looked at once, by a jump that is nearly always taken, and three of the four flags of a result come out of a table. And the sound program's transfers of 24-bit samples to and from the console's memory go two at a time, without a division each. The DSPs take 9 to 10% less processor time in a Dead or Alive 3 fight, which is about 2% of the emulation thread's. The same changes apply on ARM64.
+- Tests: the DSP transfers' test splits an interleaved transfer in the middle of a row too, and has the two sides overlap at each offset; it did neither.
 - Vulkan: the core no longer aborts when a frame uses up the buffer its shader values go into (16 MB), or 4096 sets of textures, before it is submitted. The frame goes on in a new submission, as it was meant to, but its next draw took its textures from a set of the old one. A scene twice as heavy as a Dead or Alive 3 fight could get there.
 - Vulkan: draws that go back to textures the frame had before use the set of them written then: half as many sets are written in a Dead or Alive 3 fight. And a draw whose vertices the GPU can read as they are finds that out in half the time. With the next change the GPU thread works about 5% less there.
 - All renderers: the GPU thread reads the game's command buffer with fewer steps for each word.

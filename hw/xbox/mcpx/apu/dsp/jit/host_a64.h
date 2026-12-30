@@ -34,7 +34,7 @@ static const uint8_t hcc_a64[] = {
     [HC_B] = 3, [HC_AE] = 2, [HC_A] = 8, [HC_BE] = 9,
     [HC_L] = 11, [HC_GE] = 10, [HC_G] = 12, [HC_LE] = 13,
     [HC_S] = 4, [HC_NS] = 5,
-    [HC_O] = 6,
+    [HC_NO] = 7,
     [HC_CARRY] = 2, [HC_BORROW] = 3,
 };
 #define ACC(c) (hcc_a64[c])
