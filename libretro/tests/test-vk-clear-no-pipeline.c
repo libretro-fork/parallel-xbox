@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -22,7 +23,7 @@ typedef struct {
     unsigned clear_parameter;
     bool framebuffer_dirty,pipeline_binding_changed,in_command_buffer,in_render_pass,in_draw;
     bool host_query_reset,query_in_flight,new_query_needed,cost_recording,dyn_vertex_input;
-    struct { bool valid; float line_width; } dyn_last;
+    struct { bool valid;float line_width;bool line_width_known;VkPipeline pipeline;VkExtent2D viewport;VkRect2D scissor; } dyn_last;
     struct { bool valid; } vi_last;
     struct { bool enabled,draw,rendering,clear_draw; VkShaderEXT clear_vertex,clear_fragment; } shader_objects;
 } PGRAPHVkState;

@@ -630,6 +630,11 @@ whole array or block, the modules in `data/spv-dxbc` against a plain walk of
 theirs, and 27,000 modules cut short or changed at random. `run.sh` and the
 workflow build it.
 
+`python libretro/tests/test-vk-draw-binds.py . gcc` runs the Vulkan renderer's
+own binds of vertex buffers, indices, descriptor sets and push constants over
+400,000 draws of any order, new command buffers and compute passes between
+them: each draw has what it needs, and the same draw again binds nothing.
+
 `python libretro/tests/test-uniform-stage-uploads.py . gcc` exercises the
 production Vulkan uniform tracker, upload planning and descriptor-reuse
 decision against bounded upload storage. It checks independent stages,

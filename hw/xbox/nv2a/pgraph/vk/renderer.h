@@ -632,14 +632,34 @@ typedef struct PGRAPHVkState {
         unsigned state_hash_n;
     } pump;
 
-    /* Last emitted dynamic state, to skip redundant vkCmdSet*. */
+    /* What draws have set in this command buffer, so that each command goes
+     * out only when its own value changes. A bind of another draw's pipeline
+     * leaves it be: they all have the same dynamic states, but for the line
+     * width. Not valid: nothing of it is known (a clear's pipeline has static
+     * states, shader objects others). */
     struct {
         bool valid;
         uint32_t blend, blendcolor, control_0, setupraster;
         uint32_t control_1, control_2, topology;
-        float line_width;
         float margin, margin_slope;
+        VkPipeline pipeline;
+        VkExtent2D viewport;
+        VkRect2D scissor;
+        bool line_width_known;
+        float line_width;
     } dyn_last;
+    /* The same for what draws bind and push; no clear touches these. */
+    struct {
+        VkBuffer index;
+        VkIndexType index_type;
+        VkPipelineLayout sets_layout, push_layout;
+        VkDescriptorSet set;
+        uint32_t offsets[3];
+        unsigned vertex_n, push_n;
+        VkBuffer vertex[NV2A_VERTEXSHADER_ATTRIBUTES];
+        VkDeviceSize vertex_at[NV2A_VERTEXSHADER_ATTRIBUTES];
+        float push[NV2A_VERTEXSHADER_ATTRIBUTES][4];
+    } bound;
     /* Vertex input last set in this command buffer: vkCmdSetVertexInputEXT
      * rebuilds fetch state on some drivers (MEASURED on AMD Windows). */
     struct {

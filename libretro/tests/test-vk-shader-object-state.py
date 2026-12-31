@@ -48,7 +48,7 @@ def wiring(text):
     assert dynamic.count('r->dyn_cull_front || r->shader_objects.draw')==2
     assert dynamic.count('r->dyn_blend || r->shader_objects.draw')==1
     for call in ['vkCmdSetDepthWriteEnableEXT(','vkCmdSetDepthCompareOpEXT(','vkCmdSetColorBlendEquationEXT(','vkCmdSetStencilOpEXT(']:assert call in dynamic
-    assert '!r->shader_objects.draw || r->shader_objects.features.depthBounds' in dynamic
+    assert re.search(r'!r->shader_objects.draw \|\|\s+r->shader_objects.features.depthBounds',dynamic)
     vi=function(text,'emit_dynamic_vertex_input');assert 'pgraph_vk_ready_vertex_input(pg);' in vi
 wiring(draw)
 recording_recheck = re.search(r'pgraph_vk_ensure_command_buffer\(pg\);\n    if \([^\n]*r->framebuffer == VK_NULL_HANDLE\)', function(draw, 'begin_pre_draw'))[0]
@@ -60,7 +60,7 @@ wiring_controls=[
  ('descriptor rotation leaves command buffer absent',recording_recheck,recording_recheck.replace('pgraph_vk_ensure_command_buffer(pg);','/* omitted recording recheck */'),False),
  ('draw blend state gated by ordinary capability','r->dyn_blend || r->shader_objects.draw','r->dyn_blend',False),
  ('draw depth state gated by ordinary capability','r->dyn_cull_front || r->shader_objects.draw','r->dyn_cull_front',False),
- ('unsupported depthBounds command','!r->shader_objects.draw || r->shader_objects.features.depthBounds','true',False),
+ ('unsupported depthBounds command','!r->shader_objects.draw ||\n                    r->shader_objects.features.depthBounds','true',False),
 ]
 for label,before,after,prefix in wiring_controls:
     target=function(draw,'create_pipeline') if prefix else draw;assert before in target,label
@@ -124,14 +124,19 @@ dynamic=function(draw,'emit_dynamic_state');write=function(draw,'color_write_mas
 dynamic_controls=[
  ('SO ignores blend when EDS flags false','r->dyn_blend || r->shader_objects.draw','r->dyn_blend'),
  ('SO ignores depth/cull when EDS flags false','r->dyn_cull_front || r->shader_objects.draw','r->dyn_cull_front'),
- ('mandatory depth write omitted','vkCmdSetDepthWriteEnableEXT(\n            cmd, !!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));','(void)vkCmdSetDepthWriteEnableEXT;'),
+ ('mandatory depth write omitted','vkCmdSetDepthWriteEnableEXT(\n                cmd, !!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));','(void)vkCmdSetDepthWriteEnableEXT;'),
  ('mandatory blend equation omitted','vkCmdSetColorBlendEquationEXT(cmd, 0, 1, &eq);','(void)vkCmdSetColorBlendEquationEXT; (void)eq;'),
- ('disabled feature gets depth-bounds command','!r->shader_objects.draw || r->shader_objects.features.depthBounds','true'),
- ('stencil pass and depth-fail swapped','pgraph_stencil_op_vk_map[zpass],\n                                 pgraph_stencil_op_vk_map[zfail]','pgraph_stencil_op_vk_map[zfail],\n                                 pgraph_stencil_op_vk_map[zpass]'),
- ('force fails to restore state after PSO','if (!force && r->dyn_last.valid','if ((force || !force) && r->dyn_last.valid'),
+ ('disabled feature gets depth-bounds command','!r->shader_objects.draw ||\n                    r->shader_objects.features.depthBounds','true'),
+ ('stencil pass and depth-fail swapped','pgraph_stencil_op_vk_map[zpass],\n                                     pgraph_stencil_op_vk_map[zfail]','pgraph_stencil_op_vk_map[zfail],\n                                     pgraph_stencil_op_vk_map[zpass]'),
+ ('force fails to restore state after PSO','bool all = force || !r->dyn_last.valid;','bool all = !r->dyn_last.valid; (void)force;'),
  ('utility clear does not invalidate state','r->dyn_last.valid = false;','/* utility cache remains valid */'),
  ('depth margin omitted','vkCmdSetDepthBias(cmd, margin, 0.0f, margin_slope);','(void)vkCmdSetDepthBias;'),
  ('cached SO draw ignores a changed offset','r->dyn_last.margin_slope == margin_slope','true'),
+ ('what changed is looked for in the wrong bits','new_0 & NV_PGRAPH_CONTROL_0_ZFUNC','new_1 & NV_PGRAPH_CONTROL_0_ZFUNC'),
+ ('stencil function kept when the test goes on','(new_1 & (NV_PGRAPH_CONTROL_1_STENCIL_TEST_ENABLE |','(new_1 & (0u |'),
+ ('motion target ignores a changed blend','(new_blend & (function | NV_PGRAPH_BLEND_EN))','false'),
+ ('winding never set again','new_raster & NV_PGRAPH_SETUPRASTER_FRONTFACE','all'),
+ ('each draw sets it all','bool all = force || !r->dyn_last.valid;','bool all = true; (void)force;'),
  ('cached SO draw ignores changed registers','r->dyn_last.control_0 == control_0','true'),
 ]
 with tempfile.TemporaryDirectory(prefix='vk-so-dynamic-') as tmp:

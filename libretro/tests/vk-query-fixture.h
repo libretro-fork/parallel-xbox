@@ -18,7 +18,7 @@ typedef struct {
     bool query_in_flight,query_in_render_pass,new_query_needed;
     int num_queries_in_flight,max_queries_in_flight;
     PipelineBinding *pipeline_binding;bool pipeline_binding_changed,dyn_vertex_input;
-    struct {bool valid;float line_width;} dyn_last;
+    struct {bool valid;float line_width;bool line_width_known;VkPipeline pipeline;VkExtent2D viewport;VkRect2D scissor;} dyn_last;
     struct {bool valid;} vi_last;
     void *color_binding;unsigned clear_parameter;
     bool cost_recording,cost_recording_samples,cost_pools_reset,cost_pending_samples;
@@ -46,7 +46,7 @@ static void xemu_cost_draw_begin(NV2AState *d,int *ops) {
 static void pgraph_apply_scaling_factor(PGRAPHState *pg,unsigned *w,unsigned *h) {*w*=pg->surface_scale_factor;*h*=pg->surface_scale_factor;}
 static void pgraph_apply_anti_aliasing_factor(PGRAPHState *pg,unsigned *w,unsigned *h) {}
 static float clamp_line_width_to_device_limits(PGRAPHState *pg,float width) {return width;}
-static void emit_dynamic_state(PGRAPHState *pg,bool force) {}
+static void emit_dynamic_state(PGRAPHState *pg,bool force) {pg->vk_renderer_state->dyn_last.valid=!pg->clearing;}
 static void emit_dynamic_vertex_input(PGRAPHState *pg) {}
 static void bind_descriptor_sets(PGRAPHState *pg) {}
 static void push_vertex_attr_values(PGRAPHState *pg) {}

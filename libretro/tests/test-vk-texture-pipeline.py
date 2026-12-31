@@ -73,8 +73,14 @@ with tempfile.TemporaryDirectory(prefix='vk-texture-pipeline-') as tmp:
     command = [cc, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(root), '-I'+str(root/'deps/vulkan-headers'), str(src), '-o', str(exe)]
     run(transport)
     for label, before, after in [
-        ('lost-new-pass-bind', 'must_bind_pipeline = true;', 'must_bind_pipeline = false;'),
-        ('sticky-command-bind', 'bool must_bind_pipeline = r->pipeline_binding_changed;', 'bool must_bind_pipeline = true;')]:
+        ('lost-new-pass-look', 'must_bind_pipeline = true;', 'must_bind_pipeline = false;'),
+        ('lost-reselection', 'bool must_bind_pipeline = r->pipeline_binding_changed;', 'bool must_bind_pipeline = false;'),
+        ('same-pipeline-again', 'if (!known || r->dyn_last.pipeline != pipeline)', 'if (true)'),
+        ('new-recording-has-pipeline', 'if (!known || r->dyn_last.pipeline != pipeline)', 'if (r->dyn_last.pipeline != pipeline)'),
+        ('new-recording-has-viewport', 'if (!known || r->dyn_last.viewport.width', 'if (r->dyn_last.viewport.width'),
+        ('new-recording-has-scissor', 'if (!known ||\n            memcmp(', 'if (memcmp('),
+        ('width-kept-past-another-pipeline', 'if (!known || !r->pipeline_binding->has_dynamic_line_width)', 'if (!known)'),
+        ('use-not-noted', 'r->pipeline_binding->draw_time = pg->draw_time;', '')]:
         assert before in transport
         run(transport.replace(before, after), True)
         print('Required negative rejected:', label)

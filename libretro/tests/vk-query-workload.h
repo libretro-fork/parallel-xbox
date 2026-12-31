@@ -22,7 +22,7 @@ static void workload(NV2AState *d,bool mixed) {
     if(!mixed) {
         assert(r->num_queries_in_flight==237);
         assert(counters[NV2A_PROF_PIPELINE_RENDERPASSES]==(r->host_query_reset?1:237));
-        assert(counters[NV2A_PROF_PIPELINE_BIND]==(r->host_query_reset?1:237));
+        assert(counters[NV2A_PROF_PIPELINE_BIND]==1);
     }
 }
 static void check_results(const uint64_t *results) {

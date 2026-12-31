@@ -119,7 +119,8 @@ typedef struct {
     int framebuffer_cache_n;
     struct XemuVkFramebufferEntry framebuffer_cache[4];
     struct {
-        bool valid; float line_width;
+        bool valid; float line_width; bool line_width_known;
+        VkPipeline pipeline; VkExtent2D viewport; VkRect2D scissor;
     } dyn_last;
     struct { bool valid; } vi_last;
     struct {

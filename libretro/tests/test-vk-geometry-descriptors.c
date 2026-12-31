@@ -41,7 +41,7 @@ typedef struct PGRAPHVkState{
  struct{ShaderModuleInfo zero_uniform;}ready_geometry;
  unsigned device,allocator;VkDescriptorPool descriptor_pool;VkDescriptorSetLayout descriptor_set_layout;VkDescriptorSet descriptor_sets[8];int descriptor_set_index,descriptor_set_base;int descriptor_set_bound;DescriptorSetKey descriptor_keys[PGRAPH_VK_DESCRIPTOR_SETS/PGRAPH_VK_SLOTS];uint16_t descriptor_before[PGRAPH_VK_DESCRIPTOR_SETS/PGRAPH_VK_SLOTS],descriptor_last[PGRAPH_VK_DESCRIPTOR_HASHES];bool in_command_buffer;
  ShaderBinding*shader_binding;PipelineBinding*pipeline_binding;StorageBuffer storage_buffers[4];VkPhysicalDeviceProperties device_props;
- uint8_t gpu[4096];uint64_t uniform_upload_epoch;unsigned uniforms_changed;bool shader_bindings_changed,texture_bindings_changed;
+ uint8_t gpu[4096];struct{VkPipelineLayout sets_layout;VkDescriptorSet set;uint32_t offsets[3];}bound;uint64_t uniform_upload_epoch;unsigned uniforms_changed;bool shader_bindings_changed,texture_bindings_changed;
  VkDeviceSize uniform_buffer_offsets[3],descriptor_uniform_sizes[3];VkBuffer descriptor_uniform_buffer;
  TextureBinding*texture_bindings[4];VkSampler texture_unit_sampler[4];VkCommandBuffer command_buffer;
  unsigned finishes,copies[3];

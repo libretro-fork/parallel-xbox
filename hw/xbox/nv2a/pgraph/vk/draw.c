@@ -2743,6 +2743,15 @@ static void push_vertex_attr_values(PGRAPHState *pg)
     if (num_uniform_attrs > 0) {
         VkPipelineLayout layout = r->shader_objects.draw ?
             create_pipeline_layout(r, &r->shader_binding->state) : r->pipeline_binding->layout;
+        if (r->bound.push_layout == layout &&
+            r->bound.push_n == num_uniform_attrs &&
+            !memcmp(r->bound.push, values,
+                    num_uniform_attrs * sizeof(values[0]))) {
+            return;
+        }
+        r->bound.push_layout = layout;
+        r->bound.push_n = num_uniform_attrs;
+        memcpy(r->bound.push, values, num_uniform_attrs * sizeof(values[0]));
         vkCmdPushConstants(r->command_buffer, layout,
                            VK_SHADER_STAGE_VERTEX_BIT, 0,
                            num_uniform_attrs * 4 * sizeof(float),
@@ -2767,9 +2776,19 @@ static void bind_descriptor_sets(PGRAPHState *pg)
 
     VkPipelineLayout layout = r->shader_objects.draw ?
         create_pipeline_layout(r, &r->shader_binding->state) : r->pipeline_binding->layout;
+    VkDescriptorSet set = r->descriptor_sets[r->descriptor_set_bound];
+    if (!r->has_gs_ubo_binding) {
+        offsets[2] = 0;
+    }
+    if (r->bound.sets_layout == layout && r->bound.set == set &&
+        !memcmp(r->bound.offsets, offsets, sizeof(offsets))) {
+        return;
+    }
+    r->bound.sets_layout = layout;
+    r->bound.set = set;
+    memcpy(r->bound.offsets, offsets, sizeof(offsets));
     vkCmdBindDescriptorSets(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            layout, 0, 1,
-                            &r->descriptor_sets[r->descriptor_set_bound],
+                            layout, 0, 1, &set,
                             r->has_gs_ubo_binding ? 3 : 2, offsets);
 }
 
@@ -3592,6 +3611,7 @@ void pgraph_vk_begin_command_buffer(PGRAPHState *pg)
     r->in_command_buffer = true;
     r->dyn_last.valid = false;
     r->vi_last.valid = false;
+    memset(&r->bound, 0, sizeof(r->bound));
 
     /* Reset, outside any render pass, every cost-segment slot this frame may
      * still use, so segments begin and end inside render passes; the lower
@@ -3607,8 +3627,8 @@ void pgraph_vk_begin_command_buffer(PGRAPHState *pg)
     }
 }
 
-/* Dynamic state is emitted when its registers change, and after every
- * pipeline bind (binding a pipeline with static state undefines it). */
+/* Each dynamic state is emitted when its own part of the registers changes,
+ * and all of them when what the command buffer has is not known. */
 static void emit_dynamic_state(PGRAPHState *pg, bool force)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -3638,7 +3658,8 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
                                     VK_FORMAT_D32_SFLOAT_S8_UINT,
                         &margin, &margin_slope);
 
-    if (!force && r->dyn_last.valid && r->dyn_last.blend == blend &&
+    bool all = force || !r->dyn_last.valid;
+    if (!all && r->dyn_last.blend == blend &&
         r->dyn_last.margin == margin &&
         r->dyn_last.margin_slope == margin_slope &&
         r->dyn_last.blendcolor == blendcolor &&
@@ -3650,34 +3671,63 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
         return;
     }
 
-    float blend_constant[4];
-    pgraph_argb_pack32_to_rgba_float(blendcolor, blend_constant);
-    vkCmdSetBlendConstants(cmd, blend_constant);
-    vkCmdSetDepthBias(cmd, margin, 0.0f, margin_slope);
+    /* the bits that changed: a state looks at its own */
+    uint32_t new_blend = all ? ~0u : blend ^ r->dyn_last.blend;
+    uint32_t new_0 = all ? ~0u : control_0 ^ r->dyn_last.control_0;
+    uint32_t new_1 = all ? ~0u : control_1 ^ r->dyn_last.control_1;
+    uint32_t new_2 = all ? ~0u : control_2 ^ r->dyn_last.control_2;
+    uint32_t new_raster = all ? ~0u : setupraster ^ r->dyn_last.setupraster;
+
+    if (all || r->dyn_last.blendcolor != blendcolor) {
+        float blend_constant[4];
+        pgraph_argb_pack32_to_rgba_float(blendcolor, blend_constant);
+        vkCmdSetBlendConstants(cmd, blend_constant);
+    }
+    if (all || r->dyn_last.margin != margin ||
+        r->dyn_last.margin_slope != margin_slope) {
+        vkCmdSetDepthBias(cmd, margin, 0.0f, margin_slope);
+    }
 
     if (r->dyn_cull_front || r->shader_objects.draw) {
-        VkCullModeFlags cull = VK_CULL_MODE_NONE;
-        if (setupraster & NV_PGRAPH_SETUPRASTER_CULLENABLE) {
-            uint32_t cull_face =
-                GET_MASK(setupraster, NV_PGRAPH_SETUPRASTER_CULLCTRL);
-            assert(cull_face < ARRAY_SIZE(pgraph_cull_face_vk_map));
-            cull = pgraph_cull_face_vk_map[cull_face];
+        if (new_raster & (NV_PGRAPH_SETUPRASTER_CULLENABLE |
+                          NV_PGRAPH_SETUPRASTER_CULLCTRL)) {
+            VkCullModeFlags cull = VK_CULL_MODE_NONE;
+            if (setupraster & NV_PGRAPH_SETUPRASTER_CULLENABLE) {
+                uint32_t cull_face =
+                    GET_MASK(setupraster, NV_PGRAPH_SETUPRASTER_CULLCTRL);
+                assert(cull_face < ARRAY_SIZE(pgraph_cull_face_vk_map));
+                cull = pgraph_cull_face_vk_map[cull_face];
+            }
+            vkCmdSetCullModeEXT(cmd, cull);
         }
-        vkCmdSetCullModeEXT(cmd, cull);
-        vkCmdSetFrontFaceEXT(cmd,
-                             (setupraster & NV_PGRAPH_SETUPRASTER_FRONTFACE) ?
-                                 VK_FRONT_FACE_COUNTER_CLOCKWISE :
-                                 VK_FRONT_FACE_CLOCKWISE);
+        if (new_raster & NV_PGRAPH_SETUPRASTER_FRONTFACE) {
+            vkCmdSetFrontFaceEXT(
+                cmd, (setupraster & NV_PGRAPH_SETUPRASTER_FRONTFACE) ?
+                         VK_FRONT_FACE_COUNTER_CLOCKWISE :
+                         VK_FRONT_FACE_CLOCKWISE);
+        }
     }
 
     if (r->dyn_blend || r->shader_objects.draw) {
+        const uint32_t writes = NV_PGRAPH_CONTROL_0_RED_WRITE_ENABLE |
+                                NV_PGRAPH_CONTROL_0_GREEN_WRITE_ENABLE |
+                                NV_PGRAPH_CONTROL_0_BLUE_WRITE_ENABLE |
+                                NV_PGRAPH_CONTROL_0_ALPHA_WRITE_ENABLE;
+        const uint32_t function = NV_PGRAPH_BLEND_SFACTOR |
+                                  NV_PGRAPH_BLEND_DFACTOR |
+                                  NV_PGRAPH_BLEND_EQN;
         VkColorComponentFlags write_mask = color_write_mask(control_0);
-        vkCmdSetColorWriteMaskEXT(cmd, 0, 1, &write_mask);
 
-        VkBool32 blend_enable = (blend & NV_PGRAPH_BLEND_EN) ? VK_TRUE :
-                                                               VK_FALSE;
-        vkCmdSetColorBlendEnableEXT(cmd, 0, 1, &blend_enable);
-        if (r->motion) {
+        if (new_0 & writes) {
+            vkCmdSetColorWriteMaskEXT(cmd, 0, 1, &write_mask);
+        }
+        if (new_blend & NV_PGRAPH_BLEND_EN) {
+            VkBool32 blend_enable = (blend & NV_PGRAPH_BLEND_EN) ? VK_TRUE :
+                                                                   VK_FALSE;
+            vkCmdSetColorBlendEnableEXT(cmd, 0, 1, &blend_enable);
+        }
+        if (r->motion && ((new_0 & writes) ||
+                          (new_blend & (function | NV_PGRAPH_BLEND_EN)))) {
             /* the motion vectors' target, as pipeline_job_fill has it */
             int how = pgraph_motion_blend(blend, write_mask != 0);
             VkColorComponentFlags mv_mask = how == PGRAPH_MOTION_KEEP ? 0 :
@@ -3687,22 +3737,24 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
             vkCmdSetColorBlendEnableEXT(cmd, 1, 1, &mv_blend);
         }
 
-        uint32_t sfactor = GET_MASK(blend, NV_PGRAPH_BLEND_SFACTOR);
-        uint32_t dfactor = GET_MASK(blend, NV_PGRAPH_BLEND_DFACTOR);
-        uint32_t equation = GET_MASK(blend, NV_PGRAPH_BLEND_EQN);
-        assert(sfactor < ARRAY_SIZE(pgraph_blend_factor_vk_map));
-        assert(dfactor < ARRAY_SIZE(pgraph_blend_factor_vk_map));
-        assert(equation < ARRAY_SIZE(pgraph_blend_equation_vk_map));
-        VkColorBlendEquationEXT eq = {
-            .srcColorBlendFactor = pgraph_blend_factor_vk_map[sfactor],
-            .dstColorBlendFactor = pgraph_blend_factor_vk_map[dfactor],
-            .colorBlendOp = pgraph_blend_equation_vk_map[equation],
-            .srcAlphaBlendFactor = pgraph_blend_factor_vk_map[sfactor],
-            .dstAlphaBlendFactor = pgraph_blend_factor_vk_map[dfactor],
-            .alphaBlendOp = pgraph_blend_equation_vk_map[equation],
-        };
-        vkCmdSetColorBlendEquationEXT(cmd, 0, 1, &eq);
-        if (r->motion) {
+        if (new_blend & function) {
+            uint32_t sfactor = GET_MASK(blend, NV_PGRAPH_BLEND_SFACTOR);
+            uint32_t dfactor = GET_MASK(blend, NV_PGRAPH_BLEND_DFACTOR);
+            uint32_t equation = GET_MASK(blend, NV_PGRAPH_BLEND_EQN);
+            assert(sfactor < ARRAY_SIZE(pgraph_blend_factor_vk_map));
+            assert(dfactor < ARRAY_SIZE(pgraph_blend_factor_vk_map));
+            assert(equation < ARRAY_SIZE(pgraph_blend_equation_vk_map));
+            VkColorBlendEquationEXT eq = {
+                .srcColorBlendFactor = pgraph_blend_factor_vk_map[sfactor],
+                .dstColorBlendFactor = pgraph_blend_factor_vk_map[dfactor],
+                .colorBlendOp = pgraph_blend_equation_vk_map[equation],
+                .srcAlphaBlendFactor = pgraph_blend_factor_vk_map[sfactor],
+                .dstAlphaBlendFactor = pgraph_blend_factor_vk_map[dfactor],
+                .alphaBlendOp = pgraph_blend_equation_vk_map[equation],
+            };
+            vkCmdSetColorBlendEquationEXT(cmd, 0, 1, &eq);
+        }
+        if (all && r->motion) {
             static const VkColorBlendEquationEXT mv_eq = {
                 .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
                 .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
@@ -3716,50 +3768,75 @@ static void emit_dynamic_state(PGRAPHState *pg, bool force)
     }
 
     if (r->dyn_cull_front || r->shader_objects.draw) {
-        bool depth_test = control_0 & NV_PGRAPH_CONTROL_0_ZENABLE;
         bool stencil_test = control_1 & NV_PGRAPH_CONTROL_1_STENCIL_TEST_ENABLE;
-        uint32_t zfunc = GET_MASK(control_0, NV_PGRAPH_CONTROL_0_ZFUNC);
-        assert(zfunc < ARRAY_SIZE(pgraph_depth_func_vk_map));
-        vkCmdSetDepthTestEnableEXT(cmd, depth_test);
-        vkCmdSetDepthWriteEnableEXT(
-            cmd, !!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));
-        vkCmdSetDepthCompareOpEXT(cmd, pgraph_depth_func_vk_map[zfunc]);
-        if (!r->shader_objects.draw || r->shader_objects.features.depthBounds)
-            vkCmdSetDepthBoundsTestEnableEXT(cmd, VK_FALSE);
-        vkCmdSetStencilTestEnableEXT(cmd, stencil_test);
-        if (stencil_test) {
-            uint32_t sfunc =
-                GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_FUNC);
-            uint32_t fail =
-                GET_MASK(control_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_FAIL);
-            uint32_t zfail =
-                GET_MASK(control_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_ZFAIL);
-            uint32_t zpass =
-                GET_MASK(control_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_ZPASS);
-            assert(sfunc < ARRAY_SIZE(pgraph_stencil_func_vk_map));
-            assert(fail < ARRAY_SIZE(pgraph_stencil_op_vk_map));
-            assert(zfail < ARRAY_SIZE(pgraph_stencil_op_vk_map));
-            assert(zpass < ARRAY_SIZE(pgraph_stencil_op_vk_map));
-            vkCmdSetStencilOpEXT(cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
-                                 pgraph_stencil_op_vk_map[fail],
-                                 pgraph_stencil_op_vk_map[zpass],
-                                 pgraph_stencil_op_vk_map[zfail],
-                                 pgraph_stencil_func_vk_map[sfunc]);
-        } else {
-            vkCmdSetStencilOpEXT(cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
-                                 VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP,
-                                 VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);
+
+        if (new_0 & NV_PGRAPH_CONTROL_0_ZENABLE) {
+            vkCmdSetDepthTestEnableEXT(
+                cmd, !!(control_0 & NV_PGRAPH_CONTROL_0_ZENABLE));
         }
-        vkCmdSetStencilCompareMask(
-            cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
-            GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_MASK_READ));
-        vkCmdSetStencilWriteMask(
-            cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
-            GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_MASK_WRITE));
-        vkCmdSetStencilReference(
-            cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
-            GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_REF));
-        vkCmdSetPrimitiveTopologyEXT(cmd, topo);
+        if (new_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE) {
+            vkCmdSetDepthWriteEnableEXT(
+                cmd, !!(control_0 & NV_PGRAPH_CONTROL_0_ZWRITEENABLE));
+        }
+        if (new_0 & NV_PGRAPH_CONTROL_0_ZFUNC) {
+            uint32_t zfunc = GET_MASK(control_0, NV_PGRAPH_CONTROL_0_ZFUNC);
+            assert(zfunc < ARRAY_SIZE(pgraph_depth_func_vk_map));
+            vkCmdSetDepthCompareOpEXT(cmd, pgraph_depth_func_vk_map[zfunc]);
+        }
+        if (all && (!r->shader_objects.draw ||
+                    r->shader_objects.features.depthBounds)) {
+            vkCmdSetDepthBoundsTestEnableEXT(cmd, VK_FALSE);
+        }
+        if (new_1 & NV_PGRAPH_CONTROL_1_STENCIL_TEST_ENABLE) {
+            vkCmdSetStencilTestEnableEXT(cmd, stencil_test);
+        }
+        if ((new_1 & (NV_PGRAPH_CONTROL_1_STENCIL_TEST_ENABLE |
+                      NV_PGRAPH_CONTROL_1_STENCIL_FUNC)) ||
+            (new_2 & (NV_PGRAPH_CONTROL_2_STENCIL_OP_FAIL |
+                      NV_PGRAPH_CONTROL_2_STENCIL_OP_ZFAIL |
+                      NV_PGRAPH_CONTROL_2_STENCIL_OP_ZPASS))) {
+            if (stencil_test) {
+                uint32_t sfunc =
+                    GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_FUNC);
+                uint32_t fail =
+                    GET_MASK(control_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_FAIL);
+                uint32_t zfail =
+                    GET_MASK(control_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_ZFAIL);
+                uint32_t zpass =
+                    GET_MASK(control_2, NV_PGRAPH_CONTROL_2_STENCIL_OP_ZPASS);
+                assert(sfunc < ARRAY_SIZE(pgraph_stencil_func_vk_map));
+                assert(fail < ARRAY_SIZE(pgraph_stencil_op_vk_map));
+                assert(zfail < ARRAY_SIZE(pgraph_stencil_op_vk_map));
+                assert(zpass < ARRAY_SIZE(pgraph_stencil_op_vk_map));
+                vkCmdSetStencilOpEXT(cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
+                                     pgraph_stencil_op_vk_map[fail],
+                                     pgraph_stencil_op_vk_map[zpass],
+                                     pgraph_stencil_op_vk_map[zfail],
+                                     pgraph_stencil_func_vk_map[sfunc]);
+            } else {
+                vkCmdSetStencilOpEXT(cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
+                                     VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP,
+                                     VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);
+            }
+        }
+        if (new_1 & NV_PGRAPH_CONTROL_1_STENCIL_MASK_READ) {
+            vkCmdSetStencilCompareMask(
+                cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
+                GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_MASK_READ));
+        }
+        if (new_1 & NV_PGRAPH_CONTROL_1_STENCIL_MASK_WRITE) {
+            vkCmdSetStencilWriteMask(
+                cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
+                GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_MASK_WRITE));
+        }
+        if (new_1 & NV_PGRAPH_CONTROL_1_STENCIL_REF) {
+            vkCmdSetStencilReference(
+                cmd, VK_STENCIL_FACE_FRONT_AND_BACK,
+                GET_MASK(control_1, NV_PGRAPH_CONTROL_1_STENCIL_REF));
+        }
+        if (all || r->dyn_last.topology != topo) {
+            vkCmdSetPrimitiveTopologyEXT(cmd, topo);
+        }
     }
 
     r->dyn_last.valid = true;
@@ -3861,6 +3938,9 @@ VkCommandBuffer pgraph_vk_begin_nondraw_commands(PGRAPHState *pg)
     PGRAPHVkState *r = pg->vk_renderer_state;
     pgraph_vk_ensure_command_buffer(pg);
     pgraph_vk_ensure_not_in_render_pass(pg);
+    /* a compute pass's own layout may leave the draws' push constants as
+     * they were or not */
+    r->bound.push_layout = VK_NULL_HANDLE;
     return r->command_buffer;
 }
 
@@ -4050,11 +4130,17 @@ static void begin_draw(PGRAPHState *pg)
         return;
     }
     shader_objects_unbind(r);
-    if (must_bind_pipeline) {
-        nv2a_profile_inc_counter(NV2A_PROF_PIPELINE_BIND);
-        vkCmdBindPipeline(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          r->pipeline_binding->pipeline);
+    bool known = r->dyn_last.valid;
+    if (must_bind_pipeline || !known) {
+        VkPipeline pipeline = r->pipeline_binding->pipeline;
+
         r->pipeline_binding->draw_time = pg->draw_time;
+        if (!known || r->dyn_last.pipeline != pipeline) {
+            nv2a_profile_inc_counter(NV2A_PROF_PIPELINE_BIND);
+            vkCmdBindPipeline(r->command_buffer,
+                              VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            r->dyn_last.pipeline = pipeline;
+        }
 
         unsigned int vp_width = pg->surface_binding_dim.width,
                      vp_height = pg->surface_binding_dim.height;
@@ -4066,7 +4152,12 @@ static void begin_draw(PGRAPHState *pg)
             .minDepth = 0.0,
             .maxDepth = 1.0,
         };
-        vkCmdSetViewport(r->command_buffer, 0, 1, &viewport);
+        if (!known || r->dyn_last.viewport.width != vp_width ||
+            r->dyn_last.viewport.height != vp_height) {
+            vkCmdSetViewport(r->command_buffer, 0, 1, &viewport);
+            r->dyn_last.viewport.width = vp_width;
+            r->dyn_last.viewport.height = vp_height;
+        }
 
         /* Surface clip */
         /* FIXME: Consider moving to PSH w/ window clip */
@@ -4088,24 +4179,31 @@ static void begin_draw(PGRAPHState *pg)
             .extent.width = scissor_width,
             .extent.height = scissor_height,
         };
-        vkCmdSetScissor(r->command_buffer, 0, 1, &scissor);
+        if (!known ||
+            memcmp(&r->dyn_last.scissor, &scissor, sizeof(scissor))) {
+            vkCmdSetScissor(r->command_buffer, 0, 1, &scissor);
+            r->dyn_last.scissor = scissor;
+        }
     }
 
     /* NV097_SET_LINE_WIDTH is in 1/8 pixel, scaled to the internal
-     * resolution like the GL path. Kept apart from the other dynamic state:
-     * the guest re-poses it per segment, which must not re-emit blend and
-     * cull, and a pipeline bind always sets it again. */
+     * resolution like the GL path. Only pipelines that draw lines have it
+     * dynamic: another's own width takes its place. */
+    if (!known || !r->pipeline_binding->has_dynamic_line_width) {
+        r->dyn_last.line_width_known = false;
+    }
     if (r->pipeline_binding->has_dynamic_line_width) {
         float line_width = clamp_line_width_to_device_limits(
             pg, (pg->line_width / 8.0f) * pg->surface_scale_factor);
-        if (must_bind_pipeline || !r->dyn_last.valid ||
+        if (!r->dyn_last.line_width_known ||
             line_width != r->dyn_last.line_width) {
             vkCmdSetLineWidth(r->command_buffer, line_width);
+            r->dyn_last.line_width_known = true;
             r->dyn_last.line_width = line_width;
         }
     }
 
-    emit_dynamic_state(pg, must_bind_pipeline);
+    emit_dynamic_state(pg, false);
     if (r->dyn_vertex_input) {
         emit_dynamic_vertex_input(pg);
     }
@@ -5104,6 +5202,7 @@ static void bind_vertex_buffer(PGRAPHState *pg, uint16_t inline_map,
     r->vertex_arena_pending = 0;
 
     if (r->num_active_vertex_binding_descriptions == 0) {
+        r->bound.vertex_n = 0; /* (ready-vertex.inc may use the first) */
         return;
     }
 
@@ -5138,9 +5237,33 @@ static void bind_vertex_buffer(PGRAPHState *pg, uint16_t inline_map,
         }
     }
 
-    vkCmdBindVertexBuffers(r->command_buffer, 0,
-                           r->num_active_vertex_binding_descriptions, buffers,
-                           offsets);
+    unsigned n = r->num_active_vertex_binding_descriptions;
+    if (r->bound.vertex_n == n &&
+        !memcmp(r->bound.vertex, buffers, n * sizeof(buffers[0])) &&
+        !memcmp(r->bound.vertex_at, offsets, n * sizeof(offsets[0]))) {
+        return;
+    }
+    r->bound.vertex_n = n;
+    memcpy(r->bound.vertex, buffers, n * sizeof(buffers[0]));
+    memcpy(r->bound.vertex_at, offsets, n * sizeof(offsets[0]));
+    vkCmdBindVertexBuffers(r->command_buffer, 0, n, buffers, offsets);
+}
+
+/* Bound as a whole once, each draw's indices by where they start: that takes
+ * a bind a draw less. Returns the first index. */
+static uint32_t bind_index_buffer(PGRAPHVkState *r, VkDeviceSize offset,
+                                  VkIndexType type)
+{
+    VkBuffer buffer = r->storage_buffers[BUFFER_INDEX].buffer;
+    unsigned size = type == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+
+    assert(offset % size == 0);
+    if (r->bound.index != buffer || r->bound.index_type != type) {
+        r->bound.index = buffer;
+        r->bound.index_type = type;
+        vkCmdBindIndexBuffer(r->command_buffer, buffer, 0, type);
+    }
+    return (uint32_t)(offset / size);
 }
 
 static void bind_inline_vertex_buffer(PGRAPHState *pg, VkDeviceSize offset)
@@ -5629,12 +5752,11 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                      "Inline Elements");
         begin_draw(pg);
         bind_vertex_buffer(pg, remap.attributes, 0);
-        vkCmdBindIndexBuffer(r->command_buffer,
-                             r->storage_buffers[BUFFER_INDEX].buffer,
-                             buffer_offset, use_u16 ? VK_INDEX_TYPE_UINT16 :
-                                                       VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(r->command_buffer, pg->inline_elements_length, 1, 0, 0,
-                         0);
+        uint32_t first = bind_index_buffer(r, buffer_offset,
+                                           use_u16 ? VK_INDEX_TYPE_UINT16 :
+                                                     VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(r->command_buffer, pg->inline_elements_length, 1,
+                         first, 0, 0);
         if (pg->inline_elements_length) pgraph_vk_fragment_native_draw(pg);
         xemu_cost_add_verts(pg->inline_elements_length, vcost_milli,
                             vbytes_milli);

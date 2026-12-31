@@ -41,6 +41,7 @@ typedef struct {
     struct { size_t buffer_offset; } storage_buffers[6];
     struct { unsigned w,w_end[2]; } frame_gpu;
     struct { bool valid; } dyn_last,vi_last;
+    struct { unsigned known; } bound;
     VkCommandBuffer command_buffer,slot_main[2],slot_sync[2];
     VkFence slot_fence[2];
     bool slot_fence_pending[2],vertex_arena_used,budget_check_pending,cost_pools_reset;
