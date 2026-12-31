@@ -53,10 +53,60 @@ typedef struct VshUniformSource {
     bool ff_valid;
 } VshUniformSource;
 
-/* Refill the live fields, and the tracked sections written since. */
+/* Refill the live fields, unless live is false, and the tracked sections
+ * written since. */
 void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
                                        const VshState *state,
-                                       const VshUniformLocs binding_locs);
+                                       const VshUniformLocs binding_locs,
+                                       bool live);
+
+/*
+ * The live fields, and all of the pixel shader's, seldom change from one draw
+ * with a shader to its next, and working them out and comparing them took
+ * longer than all else about uniforms. Here are the words of the console's
+ * state they are worked out from: a stage that holds the values of the same
+ * words has the values. Taken before the values are: a register that the
+ * guest writes in between then differs at the next draw.
+ */
+#define UNIFORM_INPUTS 128
+typedef struct UniformInputs {
+    unsigned n;
+    uint32_t w[UNIFORM_INPUTS];
+} UniformInputs;
+
+/* More may be added by the renderer, for what it adds to the values. */
+void pgraph_vsh_uniform_inputs(PGRAPHState *pg, const VshState *state,
+                               const VshUniformLocs locs, UniformInputs *in);
+void pgraph_psh_uniform_inputs(PGRAPHState *pg, const PshUniformLocs locs,
+                               UniformInputs *in);
+
+static inline void uniform_input(UniformInputs *in, uint32_t word)
+{
+    assert(in->n < UNIFORM_INPUTS);
+    in->w[in->n++] = word;
+}
+
+static inline void uniform_input_float(UniformInputs *in, float value)
+{
+    uint32_t word;
+
+    memcpy(&word, &value, sizeof(word));
+    uniform_input(in, word);
+}
+
+/* Whether what is held is of these inputs; it will be. */
+static inline bool uniform_inputs_same(UniformInputs *held,
+                                       const UniformInputs *in)
+{
+    size_t bytes = in->n * sizeof(in->w[0]);
+
+    if (held->n == in->n && !memcmp(held->w, in->w, bytes)) {
+        return true;
+    }
+    held->n = in->n;
+    memcpy(held->w, in->w, bytes);
+    return false;
+}
 
 #define UNIFORM_CACHE_SLOTS 512
 

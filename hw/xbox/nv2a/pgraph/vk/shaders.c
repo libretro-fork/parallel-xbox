@@ -2462,10 +2462,10 @@ static bool vk_apply_uniform_updates(PGRAPHVkState *r,
                                      const UniformInfo *info, int *locs,
                                      void *values, size_t count,
                                      ShaderModuleInfo *mod,
-                                     const int8_t *sections)
+                                     const int8_t *sections, bool live)
 {
     bool valid = mod->uniform_valid && mod->uniform_epoch == r->uniform_epoch;
-    bool skip[UNISEC__COUNT] = { false };
+    bool skip[UNISEC__COUNT] = { !live };
     if (sections && valid) {
         for (unsigned s = UNISEC_LIVE + 1; s < UNISEC__COUNT; s++) {
             skip[s] = mod->uniform_sec_gen[s] == r->vsh_uni_src.gen[s];
@@ -2490,6 +2490,15 @@ static bool vk_apply_uniform_updates(PGRAPHVkState *r,
                 sizeof(mod->uniform_sec_gen));
     }
     return changed;
+}
+
+/* Whether the module holds the values of these inputs already */
+static bool vk_uniforms_held(PGRAPHVkState *r, ShaderModuleInfo *mod,
+                             const UniformInputs *in)
+{
+    bool same = uniform_inputs_same(&mod->uniform_inputs, in);
+
+    return same && mod->uniform_valid && mod->uniform_epoch == r->uniform_epoch;
 }
 
 static void set_psh_texscale_values(PGRAPHState *pg,
@@ -2577,12 +2586,17 @@ static void update_shader_uniforms_tracked(PGRAPHState *pg)
     ShaderBinding *binding = r->shader_binding;
     unsigned changed = 0;
 
+    UniformInputs in;
+
+    pgraph_vsh_uniform_inputs(pg, &binding->state.vsh,
+                              binding->vsh.uniform_locs, &in);
+    bool live = !vk_uniforms_held(r, binding->vsh.module_info, &in);
     pgraph_vsh_uniform_source_refresh(pg, &r->vsh_uni_src, &binding->state.vsh,
-                                      binding->vsh.uniform_locs);
+                                      binding->vsh.uniform_locs, live);
     if (vk_apply_uniform_updates(
         r, &binding->vsh.module_info->uniforms, VshUniformInfo,
         binding->vsh.uniform_locs, &r->vsh_uni_src.values, VshUniform__COUNT,
-        binding->vsh.module_info, pgraph_vsh_uniform_section)) {
+        binding->vsh.module_info, pgraph_vsh_uniform_section, live)) {
         changed |= 1;
     }
 
@@ -2590,14 +2604,24 @@ static void update_shader_uniforms_tracked(PGRAPHState *pg)
     if (r->motion && vk_motion_uniforms(pg, binding, changed)) changed |= 1;
 
     PshUniformValues psh_values;
-    pgraph_glsl_set_psh_uniform_values(pg, binding->psh.uniform_locs,
-                                       &psh_values);
     set_psh_texscale_values(pg, &psh_values);
-    if (vk_apply_uniform_updates(
-        r, &binding->psh.module_info->uniforms, PshUniformInfo,
-        binding->psh.uniform_locs, &psh_values, PshUniform__COUNT,
-        binding->psh.module_info, NULL)) {
-        changed |= 2;
+    pgraph_psh_uniform_inputs(pg, binding->psh.uniform_locs, &in);
+    for (int i = 0; i < 4; i++) {
+        uniform_input_float(&in, psh_values.texScale[i]);
+    }
+    if (!vk_uniforms_held(r, binding->psh.module_info, &in)) {
+        float scale[4];
+
+        memcpy(scale, psh_values.texScale, sizeof(scale));
+        pgraph_glsl_set_psh_uniform_values(pg, binding->psh.uniform_locs,
+                                           &psh_values);
+        memcpy(psh_values.texScale, scale, sizeof(scale));
+        if (vk_apply_uniform_updates(
+            r, &binding->psh.module_info->uniforms, PshUniformInfo,
+            binding->psh.uniform_locs, &psh_values, PshUniform__COUNT,
+            binding->psh.module_info, NULL, true)) {
+            changed |= 2;
+        }
     }
     if (vk_ready_fragment_parameters(binding)) changed |= 2;
 

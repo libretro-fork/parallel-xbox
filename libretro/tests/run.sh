@@ -387,6 +387,7 @@ python3 "$here/test-depth-upload-footprint.py" "$here/../.." "$cc"
 python3 "$here/test-depth-readback-capacity.py" "$here/../.." "$cc"
 python3 "$here/test-tlb-dirty.py" "$here/../.." "$cc"
 python3 "$here/test-uniform-stage-uploads.py" "$here/../.." "$cc"
+python3 "$here/test-uniform-inputs.py" "$here/../.." "$cc"
 $cc -O2 -Wall -I"$here/../.." -o "$work/bin/test-spv-reads" \
     "$here/test-spv-reads.c" "$here/../../hw/xbox/nv2a/pgraph/spv/reads.c" \
     "$here/../../hw/xbox/nv2a/pgraph/spv/glslc.c" \

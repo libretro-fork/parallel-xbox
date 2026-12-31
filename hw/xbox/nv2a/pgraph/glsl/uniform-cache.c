@@ -34,11 +34,32 @@ const int8_t pgraph_vsh_uniform_section[VshUniform__COUNT] = {
     [VshUniform_fogParam] = UNISEC_FOGP,
 };
 
+/* The console's constants written since the last time: a draw's are a matrix
+ * or a few of the 192 */
+static void constants_copy(PGRAPHState *pg, VshUniformSource *src)
+{
+    uint64_t some;
+
+    QEMU_BUILD_BUG_ON(sizeof(src->values.c) != sizeof(pg->vsh_constants));
+    QEMU_BUILD_BUG_ON(sizeof(pg->vsh_constants_dirty) % sizeof(some) != 0);
+    for (unsigned i = 0; i < ARRAY_SIZE(pg->vsh_constants_dirty);
+         i += sizeof(some)) {
+        memcpy(&some, &pg->vsh_constants_dirty[i], sizeof(some));
+        for (unsigned k = i; some && k < i + sizeof(some); k++) {
+            if (pg->vsh_constants_dirty[k]) {
+                memcpy((char *)src->values.c + k * 16, pg->vsh_constants[k],
+                       16);
+            }
+        }
+    }
+}
+
 /* The shared setter fills the live fields through the binding's locs and
  * the tracked sections through 0, a clean section masked to -1. */
 void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
                                        const VshState *state,
-                                       const VshUniformLocs binding_locs)
+                                       const VshUniformLocs binding_locs,
+                                       bool live)
 {
     bool ff = state->is_fixed_function;
     bool dirty[UNISEC__COUNT] = { false };
@@ -70,8 +91,12 @@ void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
     VshUniformLocs fill_locs;
     for (int i = 0; i < VshUniform__COUNT; i++) {
         int s = pgraph_vsh_uniform_section[i];
-        fill_locs[i] = s == UNISEC_LIVE ? binding_locs[i] :
+        fill_locs[i] = s == UNISEC_LIVE ? (live ? binding_locs[i] : -1) :
                        dirty[s] ? 0 : -1;
+    }
+    if (src->valid && dirty[UNISEC_VSHC]) {
+        constants_copy(pg, src);
+        fill_locs[VshUniform_c] = -1;
     }
     pgraph_glsl_set_vsh_uniform_values(pg, state, fill_locs, &src->values);
 
@@ -100,6 +125,145 @@ void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
     src->valid = true;
     if (ff) {
         src->ff_valid = true;
+    }
+}
+
+static void input_regs(PGRAPHState *pg, UniformInputs *in, unsigned reg,
+                       unsigned count)
+{
+    uint32_t *w = &in->w[in->n];
+
+    assert(in->n + count <= UNIFORM_INPUTS);
+    for (unsigned i = 0; i < count; i++) {
+        w[i] = pgraph_reg_r(pg, reg + i * 4);
+    }
+    in->n += count;
+}
+
+/* what pgraph_glsl_set_vsh_uniform_values reads for its live fields */
+void pgraph_vsh_uniform_inputs(PGRAPHState *pg, const VshState *state,
+                               const VshUniformLocs locs, UniformInputs *in)
+{
+    uint32_t word;
+    unsigned i;
+
+    in->n = 0;
+    uniform_input(in, state->uniform_attrs | state->is_fixed_function << 16 |
+                          pg->two_side_light_en << 17);
+    uniform_input(in, pg->surface_shape.zeta_format);
+    uniform_input(in, pg->surface_shape.z_format);
+    uniform_input(in, pg->surface_shape.anti_aliasing);
+    uniform_input(in, pg->surface_scale_factor);
+    uniform_input(in, pg->surface_binding_dim.width);
+    uniform_input(in, pg->surface_binding_dim.height);
+    input_regs(pg, in, NV_PGRAPH_ZCLIPMIN, 1);
+    input_regs(pg, in, NV_PGRAPH_ZCLIPMAX, 1);
+    input_regs(pg, in, NV_PGRAPH_POINTSIZE, 1);
+    input_regs(pg, in, NV_PGRAPH_CSV0_C, 1);
+    input_regs(pg, in, NV_PGRAPH_CSV0_D, 1);
+    input_regs(pg, in, NV_PGRAPH_CSV1_A, 1);
+    input_regs(pg, in, NV_PGRAPH_CSV1_B, 1);
+    uniform_input(in, pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3) &
+                          (NV_PGRAPH_CONTROL_3_FOGENABLE |
+                           NV_PGRAPH_CONTROL_3_FOG_MODE));
+    for (i = 0, word = 0; i < 4; i++) {
+        word |= (uint32_t)!!pg->texture_matrix_enable[i] << i;
+    }
+    uniform_input(in, word);
+    uniform_input_float(in, pg->material_alpha);
+    uniform_input_float(in, pg->back_material_alpha);
+    if (state->is_fixed_function) {
+        for (i = 0; i < 3; i++) {
+            uniform_input_float(in, pg->specular_params[i]);
+            uniform_input_float(in, pg->specular_params_back[i]);
+        }
+    }
+    if (locs[VshUniform_inlineValue] != -1) {
+        float values[NV2A_VERTEXSHADER_ATTRIBUTES][4];
+        int count;
+
+        pgraph_get_inline_values(pg, state->uniform_attrs, values, &count);
+        assert(in->n + count * 4 <= UNIFORM_INPUTS);
+        memcpy(&in->w[in->n], values, count * sizeof(values[0]));
+        in->n += count * 4;
+    }
+}
+
+/* what pgraph_glsl_set_psh_uniform_values reads */
+void pgraph_psh_uniform_inputs(PGRAPHState *pg, const PshUniformLocs locs,
+                               UniformInputs *in)
+{
+    unsigned i;
+
+    in->n = 0;
+    uniform_input(in, pg->surface_shape.zeta_format);
+    uniform_input(in, pg->surface_shape.z_format);
+    uniform_input(in, pg->surface_shape.anti_aliasing);
+    uniform_input(in, pg->surface_scale_factor);
+    uniform_input(in, pg->two_side_light_en |
+                          (pg->primitive_mode >= PRIM_TYPE_TRIANGLES) << 1);
+    uniform_input(in, pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0) &
+                          (NV_PGRAPH_CONTROL_0_ALPHATESTENABLE |
+                           NV_PGRAPH_CONTROL_0_ALPHAFUNC |
+                           NV_PGRAPH_CONTROL_0_ALPHAREF));
+    uniform_input(in, pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER) &
+                          (NV_PGRAPH_SETUPRASTER_FRONTFACEMODE |
+                           NV_PGRAPH_SETUPRASTER_POFFSETFILLENABLE |
+                           NV_PGRAPH_SETUPRASTER_POFFSETLINEENABLE |
+                           NV_PGRAPH_SETUPRASTER_POFFSETPOINTENABLE));
+    if (locs[PshUniform_consts] != -1) {
+        input_regs(pg, in, NV_PGRAPH_COMBINEFACTOR0, 8);
+        input_regs(pg, in, NV_PGRAPH_COMBINEFACTOR1, 8);
+        input_regs(pg, in, NV_PGRAPH_SPECFOGFACTOR0, 2);
+    }
+    if (locs[PshUniform_combCtl] != -1) {
+        input_regs(pg, in, NV_PGRAPH_COMBINECTL, 3); /* and COMBINESPECFOG */
+        input_regs(pg, in, NV_PGRAPH_COMBINEALPHAI0, 8);
+        input_regs(pg, in, NV_PGRAPH_COMBINEALPHAO0, 8);
+        input_regs(pg, in, NV_PGRAPH_COMBINECOLORI0, 8);
+        input_regs(pg, in, NV_PGRAPH_COMBINECOLORO0, 8);
+    }
+    if (locs[PshUniform_alphaKillMask] != -1) {
+        input_regs(pg, in, NV_PGRAPH_SHADERPROG, 1);
+        for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
+            uniform_input(in, pgraph_reg_r(pg, NV_PGRAPH_TEXCTL0_0 + i * 4) &
+                                  (NV_PGRAPH_TEXCTL0_0_ENABLE |
+                                   NV_PGRAPH_TEXCTL0_0_ALPHAKILLEN));
+        }
+    }
+    if (locs[PshUniform_colorKey] != -1) {
+        input_regs(pg, in, NV_PGRAPH_COLORKEYCOLOR0, 4);
+    }
+    if (locs[PshUniform_colorKeyMask] != -1 ||
+        locs[PshUniform_borderLogicalSize] != -1) {
+        for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
+            uniform_input(in, pgraph_reg_r(pg, NV_PGRAPH_TEXFMT0 + i * 4) &
+                                  (NV_PGRAPH_TEXFMT0_COLOR |
+                                   NV_PGRAPH_TEXFMT0_BASE_SIZE_U |
+                                   NV_PGRAPH_TEXFMT0_BASE_SIZE_V |
+                                   NV_PGRAPH_TEXFMT0_BASE_SIZE_P));
+        }
+    }
+    if (locs[PshUniform_bumpMat] != -1) {
+        input_regs(pg, in, NV_PGRAPH_BUMPMAT00, 3);
+        input_regs(pg, in, NV_PGRAPH_BUMPMAT01, 3);
+        input_regs(pg, in, NV_PGRAPH_BUMPMAT10, 3);
+        input_regs(pg, in, NV_PGRAPH_BUMPMAT11, 3);
+    }
+    if (locs[PshUniform_bumpScale] != -1) {
+        input_regs(pg, in, NV_PGRAPH_BUMPSCALE1, 3);
+    }
+    if (locs[PshUniform_bumpOffset] != -1) {
+        input_regs(pg, in, NV_PGRAPH_BUMPOFFSET1, 3);
+    }
+    input_regs(pg, in, NV_PGRAPH_FOGCOLOR, 1);
+    input_regs(pg, in, NV_PGRAPH_ZCLIPMIN, 1);
+    input_regs(pg, in, NV_PGRAPH_ZCLIPMAX, 1);
+    input_regs(pg, in, NV_PGRAPH_ZOFFSETBIAS, 1);
+    input_regs(pg, in, NV_PGRAPH_ZOFFSETFACTOR, 1);
+    if (locs[PshUniform_clipRegion] != -1) {
+        input_regs(pg, in, NV_PGRAPH_WINDOWCLIPX0, 8);
+        input_regs(pg, in, NV_PGRAPH_WINDOWCLIPY0, 8);
     }
 }
 

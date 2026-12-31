@@ -332,12 +332,13 @@ static void uniform_write(D3D11Module *mod, const GlslcLayout *l,
 }
 
 /* src: the values are its, and those of a section the block has already are
- * passed over (glsl/uniform-cache.h) */
+ * passed over (glsl/uniform-cache.h), as are the live ones without live */
 static void apply_uniforms(D3D11Module *mod, const UniformInfo *info,
                            const int *locs, const void *values, size_t count,
-                           const VshUniformSource *src, unsigned epoch)
+                           const VshUniformSource *src, unsigned epoch,
+                           bool live)
 {
-    bool has[UNISEC__COUNT] = { false };
+    bool has[UNISEC__COUNT] = { !live };
     size_t i;
 
     if (src && mod->uni_epoch == epoch) {
@@ -946,9 +947,10 @@ static bool spec_pending(uint64_t hash)
 }
 
 #ifdef PGRAPH_KEEPS_DRAWS
-static void uniform_values(PGRAPHState *pg, const VshState *vsh,
-                           const int *vsh_locs, const int *psh_locs,
-                           PshUniformValues *psh_out);
+static void vsh_uniform_values(PGRAPHState *pg, const VshState *vsh,
+                               const int *locs, bool live);
+static void psh_uniform_values(PGRAPHState *pg, const int *psh_locs,
+                               PshUniformValues *psh_out);
 #endif
 
 /* states built at the draw that first met them, for the log at shutdown */
@@ -1013,9 +1015,9 @@ static int late_build(X12Front *f, X12Built *out)
         return -1;
     }
     apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs, &l->vsh,
-                   VshUniform__COUNT, NULL, 0);
+                   VshUniform__COUNT, NULL, 0, true);
     apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &l->psh,
-                   PshUniform__COUNT, NULL, 0);
+                   PshUniform__COUNT, NULL, 0, true);
     if (b->prev_loc > 0 && (size_t)b->jitter_loc + 16 <= b->vsh.ubo_size) {
         /* its first frame: where it is is where it was */
         for (k = 0; k < b->prev_members; k++) {
@@ -1072,7 +1074,8 @@ static void late_bind(PGRAPHState *pg, D3D11ShaderBinding *b)
     l->r = r;
     l->state = b->state;
     l->hash = xxh3_64((const uint8_t *)&l->state, sizeof(l->state), 0);
-    uniform_values(pg, &b->state.vsh, locs, locs, &l->psh);
+    vsh_uniform_values(pg, &b->state.vsh, locs, true);
+    psh_uniform_values(pg, locs, &l->psh);
     l->vsh = r->vsh_uni_src.values;
     memset(l->jitter, 0, sizeof(l->jitter));
     if (r->motion && r->color_binding) {
@@ -1220,17 +1223,24 @@ static D3D11ShaderBinding *runs_any_instead(PGRAPHD3D11State *r,
     return ab;
 }
 
-/* The draw's values of the uniforms a state's stages can have, those with a
- * place in locs: the vertex stage's in vsh_uni_src */
-static void uniform_values(PGRAPHState *pg, const VshState *vsh,
-                           const int *vsh_locs, const int *psh_locs,
-                           PshUniformValues *psh_out)
+/* The draw's values of the uniforms the vertex stage can have, those with a
+ * place in locs, in vsh_uni_src */
+static void vsh_uniform_values(PGRAPHState *pg, const VshState *vsh,
+                               const int *locs, bool live)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+
+    pgraph_vsh_uniform_source_refresh(pg, &r->vsh_uni_src, vsh, locs, live);
+    r->vsh_uni_src.values.pointScale[0] = (float)r->scale8 / 256.0f;
+}
+
+/* ... and the pixel stage */
+static void psh_uniform_values(PGRAPHState *pg, const int *psh_locs,
+                               PshUniformValues *psh_out)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
     int i;
 
-    pgraph_vsh_uniform_source_refresh(pg, &r->vsh_uni_src, vsh, vsh_locs);
-    r->vsh_uni_src.values.pointScale[0] = (float)r->scale8 / 256.0f;
     pgraph_glsl_set_psh_uniform_values(pg, psh_locs, psh_out);
     for (i = 0; i < 4; i++) {
         psh_out->texScale[i] = r->texture_scale[i];
@@ -1261,15 +1271,31 @@ static void uniform_values(PGRAPHState *pg, const VshState *vsh,
     }
 }
 
+/* Whether the module holds the values of these inputs already */
+static bool uniforms_held(PGRAPHD3D11State *r, D3D11Module *mod,
+                          const UniformInputs *in)
+{
+    bool same = uniform_inputs_same(&mod->inputs, in) &&
+                mod->inputs_epoch == r->uni_epoch;
+
+    mod->inputs_epoch = r->uni_epoch;
+    return same;
+}
+
 static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
-    PshUniformValues psh_values;
+    UniformInputs in;
+    bool live;
+    int i;
 
-    uniform_values(pg, &b->state.vsh, b->vsh_locs, b->psh_locs, &psh_values);
+    pgraph_vsh_uniform_inputs(pg, &b->state.vsh, b->vsh_locs, &in);
+    uniform_input(&in, r->scale8);
+    live = !uniforms_held(r, &b->vsh, &in);
+    vsh_uniform_values(pg, &b->state.vsh, b->vsh_locs, live);
     apply_uniforms(&b->vsh, VshUniformInfo, b->vsh_locs,
                    &r->vsh_uni_src.values, VshUniform__COUNT,
-                   &r->vsh_uni_src, r->uni_epoch);
+                   &r->vsh_uni_src, r->uni_epoch, live);
     if (b->prev_loc > 0 && r->color_binding &&
         (size_t)b->jitter_loc + 16 <= b->vsh.ubo_size) {
         /* the constants this draw had a frame ago behind its own, and the
@@ -1305,8 +1331,18 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
     } else {
         b->motion_last.frame = 0;
     }
-    apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
-                   PshUniform__COUNT, NULL, 0);
+    pgraph_psh_uniform_inputs(pg, b->psh_locs, &in);
+    uniform_input(&in, r->scale8);
+    for (i = 0; i < 4; i++) {
+        uniform_input_float(&in, r->texture_scale[i]);
+    }
+    if (!uniforms_held(r, &b->psh, &in)) {
+        PshUniformValues psh_values;
+
+        psh_uniform_values(pg, b->psh_locs, &psh_values);
+        apply_uniforms(&b->psh, PshUniformInfo, b->psh_locs, &psh_values,
+                       PshUniform__COUNT, NULL, 0, true);
+    }
 #ifdef PGRAPH_D3D9
     if (b->tex_size_loc > 0) {
         uniform_write(&b->psh, &b->psh.uniforms, b->psh.ubo, b->psh.ubo_size,

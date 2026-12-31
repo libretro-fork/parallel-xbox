@@ -20,7 +20,7 @@ for name,row in [('OFFSET','VPOFF'),('SCALE','VPSCL')]:
   methods+=f'__attribute__((noinline)) static void {variant}_{name}(PGRAPHState *pg,int method,uint32_t parameter) {text}\n'
 s=(repo/'hw/xbox/nv2a/pgraph/glsl/uniform-cache.c').read_text()
 a=s.index('const int8_t pgraph_vsh_uniform_section');b=s.index('};',a)+2
-functions='\n'.join(block(s,m,True) for m in ['void pgraph_vsh_uniform_source_refresh(','bool uniform_cache_apply('])
+functions='\n'.join(block(s,m,True) for m in ['static void constants_copy(','void pgraph_vsh_uniform_source_refresh(','bool uniform_cache_apply('])
 vsh=(repo/'hw/xbox/nv2a/pgraph/glsl/vsh.c').read_text()
 code=Path(__file__).with_suffix('.c').read_text()
 for marker,value in [('/* METHODS */',methods),('/* MAP */',s[a:b]),('/* FUNCTIONS */',functions),('/* COPY */',block(vsh,'if (locs[VshUniform_c] != -1)',True))]:code=code.replace(marker,value)

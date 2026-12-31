@@ -1813,7 +1813,7 @@ static void update_shader_uniforms(PGRAPHState *pg, ShaderBinding *binding)
     if (uniform_dirty_enabled()) {
         pgraph_vsh_uniform_source_refresh(pg, &r->vsh_uni_src,
                                           &binding->state.vsh,
-                                          binding->uniform_locs.vsh);
+                                          binding->uniform_locs.vsh, true);
         apply_uniform_updates(r, VshUniformInfo, binding->uniform_locs.vsh,
                               &r->vsh_uni_src.values, VshUniform__COUNT,
                               vs_prog, pgraph_vsh_uniform_section);

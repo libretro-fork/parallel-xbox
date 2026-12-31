@@ -16,6 +16,8 @@ enum { VshUniform_c, VshUniform_ltctxa, VshUniform_ltctxb, VshUniform_ltc1,
 #define NV097_SET_VIEWPORT_SCALE 0
 #define NV_IGRAPH_XF_XFCTX_VPOFF 59
 #define NV_IGRAPH_XF_XFCTX_VPSCL 58
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#define QEMU_BUILD_BUG_ON(c) _Static_assert(!(c),"size")
 #define QEMU_BUILD_BUG_MSG(c,m) _Static_assert(!(c),m)
 typedef int VshUniformLocs[VshUniform__COUNT];
 typedef struct { uint32_t c[192][4]; } VshUniformValues;
@@ -53,7 +55,7 @@ static void draw(Fixture *f,unsigned i)
  VshState state={.is_fixed_function=(i&1)!=0};VshUniformLocs locs;
  for(unsigned j=0;j<VshUniform__COUNT;j++) locs[j]=-1;
  locs[VshUniform_c]=0;UniformInfo info={0,16,192};f->active=i%4;
- pgraph_vsh_uniform_source_refresh(&f->pg,&f->src,&state,locs);
+ pgraph_vsh_uniform_source_refresh(&f->pg,&f->src,&state,locs,true);
  uniform_cache_apply(&f->cache,f->active,f->src.gen,&info,locs,&f->src.values,1,pgraph_vsh_uniform_section,upload,f);
 }
 static void write_viewport(Fixture *f,bool candidate,unsigned i,unsigned pattern)

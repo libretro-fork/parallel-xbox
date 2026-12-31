@@ -48,24 +48,27 @@ int main(void)
  layout.num_uniforms=2;layout.total_size=80;
  PGRAPHVkState r={0};ShaderModuleInfo mod={0};
  memset(packed,0xab,sizeof(packed));watch(packed,sizeof(packed));
- assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections));assert(copied==52);
+ assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==52);
  mod.uniform_staged_valid=true;
- watch(packed,sizeof(packed));assert(!vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections));assert(!copied&&mod.uniform_staged_valid);
+ watch(packed,sizeof(packed));assert(!vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(!copied&&mod.uniform_staged_valid);
  values.constants[3]++;values.live^=0x80000000;
- watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections));assert(copied==4&&!mod.uniform_staged_valid);
+ watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==4&&!mod.uniform_staged_valid);
  r.vsh_uni_src.gen[UNISEC_VSHC]++;
- watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections));assert(copied==12);
+ watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==12);
+ /* The live ones are held: only a section written since is looked at */
+ {uint32_t was=values.live;values.live=~was;values.constants[5]++;r.vsh_uni_src.gen[UNISEC_VSHC]++;
+ watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,false));assert(copied==12&&!memcmp(packed,&was,4));values.live=was;}
  r.vsh_uni_src.valid=r.vsh_uni_src.ff_valid=true;r.uni_last_pushed[0]=r.uni_last_pushed[1]=&mod;
  for(unsigned i=0;i<sizeof(r.uni_last_pushed)/sizeof(*r.uni_last_pushed);i++)r.uni_last_pushed[i]=&mod;
  r.owner_guard=0x12345678;
  pgraph_vk_uniform_sources_invalidate(&r);assert(r.uniform_upload_epoch==1);assert(!r.vsh_uni_src.valid&&!r.vsh_uni_src.ff_valid&&!r.uni_last_pushed[0]&&!r.uni_last_pushed[1]);
  for(unsigned i=0;i<sizeof(r.uni_last_pushed)/sizeof(*r.uni_last_pushed);i++)assert(!r.uni_last_pushed[i]);
  assert(r.owner_guard==0x12345678);
- watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections));assert(copied==52);
+ watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==52);
  locs[1]=-1;values.constants[0]++;r.vsh_uni_src.gen[UNISEC_VSHC]++;
- watch(packed,sizeof(packed));assert(!vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,NULL));assert(!copied);
+ watch(packed,sizeof(packed));assert(!vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,NULL,true));assert(!copied);
  locs[1]=2;memset(&mod,0,sizeof(mod));watch(packed,sizeof(packed));
- assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections));assert(copied==52);
+ assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==52);
  /* Independent packing oracle, preserving all padding/guard bytes and
   * comparing exact bits (including arbitrary NaN payloads). */
  for(unsigned trial=0;trial<20000;trial++){

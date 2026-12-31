@@ -635,6 +635,12 @@ own binds of vertex buffers, indices, descriptor sets and push constants over
 400,000 draws of any order, new command buffers and compute passes between
 them: each draw has what it needs, and the same draw again binds nothing.
 
+`python libretro/tests/test-uniform-inputs.py . gcc` holds the list of what a
+shader stage's uniform values are worked out from (`glsl/uniform-cache.c`)
+against the production setters: each bit of every PGRAPH register and of the
+rest of its state is changed in turn, and values that change with it need an
+input that does. Then each input is left out in turn, which has to be noticed.
+
 `python libretro/tests/test-uniform-stage-uploads.py . gcc` exercises the
 production Vulkan uniform tracker, upload planning and descriptor-reuse
 decision against bounded upload storage. It checks independent stages,

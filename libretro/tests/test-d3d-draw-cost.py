@@ -86,11 +86,19 @@ int main(void)
         if (round % 1000 == 999) {
             /* another's values were put in between (a draw kept back) */
             for (k = 0; k < 192; k++) memset(ubo + 16 + k * 16, 0x55, 16);
-            apply_uniforms(&m, info, locs, &v, U__COUNT, NULL, 0);
+            apply_uniforms(&m, info, locs, &v, U__COUNT, NULL, 0, true);
             CHECK(!memcmp(ubo, want, sizeof(ubo)), "without a source");
             continue;
         }
-        apply_uniforms(&m, info, locs, &v, U__COUNT, &src, 7);
+        if (!other && round % 1000) {
+            /* the live ones are held: nothing of them is looked at */
+            float was = v.live[1];
+            v.live[1] = -1;
+            apply_uniforms(&m, info, locs, &v, U__COUNT, &src, 7, false);
+            v.live[1] = was;
+        } else {
+            apply_uniforms(&m, info, locs, &v, U__COUNT, &src, 7, true);
+        }
         CHECK(!memcmp(ubo, want, sizeof(ubo)), "round %u: a value is missing",
               round);
         CHECK(m.ubo_dirty || !(c || other), "round %u: not marked", round);
@@ -99,7 +107,7 @@ int main(void)
     }
     /* a loaded state: every section again */
     v.c[5][1] = 42;
-    apply_uniforms(&m, info, locs, &v, U__COUNT, &src, 8);
+    apply_uniforms(&m, info, locs, &v, U__COUNT, &src, 8, true);
     memcpy(want + 16, v.c, sizeof(v.c));
     CHECK(!memcmp(ubo, want, sizeof(ubo)), "a loaded state's constants");
     puts("PASS: uniforms are complete, and written ones alone looked at");

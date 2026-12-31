@@ -137,6 +137,8 @@ typedef struct D3D11Module {
     bool ubo_dirty, push_dirty;
     /* what of the draw thread's sources the block holds (apply_uniforms) */
     unsigned uni_epoch, uni_gen[UNISEC__COUNT];
+    UniformInputs inputs;         /* of the values not in sections */
+    unsigned inputs_epoch;
     uint8_t *dxbc;                /* vertex stage: for input layouts */
     size_t dxbc_size;
     /* the layouts, the bytecode and the shader itself are a shared

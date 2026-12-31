@@ -234,6 +234,7 @@ typedef struct ShaderModuleInfo {
     uint64_t uniform_epoch;
     unsigned uniform_sec_gen[UNISEC__COUNT];
     bool uniform_valid;
+    UniformInputs uniform_inputs; /* of the values not in sections */
     /* Immutable UBO snapshot in the current staging generation. */
     VkDeviceSize uniform_staged_offset;
     uint64_t uniform_staged_epoch;
