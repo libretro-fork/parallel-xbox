@@ -307,15 +307,26 @@ enum {
  * and the subtick makes no other difference to it. So below the effective
  * rate it is the same as it was, whatever else moves. */
 #define DOA3_ANSWER_SUBTICK UINT32_C(0x85ceae)
+/* The ready call's and the KO's countdown moves in every frame it runs.
+ * doa3_ready_plan() and doa3_ko_plan() ask on which side of these values it
+ * is. They use the value itself only where they write, which is no clean
+ * probe. So it counts as moved when its side did, as one byte: the side. */
+#define DOA3_ANSWER_COUNTDOWN UINT32_C(0x4917cc)
+static unsigned doa3_answer_side(const uint8_t *at)
+{
+    uint32_t v = doa3_fps_u32(at);
+    return (int32_t)v <= 0 ? 0 : 1 + (v > 144) + (v > 270) + (v > 360);
+}
 /* Bytes that moved, in the order of doa3_answer.bytes: their place there
- * plus one, shifted by 8, and the value. 0 after the last. */
+ * plus one, shifted by 8, and the value (the countdown's: its side). 0
+ * after the last. */
 typedef struct {
     uint32_t byte[DOA3_ANSWER_MOVED];
 } Doa3AnswerMoved;
 static struct {
     bool valid, used, sources;
     unsigned fps, effective_fps, pages;
-    unsigned subtick; /* its place in bytes plus one, or 0 */
+    unsigned subtick, countdown; /* their places in bytes plus one, or 0 */
     /* Answers that did not last a frame: so many probes go by before the
      * next one is kept */
     unsigned pause, rest;
@@ -361,14 +372,23 @@ static bool doa3_answer_compare(Doa3AnswerMoved *moved)
             for (unsigned j = 0; memcmp(now + j, was + j, n - j); j++) {
                 while (now[j] == was[j])
                     j++;
-                if (was + j - doa3_answer.bytes + 1 == doa3_answer.subtick &&
+                unsigned place = was + j - doa3_answer.bytes + 1, value = now[j];
+                unsigned in = place - doa3_answer.countdown;
+                if (place == doa3_answer.subtick &&
                     now[j] < doa3_answer.effective_fps &&
                     was[j] < doa3_answer.effective_fps)
                     continue;
+                if (doa3_answer.countdown && in < 4) {
+                    value = doa3_answer_side(now + j - in);
+                    place -= in;
+                    bool same = value == doa3_answer_side(was + j - in);
+                    j += 3 - in;
+                    if (same)
+                        continue;
+                }
                 if (count == DOA3_ANSWER_MOVED)
                     return false;
-                moved->byte[count++] =
-                    (uint32_t)(was + j - doa3_answer.bytes + 1) << 8 | now[j];
+                moved->byte[count++] = (uint32_t)place << 8 | value;
             }
             was += n;
         }
@@ -419,7 +439,7 @@ static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
 {
     unsigned k = 0, bytes = 0;
     doa3_answer.valid = false;
-    doa3_answer.subtick = 0;
+    doa3_answer.subtick = doa3_answer.countdown = 0;
     for (unsigned i = 0; i < r->count; i++) {
         const uint64_t *seen = r->seen[i];
         unsigned at = 0;
@@ -447,6 +467,12 @@ static void doa3_answer_keep(const Doa3AdoptionReadContext *r, unsigned fps,
                 DOA3_ANSWER_SUBTICK - r->pages[i].guest < at)
                 doa3_answer.subtick =
                     bytes + DOA3_ANSWER_SUBTICK - r->pages[i].guest - first + 1;
+            /* (all four bytes of it, or it is like any other) */
+            if (DOA3_ANSWER_COUNTDOWN - r->pages[i].guest >= first &&
+                DOA3_ANSWER_COUNTDOWN - r->pages[i].guest < at &&
+                DOA3_ANSWER_COUNTDOWN + 4 - r->pages[i].guest <= at)
+                doa3_answer.countdown =
+                    bytes + DOA3_ANSWER_COUNTDOWN - r->pages[i].guest - first + 1;
             doa3_answer.range[k].at = first;
             doa3_answer.range[k++].size = at - first;
             memcpy(doa3_answer.bytes + bytes, r->pages[i].host + first,

@@ -24,8 +24,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
 
 #include "xd-host.h"
+
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+#define COUNT_MAPS 0            /* mmap is the sanitizer's */
+#else
+#define COUNT_MAPS 1
+static atomic_long maps;
+
+void *mmap(void *at, size_t len, int prot, int flags, int fd, off_t off)
+{
+    atomic_fetch_add(&maps, 1);
+    return (void *)syscall(SYS_mmap, at, len, prot, flags, fd, off);
+}
+#endif
 
 #define VPAGES 8
 #define ROUNDS 400000
@@ -105,6 +120,30 @@ int main(void)
         fprintf(stderr, "FAIL: protected pages take stores\n");
         return 1;
     }
+#if COUNT_MAPS
+    {
+        /* A page shown already changes its protection, both ways, and is not
+         * mapped anew; another page of RAM in its place is. */
+        long before = atomic_load(&maps);
+
+        if (!xd_mirror_map(100, ram, 1, xd_mirror_epoch()) || !store(100) ||
+            store(0xFFFFF) ||
+            !xd_mirror_map(100, ram, 0, xd_mirror_epoch()) || store(100) ||
+            atomic_load(&maps) != before) {
+            fprintf(stderr, "FAIL: a page shown already was mapped anew\n");
+            return 1;
+        }
+        ram[4096 + 16] = 0x33;
+        if (!xd_mirror_map(100, ram + 4096, 1, xd_mirror_epoch()) ||
+            mirror[100 * 4096u + 16] != 0x33 || !store(100) ||
+            ram[4096 + 16] != 0 || atomic_load(&maps) == before ||
+            !xd_mirror_map(100, ram, 0, xd_mirror_epoch())) {
+            fprintf(stderr, "FAIL: another page of RAM at an address\n");
+            return 1;
+        }
+        ram[16] = 0x77;
+    }
+#endif
     xd_mirror_unmap(100);
     if (pread(zero_fd, mirror + 100 * 4096u, 1, 0) == 1 ||
         mirror[0xFFFFFu * 4096u + 16] != 0x77) {

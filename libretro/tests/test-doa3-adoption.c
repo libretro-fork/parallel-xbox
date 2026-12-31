@@ -280,6 +280,86 @@ static void answer_controls(void)
  counters();memset(ram,0,length);
  printf("PASS kept answer: %u of %u read bytes end it, none of their neighbours\n",fell,read);
 }
+static void put_code(uint32_t at,const uint8_t *from,unsigned n){if(from)memcpy(ram+at,from,n);else memset(ram+at,0x90,n);}
+static void put_long(uint32_t at,uint32_t v){for(unsigned i=0;i<4;i++)ram[at+i]=v>>(8*i);}
+/* The countdown of the ready call and of the KO: it has moved when its side
+ * has, whichever of its bytes did, and what else moved is told beside it. */
+static void answer_countdown(void)
+{
+ static const uint32_t v[]={0x80000000,0xffffffff,0,1,2,119,120,121,143,144,145,255,256,269,270,271,359,360,361,0x10000,0x7fffffff};
+ static const uint8_t side[]={0,0,0,1,1,1,1,1,1,1,2,2,2,2,2,3,3,3,4,4,4};
+ enum {N=sizeof v/sizeof v[0],AT=DOA3_ANSWER_COUNTDOWN};
+ _Static_assert(N==sizeof side,"a side for each");
+ uint8_t b[64];Doa3AnswerMoved moved;
+ for(unsigned kept=0;kept<N;kept++){
+  Doa3AdoptionReadContext r={.seen=doa3_answer_seen};
+  counters();put_long(AT,v[kept]);put_long(AT-4,20);put_long(AT+4,7);
+  assert(doa3_adoption_guest_read(&r,AT-4,b,12));doa3_answer_keep(&r,120,120,true);
+  assert(doa3_answer.valid&&doa3_answer.countdown==5&&doa3_answer_side(ram+AT)==side[kept]);
+  for(unsigned now=0;now<N;now++)for(unsigned more=0;more<4;more++){
+   unsigned n=0;put_long(AT,v[now]);ram[AT-1]^=more&1;ram[AT+4]^=more>>1;
+   assert(doa3_answer_compare(&moved));
+   if(more&1){assert(moved.byte[n]==(4u<<8|1));n++;}
+   if(side[now]!=side[kept]){assert(moved.byte[n]==(5u<<8|side[now]));n++;}
+   if(more>>1){assert(moved.byte[n]==(9u<<8|6));n++;}
+   assert(!moved.byte[n]);ram[AT-1]^=more&1;ram[AT+4]^=more>>1;
+  }
+ }
+ /* read in part it is like any other byte */
+ for(unsigned part=0;part<2;part++){
+  Doa3AdoptionReadContext r={.seen=doa3_answer_seen};
+  counters();put_long(AT,100);assert(doa3_adoption_guest_read(&r,part?AT-2:AT+1,b,part?5:3));
+  doa3_answer_keep(&r,120,120,true);assert(doa3_answer.valid&&!doa3_answer.countdown);
+  ram[AT+1]^=1;assert(doa3_answer_compare(&moved)&&moved.byte[0]&&!moved.byte[1]);ram[AT+1]^=1;
+ }
+ counters();memset(ram,0,length);
+ puts("PASS kept answer: a countdown moves when its side does");
+}
+/* The sides are the ones the two plans ask about: where any value of a side
+ * gives a plan that writes nothing, every value of that side does. */
+static void countdown_sides(void)
+{
+ static const uint32_t kinds[]={0,3,4,5,6,19,20,21},elapsed[]={0,1,24,30,45,60,120,121};
+ static const unsigned rates[]={0,60,90,120};
+ /* (every value they compare with or multiply up to, and those beside it) */
+ static const uint32_t left[]={0,1,2,3,20,23,24,25,30,36,45,48,59,60,61,66,67,68,89,90,91,119,120,121,143,144,145,146,200,269,270,271,272,300,359,360,361,362,0x10000,0x7fffffff,0x80000000,0xffffff00,0xffffffff};
+ unsigned long clean=0,told=0;
+ memset(ram,0,length);
+ put_long(0x1ed6e4,0x3f400000);put_long(0x1ed598,0x3e000000);put_long(0x1ed518,0x3ecccccd);
+ put_long(0x53404,0x52e39);put_long(0x53464,0x531e5);put_long(0x53444,0x52fa5);put_long(0x534a4,0x533b2);
+ for(unsigned form=0;form<8;form++){
+  bool ready=form&1,ko=form>>1&1,helpers=form>>2&1,is=false,own=false,have=false;
+  for(unsigned i=0;i<sizeof doa3_ko_sites/sizeof doa3_ko_sites[0];i++)
+   put_code(doa3_ko_sites[i].address,ko?doa3_ko_sites[i].owned:doa3_ko_sites[i].native,doa3_ko_sites[i].size);
+  for(unsigned i=0;i<sizeof doa3_ko_helpers/sizeof doa3_ko_helpers[0];i++){
+   ram[doa3_ko_helpers[i].address-1]=0xc3;put_code(doa3_ko_helpers[i].address,helpers?doa3_ko_helpers[i].bytes:NULL,doa3_ko_helpers[i].size);}
+  for(unsigned i=0;i<sizeof doa3_ready_sites/sizeof doa3_ready_sites[0];i++)
+   put_code(doa3_ready_sites[i].address,ready?doa3_ready_sites[i].owned:doa3_ready_sites[i].native,doa3_ready_sites[i].size);
+  for(unsigned i=0;i<sizeof doa3_ready_helpers/sizeof doa3_ready_helpers[0];i++){
+   ram[doa3_ready_helpers[i].address-1]=0xc3;put_code(doa3_ready_helpers[i].address,ready?doa3_ready_helpers[i].bytes:NULL,doa3_ready_helpers[i].size);}
+  if(ready)put_code(0x533c3,doa3_ready_store,5);
+  assert(doa3_ready_profile(doa3_cloth_guest_read,NULL,&is)&&is==ready);
+  if(!doa3_ko_profile(doa3_cloth_guest_read,NULL,&own,&have))continue; /* (no such form) */
+  for(unsigned k=0;k<sizeof kinds/sizeof kinds[0];k++)for(unsigned e=0;e<sizeof elapsed/sizeof elapsed[0];e++)
+  for(unsigned scene=0;scene<16;scene++)for(unsigned f=0;f<5;f++){
+   /* f 4: the ready call's plan, to be installed and not */
+   signed char says[5];memset(says,-1,sizeof says);
+   put_long(0x4917c8,kinds[k]);put_long(0x4917d0,elapsed[e]);
+   ram[0x480b70]=scene&1;put_long(0x4a0474,1+(scene>>1&3));ram[0x4705c2]=scene>>3?5:20;
+   if(f==4&&scene>1)continue;
+   for(unsigned n=0;n<sizeof left/sizeof left[0];n++){
+    put_long(DOA3_ANSWER_COUNTDOWN,left[n]);
+    bool none;
+    if(f<4){Doa3KoPlan p;none=doa3_ko_plan(doa3_cloth_guest_read,NULL,rates[f],&p)&&!p.count;}
+    else{Doa3ReadyPlan p;none=doa3_ready_plan(doa3_cloth_guest_read,NULL,scene,&p)&&!p.count;}
+    signed char *was=&says[doa3_answer_side(ram+DOA3_ANSWER_COUNTDOWN)];
+    assert(*was<0||*was==none);*was=none;clean+=none;told++;
+   }
+  }
+ }
+ assert(clean&&clean<told);memset(ram,0,length);counters();
+ printf("PASS countdown: %lu of %lu plans write nothing, as their side says\n",clean,told);
+}
 /* On the game's own RAM: with a byte changed that the probe read, the probe
  * says what a probe with no answer kept says; without, it reads nothing anew. */
 static void answer_actual(void)
@@ -299,6 +379,31 @@ static void answer_actual(void)
   counters();XemuDoa3AdoptionStatus fresh=xemu_doa3_probe_adoption(120,&bare);
   *at^=1u<<(n%8);
   assert(kept==fresh&&(kept==XEMU_DOA3_ADOPTION_REFUSED||effective==bare));changed+=fresh!=was;
+ }
+ /* The countdown at every value it is asked about, for each kind that has one
+  * and the capture's own, one after the other as a game counts: what is kept
+  * and learnt on the way says what a probe with none kept says */
+ {
+  static const uint32_t kinds[]={0,4,20,5};uint8_t *at=NULL;unsigned whole=0,all=0;
+  counters();assert(xemu_doa3_probe_adoption(120,&effective)==XEMU_DOA3_ADOPTION_CLEAN);
+  for(unsigned i=0;i<doa3_answer.pages;i++)if(doa3_answer.page[i].guest==(DOA3_ANSWER_COUNTDOWN&~0xfffu))at=(uint8_t*)doa3_answer.page[i].host+(DOA3_ANSWER_COUNTDOWN&0xfff);
+  assert(at);
+  uint8_t own[8];memcpy(own,at-4,8);
+  for(unsigned k=0;k<4;k++){
+   if(k)put_long(at-4-ram,kinds[k]);
+   for(int v=364;v>=-2;v-=v>146||v<3?1:7){
+    put_long(at-ram,v);
+    unsigned before=translates;
+    XemuDoa3AdoptionStatus kept=xemu_doa3_probe_adoption(120,&effective);
+    whole+=translates-before>doa3_answer.pages;all++;
+    static __typeof__(doa3_answer) held;memcpy(&held,&doa3_answer,sizeof held);
+    counters();XemuDoa3AdoptionStatus fresh=xemu_doa3_probe_adoption(120,&bare);
+    memcpy(&doa3_answer,&held,sizeof held);
+    assert(kept==fresh&&(kept==XEMU_DOA3_ADOPTION_REFUSED||effective==bare));
+   }
+  }
+  memcpy(at-4,own,8);
+  printf("PASS countdown on the capture: %u of %u ticks took a whole probe\n",whole,all);
  }
  /* The round timer's subtick: every value it can have, with and without other
   * bytes moved, against a probe with none kept */
@@ -411,6 +516,8 @@ static void basic(void)
     assert(ram);
     read_lookup_controls();
     answer_controls();
+    answer_countdown();
+    countdown_sides();
     memset(ram,0,length);
     Doa3AdoptionPlan p = { .read = doa3_cloth_guest_read };
     uint8_t one = 1, zero = 0;

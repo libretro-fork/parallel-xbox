@@ -704,6 +704,13 @@ static void xd_os_ram_free(XDRam *r)
 
 static int xd_os_map(unsigned char *at, const XDRam *r, size_t off, int w)
 {
+    /* The same page of RAM, shown already (xd_mirror_map unmaps another's
+     * first): a new mapping would drop the host's entry for it, on every
+     * thread's processor, for a fault to make again. */
+    if ((XD_GET(&xd.vstate[(size_t)(at - xd.base) >> 12]) & V_PAGE) &&
+        !mprotect(at, 4096, PROT_READ | (w ? PROT_WRITE : 0))) {
+        return 1;
+    }
     if (mmap(at, 4096, PROT_READ | (w ? PROT_WRITE : 0),
              MAP_SHARED | MAP_FIXED, r->fd, (off_t)off) != MAP_FAILED) {
         return 1;
