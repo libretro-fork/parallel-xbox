@@ -125,6 +125,7 @@ struct X9Dev {
     IDirect3D9 *d3d;
     IDirect3DDevice9 *dev;
     int ex, intz, nullrt, scene;
+    int gone;                           /* the tests lost it (x9_lost) */
     D3DCAPS9 caps;
     IDirect3DQuery9 *event;
     IDirect3DVertexBuffer9 *index_vb;   /* 0, 1, 2 ... as floats */
@@ -2022,8 +2023,9 @@ void x9_clear_depth(void *xp, void *dsv, unsigned flags, float depth,
 int x9_lost(void *xp)
 {
     /* XEMU_D3D9_LOSE_AT=N, for the tests: the Nth call and the two after
-     * it answer as a lost device does, then as one that can be made again.
-     * Once in a run. */
+     * it answer as a lost device does, then as one that can be made again,
+     * until it is: the front does not look after every call. Once in a
+     * run. */
     static int lose_at = -1, calls;
     X9Dev *x = xp;
     HRESULT hr;
@@ -2038,9 +2040,11 @@ int x9_lost(void *xp)
             return 1;
         }
         lose_at = 0;
+        x->gone = 1;
+    }
+    if (x->gone) {
         return 2;
     }
-
     if (x->ex) {
         hr = IDirect3DDevice9Ex_CheckDeviceState((IDirect3DDevice9Ex *)x->dev,
                                                  x->window);

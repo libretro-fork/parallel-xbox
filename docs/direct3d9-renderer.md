@@ -89,8 +89,8 @@ the game draws on from what it has in memory, and the picture is back
 with its next frame. Until then RetroArch shows the last frame.
 
 `XEMU_D3D9_LOSE_AT=N` in the environment makes the Nth frame answer as a
-lost device does, once: the tests' way to this path, as Wine loses no
-windowed device.
+lost device does, and those after it until the renderer has started over,
+once: the tests' way to this path, as Wine loses no windowed device.
 
 ## Not done, or not known
 

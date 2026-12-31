@@ -2098,7 +2098,7 @@ d3d_run() {
        # frames drawn after are the frames a run that lost nothing has.
        # The loss is counted in frames the renderer hands over, which are
        # fewer than the frontend's on a slow host: early enough to come
-       # in every run (at 262 it once did not come at all).
+       # in every run.
        echo "== a lost device, Direct3D 9"
        XEMU_D3D9_LOSE_AT=200 timeout 300 $h "$(path "$core")" \
          "$(path "$work/sysg")" $gpu $d11 --frames 485 --strict \
