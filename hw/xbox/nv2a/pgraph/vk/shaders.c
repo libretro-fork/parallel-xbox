@@ -368,10 +368,13 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
                     r->device_props.limits.minUniformBufferOffsetAlignment, &destination);
                 pgraph_vk_ready_vertex_upload(pg, modules[i], destination);
             } else {
-                void *data = layouts[i]->allocation;
-                r->uniform_buffer_offsets[i] = pgraph_vk_append_to_buffer(
-                    pg, BUFFER_UNIFORM_STAGING, &data, &size, 1,
-                    r->device_props.limits.minUniformBufferOffsetAlignment);
+                /* what the stage does not read stays as it is there */
+                void *destination;
+                r->uniform_buffer_offsets[i] = pgraph_vk_reserve_buffer(
+                    pg, BUFFER_UNIFORM_STAGING, size,
+                    r->device_props.limits.minUniformBufferOffsetAlignment, &destination);
+                spv_reads_copy(&modules[i]->reads, destination,
+                               layouts[i]->allocation);
             }
             modules[i]->uniform_staged_offset = r->uniform_buffer_offsets[i];
             modules[i]->uniform_staged_epoch = r->uniform_upload_epoch;

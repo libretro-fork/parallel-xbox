@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix='vk-texture-pipeline-') as tmp:
     # Execute the entire actual command consumer, not a modeled bind decision.
     consume = '\n'.join(fn(d, n) for n in ('begin_draw', 'end_draw', 'pipeline_cache_entry_post_evict'))
     transport = Path(__file__).with_name('test-vk-texture-pipeline-bind.c').read_text().replace('/* PRODUCTION */', consume)
-    command = [cc, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(root/'deps/vulkan-headers'), str(src), '-o', str(exe)]
+    command = [cc, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(root), '-I'+str(root/'deps/vulkan-headers'), str(src), '-o', str(exe)]
     run(transport)
     for label, before, after in [
         ('lost-new-pass-bind', 'must_bind_pipeline = true;', 'must_bind_pipeline = false;'),
@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix='vk-texture-pipeline-') as tmp:
     fixture = fixture.replace(needle, extra)
     funcs = '\n'.join(fn(s, n) for n in ['create_descriptor_pool', 'create_descriptor_set_layout', 'uniform_snapshot_valid', 'descriptor_set_key', 'descriptor_set_hash', 'descriptor_set_find', 'pgraph_vk_update_descriptor_sets'])+'\n'+'\n'.join(fn(d, n) for n in ['bind_descriptor_sets', 'sync_staging_buffers'])
     text = fixture.replace('/* PRODUCTION */', funcs).replace('/* DESCRIPTOR KEY */', re.search(r'typedef struct DescriptorSetKey \{.*?\} DescriptorSetKey;',(root/'hw/xbox/nv2a/pgraph/vk/renderer.h').read_text(),re.S)[0])
-    command = [cc, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(root/'deps/vulkan-headers'), str(src), '-o', str(exe)]
+    command = [cc, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(root), '-I'+str(root/'deps/vulkan-headers'), str(src), '-o', str(exe)]
     run(text)
     mutated = text.replace('bool need_descriptor_write = r->texture_bindings_changed ||', 'bool need_descriptor_write = false ||', 1)
     assert mutated != text

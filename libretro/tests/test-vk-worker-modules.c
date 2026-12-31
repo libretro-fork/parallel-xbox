@@ -11,6 +11,7 @@
 #include <retro_atomic.h>
 #define TRUE true
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#include "hw/xbox/nv2a/pgraph/spv/reads.h"
 #include "hw/xbox/nv2a/pgraph/spv/glslc.h"
 /* TYPED NATIVE */
 /* SOURCE TYPES */
@@ -23,7 +24,7 @@ static void g_free(void *p) { if(p) { free(p); retro_atomic_fetch_sub_int(&live_
 typedef struct { unsigned device;uint64_t next_shader_module_identity;struct {unsigned live_objects;} shader_objects; } PGRAPHVkState;
 typedef struct {
  int refcnt; uint64_t identity;unsigned module; bool object_gpu_ref; unsigned shader_object; ShaderLayouts *layouts;
- ShaderUniformLayout uniforms,push_constants;
+ ShaderUniformLayout uniforms,push_constants;SpvReads reads;
 } ShaderModuleInfo;
 static const uint32_t *expected_words;
 static unsigned pgraph_vk_create_shader_module_from_words(PGRAPHVkState *r,const uint32_t *words,size_t count)

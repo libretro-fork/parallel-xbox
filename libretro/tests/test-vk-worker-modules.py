@@ -31,5 +31,5 @@ if 'info->shader_object' in function(g,'pgraph_vk_destroy_shader_module'):
 env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')
 with tempfile.TemporaryDirectory(prefix='vk-worker-modules-',dir=repo.parent) as directory:
  p=Path(directory);(p/'test.c').write_text(code);exe=p/('test.exe' if os.name=='nt' else 'test')
- subprocess.run([cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-sign-compare','-Wno-misleading-indentation','-I'+str(repo),'-I'+str(repo/'libretro-common/include'),'-pthread','-fsanitize=undefined','-fsanitize-undefined-trap-on-error',*shlex.split(os.environ.get('VK_WORKER_MODULE_CFLAGS','')),str(p/'test.c'),'-o',str(exe)],check=True,env=env)
+ subprocess.run([cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-sign-compare','-Wno-misleading-indentation','-I'+str(repo),'-I'+str(repo/'libretro-common/include'),'-pthread','-fsanitize=undefined','-fsanitize-undefined-trap-on-error',*shlex.split(os.environ.get('VK_WORKER_MODULE_CFLAGS','')),str(p/'test.c'),str(repo/'hw/xbox/nv2a/pgraph/spv/reads.c'),'-o',str(exe)],check=True,env=env)
  subprocess.run([str(exe)],check=True,env=env,timeout=120)

@@ -76,6 +76,11 @@ static void module_blocks(ID3D11Device *device, D3D11Module *mod)
         mod->ubo = g_malloc0(mod->ubo_size + 16);
         mod->cb = make_cb(device, mod->ubo_size);
         mod->ubo_dirty = true;
+#ifdef PGRAPH_D3D12
+        if (mod->cb) {
+            x12_constants_read(mod->cb, &mod->reads);
+        }
+#endif
     }
     if (mod->push_size) {
         mod->push_data = g_malloc0(mod->push_size + 16);
@@ -109,6 +114,7 @@ static bool compile_on(ID3D11Device *device, GlslcStage stage,
         free(res.push_constants.members);
         return false;
     }
+    spv_block_reads(res.words, res.num_words, res.uniforms.size, &mod->reads);
     glslc_result_free_words(&res);
     switch (stage) {
     case GLSLC_STAGE_VERTEX:
@@ -356,7 +362,7 @@ static void apply_uniforms(D3D11Module *mod, const UniformInfo *info,
 }
 
 static void flush_cb(PGRAPHD3D11State *r, ID3D11Buffer *cb,
-                     const uint8_t *data, size_t size, bool *dirty)
+                     const uint8_t *data, const SpvReads *reads, bool *dirty)
 {
 #ifndef PGRAPH_KEEPS_DRAWS
     D3D11_MAPPED_SUBRESOURCE m;
@@ -367,13 +373,13 @@ static void flush_cb(PGRAPHD3D11State *r, ID3D11Buffer *cb,
     }
 #ifdef PGRAPH_KEEPS_DRAWS
     /* a draw takes them from here to the page the GPU reads */
-    (void)size;
+    (void)reads;
     x12_constants(r->ctx, cb, data);
     *dirty = false;
 #else
     if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)cb, 0,
                                           D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        memcpy(m.pData, data, size);
+        spv_reads_copy(reads, m.pData, data);
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)cb, 0);
         *dirty = false;
     }
@@ -1308,8 +1314,8 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
                       sizeof(r->texture_size));
     }
 #endif
-    flush_cb(r, b->vsh.cb, b->vsh.ubo, b->vsh.ubo_size, &b->vsh.ubo_dirty);
-    flush_cb(r, b->psh.cb, b->psh.ubo, b->psh.ubo_size, &b->psh.ubo_dirty);
+    flush_cb(r, b->vsh.cb, b->vsh.ubo, &b->vsh.reads, &b->vsh.ubo_dirty);
+    flush_cb(r, b->psh.cb, b->psh.ubo, &b->psh.reads, &b->psh.ubo_dirty);
 }
 
 void pgraph_d3d11_bind_shaders(PGRAPHState *pg)

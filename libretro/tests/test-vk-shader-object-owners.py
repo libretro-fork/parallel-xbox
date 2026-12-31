@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='vk-shader-object-owners-') as tmp:
     source=p/'test.c';exe=p/('test.exe' if os.name=='nt' else 'test')
     command=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-sign-compare',
              '-fsanitize=undefined','-fsanitize-undefined-trap-on-error','-I'+str(p),'-I'+str(r),'-I'+str(r/'include'),
-             '-I'+str(r/'libretro-common/include'),'-I'+str(r/'deps/vulkan-headers'),str(source),'-o',str(exe)]+shlex.split(os.environ.get('VK_OBJECT_OWNER_CFLAGS',''))
+             '-I'+str(r/'libretro-common/include'),'-I'+str(r/'deps/vulkan-headers'),str(source),str(r/'hw/xbox/nv2a/pgraph/spv/reads.c'),'-o',str(exe)]+shlex.split(os.environ.get('VK_OBJECT_OWNER_CFLAGS',''))
     def run(text,negative=False):
         source.write_text(text);subprocess.run(command,env=env,check=True)
         result=subprocess.run(shlex.split(os.environ.get('VK_OBJECT_OWNER_RUNNER',''))+[str(exe)],env=env,capture_output=True,text=True,timeout=60)

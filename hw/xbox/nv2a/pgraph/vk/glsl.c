@@ -234,6 +234,8 @@ ShaderModuleInfo *pgraph_vk_create_shader_module_from_spirv(PGRAPHVkState *r,
     info->identity = ++r->next_shader_module_identity;
     info->module = pgraph_vk_create_shader_module_from_words(
         r, spirv->words, spirv->num_words);
+    spv_block_reads(spirv->words, spirv->num_words,
+                    info->uniforms.total_size, &info->reads);
     info->layouts = spirv->layouts;
     if (info->layouts) {
         retro_atomic_fetch_add_int(&info->layouts->refs, 1);
@@ -277,6 +279,8 @@ ShaderModuleInfo *pgraph_vk_prepare_shader_object_metadata(
     ShaderModuleInfo *info = alloc_shader_module_info(source->layouts);
     info->shader_object = object;
     info->stage = stage;
+    spv_block_reads(source->words, source->num_words,
+                    info->uniforms.total_size, &info->reads);
     info->layouts = source->layouts;
     if (info->layouts) retro_atomic_fetch_add_int(&info->layouts->refs, 1);
     pgraph_vk_shader_source_unref(source);

@@ -229,6 +229,7 @@ typedef struct ShaderModuleInfo {
     ShaderLayouts *layouts;
     ShaderUniformLayout uniforms;
     ShaderUniformLayout push_constants;
+    SpvReads reads; /* what the stage reads of uniforms */
     /* Packed uniforms are the comparison cache; only generations remain. */
     uint64_t uniform_epoch;
     unsigned uniform_sec_gen[UNISEC__COUNT];

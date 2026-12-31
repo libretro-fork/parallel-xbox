@@ -26,6 +26,7 @@
 #include <string.h>
 #include <retro_atomic.h>
 #include "hw/xbox/nv2a/pgraph/spv/glslc.h"
+#include "hw/xbox/nv2a/pgraph/spv/reads.h"
 
 /* Immutable words and compiler layouts travel together across the worker
  * queue. References are atomic; mutable upload buffers belong to modules. */

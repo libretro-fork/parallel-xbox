@@ -86,6 +86,10 @@ jobs:
           cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I. -isystem deps/spirv-headers/include -c hw/xbox/nv2a/pgraph/spv/glslc_lex.c -o /tmp/glslc_lex.o
           cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I. -Ilibretro/tests -isystem deps/spirv-headers/include libretro/tests/test-spv-sm3.c hw/xbox/nv2a/pgraph/d3d/spv-sm3.c /tmp/glslc.o /tmp/glslc_lex.o -lm -o /tmp/test-spv-sm3
           /tmp/test-spv-sm3
+      - name: What a shader reads of its constants, sanitizers
+        run: |
+          cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I. libretro/tests/test-spv-reads.c hw/xbox/nv2a/pgraph/spv/reads.c /tmp/glslc.o /tmp/glslc_lex.o -lm -o /tmp/test-spv-reads
+          /tmp/test-spv-reads libretro/tests/data/spv-dxbc/*.spv
       - name: Install assembler for NGB movie helper verification
         run: sudo apt-get update && sudo apt-get install -y nasm
       - name: NGB Fast I/O mapping, media bounds and disabled dispatch

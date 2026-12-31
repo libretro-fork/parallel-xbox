@@ -387,6 +387,11 @@ python3 "$here/test-depth-upload-footprint.py" "$here/../.." "$cc"
 python3 "$here/test-depth-readback-capacity.py" "$here/../.." "$cc"
 python3 "$here/test-tlb-dirty.py" "$here/../.." "$cc"
 python3 "$here/test-uniform-stage-uploads.py" "$here/../.." "$cc"
+$cc -O2 -Wall -I"$here/../.." -o "$work/bin/test-spv-reads" \
+    "$here/test-spv-reads.c" "$here/../../hw/xbox/nv2a/pgraph/spv/reads.c" \
+    "$here/../../hw/xbox/nv2a/pgraph/spv/glslc.c" \
+    "$here/../../hw/xbox/nv2a/pgraph/spv/glslc_lex.c" -lm
+"$work/bin/test-spv-reads" "$here/data/spv-dxbc/"*.spv
 python3 "$here/test-vertex-fetch-span.py" "$here/../.." "$cc"
 python3 "$here/test-vertex-snapshot-cache.py" "$here/../.." "$cc"
 python3 "$here/test-vk-vertex-copies.py" "$here/../.." "$cc"

@@ -18,7 +18,7 @@ assert 'has_gs_ubo_binding =' not in fn(s,'pgraph_vk_shader_objects_disable')
 update=fn(s,'update_shader_uniforms_tracked');assert 'vk_ready_geometry_parameters(pg, binding)' in update and 'r->uni_last_pushed[2]' in update
 with tempfile.TemporaryDirectory(prefix='vk-gs-descriptors-') as tmp:
  p=Path(tmp);src=p/'test.c';exe=p/('test.exe' if os.name=='nt' else 'test');env=dict(os.environ);env['PATH']=str(Path(shutil.which(cc) or cc).resolve().parent)+os.pathsep+env.get('PATH','')
- command=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-sign-compare','-fsanitize=undefined','-fsanitize-undefined-trap-on-error','-I'+str(r/'deps/vulkan-headers'),str(src),'-o',str(exe)]
+ command=[cc,'-O2','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-sign-compare','-fsanitize=undefined','-fsanitize-undefined-trap-on-error','-I'+str(r),'-I'+str(r/'deps/vulkan-headers'),str(src),'-o',str(exe)]
  def run(text,negative=False):
   src.write_text(text);subprocess.run(command,check=True,env=env);done=subprocess.run([str(exe)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env,timeout=30)
   if negative:assert done.returncode and (b'FAIL GS transport' in done.stdout or done.returncode<0 or os.name=='nt'),done.stdout.decode(errors='replace')

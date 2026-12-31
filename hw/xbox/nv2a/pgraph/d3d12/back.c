@@ -187,6 +187,7 @@ typedef struct X12Buffer {
      * a draw finds its page started over */
     uint8_t *shadow;
     const uint8_t *from; /* the front's memory it is in instead */
+    SpvReads reads;      /* ... and what of that a shader reads */
     UINT64 va;
     unsigned cb_page, cb_gen;
     bool cb_dirty;
@@ -1137,7 +1138,11 @@ static UINT64 cb_place(X12 *x, X12Buffer *b)
         if (!to) {
             return x->zero_va;
         }
-        memcpy(to, b->from ? b->from : b->shadow, b->size);
+        if (b->from) {
+            spv_reads_copy(&b->reads, to, b->from);
+        } else {
+            memcpy(to, b->shadow, b->size);
+        }
         b->cb_page = pg->cur;
         b->cb_gen = pg->p[pg->cur].gen;
         b->va = pg->p[pg->cur].va + offset;
@@ -1798,6 +1803,11 @@ void x12_constants(void *xv, void *buffer, const void *data)
     b->from = data;
     b->cb_dirty = true;
     x->dirty |= D_CB;
+}
+
+void x12_constants_read(void *buffer, const SpvReads *reads)
+{
+    ((X12Buffer *)buffer)->reads = *reads;
 }
 
 /* still bound, it reads as it last did, or as nothing */

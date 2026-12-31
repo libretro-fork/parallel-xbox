@@ -16,7 +16,9 @@
 uint64_t cpu_features_get(void) {return 0;}
 typedef struct {retro_atomic_int_t refs;} ShaderLayouts;
 typedef struct {ShaderLayouts *layouts;uint32_t *words;unsigned num_words,refs;} ShaderSource;
-typedef struct ShaderModuleInfo {int refcnt;uint64_t identity;VkShaderModule module;ShaderLayouts *layouts;} ShaderModuleInfo;
+typedef struct {size_t words;} SpvReads;
+typedef struct ShaderModuleInfo {int refcnt;uint64_t identity;VkShaderModule module;ShaderLayouts *layouts;struct {size_t total_size;} uniforms;SpvReads reads;} ShaderModuleInfo;
+static void spv_block_reads(const uint32_t *words,size_t num_words,size_t size,SpvReads *out) {(void)words;(void)size;out->words=num_words;}
 typedef struct {bool dyn_cull_front,dyn_vertex_input,dyn_blend;uint64_t next_shader_module_identity;VkDevice device;VkPipelineCache vk_pipeline_cache;} PGRAPHVkState;
 /* TYPES */
 typedef struct {PGRAPHVkState *vk_renderer_state;} PGRAPHState;

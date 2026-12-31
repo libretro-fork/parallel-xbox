@@ -27,6 +27,7 @@
 #include "hw/xbox/nv2a/pgraph/blend.h"
 #include "hw/xbox/nv2a/pgraph/vram-ranges.h"
 #include "hw/xbox/nv2a/pgraph/spv/glslc.h"
+#include "hw/xbox/nv2a/pgraph/spv/reads.h"
 #include "hw/xbox/nv2a/pgraph/d3d/spv-dxbc.h"
 #include "libretro_shared.h"
 #ifdef PGRAPH_D3D12
@@ -131,6 +132,7 @@ typedef struct D3D11Module {
     GlslcLayout uniforms, push;
     uint8_t *ubo, *push_data;     /* the blocks as the shader reads them */
     size_t ubo_size, push_size;
+    SpvReads reads;               /* what the stage reads of ubo */
     ID3D11Buffer *cb, *push_cb;
     bool ubo_dirty, push_dirty;
     /* what of the draw thread's sources the block holds (apply_uniforms) */

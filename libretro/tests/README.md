@@ -623,6 +623,13 @@ unchanged and sparse writes, contiguous vector arrays, exact-bit values,
 source generations, module recycling and 20,000 independent packing cases
 with undefined-behavior traps enabled.
 
+`test-spv-reads.c` checks what a shader is found to read of its constants
+(`pgraph/spv/reads.c`), under the address and undefined-behavior sanitizers:
+shaders with known answers through the core's compiler, uses that need the
+whole array or block, the modules in `data/spv-dxbc` against a plain walk of
+theirs, and 27,000 modules cut short or changed at random. `run.sh` and the
+workflow build it.
+
 `python libretro/tests/test-uniform-stage-uploads.py . gcc` exercises the
 production Vulkan uniform tracker, upload planning and descriptor-reuse
 decision against bounded upload storage. It checks independent stages,

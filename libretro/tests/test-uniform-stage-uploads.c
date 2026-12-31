@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include "hw/xbox/nv2a/pgraph/spv/reads.h"
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 #define ROUND_UP(n,a) (((n)+(a)-1)&~((a)-1))
 #define PGRAPH_VK_SLOTS 2
@@ -13,7 +14,7 @@
 #define VK_READY_GEOMETRY_BYTES 32
 typedef uint64_t VkDeviceSize;
 typedef struct {size_t total_size;void *allocation;} ShaderUniformLayout;
-typedef struct ShaderModuleInfo {unsigned ready_vertex_index,ready_fragment_index;ShaderUniformLayout uniforms;VkDeviceSize uniform_staged_offset;uint64_t uniform_staged_epoch;bool uniform_staged_valid;} ShaderModuleInfo;
+typedef struct ShaderModuleInfo {unsigned ready_vertex_index,ready_fragment_index;ShaderUniformLayout uniforms;VkDeviceSize uniform_staged_offset;uint64_t uniform_staged_epoch;bool uniform_staged_valid;SpvReads reads;} ShaderModuleInfo;
 typedef struct {struct{ShaderModuleInfo *module_info;int uniform_locs[1];}vsh,psh;struct{int vsh;}state;} ShaderBinding;
 typedef struct {size_t buffer_offset,buffer_size;uint64_t buffer;} StorageBuffer;
 /* no textures here: a set for each buffer and pair of sizes */
@@ -41,15 +42,18 @@ static void descriptor_set_key(const PGRAPHVkState*r,ShaderUniformLayout*const l
 {memset(k,0,sizeof(*k));k->buffer=r->storage_buffers[0].buffer;for(unsigned i=0;i<n;i++)k->sizes[i]=l[i]->total_size;}
 static unsigned descriptor_set_hash(const DescriptorSetKey*k){return 0;}
 static int descriptor_set_find(const PGRAPHVkState*r,const DescriptorSetKey*k,unsigned h){return -1;}
-static size_t pgraph_vk_append_to_buffer(PGRAPHState*p,int index,void**data,VkDeviceSize*sizes,size_t n,size_t align)
-{assert(n==1);PGRAPHVkState*r=p->vk_renderer_state;StorageBuffer*b=&r->storage_buffers[index];size_t at=ROUND_UP(b->buffer_offset,align);assert(at+sizes[0]<=b->buffer_size);memcpy(r->gpu+at,data[0],sizes[0]);b->buffer_offset=at+sizes[0];r->copies[data[0]==r->shader_binding->psh.module_info->uniforms.allocation]++;return at;}
+/* A stage's block is copied by what the stage reads of it: all, here
+ * (test-spv-reads has the rest) */
+static void counted_copy(PGRAPHVkState*r,const SpvReads*reads,void*to,const void*from)
+{const ShaderModuleInfo*psh=r->shader_binding->psh.module_info;bool fragment=from==psh->uniforms.allocation;assert(reads==(fragment?&psh->reads:&r->shader_binding->vsh.module_info->reads));spv_reads_copy(reads,to,from);r->copies[fragment]++;}
+#define spv_reads_copy(reads,to,from) counted_copy(r,reads,to,from)
 /* This fixture retains the ordinary upload corpus. The prepared transport's
  * actual owner/writer/rotation paths are checked by test-vk-ready-vertex. These
  * typed dependencies reject accidental entry into that separate route. */
 static inline VkDeviceSize pgraph_vk_ready_vertex_upload_extent(PGRAPHVkState*r,ShaderModuleInfo*m)
 {assert(!m->ready_vertex_index);return m->uniforms.total_size;}
 static inline VkDeviceSize pgraph_vk_reserve_buffer(PGRAPHState*p,int i,VkDeviceSize size,VkDeviceSize align,void**destination)
-{assert(false);return 0;}
+{PGRAPHVkState*r=p->vk_renderer_state;StorageBuffer*b=&r->storage_buffers[i];size_t at=ROUND_UP(b->buffer_offset,align);assert(at+size<=b->buffer_size);b->buffer_offset=at+size;*destination=r->gpu+at;return at;}
 static inline void pgraph_vk_ready_vertex_upload(PGRAPHState*p,ShaderModuleInfo*m,void*destination)
 {assert(false);}
 static inline bool vk_motion_uniforms(PGRAPHState*p,ShaderBinding*b,bool c){(void)p;(void)b;(void)c;return false;} /* no upscaler */
@@ -70,7 +74,7 @@ static uint32_t seed=17;
 static uint32_t rnd(void){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;}
 int main(void)
 {
- uint8_t blocks[4][51];ShaderModuleInfo mods[4]={0};for(unsigned i=0;i<4;i++){memset(blocks[i],i+1,sizeof(blocks[i]));mods[i].uniforms=(ShaderUniformLayout){i%2?51:19,blocks[i]};}
+ uint8_t blocks[4][51];ShaderModuleInfo mods[4]={0};for(unsigned i=0;i<4;i++){memset(blocks[i],i+1,sizeof(blocks[i]));mods[i].uniforms=(ShaderUniformLayout){i%2?51:19,blocks[i]};mods[i].reads=(SpvReads){1,{{0,i%2?51:19}}};}
  ShaderBinding b={.vsh.module_info=&mods[0],.psh.module_info=&mods[1]};
  PGRAPHVkState r={.in_command_buffer=true,.shader_binding=&b,.device_props.limits.minUniformBufferOffsetAlignment=16,.storage_buffers={{0,512,1}}};PGRAPHState pg={&r};
  pending[0]=pending[1]=false;update_shader_uniforms_tracked(&pg);assert(r.uniforms_changed==3);pgraph_vk_update_descriptor_sets(&pg);assert(r.copies[0]==1&&r.copies[1]==1);
@@ -126,11 +130,11 @@ int main(void)
  for(unsigned stage=0;stage<2;stage++){
   ShaderModuleInfo *m=stage?b.psh.module_info:b.vsh.module_info;
   size_t size=m->uniforms.total_size;unsigned sets=r.descriptor_set_index;
-  m->uniforms.total_size--;m->uniform_staged_valid=false;r.uniforms_changed=1u<<stage;
+  m->uniforms.total_size--;m->reads.r[0].bytes--;m->uniform_staged_valid=false;r.uniforms_changed=1u<<stage;
   r.shader_bindings_changed=true;pgraph_vk_update_descriptor_sets(&pg);
   assert(r.descriptor_set_index==sets+1);
   assert(r.descriptor_uniform_sizes[stage]==size-1);
-  m->uniforms.total_size=size;m->uniform_staged_valid=false;r.uniforms_changed=1u<<stage;
+  m->uniforms.total_size=size;m->reads.r[0].bytes=size;m->uniform_staged_valid=false;r.uniforms_changed=1u<<stage;
   pgraph_vk_update_descriptor_sets(&pg);assert(r.descriptor_set_index==sets+2);
  }
  /* A changed backing buffer needs a new set even with identical ranges. */

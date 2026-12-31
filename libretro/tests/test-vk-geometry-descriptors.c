@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "hw/xbox/nv2a/pgraph/spv/reads.h"
 #include <assert.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -26,7 +27,7 @@
 #define VK_FINISH_REASON_NEED_BUFFER_SPACE 1
 static const struct{int staging,device;}pgraph_vk_staged_buffers[]={{BUFFER_UNIFORM_STAGING,BUFFER_UNIFORM}};
 typedef struct{size_t total_size;void *allocation;}ShaderUniformLayout;
-typedef struct ShaderModuleInfo{unsigned ready_vertex_index,ready_geometry_index;bool uniform_staged_valid;uint64_t uniform_staged_epoch;VkDeviceSize uniform_staged_offset;ShaderUniformLayout uniforms;}ShaderModuleInfo;
+typedef struct ShaderModuleInfo{unsigned ready_vertex_index,ready_geometry_index;bool uniform_staged_valid;uint64_t uniform_staged_epoch;VkDeviceSize uniform_staged_offset;ShaderUniformLayout uniforms;SpvReads reads;}ShaderModuleInfo;
 typedef struct{unsigned unused;}ShaderState;
 typedef struct{ShaderState state;struct{ShaderModuleInfo *module_info;}vsh,geom,psh;}ShaderBinding;
 typedef struct{VkPipelineLayout layout;}PipelineBinding;
@@ -67,8 +68,9 @@ static void pgraph_vk_finish(PGRAPHState*p,unsigned reason){PGRAPHVkState*r=p->v
 /* as production: a finish leaves the sets as they are, the next recording's
  * begin starts them over */
 static void pgraph_vk_ensure_command_buffer(PGRAPHState*p){PGRAPHVkState*r=p->vk_renderer_state;if(r->in_command_buffer)return;r->in_command_buffer=true;r->descriptor_set_index=r->descriptor_set_base=0;memset(r->descriptor_last,0,sizeof(r->descriptor_last));}
-static VkDeviceSize pgraph_vk_append_to_buffer(PGRAPHState*p,int i,void**data,VkDeviceSize*sizes,unsigned n,size_t align){assert(n==1);PGRAPHVkState*r=p->vk_renderer_state;StorageBuffer*b=&r->storage_buffers[i];VkDeviceSize at=ROUND_UP(b->buffer_offset,align);assert(at+sizes[0]<=b->buffer_size);memcpy(r->gpu+at,*data,sizes[0]);b->buffer_offset=at+sizes[0];unsigned stage=*data==r->shader_binding->vsh.module_info->uniforms.allocation?0:*data==r->shader_binding->psh.module_info->uniforms.allocation?1:2;r->copies[stage]++;return at;}
-static VkDeviceSize pgraph_vk_reserve_buffer(PGRAPHState*p,int i,VkDeviceSize n,size_t align,void**d){(void)p;(void)i;(void)n;(void)align;(void)d;assert(false);return 0;}
+static void counted_copy(PGRAPHVkState*r,const SpvReads*reads,void*to,const void*from){spv_reads_copy(reads,to,from);unsigned stage=from==r->shader_binding->vsh.module_info->uniforms.allocation?0:from==r->shader_binding->psh.module_info->uniforms.allocation?1:2;r->copies[stage]++;}
+#define spv_reads_copy(reads,to,from) counted_copy(r,reads,to,from)
+static VkDeviceSize pgraph_vk_reserve_buffer(PGRAPHState*p,int i,VkDeviceSize n,size_t align,void**d){PGRAPHVkState*r=p->vk_renderer_state;StorageBuffer*b=&r->storage_buffers[i];VkDeviceSize at=ROUND_UP(b->buffer_offset,align);assert(at+n<=b->buffer_size);b->buffer_offset=at+n;*d=r->gpu+at;return at;}
 static void pgraph_vk_ready_vertex_upload(PGRAPHState*p,ShaderModuleInfo*m,void*d){(void)p;(void)m;(void)d;assert(false);}
 static VkResult xemu_vk_flush_allocation(unsigned a,unsigned b,unsigned c,VkDeviceSize d){(void)a;(void)b;(void)c;(void)d;return VK_SUCCESS;}
 static void vkCmdCopyBuffer(VkCommandBuffer c,VkBuffer a,VkBuffer b,unsigned n,const VkBufferCopy*r){(void)c;(void)a;(void)b;assert(n==1&&r->size);copy_calls++;}
@@ -83,7 +85,7 @@ int main(void){unsigned cases=0;
   r.shader_binding=&binding;r.pipeline_binding=&pipeline;r.device_props.limits.minUniformBufferOffsetAlignment=16;
   r.storage_buffers[1]=(StorageBuffer){.buffer=(VkBuffer)(uintptr_t)5,.buffer_size=4096,.properties=VK_MEMORY_PROPERTY_HOST_COHERENT_BIT};r.storage_buffers[0].buffer=(VkBuffer)(uintptr_t)6;
   r.ready_geometry.zero_uniform.uniforms=(ShaderUniformLayout){32,zero};
-  for(unsigned i=0;i<4;i++){mods[i].uniforms=(ShaderUniformLayout){32,values[i]};if(i>=2)mods[i].ready_geometry_index=i-1;textures[i]=(TextureBinding){(VkSampler)(uintptr_t)(9+i),(VkImageView)(uintptr_t)(15+i)};r.texture_bindings[i]=&textures[i];}
+  for(unsigned i=0;i<4;i++){mods[i].uniforms=(ShaderUniformLayout){32,values[i]};mods[i].reads=(SpvReads){1,{{0,32}}};if(i>=2)mods[i].ready_geometry_index=i-1;textures[i]=(TextureBinding){(VkSampler)(uintptr_t)(9+i),(VkImageView)(uintptr_t)(15+i)};r.texture_bindings[i]=&textures[i];}
   create_descriptor_pool(&pg);create_descriptor_set_layout(&pg);assert(created_pool==optional+1&&created_layout==optional+1);
   upload(&pg,optional?7:3);assert(r.descriptor_set_index==1&&r.copies[0]==1&&r.copies[1]==1&&r.copies[2]==optional);
   if(optional){
