@@ -227,17 +227,21 @@ is.
   storing and loading the whole state for one number cost more than the
   number. With Hard FPU on, a thunk of their own (`e_fp_light`) takes ST(0)
   off the stack into memory and looks at it. An ordinary number goes to
-  the same `sin()` or `cos()` the helper calls, around which only the
-  XMM registers and MXCSR are put by; the result goes back on the stack.
+  the same sine or cosine the helper calls, around which only the XMM
+  registers are put by; the result goes back on the stack. Both are the
+  core's own (`target/i386/tcg/x87-trig.h`), for numbers below 2^19: SSE2
+  additions and multiplications that run with the guest's MXCSR as it is,
+  so the register is neither saved in them nor changed around them unless
+  the guest rounds another way. The C library's did both, and each waits
+  for every instruction under way: 3.5% of the thread in one Dead or
+  Alive 3 fight was spent on two instructions. MinGW's are FSIN and FCOS
+  themselves, 100 cycles, which is why the host's are not used either.
   FPATAN of two ordinary numbers is run where it is: with CPU Boost the
   helper's own way for them is the host's instruction. So is FYL2X of a
   positive one that is no power of two (the logarithm of those can be
   exact, which the processor's flags do not tell). Out of range, no
   number, a rounding mode other than to nearest or C2 set: back on the
-  stack and to the helper as before. On Windows the C library's `sin()`
-  is x87 code itself; that it gets by with the one register the thunk
-  emptied is tried at the start with seven of them full, and if it does
-  not the helper is called for all of them. `XEMU_XD_NO_FP_LIGHT` in the
+  stack and to the helper as before. `XEMU_XD_NO_FP_LIGHT` in the
   environment turns this off.
 - **Left to TCG**: FNINIT, FLDENV and FNSTENV, FNSAVE and FRSTOR, FXSAVE
   and FXRSTOR, LDMXCSR, FBLD and FBSTP, FXTRACT, FNOP; RSQRTPS, RSQRTSS,
@@ -294,6 +298,10 @@ direct block and QEMU's in a TCG block.
   one from 240,000 states (any depth, top, rounding, MXCSR and operands), which
   must end the same and must have taken the way the operands ask for; REP MOVSD cut by the budget; a fault's registers
   inside REP MOVS. x86-64 Linux.
+- `libretro/tests/test-x87-trig.py`: the sine and cosine: less than 0.8
+  units of a double's last place off, the same bits from GCC, Clang and
+  MinGW, the C library's results once they are floats, and nothing in
+  MXCSR but inexact.
 - `libretro/tests/test-xd-host.py`: the mirror, and its protection by
   another thread while the CPU thread maps (also under ThreadSanitizer).
 - `libretro/tests/run.sh`: `rom/direct-core.asm` (aliases, remapping, TLB

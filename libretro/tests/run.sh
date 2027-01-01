@@ -90,6 +90,7 @@ $cc -O2 -Wall -Wextra -Werror -I"$here/../.." \
 python3 "$here/test-doa3-camera.py" "$here/../.." "$cc"
 python3 "$here/test-xd-translate.py" "$here/../.." "$cc"
 python3 "$here/test-xd-imul-flags.py" "$here/../.." "$cc"
+python3 "$here/test-x87-trig.py" "$here/../.." "$cc"
 python3 "$here/test-xd-fp-affinity.py" "$here/../.." "$cc"
 python3 "$here/test-xd-learner-recovery.py" "$here/../.." "$cc"
 python3 "$here/test-xd-fixed-callback.py" "$here/../.." "$cc"

@@ -158,7 +158,9 @@ typedef struct XDConfig {
                             fp_area's image before and after */
     /* What fp_call would give FSIN and FCOS, as double (*)(const unsigned
      * char *x) of the 80-bit value at x: a normal number from 2^-64 up to
-     * and without 2^63, or a zero. One value leaves the stack and one
+     * and without 2^19, or a zero. They are SSE2 code that reads and
+     * changes no control register, needs rounding to nearest and raises
+     * nothing but inexact. One value leaves the stack and one
      * comes back; the rest of the guest's state stays the host's. Zero
      * for the other instructions, and when there is no such function. */
     XDAddr fp_light[8];

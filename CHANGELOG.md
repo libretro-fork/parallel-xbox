@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CPU: sines and cosines (FSIN, FCOS) are the core's own and take a fraction of the time. The C library's save the processor's floating-point control register, which waits for everything under way, and on Windows they are the x87's, 100 cycles each; a Dead or Alive 3 fight has up to some 3,000 a frame. On Linux the emulated CPU's thread works 3.4% less in one fight and 1.3% less in another with Direct x86. The results are as exact as before, the same on Windows and Linux, which they were not, and the same as before once the game stores them as floats.
+- Tests: `test-x87-trig` measures how far off they are and holds every host to the same bits.
 - Dead or Alive 3, Unlocked FPS: the check every frame that the patch still fits the game no longer works everything out again in each frame of a round's start and end. The countdown the game runs there has a new value in every frame, and the check took each for something new: about 0.5 ms more on the emulated CPU's thread in some 200 frames of 5,000 of two fights, now in 16 to 18. On average the check takes a quarter to a half less, 0.01 to 0.04 ms a frame.
 - CPU Core Direct x86, Linux: a page of memory that takes writes again after a renderer looked at it has its protection changed. It was mapped anew each time, three or four times a frame, and the processor had to look it up again: some 15% of what that costs.
 - Tests: `test-doa3-adoption` shows for every place the countdown is compared at that only its side matters, and `test-xd-host` counts the mappings.

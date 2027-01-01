@@ -29,6 +29,7 @@
 #include "fpu/softfloat-macros.h"
 #include "helper-tcg.h"
 #include "access.h"
+#include "x87-trig.h"
 
 /* float macros */
 #define FT0    (env->ft0)
@@ -2648,9 +2649,9 @@ void helper_fsincos(CPUX86State *env)
     if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
         env->fpus |= 0x400;
     } else {
-        ST0 = double_to_floatx80(env, sin(fptemp));
+        ST0 = double_to_floatx80(env, x87_sin(fptemp));
         fpush(env);
-        ST0 = double_to_floatx80(env, cos(fptemp));
+        ST0 = double_to_floatx80(env, x87_cos(fptemp));
         env->fpus &= ~0x400;  /* C2 <-- 0 */
         /* the above code is for |arg| < 2**63 only */
     }
@@ -2721,7 +2722,7 @@ void helper_fsin(CPUX86State *env)
     if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
         env->fpus |= 0x400;
     } else {
-        ST0 = double_to_floatx80(env, sin(fptemp));
+        ST0 = double_to_floatx80(env, x87_sin(fptemp));
         env->fpus &= ~0x400;  /* C2 <-- 0 */
         /* the above code is for |arg| < 2**53 only */
     }
@@ -2734,7 +2735,7 @@ void helper_fcos(CPUX86State *env)
     if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
         env->fpus |= 0x400;
     } else {
-        ST0 = double_to_floatx80(env, cos(fptemp));
+        ST0 = double_to_floatx80(env, x87_cos(fptemp));
         env->fpus &= ~0x400;  /* C2 <-- 0 */
         /* the above code is for |arg| < 2**63 only */
     }

@@ -21,6 +21,7 @@ def main():
             target = checkout / 'target/i386'
             target.mkdir(parents=True)
             (target / 'direct').symlink_to(root / 'target/i386/direct')
+            (target / 'tcg').symlink_to(root / 'target/i386/tcg')
             (checkout / 'accel').symlink_to(root / 'accel')
             copied = checkout / 'libretro/tests'
             copied.mkdir(parents=True)

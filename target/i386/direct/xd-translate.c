@@ -1833,7 +1833,7 @@ static void e_fp_light(XDEmit *e, unsigned int k)
         e_jmp_abs(e, cfg->fp_call_thunk);
         e_here(e, done);
     } else {
-        e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 64, 127, 0, back);
+        e_fp_normal(e, XD_FP_OFF(x), 0x3FFF - 64, 64 + 19, 0, back);
         e8(e, 0xEB);
         go = e->n;
         e8(e, 0);
@@ -1868,9 +1868,18 @@ static void e_fp_light(XDEmit *e, unsigned int k)
 
         e_here(e, zero);
         e_here(e, go);
-        /* C code's MXCSR for the guest's, and its registers put by */
-        e_r11(e, xd_op_fxsr, 2, 3, XD_FP_OFF(mxcsr));        /* stmxcsr */
-        e_r11(e, xd_op_fxsr, 2, 2, XD_FP_OFF(host_mxcsr));   /* ldmxcsr */
+        /* The guest's MXCSR does for it, but for a rounding mode: changing
+         * the register waits for every instruction under way.
+         * stmxcsr [mxcsr]; test byte [mxcsr + 1], 0x60; jz; ldmxcsr [host] */
+        e_r11(e, xd_op_fxsr, 2, 3, XD_FP_OFF(mxcsr));
+        e8(e, 0x41);
+        e8(e, 0xF6);
+        e8(e, 0x83);
+        e32(e, XD_FP_OFF(mxcsr) + 1);
+        e8(e, 0x60);
+        go = e_jcc8(e, 0x4);
+        e_r11(e, xd_op_fxsr, 2, 2, XD_FP_OFF(host_mxcsr));
+        e_here(e, go);
         for (r = 0; r < nxmm; r++) {
             e_r11(e, xd_op_movaps_st, 2, r, XD_FP_OFF(xmm) + 16 * r);
         }
@@ -1910,15 +1919,23 @@ static void e_fp_light(XDEmit *e, unsigned int k)
         e8(e, 0x11);
         e8(e, 0x83);
         e32(e, XD_FP_OFF(y));
-        if (cfg->avx) {
-            e8(e, 0xC5);
-            e8(e, 0xF8);
-            e8(e, 0x77);
-        }
         for (r = 0; r < nxmm; r++) {
             e_r11(e, xd_op_movaps_ld, 2, r, XD_FP_OFF(xmm) + 16 * r);
         }
+        /* Back when it was another's, or had not been inexact before:
+         * mov eax, [mxcsr]; and eax, 0x6020; cmp eax, 0x20; je; ldmxcsr */
+        e8(e, 0x41);
+        e8(e, 0x8B);
+        e8(e, 0x83);
+        e32(e, XD_FP_OFF(mxcsr));
+        e8(e, 0x25);
+        e32(e, 0x6020);
+        e8(e, 0x83);
+        e8(e, 0xF8);
+        e8(e, 0x20);
+        go = e_jcc8(e, 0x4);
         e_r11(e, xd_op_fxsr, 2, 2, XD_FP_OFF(mxcsr));
+        e_here(e, go);
         e_r11(e, xd_op_x87_dd, 1, 0, XD_FP_OFF(y));          /* fld qword */
     }
     /* inc dword [light]; pop r8; pop rax; the flags; ret */

@@ -514,11 +514,12 @@ def main():
         glue = open(os.path.join(root, 'accel', 'tcg', 'xd-glue.c')).read()
         a = glue.index('static double xd_fp_double(')
         with open(os.path.join(tmp, 'xd-light.h'), 'w') as f:
-            f.write('static uint64_t ldq_le_p(const void *p)\n'
+            f.write('#include "x87-trig.h"\n'
+                    'static uint64_t ldq_le_p(const void *p)\n'
                     '{ uint64_t v; memcpy(&v, p, 8); return v; }\n'
                     'static unsigned lduw_le_p(const void *p)\n'
                     '{ uint16_t v; memcpy(&v, p, 2); return v; }\n' +
-                    glue[a:glue.index('#ifdef _WIN32', a)])
+                    glue[a:glue.index('/* The same from where a block', a)])
         if os.environ.get('XD_KEEP'):
             import shutil
             shutil.copy(os.path.join(tmp, 'xd-cases.h'), os.environ['XD_KEEP'])
@@ -526,7 +527,9 @@ def main():
         flags = os.environ.get('XD_CFLAGS', '').split()
         subprocess.check_call([cc, '-O1', '-g', '-Wall', '-Wextra', '-Werror',
                                '-DXD_LIGHT',
-                               '-I' + src, '-I' + tmp] + flags +
+                               '-I' + src, '-I' + tmp,
+                               '-I' + os.path.join(root, 'target', 'i386',
+                                                   'tcg')] + flags +
                               ['-o', exe,
                                os.path.join(here, 'test-xd-translate.c'),
                                os.path.join(src, 'xd-translate.c'), '-lm'])

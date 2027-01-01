@@ -31,7 +31,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
-#include <math.h>
 #include "qemu/error-report.h"
 #include "cpu.h"
 #include "exec/cpu-common.h"
@@ -60,6 +59,7 @@
 #include "hw/xbox/xbe-runtime.h"
 #include "patches/ngb/xemu-ngb-ram.h"
 #include "target/i386/tcg/tcg-cpu.h"
+#include "target/i386/tcg/x87-trig.h"
 
 int xd_active;
 static int xd_requested;
@@ -762,7 +762,7 @@ static void xd_fp_call(CPUX86State *env, void (*helper)(CPUX86State *))
  * of the state where it is: what helper_fsin__hard and helper_fcos__hard
  * make of it. The value becomes a double as FST rounds it (to nearest: the
  * thunks see to that), here without the x87: the guest's stack is in it
- * and may be full. x: 2^-64 <= |x| < 2^63, or a zero. */
+ * and may be full. x: 2^-64 <= |x| < 2^19, or a zero. */
 static double xd_fp_double(const uint8_t *x)
 {
     uint64_t sig = ldq_le_p(x), r;
@@ -786,52 +786,13 @@ static double xd_fp_double(const uint8_t *x)
 
 static double xd_fp_sin(const uint8_t *x)
 {
-    return sin(xd_fp_double(x));
+    return x87_sin(xd_fp_double(x));
 }
 
 static double xd_fp_cos(const uint8_t *x)
 {
-    return cos(xd_fp_double(x));
+    return x87_cos(xd_fp_double(x));
 }
-
-#ifdef _WIN32
-/* MinGW's sin() and cos() are the x87's. The one register they need is the
- * one the thunk emptied; that this C library's need no more, and give the
- * same with the guest's control word, is looked at once instead of
- * assumed: seven registers full, 53 bits of precision. */
-static bool xd_fp_light_works(double (*fn)(const uint8_t *))
-{
-    static const uint8_t at[3][10] = {
-        { 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFE, 0x3F },             /* 0.5 */
-        { 0x35, 0xC2, 0x68, 0x21, 0xA2, 0xDA, 0x0F, 0xC9, 0x00, 0xC0 },
-        { 0, 0, 0, 0, 0, 0x40, 0x1C, 0xC6, 0x0C, 0x40 }        /* 12679 */
-    };
-    int i, k, ok = 1;
-
-    for (i = 0; i < 3; i++) {
-        uint8_t was[108], env[108], reg[10];
-        double free_stack = fn(at[i]), full_stack;
-        uint16_t cw = 0x027F;
-
-        asm volatile("fnsave %0; fldcw %1; fld1; fld1; fld1; fld1; fld1; "
-                     "fld1; fld1" : "=m" (was) : "m" (cw) : "memory");
-        full_stack = fn(at[i]);
-        asm volatile("fnsave %0" : "=m" (env) :: "memory");
-        asm volatile("frstor %0" :: "m" (was));
-        ok &= !memcmp(&free_stack, &full_stack, sizeof(double));
-        ok &= !(env[4] & 0x40);                 /* no stack fault */
-        for (k = 0; k < 7; k++) {
-            memcpy(reg, env + 28 + 10 * k, 10);
-            ok &= ldq_le_p(reg) == UINT64_C(1) << 63 &&
-                  lduw_le_p(reg + 8) == 0x3FFF;
-        }
-    }
-    return ok;
-}
-#else
-/* (the C library's are SSE code on every other x86-64) */
-#define xd_fp_light_works(fn) true
-#endif
 
 /* The same from where a block's code is left without its spill thunk (a
  * fault TCG is to run): the fault stub made the image. */
@@ -1268,10 +1229,8 @@ size_t xd_prologue(void *buf, const void *tb_ret)
             xd_cfg.fp_helper[k] = xd_addr(helpers[!!g_config.perf.hard_fpu][k]);
         }
         if (g_config.perf.hard_fpu && !getenv("XEMU_XD_NO_FP_LIGHT")) {
-            if (xd_fp_light_works(xd_fp_sin) && xd_fp_light_works(xd_fp_cos)) {
-                xd_cfg.fp_light[6] = xd_addr(xd_fp_sin);
-                xd_cfg.fp_light[7] = xd_addr(xd_fp_cos);
-            }
+            xd_cfg.fp_light[6] = xd_addr(xd_fp_sin);
+            xd_cfg.fp_light[7] = xd_addr(xd_fp_cos);
 #if __LDBL_MANT_DIG__ == 64
             /* (fpatan_hard_value()'s and fyl2x_hard_value()'s condition) */
             xd_cfg.fp_own = g_config.perf.native_sse;

@@ -254,10 +254,10 @@ static double light_c(const uint8_t *x)
     uint32_t mx;
     double r;
 
-    /* C code's MXCSR and an aligned stack; and all a call may destroy,
-     * destroyed (the upper halves too, when there are any) */
+    /* Rounding to nearest, nothing unmasked and an aligned stack; and all
+     * a call may destroy, destroyed, MXCSR's inexact too */
     __asm__ volatile("stmxcsr %0" : "=m" (mx));
-    light_bad |= (mx & 0xFFC0) != 0x1F80;
+    light_bad |= (mx & 0x7F80) != 0x1F80;
     light_bad |= ((uintptr_t)__builtin_frame_address(0) & 15) != 0;
     r = light_fn(x);
     __asm__ volatile("pcmpeqd %%xmm1, %%xmm1\n movdqa %%xmm1, %%xmm2\n"
@@ -271,9 +271,8 @@ static double light_c(const uint8_t *x)
                      ::: "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6",
                      "xmm7", "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9",
                      "r10", "r11", "cc");
-    if (__builtin_cpu_supports("avx")) {
-        __asm__ volatile(".byte 0xC5, 0xF4, 0xC2, 0xC9, 0x0F" ::: "xmm1");
-    }
+    mx |= 0x20;
+    __asm__ volatile("ldmxcsr %0" :: "m" (mx));
     return r;
 }
 
@@ -312,7 +311,7 @@ static void light_call(Env *env, void (*helper)(Env *))
         if (d > 9223372036854775808.0 || d < -9223372036854775808.0) {
             fsw |= 0x400;
         } else {
-            x = k == 6 ? sin(d) : cos(d);
+            x = k == 6 ? x87_sin(d) : x87_cos(d);
             memcpy(img + XD_FX_ST, &x, 10);
             fsw &= ~0x400;
         }
@@ -347,8 +346,8 @@ static void light_operand(uint8_t *at)
         sig = ~(uint64_t)0 << ((r >> 32) % 12);
         break;
     case 3:             /* the ends of the ranges */
-        e = 0x3FFF + (int[]){ -65, -64, -63, -33, -32, -31, 31, 32, 33, 61,
-                              62, 63, 64 }[(r >> 32) % 13];
+        e = 0x3FFF + (int[]){ -65, -64, -63, -33, -32, -31, 17, 18, 19, 20,
+                              31, 32, 33, 62, 63, 64 }[(r >> 32) % 16];
         break;
     case 4:             /* any at all: infinities, NaNs, no number */
         e = (r >> 32) & 1 ? 0x7FFF : (r >> 40) & 0x7FFF;
@@ -516,7 +515,7 @@ static int test_light(const XDConfig *plain, uint8_t *thunks)
                           light_ordinary(start + XD_FX_ST + 16, -32, 32, 0)
                  : k == 2 ? light_ordinary(start + XD_FX_ST, -32, 32, 0) &&
                           light_ordinary(start + XD_FX_ST + 16, -32, 32, 0)
-                        : light_ordinary(start + XD_FX_ST, -64, 63, 1));
+                        : light_ordinary(start + XD_FX_ST, -64, 19, 1));
             ok = !memcmp(want, fx_block, 512) &&
                  !memcmp(env[0].regs, env[1].regs, sizeof(env[0].regs)) &&
                  took == (unsigned)ordinary &&
