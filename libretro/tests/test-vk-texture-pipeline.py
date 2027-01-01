@@ -29,7 +29,7 @@ for name in ('vk_try_pending_binding', 'pgraph_vk_use_ready_shader_binding'):
     assert 'r->shader_bindings_changed = true;' in fn(s, name), name
 bind = fn(s, 'pgraph_vk_bind_shaders')
 assert bind.count('r->shader_bindings_changed = true;') >= 2
-assert 'memcmp(&r->shader_binding->state, &new_state,' in bind
+assert 'memcmp(&r->shader_binding->state, &found->state,' in bind
 pre = fn(d, 'begin_pre_draw')
 assert pre.index('create_pipeline(pg)') < pre.index('pgraph_vk_update_descriptor_sets(pg)')
 assert pre.count('pgraph_vk_ensure_command_buffer(pg)') == 2

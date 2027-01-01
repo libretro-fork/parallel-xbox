@@ -18,6 +18,9 @@
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "qemu/osdep.h"
+#include <encodings/xxh3.h>
+#include "hw/xbox/nv2a/nv2a.h"
 #include "hw/xbox/nv2a/pgraph/pgraph.h"
 #include "shaders.h"
 
@@ -263,4 +266,140 @@ bool pgraph_glsl_check_shader_state_dirty(PGRAPHState *pg,
     }
 
     return false;
+}
+
+/* Every register field and every other value that the setters of the three
+ * parts read (test-shader-words changes each bit there is). Returns how many
+ * words, or 0 where that is not enough to go by: a G8B8 texture's filter is
+ * made from most of what there is about it. */
+unsigned pgraph_glsl_shader_words(PGRAPHState *pg, uint32_t *w)
+{
+    uint32_t combiners = pgraph_reg_r(pg, NV_PGRAPH_COMBINECTL);
+    unsigned stages = combiners & 0xFF, n = 0, more, i;
+
+    if (stages > 8) {
+        return 0;
+    }
+    w[n++] = combiners;
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_COMBINESPECFOG0);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_COMBINESPECFOG1);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_CSV0_C);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_CSV0_D);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_CSV1_A);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_CSV1_B);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_SHADERCLIPMODE);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_SHADERCTL);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_SHADERPROG);
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_SETUPRASTER) &
+             NV_PGRAPH_SETUPRASTER_SHADER_FIELDS;
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0) &
+             NV_PGRAPH_CONTROL_0_SHADER_FIELDS;
+    w[n++] = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_3) &
+             NV_PGRAPH_CONTROL_3_SHADER_FIELDS;
+    w[n++] = (pgraph_reg_r(pg, NV_PGRAPH_SHADOWCTL) &
+              NV_PGRAPH_SHADOWCTL_SHADOW_ZFUNC);
+    w[n++] = (pgraph_reg_r(pg, NV_PGRAPH_ZCOMPRESSOCCLUDE) &
+              NV_PGRAPH_ZCOMPRESSOCCLUDE_ZCLAMP_EN);
+    w[n++] = (uint32_t)pg->uniform_attrs << 16 | pg->swizzle_attrs;
+    w[n++] = (uint32_t)pg->compressed_attrs << 16 | pgraph_glsl_cylwrap(pg);
+    w[n++] = pg->primitive_mode;
+    w[n++] = pg->surface_shape.zeta_format;
+    w[n++] = pgraph_glsl_psh_signed_part(pg);
+    w[n++] = pg->surface_scale_factor;
+    for (more = 0, i = 0; i < NV2A_MAX_TEXTURES; i++) {
+        more |= (pg->texture_matrix_enable[i] ? 1u : 0) << i;
+    }
+    more |= (pg->two_side_light_en ? 1u : 0) << 4;
+    more |= (nv2a_get_force_texture_lod0() ? 1u : 0) << 5;
+    more |= (pgraph_gpu_boost_gl() ? 1u : 0) << 6;
+    for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
+        uint32_t ctl = pgraph_reg_r(pg, NV_PGRAPH_TEXCTL0_0 + i * 4);
+        uint32_t fmt;
+        uint64_t part;
+
+        more |= (GET_MASK(ctl, NV_PGRAPH_TEXCTL0_0_COLORKEYMODE) |
+                 (ctl & NV_PGRAPH_TEXCTL0_0_ALPHAKILLEN ? 4u : 0) |
+                 (ctl & NV_PGRAPH_TEXCTL0_0_ENABLE ? 8u : 0))
+                << (8 + i * 4);
+        if (!(ctl & NV_PGRAPH_TEXCTL0_0_ENABLE)) {
+            continue; /* (the bit says that it has no words) */
+        }
+        fmt = pgraph_reg_r(pg, NV_PGRAPH_TEXFMT0 + i * 4) &
+              NV_PGRAPH_TEXFMT0_SHADER_FIELDS;
+        switch (GET_MASK(fmt, NV_PGRAPH_TEXFMT0_COLOR)) {
+        case NV097_SET_TEXTURE_FORMAT_COLOR_SZ_G8B8:
+        case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_G8B8:
+            return 0;
+        default:
+            break;
+        }
+        part = texture_part(pg, fmt,
+                            pgraph_reg_r(pg, NV_PGRAPH_TEXFILTER0 + i * 4) &
+                                NV_PGRAPH_TEXFILTER0_SHADER_FIELDS);
+        w[n++] = (uint32_t)part;
+        w[n++] = (uint32_t)(part >> 32);
+    }
+    w[n++] = more;
+    for (i = 0; i < stages; i++) {
+        w[n++] = pgraph_reg_r(pg, NV_PGRAPH_COMBINECOLORI0 + i * 4);
+        w[n++] = pgraph_reg_r(pg, NV_PGRAPH_COMBINECOLORO0 + i * 4);
+        w[n++] = pgraph_reg_r(pg, NV_PGRAPH_COMBINEALPHAI0 + i * 4);
+        w[n++] = pgraph_reg_r(pg, NV_PGRAPH_COMBINEALPHAO0 + i * 4);
+    }
+    assert(n <= SHADER_WORDS);
+    return n;
+}
+
+/* A scene's draws go back and forth between some tens of states. Each has one
+ * place it can be in; the last is for those that cannot be told by words. */
+#define SHADERS_FOUND 256
+static ShaderFound shaders_found[SHADERS_FOUND + 1];
+
+void pgraph_glsl_forget_shader_states(void)
+{
+    for (unsigned i = 0; i < ARRAY_SIZE(shaders_found); i++) {
+        shaders_found[i].n = 0;
+        shaders_found[i].owner = NULL;
+    }
+}
+
+/* Whether the state's vertex program is the one that runs now. It ends where
+ * it says so itself. */
+static bool same_program(const PGRAPHState *pg, const VshState *vsh,
+                         uint32_t csv0_c)
+{
+    const ProgrammableVshState *prog = &vsh->programmable;
+
+    return vsh->is_fixed_function ||
+           !memcmp(prog->program_data,
+                   pg->program_data[GET_MASK(
+                       csv0_c, NV_PGRAPH_CSV0_C_CHEOPS_PROGRAM_START)],
+                   prog->program_length * sizeof(prog->program_data[0]));
+}
+
+ShaderFound *pgraph_glsl_find_shader_state(PGRAPHState *pg)
+{
+    uint32_t words[SHADER_WORDS];
+    unsigned n = pgraph_glsl_shader_words(pg, words);
+    ShaderFound *f = &shaders_found[SHADERS_FOUND];
+
+    if (n) {
+        f = &shaders_found[xxh3_64((const uint8_t *)words, n * 4, 0) %
+                           SHADERS_FOUND];
+        /* (what the families of states have in them changes with each
+         * generation: pgraph_glsl_dynamic_gen) */
+        if (f->n == n && f->gen == pgraph_glsl_dynamic_gen &&
+            !memcmp(f->words, words, n * 4) &&
+            same_program(pg, &f->state.vsh, words[3])) {
+            pg->program_data_dirty = false;
+            return f;
+        }
+        memcpy(f->words, words, n * 4);
+    }
+    f->n = n;
+    f->owner = NULL;
+    f->gen = pgraph_glsl_dynamic_gen;
+    f->state = pgraph_glsl_get_shader_state(pg);
+    f->hash = xxh3_64((const uint8_t *)&f->state, sizeof(f->state), 0);
+    return f;
 }

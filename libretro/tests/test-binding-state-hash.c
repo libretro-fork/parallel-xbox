@@ -81,6 +81,15 @@ static void profile(unsigned n){if(n==NV2A_PROF_SHADER_FALLBACK)log_data.fallbac
 #define nv2a_profile_inc_counter(n) profile(n)
 __attribute__((noinline)) bool pgraph_glsl_check_shader_state_dirty(PGRAPHState *pg,const ShaderState *s){(void)pg;(void)s;return dirty;}
 __attribute__((noinline)) ShaderState pgraph_glsl_get_shader_state(PGRAPHState *pg){(void)pg;log_data.generated++;return requested;}
+ShaderFound *pgraph_glsl_find_shader_state(PGRAPHState *pg)
+{
+    static ShaderFound f;
+
+    f.state = pgraph_glsl_get_shader_state(pg);
+    f.hash = xxh3_64((const uint8_t *)&f.state, sizeof(f.state), 0);
+    f.owner = NULL;
+    return &f;
+}
 __attribute__((noinline)) bool pgraph_glsl_psh_canonicalize_dynamic(PshState *s){if(!canonical)return false;s->alpha_dynamic=true;return true;}
 
 static bool vk_seen_contains(uint64_t h){assert(h==request_hash||h==sibling_hash);return h==request_hash?seen_request:seen_sibling;}
@@ -160,6 +169,7 @@ static void correctness(void){
   assert(!memcmp(&a->ahead_state,&b->ahead_state,sizeof(a->ahead_state))&&!memcmp(&a->shader_binding->state,&b->shader_binding->state,sizeof(ShaderState)));
   if(b->shader_bindings_changed)assert(b->shader_binding->node.hash==xxh3_64((const uint8_t*)&b->shader_binding->state,sizeof(ShaderState), 0)&&log_data.added==b->shader_binding->node.hash);
 #ifdef CHECKED
+  hash_calls+=b->shader_bindings_changed; /* the state comes with its hash */
 #ifdef REFERENCE_REUSES_HASH
   assert(old_hashes==hash_calls);
 #else

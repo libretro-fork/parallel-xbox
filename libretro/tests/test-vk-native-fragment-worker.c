@@ -403,6 +403,20 @@ static ShaderBinding *get_shader_binding_for_state(PGRAPHVkState *r,
     }
     return &landing;
 }
+ShaderFound *pgraph_glsl_find_shader_state(PGRAPHState *pg)
+{
+    static ShaderFound f;
+
+    f.state = pgraph_glsl_get_shader_state(pg);
+    f.hash = xxh3_64((const uint8_t *)&f.state, sizeof(f.state), 0);
+    f.owner = NULL;
+    return &f;
+}
+static ShaderBinding *get_shader_binding_found(PGRAPHVkState *r,
+                                               ShaderFound *found)
+{
+    return get_shader_binding_for_state(r, &found->state, found->hash);
+}
 static void pgraph_vk_shader_objects_disable(PGRAPHState *p)
 {
     p->vk_renderer_state->shader_objects.enabled = false;

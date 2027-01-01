@@ -99,6 +99,16 @@ bool lru_is_node_in_use(Lru *lru, LruNode *node)
 	return QTAILQ_IN_USE(node, next_bin);
 }
 
+/* A lookup that needs no search: the node is known, and is in use. */
+static inline
+void lru_use_node(Lru *lru, LruNode *node)
+{
+	if (node != QTAILQ_FIRST(&lru->global)) {
+		QTAILQ_REMOVE(&lru->global, node, next_global);
+		QTAILQ_INSERT_HEAD(&lru->global, node, next_global);
+	}
+}
+
 static inline
 void lru_evict_node(Lru *lru, LruNode *node)
 {

@@ -60,7 +60,7 @@ def run(root,cc,out):
   ('typed-view','default: return false;','default: break;'),
   ('live-program','vk_ready_fragment_views(r) && vk_ready_fragment_live_program(pg)','vk_ready_fragment_views(r)'),
   ('bank-release','if (entry->module_info) pgraph_vk_unref_shader_module(r, entry->module_info);','/* omitted bank release */'),
-  ('transition-capture','state = pgraph_glsl_get_shader_state(pg);\n                fragment =','state = r->shader_binding->state;\n                fragment ='),
+  ('transition-capture','found = pgraph_glsl_find_shader_state(pg);\n                fragment =','static ShaderFound old; old.state = r->shader_binding->state; found = &old;\n                fragment ='),
   ('fresh-route-recheck','captured = true;\n                fragment_route = vk_ready_fragment_route(pg, fragment);','captured = true; /* omitted fresh-owner admission recheck */'),
  ]
  controls=[]

@@ -648,6 +648,13 @@ block has the constants it reads, through the production source and setter, no
 others were written, and the materials, lights, matrices, points and fog are
 those of the state. Thirteen faults have to be noticed.
 
+`python libretro/tests/test-shader-words.py . gcc --faults` changes each bit of
+every register, of the vertex program and of what else there is, one at a time
+from 140 states: the shader state found by the words it is made from is the one
+the setters make. It also compares what the Vulkan renderer keeps with a state
+against its cache, as bindings are let go and routes change. Every word is left
+out in turn, and that and ten more faults have to be noticed.
+
 `python libretro/tests/test-shader-texture-dirty.py . gcc --faults` changes the
 formats and filters of a draw's textures 1.6 million times and asks whether its
 shaders have to be looked for again. Where the answer is no, the production

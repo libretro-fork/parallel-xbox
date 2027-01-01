@@ -771,6 +771,7 @@ static void shader_cache_init(PGRAPHState *pg)
     /* A cache smaller than a game's working set of shader states
      * recompiles forever. */
     const size_t shader_cache_size = 16384;
+    pgraph_glsl_forget_shader_states();
     lru_init(&r->shader_cache);
     r->shader_cache_entries = g_malloc_n(shader_cache_size, sizeof(ShaderBinding));
     assert(r->shader_cache_entries != NULL);
@@ -831,6 +832,29 @@ static ShaderBinding *get_shader_binding_for_state(PGRAPHVkState *r,
     LruNode *node = lru_lookup(&r->shader_cache, hash, state);
     ShaderBinding *binding = container_of(node, ShaderBinding, node);
     NV2A_VK_DPRINTF("shader state hash: %016" PRIx64 " %p", hash, binding);
+    return binding;
+}
+
+/* ...for a state that may have been met before, which has its binding then.
+ * As the cache compares, but for the state itself: it has the hash. */
+static ShaderBinding *get_shader_binding_found(PGRAPHVkState *r,
+                                               ShaderFound *found)
+{
+    LruNode *node = found->owner;
+    ShaderBinding *binding = node ? container_of(node, ShaderBinding, node)
+                                  : NULL;
+
+    if (node && node->hash == found->hash &&
+        lru_is_node_in_use(&r->shader_cache, node) &&
+        binding->shader_object_route ==
+            (r->shader_objects.enabled && !r->shader_objects.ordinary_lookup) &&
+        binding->ready_fragment_route == r->ready_fragment.route &&
+        binding->ready_vertex_route == r->ready_vertex.route) {
+        lru_use_node(&r->shader_cache, node);
+        return binding;
+    }
+    binding = get_shader_binding_for_state(r, &found->state, found->hash);
+    found->owner = &binding->node;
     return binding;
 }
 
@@ -2969,17 +2993,17 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
             r->shader_binding->ready_vertex_route != r->ready_vertex.route ||
             r->shader_binding->ready_fragment_route != r->ready_fragment.route ||
             pgraph_glsl_check_shader_state_dirty(pg, &r->shader_binding->state);
-        ShaderState state;
+        ShaderFound *found = NULL;
         bool captured = dirty;
-        if (captured) state = pgraph_glsl_get_shader_state(pg);
-        const PshState *fragment = captured ? &state.psh : &r->shader_binding->state.psh;
+        if (captured) found = pgraph_glsl_find_shader_state(pg);
+        const PshState *fragment = captured ? &found->state.psh : &r->shader_binding->state.psh;
         bool fragment_route = vk_ready_fragment_route(pg, fragment);
         if (fragment_route != r->ready_fragment.route) {
             /* A dirty-free edge used cached static fields for its probe.
              * Revalidate the fresh raw owner before publishing its namespace. */
             if (!captured) {
-                state = pgraph_glsl_get_shader_state(pg);
-                fragment = &state.psh;
+                found = pgraph_glsl_find_shader_state(pg);
+                fragment = &found->state.psh;
                 captured = true;
                 fragment_route = vk_ready_fragment_route(pg, fragment);
             }
@@ -3003,8 +3027,7 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
             goto ordinary_binding;
         }
         if (dirty) {
-            uint64_t hash = xxh3_64((const uint8_t *)&state, sizeof(state), 0);
-            r->shader_binding = get_shader_binding_for_state(r, &state, hash);
+            r->shader_binding = get_shader_binding_found(r, found);
             r->shader_bindings_changed = true;
         }
         ShaderBinding *binding = r->shader_binding;
@@ -3024,15 +3047,13 @@ ordinary_binding:
         r->shader_binding->ready_fragment_route != r->ready_fragment.route ||
         r->shader_binding->ready_vertex_route != r->ready_vertex.route ||
         pgraph_glsl_check_shader_state_dirty(pg, &r->shader_binding->state)) {
-        /* Keep hash stripes aligned without constructing a sibling clone. */
-        ShaderState new_state QEMU_ALIGNED(64) = pgraph_glsl_get_shader_state(pg);
+        ShaderFound *found = pgraph_glsl_find_shader_state(pg);
         if (!r->shader_binding || r->shader_binding->shader_object_route ||
             r->shader_binding->ready_fragment_route != r->ready_fragment.route ||
             r->shader_binding->ready_vertex_route != r->ready_vertex.route ||
-            memcmp(&r->shader_binding->state, &new_state,
+            memcmp(&r->shader_binding->state, &found->state,
                                          sizeof(ShaderState))) {
-            uint64_t h =
-                xxh3_64((const uint8_t *)&new_state, sizeof(new_state), 0);
+            uint64_t h = found->hash;
             uint64_t bound_h = h; /* of the state drawn with, below */
             if (!r->shader_objects.ordinary_lookup && unlikely(!vk_seen_contains(h))) {
                 int phase = vk_spec_phase(h);
@@ -3043,7 +3064,7 @@ ordinary_binding:
                     vk_spec_release_adopted(h);
                 } else {
                     ShaderBinding *sibling = vk_try_sibling_binding(
-                        r, &new_state, h, phase);
+                        r, &found->state, h, phase);
                     if (sibling) {
                         r->shader_binding = sibling;
                         bound_h = sibling->node.hash;
@@ -3051,7 +3072,7 @@ ordinary_binding:
                     }
                 }
             }
-            r->shader_binding = get_shader_binding_for_state(r, &new_state, bound_h);
+            r->shader_binding = get_shader_binding_found(r, found);
         binding_selected:
             vk_seen_add(bound_h);
             r->shader_bindings_changed = true;

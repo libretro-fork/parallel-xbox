@@ -1403,9 +1403,17 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
 
     if (!b || r->sibling_retry || r->shader_gen != pgraph_glsl_dynamic_gen ||
         pgraph_glsl_check_shader_state_dirty(pg, &b->state)) {
-        ShaderState state = pgraph_glsl_get_shader_state(pg);
-        uint64_t hash = xxh3_64((const uint8_t *)&state, sizeof(state), 0);
-        LruNode *node = lru_lookup(&r->shader_cache, hash, &state);
+        ShaderFound *found = pgraph_glsl_find_shader_state(pg);
+        uint64_t hash = found->hash;
+        LruNode *node = found->owner;
+
+        if (node && node->hash == hash &&
+            lru_is_node_in_use(&r->shader_cache, node)) {
+            lru_use_node(&r->shader_cache, node);
+        } else {
+            node = lru_lookup(&r->shader_cache, hash, &found->state);
+            found->owner = node;
+        }
 
         /* The registers it was made from are what the next draw's are
          * compared with. Whoever draws with another state's shaders has
@@ -1700,6 +1708,7 @@ void pgraph_d3d11_init_shaders(PGRAPHState *pg)
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
     int i;
 
+    pgraph_glsl_forget_shader_states();
     lru_init(&r->shader_cache);
     r->shader_entries = g_malloc0_n(SHADER_CACHE_ENTRIES,
                                     sizeof(D3D11ShaderBinding));

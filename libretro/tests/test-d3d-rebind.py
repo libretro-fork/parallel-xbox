@@ -50,7 +50,7 @@ static uint32_t rnd(void)
 binding = head + r'''
 enum { STATE = 6, REGS = 9 };    /* the last three are no shader's */
 typedef struct { uint8_t r[STATE]; } ShaderState;
-typedef struct LruNode { int n; } LruNode;
+typedef struct LruNode { uint64_t hash; } LruNode;
 typedef int Lru;
 typedef void *ID3D11Buffer;
 typedef struct { ID3D11Buffer *cb; } Stage;
@@ -103,6 +103,21 @@ static ShaderState pgraph_glsl_get_shader_state(PGRAPHState *pg)
     asked++;
     return state_of(pg);
 }
+typedef struct { ShaderState state; uint64_t hash; void *owner; } ShaderFound;
+static uint64_t xxh3_64(const uint8_t *p, size_t n, uint64_t s);
+/* (its own test: test-shader-words.py) */
+static ShaderFound *pgraph_glsl_find_shader_state(PGRAPHState *pg)
+{
+    static ShaderFound f[64];
+    ShaderState s = pgraph_glsl_get_shader_state(pg);
+    uint64_t h = xxh3_64((const uint8_t *)&s, sizeof(s), 0);
+    ShaderFound *at = &f[h % 64];
+
+    if (at->hash != h || memcmp(&at->state, &s, sizeof(s))) {
+        *at = (ShaderFound){ s, h, NULL };
+    }
+    return at;
+}
 static void pgraph_clear_dirty_reg_map(PGRAPHState *pg)
 {
     memset(pg->dirty, 0, sizeof(pg->dirty));
@@ -114,8 +129,13 @@ static uint64_t xxh3_64(const uint8_t *p, size_t n, uint64_t s)
     }
     return s;
 }
+static bool lru_is_node_in_use(Lru *l, LruNode *n)
+{ (void)l; (void)n; return true; }
+static void lru_use_node(Lru *l, LruNode *n) { (void)l; (void)n; }
 static LruNode *lru_lookup(Lru *l, uint64_t h, const ShaderState *s)
 {
+    const uint64_t hash = h;
+
     (void)l;
     for (;; h++) {
         D3D11ShaderBinding *b = &cache[h & 4095];
@@ -123,6 +143,7 @@ static LruNode *lru_lookup(Lru *l, uint64_t h, const ShaderState *s)
         if (!b->drawn && !b->initialized && !b->builds) {
             b->state = *s;
             b->builds = true;
+            b->node.hash = hash;
         }
         if (!memcmp(&b->state, s, sizeof(*s))) {
             return &b->node;

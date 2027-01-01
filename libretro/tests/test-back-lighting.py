@@ -14,10 +14,11 @@ for field in ('back_material_alpha','specularParamsBack'):
     while depth:
         depth+=(s[end]=='{')-(s[end]=='}');end+=1
     blocks.append(s[start:end])
-    # These uniforms stay live; each partial coefficient write is visible.
+    # They are compared with what they were at each draw (test-uniform-rows.py),
+    # so that each partial coefficient write is visible.
     sections=(r/'hw/xbox/nv2a/pgraph/glsl/uniform-cache.c').read_text()
     mapping=sections[sections.index('const int8_t pgraph_vsh_uniform_section'):sections.index('};')]
-    assert '[VshUniform_'+field+']' not in mapping
+    assert '[VshUniform_'+field+'] = UNISEC_MATERIAL,' in mapping
 code=r'''
 #include <assert.h>
 #include <stdbool.h>

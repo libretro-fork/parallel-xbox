@@ -35,6 +35,26 @@ typedef struct PGRAPHState PGRAPHState;
 extern unsigned pgraph_glsl_dynamic_gen;
 ShaderState pgraph_glsl_get_shader_state(PGRAPHState *pg);
 
+/* All that a shader state is made from, in a few words (its vertex program
+ * apart): a combiner has four, and there are eight */
+#define SHADER_WORDS (4 * 8 + 32)
+
+/* A state that was made before, with what it was made from */
+typedef struct ShaderFound {
+    ShaderState state __attribute__((aligned(64)));
+    uint64_t hash;   /* xxh3_64 of the state */
+    void *owner;     /* what the renderer has for it, NULL when just made */
+    unsigned gen;    /* pgraph_glsl_dynamic_gen it was made in */
+    unsigned n;      /* words, or 0 */
+    uint32_t words[SHADER_WORDS];
+} ShaderFound;
+
+/* The same as pgraph_glsl_get_shader_state(), and its hash. What is returned
+ * is good until the next call. */
+ShaderFound *pgraph_glsl_find_shader_state(PGRAPHState *pg);
+void pgraph_glsl_forget_shader_states(void);
+unsigned pgraph_glsl_shader_words(PGRAPHState *pg, uint32_t *words);
+
 /* The dirty map flags a register whole, but only some of a register's
  * fields are read when a shader state is built: a write landing outside
  * them cannot change the generated code. These are exactly the fields

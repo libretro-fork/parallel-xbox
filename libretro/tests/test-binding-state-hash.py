@@ -21,7 +21,7 @@ def fn(name):
  return s[m.start():b]
 reference_file='binding-copy-reference.h' if '--copy-baseline' in sys.argv[3:] else 'binding-state-hash-reference.h'
 reference=Path(__file__).with_name(reference_file).read_text().replace('get_shader_binding_for_state(', 'reference_get_binding(').replace('pgraph_vk_bind_shaders(', 'reference_bind(')
-functions=reference+'\n'+'\n'.join(fn(name) for name in ('shader_cache_entry_init_view','shader_cache_entry_compare_view','get_shader_binding_for_state','get_shader_binding_for_view','vk_try_sibling_binding','pgraph_vk_bind_shaders'))
+functions=reference+'\n'+'\n'.join(fn(name) for name in ('shader_cache_entry_init_view','shader_cache_entry_compare_view','get_shader_binding_for_state','get_shader_binding_found','get_shader_binding_for_view','vk_try_sibling_binding','pgraph_vk_bind_shaders'))
 if '--copy-control' in sys.argv[3:]:
  functions=reference+'\n'+fn('shader_cache_entry_init_view')+'\n'+fn('shader_cache_entry_compare_view')+'\n'+Path(__file__).with_name('binding-copy-reference.h').read_text()
 h=(repo/'hw/xbox/nv2a/pgraph/vk/renderer.h').read_text(encoding='utf-8');types=re.search(r'typedef struct ShaderBinding \{.*?\} ShaderBinding;',h,re.S)[0]

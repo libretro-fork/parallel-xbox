@@ -69,7 +69,9 @@ with tempfile.TemporaryDirectory(prefix='shader-texture-') as tmp:
             ('every texture is another', 'return whole || texture_part(pg, fmt, filter) !=',
              'return true || texture_part(pg, fmt, filter) !='),
             ('a sibling', 'return whole || texture', 'return texture')):
-        assert source.count(old) == 1, (name, source.count(old))
-        done = run(source.replace(old, new))
+        # (the words of a state, further on, are test-shader-words.py's)
+        end = source.index('/* Every register field and every other value')
+        assert source[:end].count(old) == 1, (name, source[:end].count(old))
+        done = run(source[:end].replace(old, new)+source[end:])
         assert done.returncode == 1 and 'FAIL' in done.stderr, (name, done.returncode, done.stdout, done.stderr[-500:])
         print('fault noticed:', name, '-', done.stderr[done.stderr.rindex('FAIL'):].strip()[:90])
