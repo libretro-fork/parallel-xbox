@@ -37,6 +37,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #define PGRAPH_D3D12
+#define VERTICES_COUNTED 1
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define VERTEX_BUFFER_BYTES (1u << 20)
@@ -100,9 +101,10 @@ static void given(void);
 static void submit(X12 *x);
 void x12_give(void *xv);
 void x12_hold(void *xv, void (*final)(void *), void *arg);
-static void *vertex_alloc(PGRAPHD3D11State *r, size_t size, unsigned *offset)
+static void *vertex_alloc(PGRAPHD3D11State *r, size_t size, unsigned align,
+                          unsigned *offset)
 {
-    size = (size + 15) & ~(size_t)15;
+    r->vertex_at = (r->vertex_at + align - 1) / align * align;
     if (r->vertex_at + size > VERTEX_BUFFER_BYTES) {
         r->vertex_at = 0;
         r->vertex_page++;

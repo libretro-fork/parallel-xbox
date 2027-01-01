@@ -278,6 +278,17 @@ typedef struct PGRAPHD3D11State {
     ID3D11InputLayout *bound_layout;
     uint32_t bound_blendcolor;
     unsigned bound_stencil_ref;
+    D3D11_VIEWPORT bound_vp;
+    D3D11_RECT bound_rc;
+    bool bound_view;       /* the context has those two */
+    bool bound_indices;
+    struct {
+        unsigned stride, offset;
+        bool has;
+    } bound_arrays[NV2A_VERTEXSHADER_ATTRIBUTES];
+    /* the draw's first vertex in the buffer, where the arrays are bound from
+     * the buffer's start */
+    unsigned vertex_first;
     bool cull_all;
 
     /* a draw's vertices and indices, written front to back and restarted */

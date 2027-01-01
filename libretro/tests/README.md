@@ -648,6 +648,13 @@ block has the constants it reads, through the production source and setter, no
 others were written, and the materials, lights, matrices, points and fog are
 those of the state. Thirteen faults have to be noticed.
 
+`python libretro/tests/test-d3d-arrays.py . gcc --faults` makes 200,000 draws
+of any vertex layout through the Direct3D renderers' own binding of arrays,
+indices, viewport and scissor, onto a device that has what was last set. Each
+draw reads the guest's vertices, and one like the draw before sets nothing.
+Built as Direct3D 9, each vertex has the number it had. Eight faults have to
+be noticed.
+
 `python libretro/tests/test-uniform-stage-uploads.py . gcc` exercises the
 production Vulkan uniform tracker, upload planning and descriptor-reuse
 decision against bounded upload storage. It checks independent stages,

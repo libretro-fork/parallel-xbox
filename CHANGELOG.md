@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Direct3D 11 and 12: a draw like the one before it no longer binds its vertices anew. Each draw's are copied to another place in one large buffer, and every array was bound again for that, thirteen of them with Direct3D 12 in Dead or Alive 3. They are laid out so that the draw says where it starts instead. In two Dead or Alive 3 fights 91 and 99 of 100 draws find their arrays bound.
+- Direct3D 9, 11 and 12, Metal: the viewport, the scissor and the index buffer are set when they change, which is for 3 draws of 100 at most; it was at each.
+- Together these leave 2.3 to 3.4 commands for a draw with Direct3D 12 where there were 6.3 to 7.3. The GPU thread takes some 1,000 processor cycles less for each draw, about a tenth, and the thread that hands the commands to the driver works 27 to 43% less.
+- Tests: `test-d3d-arrays` has draws of all layouts read their vertices from a device that only has what was set on it.
 - All renderers but OpenGL: a draw gives its vertex shader the constants the game wrote since that shader last had them, of those it reads. All 192 of them, 3 KB, were compared whenever one was new, and a Dead or Alive 3 draw writes ten or eleven. A model's material no longer has all the small values around it worked out again with it.
 - Direct3D 9, 11 and 12, Metal: values a shader has a name for and does not read are left alone. Most pixel shaders had the sizes of their textures among what their values are made of, so that in two fights two to four draws of ten worked all of them out again for a texture of another size; it is fewer than one of a hundred now. Together, setting a draw's shader values with Direct3D 12 takes 38 and 46% less time in the two. With Vulkan a whole draw takes some 3.5% less.
 - Windows: looking for written constants, matrices and lights at each draw takes a tenth of the time. The C library there goes through such marks one by one.

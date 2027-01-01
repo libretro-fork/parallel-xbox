@@ -10,6 +10,13 @@
 
 #define STATE_CACHE_ENTRIES 256
 #define VERTEX_BUFFER_BYTES (16u << 20)
+/* Whether a draw may start anywhere in the vertex buffer: a vertex's number
+ * in its shader does not have the start. With D3D9 and Metal it would. */
+#if defined(PGRAPH_D3D9) || defined(PGRAPH_METAL)
+#define VERTICES_COUNTED 0
+#else
+#define VERTICES_COUNTED 1
+#endif
 #define INDEX_BUFFER_BYTES (4u << 20)
 
 /* --- Own passes ------------------------------------------------------------ */
@@ -118,6 +125,7 @@ static void invalidate_bindings(PGRAPHD3D11State *r)
     r->bound_depth = NULL;
     r->bound_raster = NULL;
     r->bound_layout = NULL;
+    r->bound_view = false;
     memset(r->texture_srvs, 0xff, sizeof(r->texture_srvs));
 }
 
@@ -474,14 +482,21 @@ static void apply_state(NV2AState *d)
     vp.Height = (float)vh;
     vp.MinDepth = 0;
     vp.MaxDepth = 1;
-    ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vp);
     pgraph_apply_anti_aliasing_factor(pg, &xmin, &ymin);
     pgraph_apply_anti_aliasing_factor(pg, &sw, &sh);
     rc.left = (LONG)d3d_scale(r->scale8, xmin);
     rc.top = (LONG)d3d_scale(r->scale8, ymin);
     rc.right = (LONG)d3d_scale(r->scale8, xmin + sw);
     rc.bottom = (LONG)d3d_scale(r->scale8, ymin + sh);
-    ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &rc);
+    if (!r->bound_view || memcmp(&vp, &r->bound_vp, sizeof(vp))) {
+        ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vp);
+        r->bound_vp = vp;
+    }
+    if (!r->bound_view || memcmp(&rc, &r->bound_rc, sizeof(rc))) {
+        ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &rc);
+        r->bound_rc = rc;
+    }
+    r->bound_view = true;
 }
 
 /* --- Clear ----------------------------------------------------------------- */
@@ -651,15 +666,16 @@ static void attr_to_float4(const VertexAttribute *attr, const uint8_t *p,
 }
 
 /* size bytes of the draw's vertices; *offset: where in the buffer */
-static void *vertex_alloc(PGRAPHD3D11State *r, size_t size, unsigned *offset)
+static void *vertex_alloc(PGRAPHD3D11State *r, size_t size, unsigned align,
+                          unsigned *offset)
 {
     D3D11_MAPPED_SUBRESOURCE m;
     D3D11_MAP how = D3D11_MAP_WRITE_NO_OVERWRITE;
 
-    size = (size + 15) & ~(size_t)15;
     if (size > VERTEX_BUFFER_BYTES) {
         return NULL;
     }
+    r->vertex_at = (r->vertex_at + align - 1) / align * align;
     if (r->vertex_at + size > VERTEX_BUFFER_BYTES) {
         r->vertex_at = 0;
 #ifdef PGRAPH_D3D12
@@ -972,7 +988,10 @@ static bool vertices_put(NV2AState *d, const uint8_t *from, size_t bytes,
         return true;
     }
 #endif
-    to = vertex_alloc(r, attr ? bytes / stride * 16 : bytes + stride, offset);
+    to = vertex_alloc(r, attr ? bytes / stride * 16 : bytes + stride,
+                      !VERTICES_COUNTED || attr || !stride || (stride & 3)
+                          ? 16 : stride,
+                      offset);
     if (!to) {
         return false;
     }
@@ -998,7 +1017,9 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
         unsigned stride, offset;
         size_t len;
     } copies[NV2A_VERTEXSHADER_ATTRIBUTES];
-    unsigned n_copies = 0, i, k;
+    unsigned offsets[NV2A_VERTEXSHADER_ATTRIBUTES];
+    unsigned strides[NV2A_VERTEXSHADER_ATTRIBUTES];
+    unsigned n_copies = 0, n_apart = 0, first = 0, i, k;
     ID3D11InputLayout *layout;
     size_t most = 0;
 
@@ -1008,7 +1029,7 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
         if (src[i].array && (b->vsh.input_mask & (1u << i))) {
             most += MAX((size_t)num_elements * MAX(src[i].stride, 16),
                         (size_t)num_elements * src[i].stride +
-                            2 * (size_t)src[i].stride) + 16;
+                            3 * (size_t)src[i].stride) + 16;
         }
     }
     vertex_room(r, most);
@@ -1029,7 +1050,7 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
             uint8_t *dst;
 
             /* the vertex function reads whole words */
-            dst = vertex_alloc(r, (size_t)num_elements * bytes, &offset);
+            dst = vertex_alloc(r, (size_t)num_elements * bytes, 16, &offset);
             if (!dst) {
                 return false;
             }
@@ -1039,6 +1060,7 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
             }
             vertex_done(r);
             stride = bytes;
+            n_apart++;
         } else
 #endif
         if (src[i].format == AF_FLOAT4) {
@@ -1046,6 +1068,7 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
                 return false;
             }
             stride = 16;
+            n_apart++;
         } else {
             for (k = 0; k < n_copies; k++) {
                 if (copies[k].stride == stride &&
@@ -1085,9 +1108,32 @@ static bool bind_arrays(NV2AState *d, const AttrSource *src,
                 n_copies++;
             }
         }
+        offsets[i] = offset;
+        strides[i] = stride;
+    }
+    /* Of one piece, as nearly all are: counted from the buffer's start, and
+     * what is bound does for the next draw with such vertices too */
+    if (VERTICES_COUNTED && n_copies + n_apart == 1) {
+        for (i = 0; formats[i] == AF_NONE; i++) {
+        }
+        first = strides[i] ? offsets[i] / strides[i] : 0;
+    }
+    r->vertex_first = first;
+    for (i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
+        if (formats[i] == AF_NONE) {
+            continue;
+        }
+        offsets[i] -= first * strides[i];
+        if (r->bound_arrays[i].has && r->bound_arrays[i].stride == strides[i] &&
+            r->bound_arrays[i].offset == offsets[i]) {
+            continue;
+        }
         ID3D11DeviceContext_IASetVertexBuffers(r->ctx, i, 1,
-                                               &r->vertex_buffer, &stride,
-                                               &offset);
+                                               &r->vertex_buffer, &strides[i],
+                                               &offsets[i]);
+        r->bound_arrays[i].stride = strides[i];
+        r->bound_arrays[i].offset = offsets[i];
+        r->bound_arrays[i].has = true;
     }
     layout = layout_for(r, b, formats);
     if (r->bound_layout != layout) {
@@ -1187,6 +1233,7 @@ static void draw_range(NV2AState *d, const uint32_t *indices, unsigned first,
     uint32_t *conv = NULL;
     unsigned n, at;
 
+    base_vertex += (int)r->vertex_first;
     if (st->geom.primitive_mode == PRIM_TYPE_POINTS) {
         /* four vertices a point (shaders.c); indexed points go a run of
          * consecutive indices at a time */
@@ -1215,8 +1262,11 @@ static void draw_range(NV2AState *d, const uint32_t *indices, unsigned first,
         if (!index_upload(r, indices, count, &at)) {
             return;
         }
-        ID3D11DeviceContext_IASetIndexBuffer(r->ctx, r->index_buffer,
-                                             DXGI_FORMAT_R32_UINT, 0);
+        if (!r->bound_indices) {
+            ID3D11DeviceContext_IASetIndexBuffer(r->ctx, r->index_buffer,
+                                                 DXGI_FORMAT_R32_UINT, 0);
+            r->bound_indices = true;
+        }
         ID3D11DeviceContext_DrawIndexed(r->ctx, count, at, base_vertex);
     } else {
         ID3D11DeviceContext_Draw(r->ctx, count,
