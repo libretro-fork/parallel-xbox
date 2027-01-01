@@ -2472,6 +2472,20 @@ static bool vk_apply_uniform_updates(PGRAPHVkState *r,
         }
     }
     bool changed = false;
+    if (sections && locs[VshUniform_c] != -1) {
+        const ShaderUniform *u = &layout->uniforms[locs[VshUniform_c] - 1];
+
+        assert(u->offset + sizeof(r->vsh_uni_src.values.c) <=
+               layout->total_size);
+        if (!valid) {
+            vsh_rows_read(&mod->reads, u->offset, &mod->uniform_rows);
+        }
+        changed = vsh_rows_write(&r->vsh_uni_src, &mod->uniform_rows, valid,
+                                 mod->uniform_sec_gen[UNISEC_VSHC],
+                                 (char *)layout->allocation + u->offset) ||
+                  !valid;
+        skip[UNISEC_VSHC] = true;
+    }
     for (size_t i = 0; i < count; i++) {
         if (locs[i] == -1 || (sections && skip[(unsigned)sections[i]])) {
             continue;

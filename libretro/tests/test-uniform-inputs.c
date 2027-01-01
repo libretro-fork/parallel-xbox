@@ -175,6 +175,22 @@ int main(void)
             return 1;
         }
     }
+    /* a stage that has the textures' colour key masks alone does not care
+     * about their sizes: another texture is not another input */
+    {
+        static UniformInputs was, now;
+
+        for (i = 0; i < PshUniform__COUNT; i++) {
+            psh_locs[i] = i == PshUniform_colorKeyMask ? 1 : -1;
+        }
+        pgraph_psh_uniform_inputs(pg, psh_locs, &was);
+        pg->regs_[NV_PGRAPH_TEXFMT0] ^= 0x01100000;
+        pgraph_psh_uniform_inputs(pg, psh_locs, &now);
+        if (!uniform_inputs_same(&was, &now)) {
+            fprintf(stderr, "FAIL: a texture's size is an input of its mask\n");
+            return 1;
+        }
+    }
     if (changed < 5000) {
         fprintf(stderr, "FAIL: only %lu of %lu changes mattered\n", changed, flips);
         return 1;

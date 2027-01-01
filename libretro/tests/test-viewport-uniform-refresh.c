@@ -7,11 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-enum { UNISEC_LIVE, UNISEC_VSHC, UNISEC_LTCTX, UNISEC_LIGHT, UNISEC_PP, UNISEC_FOGP, UNISEC__COUNT };
+#define NV2A_VERTEXSHADER_CONSTANTS 192
+enum { UNISEC_LIVE, UNISEC_VSHC, UNISEC_LTCTX, UNISEC_LIGHT, UNISEC_PP, UNISEC_FOGP, UNISEC_MATERIAL, UNISEC__COUNT };
 enum { VshUniform_c, VshUniform_ltctxa, VshUniform_ltctxb, VshUniform_ltc1,
  VshUniform_lightInfiniteDirection, VshUniform_lightInfiniteHalfVector,
  VshUniform_lightLocalAttenuation, VshUniform_lightLocalPosition,
- VshUniform_pointParams, VshUniform_fogParam, VshUniform__COUNT };
+ VshUniform_pointParams, VshUniform_fogParam, VshUniform_material_alpha,
+ VshUniform_back_material_alpha, VshUniform_specularParams, VshUniform_specularParamsBack, VshUniform__COUNT };
 #define NV097_SET_VIEWPORT_OFFSET 0
 #define NV097_SET_VIEWPORT_SCALE 0
 #define NV_IGRAPH_XF_XFCTX_VPOFF 59
@@ -20,13 +22,15 @@ enum { VshUniform_c, VshUniform_ltctxa, VshUniform_ltctxb, VshUniform_ltc1,
 #define QEMU_BUILD_BUG_ON(c) _Static_assert(!(c),"size")
 #define QEMU_BUILD_BUG_MSG(c,m) _Static_assert(!(c),m)
 typedef int VshUniformLocs[VshUniform__COUNT];
-typedef struct { uint32_t c[192][4]; } VshUniformValues;
+/* ROWS */
+typedef struct { uint32_t c[192][4]; float material_alpha[1],back_material_alpha[1],specularParams[1][3],specularParamsBack[1][3]; } VshUniformValues;
 typedef struct { bool is_fixed_function; } VshState;
 typedef struct {
  uint32_t vsh_constants[192][4]; bool vsh_constants_dirty[192];
  bool point_params_dirty,fog_params_dirty,ltctxa_dirty[4],ltctxb_dirty[4],ltc1_dirty[4],light_dirty;
+ float material_alpha,back_material_alpha,specular_params[6],specular_params_back[6];
 } PGRAPHState;
-typedef struct { VshUniformValues values; unsigned gen[UNISEC__COUNT]; bool valid,ff_valid; } VshUniformSource;
+typedef struct { VshUniformValues values; unsigned gen[UNISEC__COUNT]; bool valid,ff_valid; VshRows rows[VSH_ROWS_KEPT]; } VshUniformSource;
 typedef struct { bool valid,sec_valid; unsigned sec_gen[UNISEC__COUNT]; VshUniformValues v; } UniformCacheEntry;
 typedef struct { UniformCacheEntry e[4]; } UniformCache;
 typedef struct { size_t val_offs,size,count; } UniformInfo;

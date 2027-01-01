@@ -4,10 +4,16 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "hw/xbox/nv2a/pgraph/spv/reads.h"
+#define NV2A_VERTEXSHADER_CONSTANTS 192
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+/* where the constants are among the values; -1: none in these */
+enum { VshUniform_c = 2 };
 enum UniformElementType { TEST_FLOAT };
 /* TYPES */
-typedef struct {uint64_t uniform_epoch;unsigned uniform_sec_gen[UNISEC__COUNT];bool uniform_valid;bool uniform_staged_valid;} ShaderModuleInfo;
-typedef struct {uint64_t uniform_epoch,uniform_upload_epoch;struct{unsigned gen[UNISEC__COUNT];bool valid,ff_valid;}vsh_uni_src;/* MODULE OWNERS */uint32_t owner_guard;} PGRAPHVkState;
+typedef struct {uint64_t uniform_epoch;unsigned uniform_sec_gen[UNISEC__COUNT];bool uniform_valid;bool uniform_staged_valid;SpvReads reads;VshRows uniform_rows;} ShaderModuleInfo;
+typedef struct {struct{uint32_t c[192][4];}values;unsigned gen[UNISEC__COUNT];bool valid,ff_valid;VshRows rows[VSH_ROWS_KEPT];} VshUniformSource;
+typedef struct {uint64_t uniform_epoch,uniform_upload_epoch;VshUniformSource vsh_uni_src;/* MODULE OWNERS */uint32_t owner_guard;} PGRAPHVkState;
 static uintptr_t watched_start,watched_end;
 static size_t copied,copies;
 static void *count_copy(void *dst,const void *src,size_t n)
@@ -16,6 +22,7 @@ static void *count_copy(void *dst,const void *src,size_t n)
  if(a>=watched_start&&a<watched_end){assert(n<=watched_end-a);copied+=n;copies++;}
  return memcpy(dst,src,n);
 }
+/* ROWS */
 #define memcpy count_copy
 /* PRODUCTION */
 #undef memcpy
@@ -42,7 +49,8 @@ int main(void)
  struct {uint32_t live,pad[3],constants[12];} values={.live=0x7fc01234};
  for(unsigned i=0;i<12;i++)values.constants[i]=i*71;
  UniformInfo info[2]={{.size=4,.count=1,.val_offs=0},{.size=12,.count=4,.val_offs=16}};
- int locs[2]={1,2};int8_t sections[2]={UNISEC_LIVE,UNISEC_VSHC};
+ /* (the constants themselves are test-uniform-rows') */
+ int locs[3]={1,2,-1};int8_t sections[2]={UNISEC_LIVE,UNISEC_LTCTX};
  fields[0]=(ShaderUniform){.dim_v=1,.dim_a=1,.offset=0};
  fields[1]=(ShaderUniform){.dim_v=3,.dim_a=4,.offset=16,.stride=16};
  layout.num_uniforms=2;layout.total_size=80;
@@ -53,10 +61,10 @@ int main(void)
  watch(packed,sizeof(packed));assert(!vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(!copied&&mod.uniform_staged_valid);
  values.constants[3]++;values.live^=0x80000000;
  watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==4&&!mod.uniform_staged_valid);
- r.vsh_uni_src.gen[UNISEC_VSHC]++;
+ r.vsh_uni_src.gen[UNISEC_LTCTX]++;
  watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==12);
  /* The live ones are held: only a section written since is looked at */
- {uint32_t was=values.live;values.live=~was;values.constants[5]++;r.vsh_uni_src.gen[UNISEC_VSHC]++;
+ {uint32_t was=values.live;values.live=~was;values.constants[5]++;r.vsh_uni_src.gen[UNISEC_LTCTX]++;
  watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,false));assert(copied==12&&!memcmp(packed,&was,4));values.live=was;}
  r.vsh_uni_src.valid=r.vsh_uni_src.ff_valid=true;r.uni_last_pushed[0]=r.uni_last_pushed[1]=&mod;
  for(unsigned i=0;i<sizeof(r.uni_last_pushed)/sizeof(*r.uni_last_pushed);i++)r.uni_last_pushed[i]=&mod;
@@ -65,7 +73,7 @@ int main(void)
  for(unsigned i=0;i<sizeof(r.uni_last_pushed)/sizeof(*r.uni_last_pushed);i++)assert(!r.uni_last_pushed[i]);
  assert(r.owner_guard==0x12345678);
  watch(packed,sizeof(packed));assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==52);
- locs[1]=-1;values.constants[0]++;r.vsh_uni_src.gen[UNISEC_VSHC]++;
+ locs[1]=-1;values.constants[0]++;r.vsh_uni_src.gen[UNISEC_LTCTX]++;
  watch(packed,sizeof(packed));assert(!vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,NULL,true));assert(!copied);
  locs[1]=2;memset(&mod,0,sizeof(mod));watch(packed,sizeof(packed));
  assert(vk_apply_uniform_updates(&r,&layout,info,locs,&values,2,&mod,sections,true));assert(copied==52);

@@ -233,6 +233,7 @@ typedef struct ShaderModuleInfo {
     /* Packed uniforms are the comparison cache; only generations remain. */
     uint64_t uniform_epoch;
     unsigned uniform_sec_gen[UNISEC__COUNT];
+    VshRows uniform_rows; /* the constants a vertex stage reads */
     bool uniform_valid;
     UniformInputs uniform_inputs; /* of the values not in sections */
     /* Immutable UBO snapshot in the current staging generation. */

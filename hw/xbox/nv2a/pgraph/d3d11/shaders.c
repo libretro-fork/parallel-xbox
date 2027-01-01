@@ -281,6 +281,26 @@ static int uniform_loc(const GlslcLayout *l, const char *name)
     return -1;
 }
 
+/* ...of one the stage reads any of. A shader names all it could have: the
+ * values of the others are not worked out, nor what they would be from looked
+ * at, which for one is different at every other draw. */
+static int uniform_loc_read(const D3D11Module *mod, const char *name)
+{
+    int loc = uniform_loc(&mod->uniforms, name);
+
+    if (loc > 0) {
+        const GlslcUniform *u = &mod->uniforms.members[loc - 1];
+        size_t element = 4 * u->dim_v;
+        size_t stride = u->stride ? u->stride : element;
+
+        if (!spv_reads_any(&mod->reads, u->offset,
+                           u->dim_a > 1 ? u->dim_a * stride : element)) {
+            return -1;
+        }
+    }
+    return loc;
+}
+
 /* bytes, 4 to 16 of them and a multiple of 4: no call for each uniform */
 static inline bool words_differ(const uint8_t *a, const uint8_t *b,
                                 size_t bytes)
@@ -338,20 +358,31 @@ static void apply_uniforms(D3D11Module *mod, const UniformInfo *info,
                            const VshUniformSource *src, unsigned epoch,
                            bool live)
 {
-    bool has[UNISEC__COUNT] = { !live };
+    bool has[UNISEC__COUNT] = { !live }, all = !live;
+    bool had = src && mod->uni_epoch == epoch;
     size_t i;
 
-    if (src && mod->uni_epoch == epoch) {
-        for (i = UNISEC_LIVE + 1; i < UNISEC__COUNT; i++) {
-            has[i] = mod->uni_gen[i] == src->gen[i];
+    if (src && locs[VshUniform_c] > 0) {
+        size_t at = mod->uniforms.members[locs[VshUniform_c] - 1].offset;
+
+        if (!had) {
+            vsh_rows_read(&mod->reads, at, &mod->uni_rows);
         }
+        mod->ubo_dirty |= vsh_rows_write(src, &mod->uni_rows, had,
+                                         mod->uni_gen[UNISEC_VSHC],
+                                         mod->ubo + at);
+    }
+    for (i = UNISEC_LIVE + 1; had && i < UNISEC__COUNT; i++) {
+        has[i] = mod->uni_gen[i] == src->gen[i] || i == UNISEC_VSHC;
+        all &= has[i];
     }
     mod->uni_epoch = 0; /* holds no one's */
     if (src) {
         mod->uni_epoch = epoch;
         memcpy(mod->uni_gen, src->gen, sizeof(mod->uni_gen));
+        has[UNISEC_VSHC] = true;
     }
-    for (i = 0; i < count; i++) {
+    for (i = 0; !(had && all) && i < count; i++) {
         if (locs[i] > 0 &&
             !(src && has[(unsigned)pgraph_vsh_uniform_section[i]])) {
             uniform_write(mod, &mod->uniforms, mod->ubo, mod->ubo_size,
@@ -629,10 +660,10 @@ static unsigned binding_build(ID3D11Device *device, unsigned gen,
         }
     }
     for (i = 0; i < VshUniform__COUNT; i++) {
-        b->vsh_locs[i] = uniform_loc(&b->vsh.uniforms, VshUniformInfo[i].name);
+        b->vsh_locs[i] = uniform_loc_read(&b->vsh, VshUniformInfo[i].name);
     }
     for (i = 0; i < PshUniform__COUNT; i++) {
-        b->psh_locs[i] = uniform_loc(&b->psh.uniforms, PshUniformInfo[i].name);
+        b->psh_locs[i] = uniform_loc_read(&b->psh, PshUniformInfo[i].name);
     }
 #ifdef PGRAPH_D3D9
     b->tex_size_loc = uniform_loc(&b->psh.uniforms, "sm3TexSize");
@@ -1245,21 +1276,23 @@ static void psh_uniform_values(PGRAPHState *pg, const int *psh_locs,
     for (i = 0; i < 4; i++) {
         psh_out->texScale[i] = r->texture_scale[i];
     }
-    {
+    if (psh_locs[PshUniform_surfaceScale] != -1 ||
+        psh_locs[PshUniform_clipRegion] != -1) {
         /* the generators' values are for a whole scale, the next above
          * the surfaces' own: in host pixels as they are, the scale itself
          * as the two floats the stage reads here */
         unsigned whole = pg->surface_scale_factor ? pg->surface_scale_factor
                                                   : 1;
-        float fx = (float)(psh_out->surfaceScale[0][0] / (int)whole) *
-                   (float)r->scale8 / 256.0f;
-        float fy = (float)(psh_out->surfaceScale[0][1] / (int)whole) *
-                   (float)r->scale8 / 256.0f;
         int j;
 
-        memcpy(&psh_out->surfaceScale[0][0], &fx, 4);
-        memcpy(&psh_out->surfaceScale[0][1], &fy, 4);
-        if (r->scale8 != whole << 8) {
+        for (i = 0; psh_locs[PshUniform_surfaceScale] != -1 && i < 2; i++) {
+            float f = (float)(psh_out->surfaceScale[0][i] / (int)whole) *
+                      (float)r->scale8 / 256.0f;
+
+            memcpy(&psh_out->surfaceScale[0][i], &f, 4);
+        }
+        if (psh_locs[PshUniform_clipRegion] != -1 &&
+            r->scale8 != whole << 8) {
             for (i = 0; i < 8; i++) {
                 for (j = 0; j < 4; j++) {
                     psh_out->clipRegion[i][j] = (int)d3d_scale(
@@ -1333,7 +1366,7 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
     }
     pgraph_psh_uniform_inputs(pg, b->psh_locs, &in);
     uniform_input(&in, r->scale8);
-    for (i = 0; i < 4; i++) {
+    for (i = 0; b->psh_locs[PshUniform_texScale] != -1 && i < 4; i++) {
         uniform_input_float(&in, r->texture_scale[i]);
     }
     if (!uniforms_held(r, &b->psh, &in)) {

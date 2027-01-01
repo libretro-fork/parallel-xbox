@@ -20,10 +20,12 @@ for name,row in [('OFFSET','VPOFF'),('SCALE','VPSCL')]:
   methods+=f'__attribute__((noinline)) static void {variant}_{name}(PGRAPHState *pg,int method,uint32_t parameter) {text}\n'
 s=(repo/'hw/xbox/nv2a/pgraph/glsl/uniform-cache.c').read_text()
 a=s.index('const int8_t pgraph_vsh_uniform_section');b=s.index('};',a)+2
-functions='\n'.join(block(s,m,True) for m in ['static void constants_copy(','void pgraph_vsh_uniform_source_refresh(','bool uniform_cache_apply('])
+functions='\n'.join(block(s,m,True) for m in ['static inline bool any_set(','static bool constants_copy(','static inline uint32_t float_diff(','static bool material_differs(','void pgraph_vsh_uniform_source_refresh(','bool uniform_cache_apply('])
 vsh=(repo/'hw/xbox/nv2a/pgraph/glsl/vsh.c').read_text()
 code=Path(__file__).with_suffix('.c').read_text()
-for marker,value in [('/* METHODS */',methods),('/* MAP */',s[a:b]),('/* FUNCTIONS */',functions),('/* COPY */',block(vsh,'if (locs[VshUniform_c] != -1)',True))]:code=code.replace(marker,value)
+h=(repo/'hw/xbox/nv2a/pgraph/glsl/uniform-cache.h').read_text()
+rows=h[h.index('/* Some of the console'):h.index('/* The current vertex')]
+for marker,value in [('/* ROWS */',rows),('/* METHODS */',methods),('/* MAP */',s[a:b]),('/* FUNCTIONS */',functions),('/* COPY */',block(vsh,'if (locs[VshUniform_c] != -1)',True))]:code=code.replace(marker,value)
 env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')
 with tempfile.TemporaryDirectory(prefix='viewport-uniform-') as tmp:
  p=Path(tmp);(p/'test.c').write_text(code)

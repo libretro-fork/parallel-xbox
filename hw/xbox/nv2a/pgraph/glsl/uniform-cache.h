@@ -22,6 +22,7 @@
 
 #include "vsh.h"
 #include "psh.h"
+#include "hw/xbox/nv2a/pgraph/spv/reads.h"
 
 /*
  * The vertex shader uniforms come in sections (on GL, with its shader
@@ -38,11 +39,20 @@ enum {
     UNISEC_LIGHT,
     UNISEC_PP,
     UNISEC_FOGP,
+    UNISEC_MATERIAL, /* has no marker: compared with what it was */
     UNISEC__COUNT
 };
 
 /* The section of each vertex shader uniform; unlisted fields are live. */
 extern const int8_t pgraph_vsh_uniform_section[VshUniform__COUNT];
+
+/* Some of the console's constants, a bit each */
+typedef struct VshRows {
+    uint64_t m[NV2A_VERTEXSHADER_CONSTANTS / 64];
+} VshRows;
+
+/* Which were written is known this many generations back (a power of two) */
+#define VSH_ROWS_KEPT 16
 
 /* The current vertex shader uniform values, shared by every program:
  * ltctx and light fill only under fixed function, hence ff_valid. */
@@ -51,6 +61,7 @@ typedef struct VshUniformSource {
     unsigned int gen[UNISEC__COUNT];
     bool valid;
     bool ff_valid;
+    VshRows rows[VSH_ROWS_KEPT]; /* written in UNISEC_VSHC's generation */
 } VshUniformSource;
 
 /* Refill the live fields, unless live is false, and the tracked sections
@@ -59,6 +70,59 @@ void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
                                        const VshState *state,
                                        const VshUniformLocs binding_locs,
                                        bool live);
+
+/* The constants a stage reads, which are at at in its block */
+static inline void vsh_rows_read(const SpvReads *reads, size_t at,
+                                 VshRows *rows)
+{
+    unsigned i, k;
+
+    memset(rows, 0, sizeof(*rows));
+    for (i = 0; i < reads->n; i++) {
+        size_t from = reads->r[i].at, to = from + reads->r[i].bytes;
+
+        for (k = 0; k < NV2A_VERTEXSHADER_CONSTANTS; k++) {
+            if (at + k * 16 < to && at + k * 16 + 16 > from) {
+                rows->m[k / 64] |= 1ull << (k % 64);
+            }
+        }
+    }
+}
+
+/* The constants into a stage's block, at to: those it reads, and if it has
+ * them as of generation gen, those written since. (A draw changes ten or so,
+ * and there are 3 KB of them.) Whether any differed. */
+static inline bool vsh_rows_write(const VshUniformSource *src,
+                                  const VshRows *reads, bool had,
+                                  unsigned int gen, void *to)
+{
+    const char *from = (const char *)src->values.c;
+    unsigned int now = src->gen[UNISEC_VSHC];
+    bool changed = false;
+    unsigned i;
+
+    had = had && now - gen <= VSH_ROWS_KEPT;
+    for (i = 0; i < sizeof(reads->m) / sizeof(reads->m[0]); i++) {
+        uint64_t left = had ? 0 : ~0ull;
+        unsigned int at;
+
+        for (at = gen; had && at != now; at++) {
+            left |= src->rows[(at + 1) % VSH_ROWS_KEPT].m[i];
+        }
+        for (left &= reads->m[i]; left; left &= left - 1) {
+            size_t k = (i * 64 + (unsigned)__builtin_ctzll(left)) * 16;
+            uint64_t a[2], b[2];
+
+            memcpy(a, (char *)to + k, 16);
+            memcpy(b, from + k, 16);
+            if ((a[0] ^ b[0]) | (a[1] ^ b[1])) {
+                memcpy((char *)to + k, b, 16);
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
 
 /*
  * The live fields, and all of the pixel shader's, seldom change from one draw

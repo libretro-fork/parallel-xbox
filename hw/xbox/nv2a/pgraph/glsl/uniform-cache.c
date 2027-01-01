@@ -32,26 +32,82 @@ const int8_t pgraph_vsh_uniform_section[VshUniform__COUNT] = {
     [VshUniform_pointParams] = UNISEC_PP,
     /* Only from NV_PGRAPH_FOGPARAM0/1. */
     [VshUniform_fogParam] = UNISEC_FOGP,
+    [VshUniform_material_alpha] = UNISEC_MATERIAL,
+    [VshUniform_back_material_alpha] = UNISEC_MATERIAL,
+    [VshUniform_specularParams] = UNISEC_MATERIAL,
+    [VshUniform_specularParamsBack] = UNISEC_MATERIAL,
 };
 
-/* The console's constants written since the last time: a draw's are a matrix
- * or a few of the 192 */
-static void constants_copy(PGRAPHState *pg, VshUniformSource *src)
+/* Whether any of these flags is set. (Each a byte that is 0 or 1. The C
+ * library's memchr() looks at one at a time on Windows, hundreds a draw.) */
+static inline bool any_set(const bool *flags, size_t count)
 {
-    uint64_t some;
+    uint64_t some, all = 0;
+    size_t i;
+
+    for (i = 0; i + sizeof(some) <= count; i += sizeof(some)) {
+        memcpy(&some, &flags[i], sizeof(some));
+        all |= some;
+    }
+    for (; i < count; i++) {
+        all |= flags[i];
+    }
+    return all != 0;
+}
+
+/* The console's constants written since the last time: a draw's are a matrix
+ * or a few of the 192. Whether there are any; rows: which. */
+static bool constants_copy(PGRAPHState *pg, VshUniformSource *src,
+                           VshRows *rows)
+{
+    uint64_t some, all = 0;
 
     QEMU_BUILD_BUG_ON(sizeof(src->values.c) != sizeof(pg->vsh_constants));
-    QEMU_BUILD_BUG_ON(sizeof(pg->vsh_constants_dirty) % sizeof(some) != 0);
+    QEMU_BUILD_BUG_ON(sizeof(pg->vsh_constants_dirty) != sizeof(*rows) * 8);
+    memset(rows, 0, sizeof(*rows));
     for (unsigned i = 0; i < ARRAY_SIZE(pg->vsh_constants_dirty);
          i += sizeof(some)) {
         memcpy(&some, &pg->vsh_constants_dirty[i], sizeof(some));
-        for (unsigned k = i; some && k < i + sizeof(some); k++) {
+        if (!some) {
+            continue;
+        }
+        all |= some;
+        for (unsigned k = i; k < i + sizeof(some); k++) {
             if (pg->vsh_constants_dirty[k]) {
                 memcpy((char *)src->values.c + k * 16, pg->vsh_constants[k],
                        16);
+                rows->m[k / 64] |= 1ull << (k % 64);
             }
         }
+        memset(&pg->vsh_constants_dirty[i], 0, sizeof(some));
     }
+    return all != 0;
+}
+
+static inline uint32_t float_diff(float a, float b)
+{
+    uint32_t x, y;
+
+    memcpy(&x, &a, sizeof(x));
+    memcpy(&y, &b, sizeof(y));
+    return x ^ y;
+}
+
+/* Whether the material is another than the values are of. A model's parts
+ * have one each, and often nothing else that is not in a section. */
+static bool material_differs(const PGRAPHState *pg,
+                             const VshUniformValues *v, bool ff)
+{
+    uint32_t diff = float_diff(v->material_alpha[0], pg->material_alpha) |
+                    float_diff(v->back_material_alpha[0],
+                               pg->back_material_alpha);
+
+    for (unsigned i = 0; ff && i < ARRAY_SIZE(v->specularParams[0]); i++) {
+        diff |= float_diff(v->specularParams[0][i], pg->specular_params[i]);
+        diff |= float_diff(v->specularParamsBack[0][i],
+                           pg->specular_params_back[i]);
+    }
+    return diff != 0;
 }
 
 /* The shared setter fills the live fields through the binding's locs and
@@ -63,17 +119,20 @@ void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
 {
     bool ff = state->is_fixed_function;
     bool dirty[UNISEC__COUNT] = { false };
+    VshRows rows;
 
     if (!src->valid) {
         /* First fill: every section, whatever its write marker. */
         dirty[UNISEC_VSHC] = true;
         dirty[UNISEC_PP] = true;
         dirty[UNISEC_FOGP] = true;
+        dirty[UNISEC_MATERIAL] = true;
     } else {
-        dirty[UNISEC_VSHC] = memchr(pg->vsh_constants_dirty, 1,
-                                    sizeof(pg->vsh_constants_dirty)) != NULL;
+        dirty[UNISEC_VSHC] = constants_copy(pg, src, &rows);
         dirty[UNISEC_PP] = pg->point_params_dirty;
         dirty[UNISEC_FOGP] = pg->fog_params_dirty;
+        dirty[UNISEC_MATERIAL] =
+            (ff && !src->ff_valid) || material_differs(pg, &src->values, ff);
     }
     /* ltctx/light only fill under a fixed-function state (the shared
      * setter gates them); leave them pending until an FF draw. */
@@ -82,10 +141,19 @@ void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
         dirty[UNISEC_LIGHT] = true;
     } else if (ff) {
         dirty[UNISEC_LTCTX] =
-            memchr(pg->ltctxa_dirty, 1, sizeof(pg->ltctxa_dirty)) ||
-            memchr(pg->ltctxb_dirty, 1, sizeof(pg->ltctxb_dirty)) ||
-            memchr(pg->ltc1_dirty, 1, sizeof(pg->ltc1_dirty));
+            any_set(pg->ltctxa_dirty, ARRAY_SIZE(pg->ltctxa_dirty)) ||
+            any_set(pg->ltctxb_dirty, ARRAY_SIZE(pg->ltctxb_dirty)) ||
+            any_set(pg->ltc1_dirty, ARRAY_SIZE(pg->ltc1_dirty));
         dirty[UNISEC_LIGHT] = pg->light_dirty;
+    }
+    if (src->valid && dirty[UNISEC_VSHC]) {
+        src->rows[++src->gen[UNISEC_VSHC] % VSH_ROWS_KEPT] = rows;
+        dirty[UNISEC_VSHC] = false; /* they are there */
+    }
+    if (!live && !dirty[UNISEC_VSHC] && !dirty[UNISEC_PP] &&
+        !dirty[UNISEC_FOGP] && !dirty[UNISEC_MATERIAL] &&
+        !dirty[UNISEC_LTCTX] && !dirty[UNISEC_LIGHT]) {
+        return; /* most draws */
     }
 
     VshUniformLocs fill_locs;
@@ -94,14 +162,11 @@ void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
         fill_locs[i] = s == UNISEC_LIVE ? (live ? binding_locs[i] : -1) :
                        dirty[s] ? 0 : -1;
     }
-    if (src->valid && dirty[UNISEC_VSHC]) {
-        constants_copy(pg, src);
-        fill_locs[VshUniform_c] = -1;
-    }
     pgraph_glsl_set_vsh_uniform_values(pg, state, fill_locs, &src->values);
 
     if (dirty[UNISEC_VSHC]) {
-        src->gen[UNISEC_VSHC]++;
+        memset(&src->rows[++src->gen[UNISEC_VSHC] % VSH_ROWS_KEPT], 0xff,
+               sizeof(src->rows[0]));
         memset(pg->vsh_constants_dirty, 0, sizeof(pg->vsh_constants_dirty));
     }
     if (dirty[UNISEC_PP]) {
@@ -111,6 +176,9 @@ void pgraph_vsh_uniform_source_refresh(PGRAPHState *pg, VshUniformSource *src,
     if (dirty[UNISEC_FOGP]) {
         src->gen[UNISEC_FOGP]++;
         pg->fog_params_dirty = false;
+    }
+    if (dirty[UNISEC_MATERIAL]) {
+        src->gen[UNISEC_MATERIAL]++;
     }
     if (dirty[UNISEC_LTCTX]) {
         src->gen[UNISEC_LTCTX]++;
@@ -170,14 +238,6 @@ void pgraph_vsh_uniform_inputs(PGRAPHState *pg, const VshState *state,
         word |= (uint32_t)!!pg->texture_matrix_enable[i] << i;
     }
     uniform_input(in, word);
-    uniform_input_float(in, pg->material_alpha);
-    uniform_input_float(in, pg->back_material_alpha);
-    if (state->is_fixed_function) {
-        for (i = 0; i < 3; i++) {
-            uniform_input_float(in, pg->specular_params[i]);
-            uniform_input_float(in, pg->specular_params_back[i]);
-        }
-    }
     if (locs[VshUniform_inlineValue] != -1) {
         float values[NV2A_VERTEXSHADER_ATTRIBUTES][4];
         int count;
@@ -236,12 +296,20 @@ void pgraph_psh_uniform_inputs(PGRAPHState *pg, const PshUniformLocs locs,
     }
     if (locs[PshUniform_colorKeyMask] != -1 ||
         locs[PshUniform_borderLogicalSize] != -1) {
+        /* (each draw has a texture of its own: no more of it than counts) */
+        uint32_t of = 0;
+
+        if (locs[PshUniform_colorKeyMask] != -1) {
+            of |= NV_PGRAPH_TEXFMT0_COLOR;
+        }
+        if (locs[PshUniform_borderLogicalSize] != -1) {
+            of |= NV_PGRAPH_TEXFMT0_BASE_SIZE_U |
+                  NV_PGRAPH_TEXFMT0_BASE_SIZE_V |
+                  NV_PGRAPH_TEXFMT0_BASE_SIZE_P;
+        }
         for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
-            uniform_input(in, pgraph_reg_r(pg, NV_PGRAPH_TEXFMT0 + i * 4) &
-                                  (NV_PGRAPH_TEXFMT0_COLOR |
-                                   NV_PGRAPH_TEXFMT0_BASE_SIZE_U |
-                                   NV_PGRAPH_TEXFMT0_BASE_SIZE_V |
-                                   NV_PGRAPH_TEXFMT0_BASE_SIZE_P));
+            uniform_input(in,
+                          pgraph_reg_r(pg, NV_PGRAPH_TEXFMT0 + i * 4) & of);
         }
     }
     if (locs[PshUniform_bumpMat] != -1) {

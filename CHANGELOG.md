@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- All renderers but OpenGL: a draw gives its vertex shader the constants the game wrote since that shader last had them, of those it reads. All 192 of them, 3 KB, were compared whenever one was new, and a Dead or Alive 3 draw writes ten or eleven. A model's material no longer has all the small values around it worked out again with it.
+- Direct3D 9, 11 and 12, Metal: values a shader has a name for and does not read are left alone. Most pixel shaders had the sizes of their textures among what their values are made of, so that in two fights two to four draws of ten worked all of them out again for a texture of another size; it is fewer than one of a hundred now. Together, setting a draw's shader values with Direct3D 12 takes 38 and 46% less time in the two. With Vulkan a whole draw takes some 3.5% less.
+- Windows: looking for written constants, matrices and lights at each draw takes a tenth of the time. The C library there goes through such marks one by one.
+- Tests: `test-uniform-rows` has nine shaders that read other constants drawn in any order and compares what each has with the console's state.
 - Direct3D 9, 11 and 12, Metal: a draw that changes nothing its shaders are made from no longer makes their description anew. What tells that nothing changed was never reset with these renderers, so every draw described its shaders in full, hashed that and looked it up, 2,900 to 3,900 processor cycles each time. In two Dead or Alive 3 fights one draw in four still has to.
 - Direct3D 9, 11 and 12, Metal: textures that were not written to are found without reading them. Their place in a table was taken by another so often in one fight that 740 KB of textures were read again for each picture; it is 6% of that now. Together with the above, a draw with Direct3D 12 takes the GPU thread an eighth less time in one fight and a quarter less in another, uploads aside.
 - Tests: `test-d3d-rebind` has draws change registers, textures and shaders still being built at random, and checks that what is bound is what they ask for, and that nothing is looked up without need.

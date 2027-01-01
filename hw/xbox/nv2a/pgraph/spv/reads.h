@@ -51,4 +51,18 @@ static inline void spv_reads_copy(const SpvReads *reads, void *to,
     }
 }
 
+/* Whether any of these bytes of the block counts */
+static inline int spv_reads_any(const SpvReads *reads, size_t at, size_t bytes)
+{
+    unsigned i;
+
+    for (i = 0; i < reads->n; i++) {
+        if (at < (size_t)reads->r[i].at + reads->r[i].bytes &&
+            at + bytes > reads->r[i].at) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 #endif

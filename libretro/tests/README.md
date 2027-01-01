@@ -641,6 +641,13 @@ against the production setters: each bit of every PGRAPH register and of the
 rest of its state is changed in turn, and values that change with it need an
 input that does. Then each input is left out in turn, which has to be noticed.
 
+`python libretro/tests/test-uniform-rows.py . gcc --faults` draws 60,000 times
+with nine vertex stages that read other parts of the constants, some of them
+after hundreds of draws without, and loaded states in between: each stage's
+block has the constants it reads, through the production source and setter, no
+others were written, and the materials, lights, matrices, points and fog are
+those of the state. Thirteen faults have to be noticed.
+
 `python libretro/tests/test-uniform-stage-uploads.py . gcc` exercises the
 production Vulkan uniform tracker, upload planning and descriptor-reuse
 decision against bounded upload storage. It checks independent stages,
