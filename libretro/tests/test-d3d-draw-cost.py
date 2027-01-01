@@ -132,7 +132,7 @@ with tempfile.TemporaryDirectory() as work:
 
 textures = function((front / 'texture.c').read_text(),
                     'void pgraph_d3d11_bind_textures(')
-memo, hashed = textures.find('texture_memo['), textures.find('data_hash = ')
+memo, hashed = textures.find('texture_memo('), textures.find('data_hash = ')
 ranges = function((front / 'surface.c').read_text(),
                   'void pgraph_d3d11_download_surfaces_in_range_if_dirty(')
 if not 0 <= memo < hashed:

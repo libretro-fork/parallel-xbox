@@ -1368,12 +1368,17 @@ void pgraph_d3d11_bind_shaders(PGRAPHState *pg)
     const bool late = false;
 #endif
 
-    if (!b || r->sibling_retry ||
+    if (!b || r->sibling_retry || r->shader_gen != pgraph_glsl_dynamic_gen ||
         pgraph_glsl_check_shader_state_dirty(pg, &b->state)) {
         ShaderState state = pgraph_glsl_get_shader_state(pg);
         uint64_t hash = xxh3_64((const uint8_t *)&state, sizeof(state), 0);
         LruNode *node = lru_lookup(&r->shader_cache, hash, &state);
 
+        /* The registers it was made from are what the next draw's are
+         * compared with. Whoever draws with another state's shaders has
+         * the next draw look again (sibling_retry). */
+        pgraph_clear_dirty_reg_map(pg);
+        r->shader_gen = pgraph_glsl_dynamic_gen;
         r->sibling_retry = false;
         b = container_of(node, D3D11ShaderBinding, node);
         if (b->initialized && b->motion != r->motion) {

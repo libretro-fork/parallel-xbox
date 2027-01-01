@@ -61,6 +61,15 @@ model has neither the integers nor the loop. `XEMU_D3D_VSH_ANY=1` in the
 environment sends every draw with a vertex program through it, for the
 tests.
 
+A draw makes its shader state, hashes it and looks it up only when one of the
+registers it is made from was written, as with Vulkan and OpenGL: the map of
+written registers is cleared where the state is made. In two Dead or Alive 3
+fights that is one draw of four. A draw that goes with another state's shaders
+(a sibling, the any-program stage, one that is kept until its own are built)
+sets `sibling_retry`, and the next draw looks again whatever was written. For
+textures, `texture_memo()` finds one whose memory was not written since it was
+last bound; one it does not find has all its memory hashed.
+
 The table of stages is
 written by the draw thread and the worker with no lock (a slot is claimed,
 filled, published, and not touched again); it is emptied on the draw

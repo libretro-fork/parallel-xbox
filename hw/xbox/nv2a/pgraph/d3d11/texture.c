@@ -756,6 +756,37 @@ static ID3D11ShaderResourceView *surface_view(NV2AState *d, D3D11Surface *s,
     return s->copy_srv;
 }
 
+/* The textures last met under a hash of where they are, the later of them
+ * first. *t: one that is this and whose memory was not written since. A
+ * texture that is not found has all its memory hashed again, so two that
+ * take turns at a place have room, and the textures of a game, which lie at
+ * like distances, are spread by the whole of their address. */
+static D3D11Texture **texture_memo(PGRAPHD3D11State *r, hwaddr addr,
+                                   hwaddr palette_addr, size_t palette_length,
+                                   const TextureShape *state, D3D11Texture **t)
+{
+    uint32_t at = ((uint32_t)(addr >> 6) ^
+                   (uint32_t)(palette_addr >> 6) * 0x85ebca6bu ^
+                   state->color_format << 24 ^ state->levels << 20) *
+                  0x9e3779b1u;
+    D3D11Texture **two = r->texture_memo[at >> 16 & (D3D11_TEXTURE_MEMO - 1)];
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        D3D11Texture *m = two[i];
+
+        if (m && m->srv && !m->possibly_dirty && m->key.vram_addr == addr &&
+            m->key.palette_addr == palette_addr &&
+            m->key.palette_length == palette_length &&
+            !memcmp(&m->key.state, state, sizeof(*state))) {
+            *t = m;
+            return two;
+        }
+    }
+    *t = NULL;
+    return two;
+}
+
 void pgraph_d3d11_bind_textures(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -846,14 +877,9 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             srvs[i] = t->srv;
             continue;
         }
-        memo = &r->texture_memo[(addr >> 7 ^ addr >> 17 ^
-                                 state.color_format << 3) &
-                                (D3D11_TEXTURE_MEMO - 1)];
-        t = *memo;
-        if (t && t->srv && !t->possibly_dirty && t->key.vram_addr == addr &&
-            t->key.palette_addr == (indexed ? palette_addr : 0) &&
-            t->key.palette_length == palette_length &&
-            !memcmp(&t->key.state, &state, sizeof(state))) {
+        memo = texture_memo(r, addr, indexed ? palette_addr : 0,
+                            palette_length, &state, &t);
+        if (t) {
             /* one of before, its memory not written since: a draw that
              * changes textures hashes none of them again */
             lru_lookup(&r->texture_cache, t->node.hash, &t->key);
@@ -888,7 +914,10 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             pgraph_d3d11_cost(COST_TEXTURE, from);
         }
         t->possibly_dirty = false;
-        *memo = t;
+        if (memo[0] != t) {
+            memo[1] = memo[0];
+            memo[0] = t;
+        }
         t->draw_time = pg->draw_time;
         r->texture_bindings[i] = t;
         pg->texture_dirty[i] = false;

@@ -229,7 +229,7 @@ typedef struct PGRAPHD3D11State {
     D3D11Texture *texture_entries;
     D3D11Texture *texture_bindings[NV2A_MAX_TEXTURES];
     /* the last at an address, to find it without its data's hash */
-    D3D11Texture *texture_memo[D3D11_TEXTURE_MEMO];
+    D3D11Texture *texture_memo[D3D11_TEXTURE_MEMO][2];
     ID3D11ShaderResourceView *texture_srvs[NV2A_MAX_TEXTURES];
     float texture_scale[NV2A_MAX_TEXTURES];
 #ifdef PGRAPH_D3D9
@@ -250,6 +250,7 @@ typedef struct PGRAPHD3D11State {
     VshUniformSource vsh_uni_src;
     unsigned uni_epoch;
     bool sibling_retry; /* drawn with a sibling: look again next draw */
+    unsigned shader_gen; /* pgraph_glsl_dynamic_gen shader_binding is of */
 #ifdef PGRAPH_KEEPS_DRAWS
     /* draws whose shaders are being built (shaders.c) */
     struct D3D11Late *late;
