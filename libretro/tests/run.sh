@@ -844,6 +844,7 @@ python3 "$here/test-pfifo-pusher.py" "$here/../.." "$cc"
 python3 "$here/test-blit-copy.py" "$here/../.."
 python3 "$here/test-gl-cache-strings.py" "$here/../.."
 python3 "$here/test-tb-store-overlap.py" "$here/../.."
+python3 "$here/test-tb-code-map.py" "$here/../.." "$cc" --faults
 
 # REP MOVS/STOS: per-element memory semantics, debug/RF behavior, pending IRQ
 # after STI, a fault/restart and self-modifying/two-page code. The same

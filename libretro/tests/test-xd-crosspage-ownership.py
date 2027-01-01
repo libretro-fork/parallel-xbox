@@ -19,7 +19,8 @@ code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */',bod
 # not the production invalidator or its overlap formula, to our exact hot cuts.
 smc=(r/'libretro/tests/test-tb-store-overlap.c').read_text()
 s=(r/'accel/tcg/tb-maint.c').read_text();a=s.index('static void\ntb_invalidate_phys_page_range__locked');b=s.index('\n/*',a+15);a=s.index('static bool tb_overlaps')
-smc=smc.replace('/* PRODUCTION */',s[a:b])
+n=s.index('static inline void tb_range_on_page')
+smc=smc.replace('/* PRODUCTION */',s[n:s.index('\n/*',n)]+'\n'+s[a:b])
 smc=smc.replace('for (unsigned second=0; second<2; second++)','for(unsigned hot=0;hot<8;hot++)\n    for (unsigned second=0; second<2; second++)')
 smc=smc.replace('blocks[0]=(TranslationBlock){{0x1ff0,0x9000},32,single?1:8,0};',
     'blocks[0]=(TranslationBlock){{0x2000-(hot<2?hot+1:hot-1),0x9000},hot<2?3:7,single?1:8,0};')
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='xd-crosspage-ownership-') as d:
   ('lost_subpage_guard',code,'full->lg_page_size < TARGET_PAGE_BITS','false'),
   ('lost_remap_guard',code,'tb_phys_page1 == phys_page1','tb_phys_page1 == phys_page1 || true'),
   ('faulting_optional_probe',code,'access_type, mmu_idx, true,','access_type, mmu_idx, false,'),
-  ('wrong_second_SMC_extent',smc,'tb_start = tb_page_addr1(tb);','tb_start = tb_page_addr0(tb);')):
+  ('wrong_second_SMC_extent',smc,'*start = tb_page_addr1(tb);','*start = tb_page_addr0(tb);')):
   assert old in text,name
   src=p/(name+'.c');src.write_text(text.replace(old,new))
   subprocess.run(args+[str(src),'-o',str(p/name)],check=True)

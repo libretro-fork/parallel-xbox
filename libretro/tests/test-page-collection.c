@@ -103,6 +103,14 @@ static void *tracked_move(void *dest, const void *src, size_t size)
 #define memmove tracked_move
 /* PRODUCTION */
 
+/* (test-tb-code-map.py is its) */
+static bool page_store_is_data(PageDesc *p, tb_page_addr_t start,
+                               tb_page_addr_t last, uintptr_t ra)
+{
+    assert(p && start <= last);
+    return false;
+}
+
 static bool range_want[NPAGES];
 static tb_page_addr_t range_next, range_last;
 static unsigned range_calls, range_finds;

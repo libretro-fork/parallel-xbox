@@ -103,12 +103,20 @@ static int v_l2_levels;
 
 static retro_atomic_ptr_t l1_map[V_L1_MAX_SIZE];
 
+/* A page's code map: 256 bits, each for 16 bytes of a page of 4 KiB */
+#define CODE_MAP_WORDS 4
+#define CODE_MAP_SHIFT (TARGET_PAGE_BITS - 8)
+
 struct PageDesc {
     QemuSpin lock;
     /* list of TBs intersecting this ram page */
     uintptr_t first_tb;
     /* what emptying the page has cost, in stores: page_keeps_code() */
     unsigned credit;
+    /* where its TBs have code, and where ones now gone had since the page
+     * last was without any: written by the vCPU's thread alone, with the
+     * page locked, and read by it without: page_store_is_data() */
+    uint64_t code_map[CODE_MAP_WORDS];
 };
 
 void page_table_config_init(void)
@@ -575,6 +583,22 @@ static void tb_remove_all(void)
     }
 }
 
+/* The bytes of @tb on the page that links it by its slot @n. The second
+ * page need not be adjacent to the first. */
+static inline void tb_range_on_page(const TranslationBlock *tb, unsigned n,
+                                    tb_page_addr_t *start,
+                                    tb_page_addr_t *last)
+{
+    *start = tb_page_addr0(tb);
+    *last = *start + tb->size - 1;
+    if (n == 0) {
+        *last = MIN(*last, *start | ~TARGET_PAGE_MASK);
+    } else {
+        *start = tb_page_addr1(tb);
+        *last = *start + (*last & ~TARGET_PAGE_MASK);
+    }
+}
+
 /*
  * Add the tb in the target page and protect it if necessary.
  * Called with @p->lock held.
@@ -582,12 +606,23 @@ static void tb_remove_all(void)
 static void tb_page_add(PageDesc *p, TranslationBlock *tb, unsigned int n)
 {
     bool page_already_protected;
+    tb_page_addr_t start, last;
 
     assert_page_locked(p);
 
     tb->page_next[n] = p->first_tb;
     page_already_protected = p->first_tb != 0;
     p->first_tb = (uintptr_t)tb | n;
+
+    if (!page_already_protected) {
+        memset(p->code_map, 0, sizeof(p->code_map));
+    }
+    tb_range_on_page(tb, n, &start, &last);
+    start = (start & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+    last = (last & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+    for (; start <= last; start++) {
+        p->code_map[start >> 6] |= UINT64_C(1) << (start & 63);
+    }
 
     /*
      * If some code is already present, then the pages are already
@@ -956,19 +991,13 @@ TranslationBlock *tb_link_page(TranslationBlock *tb)
 }
 
 /* Whether [@start;@last] touches the bytes of @tb on the page that links it
- * by its slot @n. The second page need not be adjacent to the first. */
+ * by its slot @n. */
 static bool tb_overlaps(const TranslationBlock *tb, unsigned n,
                         tb_page_addr_t start, tb_page_addr_t last)
 {
-    tb_page_addr_t tb_start = tb_page_addr0(tb);
-    tb_page_addr_t tb_last = tb_start + tb->size - 1;
+    tb_page_addr_t tb_start, tb_last;
 
-    if (n == 0) {
-        tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
-    } else {
-        tb_start = tb_page_addr1(tb);
-        tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
-    }
+    tb_range_on_page(tb, n, &tb_start, &tb_last);
     return !(tb_last < start || tb_start > last);
 }
 
@@ -1139,6 +1168,37 @@ void tb_invalidate_phys_range(CPUState *cpu, tb_page_addr_t start,
 }
 
 /*
+ * Whether a store of the vCPU to a page with code is one to data that the
+ * slow way would leave the page as it is for: nearly all of them, where a
+ * game keeps both on one page. The map tells that without a lock or a look
+ * at the page's TBs. The page's credit pays for the store; where there is
+ * none left, it is still as it is when the store comes from a TB on the
+ * page itself.
+ */
+static bool page_store_is_data(PageDesc *p, tb_page_addr_t start,
+                               tb_page_addr_t last, uintptr_t retaddr)
+{
+    unsigned a = (start & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+    unsigned b = (last & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+    const TranslationBlock *tb;
+    tb_page_addr_t page = start & TARGET_PAGE_MASK;
+
+    if (!retaddr || !p->first_tb ||
+        (p->code_map[a >> 6] >> (a & 63) & 1) ||
+        (p->code_map[b >> 6] >> (b & 63) & 1)) {
+        return false;
+    }
+    if (p->credit > EMPTIED_KEEP) {
+        p->credit--;
+        return true;
+    }
+    tb = tcg_tb_lookup(retaddr);
+    return tb && ((tb_page_addr0(tb) & TARGET_PAGE_MASK) == page ||
+                  (tb_page_addr1(tb) != -1 &&
+                   (tb_page_addr1(tb) & TARGET_PAGE_MASK) == page));
+}
+
+/*
  * len must be <= 8 and start must be a multiple of len.
  * Called via softmmu_template.h when code areas are written to with
  * iothread mutex not held.
@@ -1148,7 +1208,7 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
 {
     PageDesc *p = page_find(start >> TARGET_PAGE_BITS);
 
-    if (p) {
+    if (p && !page_store_is_data(p, start, start + len - 1, ra)) {
         ram_addr_t last = start + len - 1;
         struct page_collection pages;
 

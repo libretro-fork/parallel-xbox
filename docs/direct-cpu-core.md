@@ -79,6 +79,13 @@ that hit none of it, for the next 2,048 of them (`page_keeps_code()`,
 `accel/tcg/tb-maint.c`); each goes the soft TLB's slow way. A store that does
 hit code empties the page as ever.
 
+There are some 150 such stores a frame, and three of 850,000 hit code. The
+page has a map of where its blocks are, a bit for 16 bytes, and one that is
+clear there lets the store go without the page's lock and without going over
+its thirty blocks (`page_store_is_data()`): 180 cycles on average where it
+took 800, the few that empty a page included. The map forgets a block only when the page has none left: until then a
+store to where one was is looked at the long way.
+
 A fault costs microseconds where the soft TLB's refill costs a fraction
 of one, so the mirror's pages are not dropped when the soft TLB's entries
 are, unless they have to be:
