@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- All renderers: a draw with another texture keeps its shaders when they do not depend on what is other about it. A texture in another format, of another size, with other mipmaps or another filter had the draw describe its shaders in full, hash that and look it up, only to find the same ones: in two Dead or Alive 3 fights that was the case for six to seven of ten such searches. Draws that search are down from 22 to 8 of 100 in one fight and from 38 and 67 to 14 and 25 in the other. Finding a draw's shaders takes the GPU thread about half the time or less with Direct3D 12 and a third less with Vulkan.
+- Tests: `test-shader-texture-dirty` changes textures at random and compares the shaders kept with those the registers ask for.
 - Direct3D 11 and 12: a draw like the one before it no longer binds its vertices anew. Each draw's are copied to another place in one large buffer, and every array was bound again for that, thirteen of them with Direct3D 12 in Dead or Alive 3. They are laid out so that the draw says where it starts instead. In two Dead or Alive 3 fights 91 and 99 of 100 draws find their arrays bound.
 - Direct3D 9, 11 and 12, Metal: the viewport, the scissor and the index buffer are set when they change, which is for 3 draws of 100 at most; it was at each.
 - Together these leave 2.3 to 3.4 commands for a draw with Direct3D 12 where there were 6.3 to 7.3. The GPU thread takes some 1,000 processor cycles less for each draw, about a tenth, and the thread that hands the commands to the driver works 27 to 43% less.

@@ -648,6 +648,12 @@ block has the constants it reads, through the production source and setter, no
 others were written, and the materials, lights, matrices, points and fog are
 those of the state. Thirteen faults have to be noticed.
 
+`python libretro/tests/test-shader-texture-dirty.py . gcc --faults` changes the
+formats and filters of a draw's textures 1.6 million times and asks whether its
+shaders have to be looked for again. Where the answer is no, the production
+setters make the same state of the registers; for other colour textures it is
+always no. Fourteen faults have to be noticed.
+
 `python libretro/tests/test-d3d-arrays.py . gcc --faults` makes 200,000 draws
 of any vertex layout through the Direct3D renderers' own binding of arrays,
 indices, viewport and scissor, onto a device that has what was last set. Each

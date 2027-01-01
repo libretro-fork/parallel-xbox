@@ -7,7 +7,7 @@ s=(r/'hw/xbox/nv2a/pgraph/glsl/shaders.c').read_text()
 assert int(re.search(r'shader_reg_snap\[(\d+)\]',(r/'hw/xbox/nv2a/pgraph/pgraph.h').read_text())[1])>=12
 assert 'shader_reg_snap' not in (r/'hw/xbox/nv2a/nv2a.c').read_text(), 'host snapshots must not change the migration schema'
 def fn(s,name):
- m=re.search(r'^(?:static )?(?:bool|void) '+name+r'\([^;{]*\)\s*\{',s,re.M);assert m,name
+ m=re.search(r'^(?:static )?(?:bool|void|uint64_t) '+name+r'\([^;{]*\)\s*\{',s,re.M);assert m,name
  end=s.index('{',m.start())+1;depth=1
  while depth:depth+=(s[end]=='{')-(s[end]=='}');end+=1
  return s[m.start():end]
@@ -24,7 +24,8 @@ oracle+='{PshState *state=&out.state.psh;uint32_t control=pgraph_reg_r(pg,NV_PGR
 oracle+=re.search(r'bool ui_possible =.*?;',sources['psh'],re.S)[0]+'out.ui=ui_possible;}\n'
 assert 'if (!(control & NV_PGRAPH_CONTROL_0_CSCONVERT))' in sources['psh']
 oracle+='if(pgraph_reg_r(pg,NV_PGRAPH_CONTROL_0)&NV_PGRAPH_CONTROL_0_CSCONVERT)out.state.psh.depth_format|=DEPTH_FORMAT_YCC;\n'
-parts='\n'.join(fn(s,n) for n in ('pgraph_glsl_snapshot_shader_regs','shader_reg_dirty','signed_g8b8_address_dirty','pgraph_glsl_check_shader_state_dirty'))
+parts='\n'.join(fn(s,n) for n in ('pgraph_glsl_snapshot_shader_regs','shader_reg_dirty','texture_part','texture_dirty','signed_g8b8_address_dirty','pgraph_glsl_check_shader_state_dirty'))
+parts=re.search(r'typedef struct BasicColorFormatInfo \{.*?\} BasicColorFormatInfo;',(r/'hw/xbox/nv2a/pgraph/texture.h').read_text(),re.S)[0]+'\nstatic const BasicColorFormatInfo kelvin_color_format_info_map[66];\n'+parts # (test-shader-texture-dirty.py has the textures)
 parts+='\n'+fn((r/'hw/xbox/nv2a/pgraph/gl/shaders.c').read_text(),'pgraph_gl_uniform_sources_invalidate')
 code=Path(__file__).with_suffix('.c').read_text().replace('/* PRODUCTION */',parts).replace('/* ORACLE */',oracle)
 env=os.environ.copy();env['PATH']=str(Path(cc).resolve().parent)+os.pathsep+env.get('PATH','')

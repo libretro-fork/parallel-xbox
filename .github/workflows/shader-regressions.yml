@@ -135,6 +135,7 @@ jobs:
             python3 "driver/libretro/tests/$test.py" candidate cc 2>&1 | tee "results/$test.log"
           done
           python3 driver/libretro/tests/test-d3d-rebind.py candidate cc --faults 2>&1 | tee results/d3d-rebind-faults.log
+          python3 driver/libretro/tests/test-shader-texture-dirty.py candidate cc --faults 2>&1 | tee results/shader-texture-dirty.log
           python3 driver/libretro/tests/test-d3d-arrays.py candidate cc --faults 2>&1 | tee results/d3d-arrays.log
           python3 driver/libretro/tests/test-uniform-rows.py candidate cc --faults 2>&1 | tee results/uniform-rows.log
           python3 driver/libretro/tests/test-vfs-read-at.py candidate cc 2>&1 | tee results/vfs-read-at.log

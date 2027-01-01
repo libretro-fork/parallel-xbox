@@ -72,6 +72,72 @@ static bool shader_reg_dirty(PGRAPHState *pg, unsigned int reg, uint32_t fields,
     return (pgraph_reg_r(pg, reg) & fields) != pg->shader_reg_snap[slot];
 }
 
+/* What of a texture's format and filter its stage's state is made from
+ * (pgraph_glsl_set_psh_state). A colour texture leaves little in it: not
+ * which of the formats it has, its size, its mipmaps or its plain filter. */
+static uint64_t texture_part(PGRAPHState *pg, uint32_t fmt,
+                             uint32_t filter)
+{
+    unsigned color = GET_MASK(fmt, NV_PGRAPH_TEXFMT0_COLOR);
+    unsigned kind = 0;
+    BasicColorFormatInfo info;
+
+    switch (color) {
+    case NV097_SET_TEXTURE_FORMAT_COLOR_SZ_G8B8:
+    case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_G8B8:
+    case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_Y16_FLOAT:
+        return (uint64_t)fmt << 32 | filter;
+    case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_X8_Y24_FIXED:
+    case NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_X8_Y24_FLOAT:
+        kind = 1;
+        break;
+    case NV097_SET_TEXTURE_FORMAT_COLOR_LC_IMAGE_CR8YB8CB8YA8:
+    case NV097_SET_TEXTURE_FORMAT_COLOR_LC_IMAGE_YB8CR8YA8CB8:
+        kind = 2;
+        break;
+    default:
+        break;
+    }
+    if (color >= ARRAY_SIZE(kelvin_color_format_info_map) ||
+        (pg->surface_scale_factor > 1 &&
+         !(pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0) &
+           NV_PGRAPH_CONTROL_0_ZENABLE))) {
+        /* (the filter of what may be the interface, in larger pictures) */
+        return (uint64_t)fmt << 32 | filter;
+    }
+    info = kelvin_color_format_info_map[color];
+    kind |= (info.linear ? 4 : 0) | (info.depth ? 8 : 0);
+    if (GET_MASK(filter, NV_PGRAPH_TEXFILTER0_MIN) ==
+        NV_PGRAPH_TEXFILTER0_MIN_CONVOLUTION_2D_LOD0) {
+        kind |= 16 | GET_MASK(filter, NV_PGRAPH_TEXFILTER0_CONVOLUTION_KERNEL)
+                         << 5;
+    }
+    return (uint64_t)(fmt & (NV_PGRAPH_TEXFMT0_CUBEMAPENABLE |
+                             NV_PGRAPH_TEXFMT0_BORDER_SOURCE |
+                             NV_PGRAPH_TEXFMT0_DIMENSIONALITY)) << 32 | kind;
+}
+
+static bool texture_dirty(PGRAPHState *pg, int i, bool whole)
+{
+    uint32_t fmt, filter;
+
+    if (!pgraph_is_reg_dirty(pg, NV_PGRAPH_TEXFMT0 + i * 4) &&
+        !pgraph_is_reg_dirty(pg, NV_PGRAPH_TEXFILTER0 + i * 4)) {
+        return false;
+    }
+    fmt = pgraph_reg_r(pg, NV_PGRAPH_TEXFMT0 + i * 4) &
+          NV_PGRAPH_TEXFMT0_SHADER_FIELDS;
+    filter = pgraph_reg_r(pg, NV_PGRAPH_TEXFILTER0 + i * 4) &
+             NV_PGRAPH_TEXFILTER0_SHADER_FIELDS;
+    if (fmt == pg->shader_reg_snap[1 + i] &&
+        filter == pg->shader_reg_snap[5 + i]) {
+        return false;
+    }
+    return whole || texture_part(pg, fmt, filter) !=
+                        texture_part(pg, pg->shader_reg_snap[1 + i],
+                                     pg->shader_reg_snap[5 + i]);
+}
+
 static bool signed_g8b8_address_dirty(PGRAPHState *pg, int i)
 {
     if (!pgraph_is_reg_dirty(pg, NV_PGRAPH_TEXADDRESS0 + i * 4)) {
@@ -182,10 +248,8 @@ bool pgraph_glsl_check_shader_state_dirty(PGRAPHState *pg,
     for (int i = 0; i < 4; i++) {
         if (pgraph_is_reg_dirty(pg, NV_PGRAPH_TEXCTL0_0 + i * 4) ||
             signed_g8b8_address_dirty(pg, i) ||
-            shader_reg_dirty(pg, NV_PGRAPH_TEXFILTER0 + i * 4,
-                             NV_PGRAPH_TEXFILTER0_SHADER_FIELDS, 5 + i) ||
-            shader_reg_dirty(pg, NV_PGRAPH_TEXFMT0 + i * 4,
-                             NV_PGRAPH_TEXFMT0_SHADER_FIELDS, 1 + i)) {
+            /* (and a sibling's wakeups, as above) */
+            texture_dirty(pg, i, state->psh.combiner_dynamic)) {
             return true;
         }
 

@@ -8,11 +8,12 @@ def source(path):
  return subprocess.check_output(['git','-C',str(r),'show',revision+':'+path],text=True) if revision else (r/path).read_text()
 draw=source('hw/xbox/nv2a/pgraph/vk/draw.c');shader=source('hw/xbox/nv2a/pgraph/vk/shaders.c');glsl=source('hw/xbox/nv2a/pgraph/glsl/shaders.c');renderer=source('hw/xbox/nv2a/pgraph/vk/renderer.c')
 def fn(s,name):
- m=re.search(r'^(?:static )?(?:bool|void|const ShaderState \*|ShaderBinding \*) *'+name+r'\([^;{]*\)\s*\{',s,re.M);assert m,name
+ m=re.search(r'^(?:static )?(?:bool|void|uint64_t|const ShaderState \*|ShaderBinding \*) *'+name+r'\([^;{]*\)\s*\{',s,re.M);assert m,name
  end=s.index('{',m.start())+1;depth=1
  while depth:depth+=(s[end]=='{')-(s[end]=='}');end+=1
  return s[m.start():end]
-parts='\n'.join([fn(glsl,n) for n in ('shader_reg_dirty','signed_g8b8_address_dirty','pgraph_glsl_check_shader_state_dirty')]+[fn(draw,'pgraph_vk_pending_shader_state'),fn(shader,'pgraph_vk_ready_shader_binding'),fn(shader,'vk_try_pending_binding')])
+texture=re.search(r'typedef struct BasicColorFormatInfo \{.*?\} BasicColorFormatInfo;',source('hw/xbox/nv2a/pgraph/texture.h'),re.S)[0]+'\nstatic const BasicColorFormatInfo kelvin_color_format_info_map[66];\n' # (test-shader-texture-dirty.py has the textures)
+parts=texture+'\n'.join([fn(glsl,n) for n in ('shader_reg_dirty','texture_part','texture_dirty','signed_g8b8_address_dirty','pgraph_glsl_check_shader_state_dirty') if n in glsl]+[fn(draw,'pgraph_vk_pending_shader_state'),fn(shader,'pgraph_vk_ready_shader_binding'),fn(shader,'vk_try_pending_binding')])
 borrow=fn(draw,'pgraph_vk_pending_shader_state');select=fn(shader,'vk_try_pending_binding')
 assert 'pump_drain' not in borrow and 'get_shader_binding_for_state(r, &binding->state,' in select
 assert 'pgraph_glsl_get_shader_state' not in select and 'memcpy' not in select
