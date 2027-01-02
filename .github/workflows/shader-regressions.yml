@@ -139,6 +139,8 @@ jobs:
           python3 driver/libretro/tests/test-shader-texture-dirty.py candidate cc --faults 2>&1 | tee results/shader-texture-dirty.log
           python3 driver/libretro/tests/test-d3d-arrays.py candidate cc --faults 2>&1 | tee results/d3d-arrays.log
           python3 driver/libretro/tests/test-uniform-rows.py candidate cc --faults 2>&1 | tee results/uniform-rows.log
+          python3 driver/libretro/tests/test-texture-words.py candidate cc --faults 2>&1 | tee results/texture-words.log
+          python3 driver/libretro/tests/test-dirty-page-runs.py candidate cc 2>&1 | tee results/dirty-page-runs.log
           python3 driver/libretro/tests/test-vfs-read-at.py candidate cc 2>&1 | tee results/vfs-read-at.log
           python3 driver/libretro/tests/test-gl-texture-touch.py candidate cc 2>&1 | tee results/texture-touch-gl.log
           python3 driver/libretro/tests/test-gl-cache-file.py candidate cc 2>&1 | tee results/gl-cache-file.log

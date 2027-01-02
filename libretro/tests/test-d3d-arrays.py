@@ -76,7 +76,7 @@ typedef struct {
     IUnknown *bound_blend, *bound_depth, *bound_raster;
     ID3D11InputLayout *bound_layout;
     bool targets_dirty;
-    void *texture_srvs[4];
+    void *texture_srvs[4], *texture_samplers[4];
     unsigned scale8;
     D3D11_VIEWPORT bound_vp;
     D3D11_RECT bound_rc;

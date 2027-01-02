@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- All renderers: asking whether the game wrote to a texture or to vertices only looks, and writes nothing, when it did not, which is nearly always. Each draw asks for all it uses, and the answer took several locked operations of the processor. With Vulkan a whole draw takes the GPU thread some 5% less in two Dead or Alive 3 fights.
+- Direct3D 9, 11 and 12, Metal: a draw finds its textures by the words of the console's state that they are made from. Each draw worked out the texture's shape, place, length and sampler from them again. Together with the above, binding its textures takes a draw with Direct3D 12 a third to a half less time in the two fights.
+- Direct3D 9, 11 and 12, Metal: samplers are set when they change, no longer at each draw.
+- Tests: `test-texture-words` changes every bit a texture could depend on, and `test-d3d-rebind` has textures and samplers let go of while they are remembered.
 - All renderers: a light or matrix that a game sets again as it was is not new to the shaders. Dead or Alive 3 sets a model's lights with each model, mostly the same, and every such write had all tables of lights copied and compared for the next draw: for 33 to 42 of 100 draws in two fights, now for one or two, and the constants around them for 12 where it was 37 to 46. Working out a draw's shader values takes the GPU thread about a third less time with Direct3D 12 in the heavier fight.
 - Vulkan, Direct3D 11 and 12: the lights that are off no longer go to the GPU. There is room for eight, 1.6 KB, and that was copied for each draw whose constants had changed; one fight has one to three lights on. Copying a draw's vertex constants takes a little over half the time there.
 - Together these make a whole draw some 6 to 7% cheaper for the GPU thread with Vulkan in the two fights.

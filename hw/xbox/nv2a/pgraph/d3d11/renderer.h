@@ -200,6 +200,21 @@ typedef struct D3D11StateObject {
     IUnknown *object;
 } D3D11StateObject;
 
+/* All that a draw works out from a texture's registers (texture.c) */
+#define D3D11_TEXTURES_FOUND 256 /* a power of two */
+typedef struct D3D11TextureFound {
+    uint32_t words[PGRAPH_TEXTURE_WORDS + 1];
+    bool used;
+    TextureShape state;
+    hwaddr addr, palette_addr;
+    size_t length, palette_length;
+    /* the last there was: looked at before it is taken, for the caches they
+     * are in let go of them */
+    D3D11StateObject *sampler;
+    uint64_t sampler_hash;
+    D3D11Texture *texture;
+} D3D11TextureFound;
+
 #define D3D11_MAX_QUERIES 256
 
 #define D3D11_MAX_REPORTS 64
@@ -232,7 +247,11 @@ typedef struct PGRAPHD3D11State {
     D3D11Texture *texture_bindings[NV2A_MAX_TEXTURES];
     /* the last at an address, to find it without its data's hash */
     D3D11Texture *texture_memo[D3D11_TEXTURE_MEMO][2];
+    /* what there was last for some words of the console's state: a scene's
+     * few tens of textures go back and forth */
+    D3D11TextureFound *texture_found;
     ID3D11ShaderResourceView *texture_srvs[NV2A_MAX_TEXTURES];
+    ID3D11SamplerState *texture_samplers[NV2A_MAX_TEXTURES];
     float texture_scale[NV2A_MAX_TEXTURES];
 #ifdef PGRAPH_D3D9
     /* a stage's texture in texels: shader model 3 cannot ask */

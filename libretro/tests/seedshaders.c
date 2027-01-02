@@ -744,6 +744,11 @@ void pgraph_get_inline_values(PGRAPHState *pg, uint16_t attrs,
 }
 
 struct NV2AState;
+void nv_dma_load(void);
+void nv_dma_load(void)
+{
+    abort(); /* no texture is looked for here */
+}
 void *nv_dma_map(struct NV2AState *d, uint64_t dma_obj_address, uint64_t *len);
 void *nv_dma_map(struct NV2AState *d, uint64_t dma_obj_address, uint64_t *len)
 {

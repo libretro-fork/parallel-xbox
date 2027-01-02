@@ -74,6 +74,12 @@ void pgraph_convert_texture_data_into(const TextureShape s,
 hwaddr pgraph_get_texture_phys_addr(PGRAPHState *pg, int texture_idx);
 hwaddr pgraph_get_texture_palette_phys_addr_length(PGRAPHState *pg, int texture_idx, size_t *length);
 TextureShape pgraph_get_texture_shape(PGRAPHState *pg, int texture_idx);
+/* What a texture is, where it is and how it is sampled are made from these
+ * words of the console's state, whichever of the four it is: equal words,
+ * equal shape, addresses, lengths and sampler. */
+#define PGRAPH_TEXTURE_WORDS 12
+void pgraph_texture_words(PGRAPHState *pg, int texture_idx,
+                          uint32_t words[PGRAPH_TEXTURE_WORDS]);
 bool pgraph_texture_force_anisotropy(const TextureShape *state, uint32_t filter,
                                      uint32_t address);
 /* Aligned guest mip-chain span of one cubemap face, including border data. */

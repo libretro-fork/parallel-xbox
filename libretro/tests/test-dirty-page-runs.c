@@ -11,6 +11,7 @@
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define TARGET_PAGE_BITS 12
+#define BIT_WORD(n) ((n)/BITS_PER_LONG)
 #define PAGE UINT64_C(4096)
 #define TARGET_PAGE_ALIGN(x) (((x)+PAGE-1)&~(PAGE-1))
 #define BITS_PER_LONG (sizeof(unsigned long)*CHAR_BIT)
@@ -53,7 +54,9 @@ static DirtyMemoryBlocks clients[2];
 static unsigned long *words[2],*expected;
 static unsigned guard,clear_calls,notify_clear_calls;
 static hwaddr clear_offset,clear_size;
-#define WITH_RCU_READ_LOCK_GUARD() for(unsigned _once=(guard=1);_once;_once=0,guard=0)
+/* (left by a return too, as the real one is) */
+static void unguard(unsigned*p){(void)p;guard=0;}
+#define WITH_RCU_READ_LOCK_GUARD() for(__attribute__((cleanup(unguard))) unsigned _once=(guard=1);_once;_once=0)
 static RAMBlock *qemu_get_ram_block(ram_addr_t start){assert(start>=ramblock.offset);return &ramblock;}
 static void memory_region_clear_dirty_bitmap(MemoryRegion *mr,hwaddr a,hwaddr n)
 {assert(guard&&mr==&region);clear_calls++;clear_offset=a;clear_size=n;}
@@ -91,11 +94,28 @@ static void check_case(hwaddr start,hwaddr length,bool callback)
  assert(got==dirty&&!guard);
  assert(!memcmp(expected,words[0],WORDS*sizeof(unsigned long)));
  for(size_t i=0;i<WORDS;i++)assert(words[1][i]==0xA5A5A5A5UL);
- assert(clear_calls==(length?1u:0u)&&notify_clear_calls==(dirty?1u:0u));
- if(length){assert(clear_offset==(start/PAGE)*PAGE-ramblock.offset);assert(clear_size==TARGET_PAGE_ALIGN(start+length)-(start/PAGE)*PAGE);}
+ /* a clean range is only looked at */
+ assert(clear_calls==(dirty?1u:0u)&&notify_clear_calls==(dirty?1u:0u));
+ if(dirty){assert(clear_offset==(start/PAGE)*PAGE-ramblock.offset);assert(clear_size==TARGET_PAGE_ALIGN(start+length)-(start/PAGE)*PAGE);}
  if(callback){assert(nr==nref);for(unsigned i=0;i<nr;i++){assert(actual[i].offset==reference[i].offset&&actual[i].size==reference[i].size);}}
  else assert(!nr);
 }
+#ifndef REAL_BLOCK_SIZE
+static unsigned looks(void)
+{
+ unsigned cases=0;uint32_t x=7;
+ for(unsigned round=0;round<200000;round++) {
+  size_t from=(x=x*1103515245u+12345u)%(PAGES-300),to=from+(x>>16)%300,at=(x=x*1103515245u+12345u)%PAGES;
+  memset(words[0],0,WORDS*sizeof(unsigned long));set_bit(words[0],at,true);
+  if(round%3==0){at=round%2?from:to;words[0][at/BITS_PER_LONG]=0;set_bit(words[0],at,true);}
+  bool want=false;for(size_t p=from;p<to;p++)want|=bit(words[0],p);
+  if(physical_memory_any_dirty(&clients[0],from,to)!=want){fprintf(stderr,"FAIL: pages %zu to %zu, want %d\n",from,to,want);exit(1);}
+  cases++;
+ }
+ memset(words[0],0,WORDS*sizeof(unsigned long));
+ return cases;
+}
+#endif
 static unsigned correctness(void)
 {
  unsigned cases=0;
@@ -132,7 +152,11 @@ int main(void)
  for(unsigned c=0;c<2;c++){words[c]=calloc(WORDS,sizeof(unsigned long));assert(words[c]);for(unsigned b=0;b<4;b++)clients[c].blocks[b]=words[c]+b*(DIRTY_MEMORY_BLOCK_SIZE/BITS_PER_LONG);retro_atomic_store_relaxed_ptr(&ram_list.dirty_memory[c],&clients[c]);}
  expected=malloc(WORDS*sizeof(unsigned long));assert(expected);for(size_t i=0;i<WORDS;i++)words[1][i]=0xA5A5A5A5UL;
  ramblock=(RAMBlock){&region,3*PAGE,(PAGES-3)*PAGE};
- unsigned cases=correctness();printf("Dirty runs: %u cases, %zu-bit words, block=%u pages; exact clipped callbacks, outside/client preservation, clear ordering and late writes PASS\n",cases,BITS_PER_LONG,DIRTY_MEMORY_BLOCK_SIZE);
+ unsigned cases=correctness();
+#ifndef REAL_BLOCK_SIZE
+ cases+=looks();
+#endif
+ printf("Dirty runs: %u cases, %zu-bit words, block=%u pages; exact clipped callbacks, outside/client preservation, clear ordering and late writes PASS\n",cases,BITS_PER_LONG,DIRTY_MEMORY_BLOCK_SIZE);
  /* BENCHMARK CALL */
  free(expected);free(words[0]);free(words[1]);return 0;
 }

@@ -617,8 +617,8 @@ static D3D11_TEXTURE_ADDRESS_MODE address_mode(unsigned a)
     }
 }
 
-static ID3D11SamplerState *sampler_for(PGRAPHState *pg, int i,
-                                       const TextureShape *s)
+static D3D11StateObject *sampler_for(PGRAPHState *pg, int i,
+                                     const TextureShape *s)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
     uint32_t filter = pgraph_reg_r(pg, NV_PGRAPH_TEXFILTER0 + i * 4);
@@ -671,7 +671,7 @@ static ID3D11SamplerState *sampler_for(PGRAPHState *pg, int i,
                                (ID3D11SamplerState **)&o->object),
                            "sampler");
     }
-    return (ID3D11SamplerState *)o->object;
+    return o;
 }
 
 /* --- Binding --------------------------------------------------------------- */
@@ -756,35 +756,78 @@ static ID3D11ShaderResourceView *surface_view(NV2AState *d, D3D11Surface *s,
     return s->copy_srv;
 }
 
+/* Whether t is what these registers ask for, its memory not written since */
+static bool texture_is(const D3D11Texture *t, const D3D11TextureFound *f)
+{
+    return t && t->srv && !t->possibly_dirty && t->key.vram_addr == f->addr &&
+           t->key.palette_addr == f->palette_addr &&
+           t->key.palette_length == f->palette_length &&
+           !memcmp(&t->key.state, &f->state, sizeof(f->state));
+}
+
 /* The textures last met under a hash of where they are, the later of them
  * first. *t: one that is this and whose memory was not written since. A
  * texture that is not found has all its memory hashed again, so two that
  * take turns at a place have room, and the textures of a game, which lie at
  * like distances, are spread by the whole of their address. */
-static D3D11Texture **texture_memo(PGRAPHD3D11State *r, hwaddr addr,
-                                   hwaddr palette_addr, size_t palette_length,
-                                   const TextureShape *state, D3D11Texture **t)
+static D3D11Texture **texture_memo(PGRAPHD3D11State *r,
+                                   const D3D11TextureFound *f,
+                                   D3D11Texture **t)
 {
-    uint32_t at = ((uint32_t)(addr >> 6) ^
-                   (uint32_t)(palette_addr >> 6) * 0x85ebca6bu ^
-                   state->color_format << 24 ^ state->levels << 20) *
+    uint32_t at = ((uint32_t)(f->addr >> 6) ^
+                   (uint32_t)(f->palette_addr >> 6) * 0x85ebca6bu ^
+                   f->state.color_format << 24 ^ f->state.levels << 20) *
                   0x9e3779b1u;
     D3D11Texture **two = r->texture_memo[at >> 16 & (D3D11_TEXTURE_MEMO - 1)];
     int i;
 
     for (i = 0; i < 2; i++) {
-        D3D11Texture *m = two[i];
-
-        if (m && m->srv && !m->possibly_dirty && m->key.vram_addr == addr &&
-            m->key.palette_addr == palette_addr &&
-            m->key.palette_length == palette_length &&
-            !memcmp(&m->key.state, state, sizeof(*state))) {
-            *t = m;
+        if (texture_is(two[i], f)) {
+            *t = two[i];
             return two;
         }
     }
     *t = NULL;
     return two;
+}
+
+/* What unit i's registers say, from when they last said so */
+static D3D11TextureFound *texture_find(PGRAPHState *pg, int i)
+{
+    PGRAPHD3D11State *r = pg->d3d11_renderer_state;
+    uint32_t words[PGRAPH_TEXTURE_WORDS + 1];
+    D3D11TextureFound *f;
+    uint64_t h = 0;
+    unsigned k;
+
+    pgraph_texture_words(pg, i, words);
+    words[PGRAPH_TEXTURE_WORDS] = (uint32_t)r->lod_bias8;
+    for (k = 0; k < ARRAY_SIZE(words); k++) {
+        h = (h ^ words[k]) * 0x9e3779b97f4a7c15ull;
+        h ^= h >> 32;
+    }
+    f = &r->texture_found[h & (D3D11_TEXTURES_FOUND - 1)];
+    if (!f->used || memcmp(f->words, words, sizeof(words))) {
+        memcpy(f->words, words, sizeof(words));
+        f->used = true;
+        f->state = pgraph_get_texture_shape(pg, i);
+        f->addr = pgraph_get_texture_phys_addr(pg, i);
+        f->palette_addr = pgraph_get_texture_palette_phys_addr_length(
+            pg, i, &f->palette_length);
+        f->length = pgraph_get_texture_length(pg, &f->state);
+        if (f->state.color_format !=
+            NV097_SET_TEXTURE_FORMAT_COLOR_SZ_I8_A8R8G8B8) {
+            f->palette_addr = f->palette_length = 0;
+        }
+        f->sampler = NULL;
+        f->texture = NULL;
+    }
+    if (!f->sampler || !f->sampler->object ||
+        f->sampler->node.hash != f->sampler_hash) {
+        f->sampler = sampler_for(pg, i, &f->state);
+        f->sampler_hash = f->sampler->node.hash;
+    }
+    return f;
 }
 
 void pgraph_d3d11_bind_textures(NV2AState *d)
@@ -796,13 +839,13 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
     int i;
 
     for (i = 0; i < NV2A_MAX_TEXTURES; i++) {
-        TextureShape state;
+        D3D11TextureFound *f;
         hwaddr addr, palette_addr;
-        size_t length, palette_length = 0;
-        D3D11Texture *t = r->texture_bindings[i], **memo;
+        size_t length, palette_length;
+        D3D11Texture *t, **memo;
         D3D11Surface *s;
         D3D11TextureKey key;
-        bool indexed, dirty;
+        bool dirty;
 
         srvs[i] = NULL;
         samplers[i] = NULL;
@@ -812,31 +855,26 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             r->texture_srvs[i] = NULL;
             continue;
         }
-        state = pgraph_get_texture_shape(pg, i);
+        f = texture_find(pg, i);
+        addr = f->addr;
+        length = f->length;
+        palette_addr = f->palette_addr;
+        palette_length = f->palette_length;
 #ifdef PGRAPH_D3D9
-        r->texture_size[i][0] = (float)state.width;
-        r->texture_size[i][1] = (float)state.height;
+        r->texture_size[i][0] = (float)f->state.width;
+        r->texture_size[i][1] = (float)f->state.height;
 #endif
-        addr = pgraph_get_texture_phys_addr(pg, i);
-        palette_addr = pgraph_get_texture_palette_phys_addr_length(
-            pg, i, &palette_length);
-        length = pgraph_get_texture_length(pg, &state);
-        indexed = state.color_format ==
-                  NV097_SET_TEXTURE_FORMAT_COLOR_SZ_I8_A8R8G8B8;
-        if (!indexed) {
-            palette_length = 0;
-        }
-        samplers[i] = sampler_for(pg, i, &state);
+        samplers[i] = (ID3D11SamplerState *)f->sampler->object;
         if (addr >= memory_region_size(d->vram) ||
-            length > memory_region_size(d->vram) - addr || !state.width ||
-            !state.height) {
+            length > memory_region_size(d->vram) - addr || !f->state.width ||
+            !f->state.height) {
             r->texture_bindings[i] = NULL;
             continue;
         }
         /* what the GPU drew there */
         s = pgraph_d3d11_surface_get(d, addr);
         if (s && s->draw_dirty) {
-            ID3D11ShaderResourceView *v = surface_view(d, s, &state);
+            ID3D11ShaderResourceView *v = surface_view(d, s, &f->state);
 
             if (v) {
                 srvs[i] = v;
@@ -846,7 +884,7 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
 #endif
                 r->texture_bindings[i] = NULL;
                 r->texture_scale[i] =
-                    kelvin_color_format_info_map[state.color_format].linear
+                    kelvin_color_format_info_map[f->state.color_format].linear
                         ? (float)s->scale8 / 256.0f : 1.0f;
                 pg->texture_dirty[i] = true; /* looked at again next draw */
                 continue;
@@ -870,33 +908,36 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
         if (dirty) {
             pgraph_d3d11_mark_textures_possibly_dirty(d, addr, length);
         }
-        if (t && !pg->texture_dirty[i] && !t->possibly_dirty && t->srv &&
-            t->key.vram_addr == addr && t->key.palette_addr ==
-                (indexed ? palette_addr : 0) &&
-            !memcmp(&t->key.state, &state, sizeof(state))) {
+        t = f->texture;
+        if (texture_is(t, f)) {
+            if (r->texture_bindings[i] != t) {
+                lru_use_node(&r->texture_cache, &t->node);
+                r->texture_bindings[i] = t;
+            }
+            t->draw_time = pg->draw_time;
+            pg->texture_dirty[i] = false;
             srvs[i] = t->srv;
             continue;
         }
-        memo = texture_memo(r, addr, indexed ? palette_addr : 0,
-                            palette_length, &state, &t);
+        memo = texture_memo(r, f, &t);
         if (t) {
             /* one of before, its memory not written since: a draw that
              * changes textures hashes none of them again */
             lru_lookup(&r->texture_cache, t->node.hash, &t->key);
             t->draw_time = pg->draw_time;
-            r->texture_bindings[i] = t;
+            r->texture_bindings[i] = f->texture = t;
             pg->texture_dirty[i] = false;
             srvs[i] = t->srv;
             continue;
         }
         memset(&key, 0, sizeof(key));
-        key.state = state;
+        key.state = f->state;
         key.vram_addr = addr;
         key.length = length;
         key.scale = 1;
-        key.data_hash = xxh3_64(d->vram_ptr + addr,
-                                pgraph_texture_hash_length(state, length), 0);
-        if (indexed) {
+        key.data_hash = xxh3_64(
+            d->vram_ptr + addr, pgraph_texture_hash_length(f->state, length), 0);
+        if (palette_length) {
             key.palette_addr = palette_addr;
             key.palette_length = palette_length;
             key.data_hash ^= xxh3_64(d->vram_ptr + palette_addr,
@@ -910,7 +951,7 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             int64_t from = cost_now();
 
             texture_upload(d, t, d->vram_ptr + addr,
-                           indexed ? d->vram_ptr + palette_addr : NULL);
+                           palette_length ? d->vram_ptr + palette_addr : NULL);
             pgraph_d3d11_cost(COST_TEXTURE, from);
         }
         t->possibly_dirty = false;
@@ -919,7 +960,7 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
             memo[0] = t;
         }
         t->draw_time = pg->draw_time;
-        r->texture_bindings[i] = t;
+        r->texture_bindings[i] = f->texture = t;
         pg->texture_dirty[i] = false;
         srvs[i] = t->srv;
     }
@@ -928,7 +969,11 @@ void pgraph_d3d11_bind_textures(NV2AState *d)
         ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0,
                                                  NV2A_MAX_TEXTURES, srvs);
     }
-    ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, NV2A_MAX_TEXTURES, samplers);
+    if (memcmp(samplers, r->texture_samplers, sizeof(samplers))) {
+        memcpy(r->texture_samplers, samplers, sizeof(samplers));
+        ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, NV2A_MAX_TEXTURES,
+                                          samplers);
+    }
 }
 
 void pgraph_d3d11_init_textures(NV2AState *d)
@@ -945,6 +990,8 @@ void pgraph_d3d11_init_textures(NV2AState *d)
     r->texture_cache.init_node = texture_entry_init;
     r->texture_cache.compare_nodes = texture_entry_compare;
     r->texture_cache.post_node_evict = texture_entry_post_evict;
+    r->texture_found = g_malloc0_n(D3D11_TEXTURES_FOUND,
+                                   sizeof(D3D11TextureFound));
     pgraph_d3d11_state_cache_init(&r->sampler_cache, &r->sampler_entries,
                                   SAMPLER_CACHE_ENTRIES);
     memory_region_set_client_dirty(d->vram, 0, memory_region_size(d->vram),
@@ -961,7 +1008,10 @@ void pgraph_d3d11_finalize_textures(PGRAPHState *pg)
     lru_flush(&r->sampler_cache);
     g_free(r->sampler_entries);
     r->sampler_entries = NULL;
+    g_free(r->texture_found);
+    r->texture_found = NULL;
     memset(r->texture_bindings, 0, sizeof(r->texture_bindings));
     memset(r->texture_memo, 0, sizeof(r->texture_memo));
     memset(r->texture_srvs, 0, sizeof(r->texture_srvs));
+    memset(r->texture_samplers, 0, sizeof(r->texture_samplers));
 }

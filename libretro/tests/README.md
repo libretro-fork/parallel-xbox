@@ -2220,6 +2220,11 @@ put into that are noticed.
 methods that set matrices, lights and fog at random, half the time as it was: a
 row is marked as written if and only if it changed.
 
+`python3 libretro/tests/test-texture-words.py . [CC] [--faults]` changes every
+bit of the registers and DMA objects a texture is made from: whenever its shape,
+place, length or sampler come out otherwise, so do the words that it is found
+by. The same words in another unit are the same texture.
+
 `python3 libretro/tests/test-vsh-lit-reads.py . [CC]` has blocks of constants
 with the lights' tables anywhere in them and compares what goes to the GPU with
 what a stage reads that goes through its lights up to the last that is on.

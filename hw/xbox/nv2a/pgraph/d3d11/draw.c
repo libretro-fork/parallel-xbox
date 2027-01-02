@@ -127,6 +127,7 @@ static void invalidate_bindings(PGRAPHD3D11State *r)
     r->bound_layout = NULL;
     r->bound_view = false;
     memset(r->texture_srvs, 0xff, sizeof(r->texture_srvs));
+    memset(r->texture_samplers, 0xff, sizeof(r->texture_samplers));
 }
 
 static void blit_pass(PGRAPHD3D11State *r, ID3D11ShaderResourceView *src,

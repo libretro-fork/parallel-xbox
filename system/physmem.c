@@ -934,6 +934,26 @@ void physical_memory_set_stream_dirty(ram_addr_t start, ram_addr_t length,
     }
 }
 
+/* Caller holds the RCU owner through the scan. Whether any page has its bit:
+ * nothing is written, for most ranges that are asked about are clean. */
+static bool physical_memory_any_dirty(const DirtyMemoryBlocks *blocks,
+                                      unsigned long page, unsigned long end)
+{
+    while (page < end) {
+        unsigned long *map = blocks->blocks[page / DIRTY_MEMORY_BLOCK_SIZE];
+        unsigned long offset = page % DIRTY_MEMORY_BLOCK_SIZE;
+        unsigned shift = offset % BITS_PER_LONG;
+        unsigned long n = MIN(end - page, BITS_PER_LONG - shift);
+
+        if (bitmap_word_read(&map[BIT_WORD(offset)]) >> shift &
+            (~0UL >> (BITS_PER_LONG - n))) {
+            return true;
+        }
+        page += n;
+    }
+    return false;
+}
+
 /* Note: start and end must be within the same ram block.  */
 bool physical_memory_test_and_clear_dirty(ram_addr_t start,
                                               ram_addr_t length,
@@ -955,6 +975,9 @@ bool physical_memory_test_and_clear_dirty(ram_addr_t start,
 
     WITH_RCU_READ_LOCK_GUARD() {
         blocks = retro_atomic_load_acquire_ptr(&ram_list.dirty_memory[client]);
+        if (!physical_memory_any_dirty(blocks, start_page, end)) {
+            return false;
+        }
         ramblock = qemu_get_ram_block(start);
         /* Range sanity check on the ramblock */
         assert(start >= ramblock->offset &&
@@ -999,6 +1022,9 @@ bool physical_memory_test_and_clear_dirty_ranges(ram_addr_t start,
     bool dirty = false, in_run = false;
     WITH_RCU_READ_LOCK_GUARD() {
         DirtyMemoryBlocks *blocks = retro_atomic_load_acquire_ptr(&ram_list.dirty_memory[client]);
+        if (!physical_memory_any_dirty(blocks, first, end)) {
+            return false;
+        }
         RAMBlock *block = qemu_get_ram_block(start);
         assert(start >= block->offset && start + length <= block->offset + block->used_length);
         while (page < end) {

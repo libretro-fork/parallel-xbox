@@ -199,6 +199,32 @@ hwaddr pgraph_get_texture_palette_phys_addr_length(PGRAPHState *pg, int texture_
     return palette_data - d->vram_ptr;
 }
 
+void pgraph_texture_words(PGRAPHState *pg, int i,
+                          uint32_t words[PGRAPH_TEXTURE_WORDS])
+{
+    NV2AState *d = container_of(pg, NV2AState, pgraph);
+    uint32_t fmt = pgraph_reg_r(pg, NV_PGRAPH_TEXFMT0 + i * 4);
+    uint32_t palette = pgraph_reg_r(pg, NV_PGRAPH_TEXPALETTE0 + i * 4);
+
+    words[0] = fmt;
+    words[1] = palette;
+    words[2] = pgraph_reg_r(pg, NV_PGRAPH_TEXCTL0_0 + i * 4);
+    words[3] = pgraph_reg_r(pg, NV_PGRAPH_TEXCTL1_0 + i * 4);
+    words[4] = pgraph_reg_r(pg, NV_PGRAPH_TEXIMAGERECT0 + i * 4);
+    words[5] = pgraph_reg_r(pg, NV_PGRAPH_TEXOFFSET0 + i * 4);
+    words[6] = pgraph_reg_r(pg, NV_PGRAPH_TEXFILTER0 + i * 4);
+    words[7] = pgraph_reg_r(pg, NV_PGRAPH_TEXADDRESS0 + i * 4);
+    words[8] = pgraph_reg_r(pg, NV_PGRAPH_BORDERCOLOR0 + i * 4);
+    /* the objects' place may be written over where they are */
+    words[9] = (uint32_t)nv_dma_load(
+        d, GET_MASK(fmt, NV_PGRAPH_TEXFMT0_CONTEXT_DMA) ? pg->dma_b
+                                                        : pg->dma_a).address;
+    words[10] = (uint32_t)nv_dma_load(
+        d, GET_MASK(palette, NV_PGRAPH_TEXPALETTE0_CONTEXT_DMA)
+               ? pg->dma_b : pg->dma_a).address;
+    words[11] = force_texture_lod0;
+}
+
 /* Guest bytes consumed by the renderers' mip walkers, before any host
  * conversion. Compressed sub-block mips still occupy a complete block. */
 static size_t texture_mip_chain_size(PGRAPHState *pg, TextureShape shape)

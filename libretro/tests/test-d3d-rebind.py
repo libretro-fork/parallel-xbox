@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Direct3D 9, 11, 12 and Metal: a draw that changes nothing its shaders are
-made from finds them bound, and its textures without reading their memory; and
-whatever does change is seen. The production pgraph_d3d11_bind_shaders() and
+made from finds them bound, and its textures without reading their memory or
+working out again what its registers say; and whatever does change is seen. The production pgraph_d3d11_bind_shaders() and
 texture_memo(), against what a draw that looks everything up would take.
 
   test-d3d-rebind.py CHECKOUT [CC] [--faults]
@@ -276,6 +276,20 @@ typedef struct {
 typedef struct {
     D3D11Texture *texture_memo[D3D11_TEXTURE_MEMO][2];
 } PGRAPHD3D11State;
+typedef struct {
+    TextureShape state;
+    hwaddr addr, palette_addr;
+    size_t palette_length;
+} D3D11TextureFound;
+/* what the registers of a draw with it would say */
+static const D3D11TextureFound *found(const D3D11Texture *t)
+{
+    static D3D11TextureFound f;
+
+    f = (D3D11TextureFound){ t->key.state, t->key.vram_addr,
+                             t->key.palette_addr, t->key.palette_length };
+    return &f;
+}
 /* @MEMO@ */
 
 int main(void)
@@ -308,10 +322,7 @@ int main(void)
             bool written = rnd() % 100 == 0;
 
             want->possibly_dirty |= written;
-            two = texture_memo(&r, want->key.vram_addr,
-                               want->key.palette_addr,
-                               want->key.palette_length, &want->key.state,
-                               &t);
+            two = texture_memo(&r, found(want), &t);
             wrong += t && (t != want || written);
             binds++;
             read += !t && n > 1 && !written;
@@ -329,15 +340,11 @@ int main(void)
             D3D11Texture *t, **two, *want = &all[i];
 
             for (int k = 0; k < 2; k++) {
-                two = texture_memo(&r, want->key.vram_addr,
-                                   want->key.palette_addr,
-                                   want->key.palette_length,
-                                   &want->key.state, &t);
+                two = texture_memo(&r, found(want), &t);
                 two[0] = NULL;
                 two[1] = &all[n];
             }
-            texture_memo(&r, want->key.vram_addr, want->key.palette_addr,
-                         want->key.palette_length, &want->key.state, &t);
+            texture_memo(&r, found(want), &t);
             CHECK(t == (n == i ? want : NULL));
         }
     }
@@ -349,8 +356,100 @@ int main(void)
     return 0;
 }
 '''
+found = head + r'''
+#define PGRAPH_TEXTURE_WORDS 2
+#define D3D11_TEXTURES_FOUND 16
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+enum { NV097_SET_TEXTURE_FORMAT_COLOR_SZ_I8_A8R8G8B8 = 3 };
+typedef uint64_t hwaddr;
+typedef struct { unsigned color_format; } TextureShape;
+typedef struct LruNode { uint64_t hash; } LruNode;
+typedef struct { LruNode node; void *object; } D3D11StateObject;
+typedef struct D3D11Texture D3D11Texture;
+/* @TYPE@ */
+typedef struct { D3D11TextureFound *texture_found; int lod_bias8; }
+    PGRAPHD3D11State;
+typedef struct { PGRAPHD3D11State *d3d11_renderer_state; uint32_t w[4][2]; }
+    PGRAPHState;
+static unsigned worked, samplers;
+static void pgraph_texture_words(PGRAPHState *pg, int i, uint32_t *words)
+{ memcpy(words, pg->w[i], 8); }
+static TextureShape pgraph_get_texture_shape(PGRAPHState *pg, int i)
+{ worked++; return (TextureShape){ pg->w[i][0] % 4 }; }
+static hwaddr pgraph_get_texture_phys_addr(PGRAPHState *pg, int i)
+{ return pg->w[i][0] * 64; }
+static hwaddr pgraph_get_texture_palette_phys_addr_length(PGRAPHState *pg,
+                                                          int i, size_t *n)
+{ *n = 1024; return pg->w[i][1] * 64; }
+static size_t pgraph_get_texture_length(PGRAPHState *pg, TextureShape *s)
+{ (void)pg; return 100 + s->color_format; }
+/* a cache with room for three, which lets one go for another */
+static D3D11StateObject cache[3];
+static D3D11StateObject *sampler_for(PGRAPHState *pg, int i,
+                                     const TextureShape *s)
+{
+    uint64_t key = (uint64_t)(pg->w[i][1] % 6) << 8 |
+                   (unsigned)pg->d3d11_renderer_state->lod_bias8;
+    D3D11StateObject *o = &cache[rnd() % 3];
+
+    (void)s;
+    samplers++;
+    for (int k = 0; k < 3; k++) {
+        if (cache[k].object && cache[k].node.hash == key) {
+            return &cache[k];
+        }
+    }
+    o->node.hash = key;
+    o->object = (void *)(uintptr_t)(key + 1);
+    return o;
+}
+/* @FIND@ */
+
+int main(void)
+{
+    static D3D11TextureFound table[D3D11_TEXTURES_FOUND];
+    PGRAPHD3D11State r = { table, 0 };
+    PGRAPHState pg = { .d3d11_renderer_state = &r };
+    unsigned n, draws = 300000;
+
+    for (n = 0; n < draws; n++) {
+        int i = rnd() % 4;
+        D3D11TextureFound *f;
+        unsigned format;
+
+        if (rnd() % 4 == 0) {
+            pg.w[i][rnd() % 2] = rnd() % 5;
+        }
+        if (rnd() % 1000 == 0) {
+            r.lod_bias8 = rnd() % 3;
+        }
+        if (rnd() % 1000 == 0) {
+            cache[rnd() % 3].object = NULL;
+        }
+        f = texture_find(&pg, i);
+        format = pg.w[i][0] % 4;
+        CHECK(f->state.color_format == format);
+        CHECK(f->addr == pg.w[i][0] * 64 && f->length == 100 + format);
+        CHECK(f->palette_length == (format == 3 ? 1024 : 0));
+        CHECK(f->palette_addr == (format == 3 ? pg.w[i][1] * 64 : 0));
+        CHECK((uintptr_t)f->sampler->object ==
+              ((uint64_t)(pg.w[i][1] % 6) << 8 | (unsigned)r.lod_bias8) + 1);
+        CHECK(!f->texture || (uintptr_t)f->texture ==
+              1 + pg.w[i][0] * 8 + pg.w[i][1]);
+        f->texture = (void *)(uintptr_t)(1 + pg.w[i][0] * 8 + pg.w[i][1]);
+    }
+    CHECK(worked < draws * 2 / 3 && samplers > 1000);
+    printf("%u of %u textures are worked out\n", worked, draws);
+    return 0;
+}
+'''
+kind = re.search(r'^typedef struct D3D11TextureFound \{.*?^\} D3D11TextureFound;',
+                 (d3d / 'renderer.h').read_text(), re.M | re.S).group()
+found = found.replace('/* @TYPE@ */', kind)
+once = function(texture, 'static D3D11TextureFound *texture_find')
 bind = function(shaders, 'void pgraph_d3d11_bind_shaders')
-find = function(texture, 'static D3D11Texture **texture_memo')
+find = (function(texture, 'static bool texture_is') +
+        function(texture, 'static D3D11Texture **texture_memo'))
 
 
 def run(code, d, *flags):
@@ -370,7 +469,8 @@ with tempfile.TemporaryDirectory() as tmp:
             ('Direct3D 11 and 9', binding.replace('/* @BIND@ */', bind), ()),
             ('Direct3D 12 and Metal', binding.replace('/* @BIND@ */', bind),
              ('-DPGRAPH_KEEPS_DRAWS',)),
-            ('textures', memo.replace('/* @MEMO@ */', find), ())):
+            ('textures', memo.replace('/* @MEMO@ */', find), ()),
+            ('registers', found.replace('/* @FIND@ */', once), ())):
         r = run(code, d, *flags)
         print('%s: %s' % (what, r.stdout), end='')
         if r.returncode:
@@ -389,10 +489,10 @@ with tempfile.TemporaryDirectory() as tmp:
             if not r.returncode:
                 sys.exit('FAIL: not noticed without ' + old.strip())
             print('noticed without', old.strip())
-        for old, new in (('!m->possibly_dirty && ', ''),
-                         ('m->key.vram_addr == addr', 'true'),
-                         ('m->key.palette_addr == palette_addr', 'true'),
-                         ('!memcmp(&m->key.state, state, sizeof(*state))',
+        for old, new in (('!t->possibly_dirty && ', ''),
+                         ('t->key.vram_addr == f->addr', 'true'),
+                         ('t->key.palette_addr == f->palette_addr', 'true'),
+                         ('!memcmp(&t->key.state, &f->state, sizeof(f->state))',
                           'true'),
                          ('0x9e3779b1u', '1u'),
                          ('i < 2', 'i < 1')):
@@ -401,3 +501,13 @@ with tempfile.TemporaryDirectory() as tmp:
             if not r.returncode:
                 sys.exit('FAIL: not noticed: ' + (new or old))
             print('noticed:', old)
+        for old, new in (('memcmp(f->words, words, sizeof(words))', 'false'),
+                         ('!f->sampler->object ||', ''),
+                         ('f->sampler->node.hash != f->sampler_hash', 'false'),
+                         ('        f->texture = NULL;\n', ''),
+                         ('(uint32_t)r->lod_bias8', '0')):
+            assert once.count(old) == 1, old
+            r = run(found.replace('/* @FIND@ */', once.replace(old, new)), d)
+            if not r.returncode:
+                sys.exit('FAIL: not noticed: ' + old.strip())
+            print('noticed:', old.strip())
