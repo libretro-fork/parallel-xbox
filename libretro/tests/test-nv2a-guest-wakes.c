@@ -94,6 +94,7 @@ int main(void) {
   d.pfifo.guest_kicks=d.pfifo.guest_done=(int)order*8;
   SET_MASK(d.pgraph.regs[NV_PGRAPH_SURFACE/4],NV_PGRAPH_SURFACE_MODULO_3D,3);
   d.pgraph.pending_interrupts=NV_PGRAPH_INTR_ERROR;
+  d.pgraph.regs[NV_PGRAPH_FIFO/4]=NV_PGRAPH_FIFO_ACCESS;
   assert(!nv2a_libretro_guest_busy());
   /* DOAX shape: an empty GPU queue resumes after a guest flip release.
    * It must stay busy during resumed work, including coalesced wakeups. */
@@ -121,11 +122,22 @@ int main(void) {
   pgraph_write(&d,NV_PGRAPH_INTR_EN,1,4);
   pcrtc_write(&d,NV_PCRTC_INTR_0,1,4);
   assert(wakes==before && d.pfifo.guest_kicks==seen);
+  /* The kernel's routine for a method that interrupts: the FIFO's access
+   * taken away, the interrupt seen to, the access given back. The thread can
+   * go on with nothing until the last, and is woken once. */
+  d.pgraph.pending_interrupts=NV_PGRAPH_INTR_ERROR;
+  expect_guest=seen+1;
+  pgraph_write(&d,NV_PGRAPH_FIFO,0,4);
+  pgraph_write(&d,NV_PGRAPH_INTR,NV_PGRAPH_INTR_ERROR,4);
+  assert(!d.pgraph.pending_interrupts && !(d.pgraph.regs[NV_PGRAPH_FIFO/4]&NV_PGRAPH_FIFO_ACCESS));
+  assert(wakes==before && d.pfifo.guest_kicks==seen);
+  pgraph_write(&d,NV_PGRAPH_FIFO,NV_PGRAPH_FIFO_ACCESS,4);
+  assert(wakes==before+1 && d.pfifo.guest_kicks==seen+1 && nv2a_libretro_guest_busy());
   d.pfifo.guest_kicks++;d.pfifo.halt=1;assert(!nv2a_libretro_guest_busy());
   d.pfifo.halt=0;d.pfifo.thread_running=0;assert(!nv2a_libretro_guest_busy());
   cases++;
  }
  g_nv2a=NULL;assert(!nv2a_libretro_guest_busy());
- printf("DOAX GPU progress regression: %u guest flip/ack/FIFO/scanout/DMA schedules passed; publish-before-wake, unfinished work, coalesced kicks, idle clock-skip protection and core-only wake exclusion\n",cases);
+ printf("DOAX GPU progress regression: %u guest flip/ack/FIFO/scanout/DMA schedules passed; publish-before-wake, unfinished work, coalesced kicks, idle clock-skip protection, one wake an interrupt and core-only wake exclusion\n",cases);
  return 0;
 }

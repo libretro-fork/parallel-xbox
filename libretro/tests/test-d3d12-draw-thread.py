@@ -367,6 +367,109 @@ else:
     clear = clear.replace('PRODUCTION', body)
 
 
+once = r'''
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define CHECK(x, ...) do { if (!(x)) { printf("FAIL: " __VA_ARGS__); \
+    putchar('\n'); return 1; } } while (0)
+enum { D_PSO = 2, SEEDED_MADE = 2, COST_PIPELINE };
+typedef struct ID3D12PipelineState ID3D12PipelineState;
+typedef struct X12Shader { bool used; } X12Shader;
+typedef struct { unsigned v; } X12PsoKey;
+typedef struct { unsigned v; } X12Recipe;
+typedef struct { X12PsoKey key; ID3D12PipelineState *pso; } X12Pso;
+typedef struct X12 {
+    ID3D12PipelineState *cur_pso;
+    X12Shader *vs, *gs, *ps;
+    bool near_pso;
+    unsigned dirty, late_r, late_w, bound;
+} X12;
+static X12Pso there[4];
+static unsigned finds, asked, pso_n_workers = 1, st_pso_warm, st_pso_cold;
+static void pso_land(X12 *x) { (void)x; }
+static bool late_run(X12 *x) { (void)x; return false; }
+static void pso_key(X12 *x, X12PsoKey *k) { k->v = x->bound; }
+static X12Pso *pso_find(X12 *x, const X12PsoKey *k)
+{ (void)x; finds++; return k->v < 4 ? &there[k->v] : NULL; }
+static bool pso_coming(const X12PsoKey *k) { (void)k; return false; }
+static void recipe_of(X12 *x, const X12PsoKey *k, X12Recipe *r)
+{ (void)x; r->v = k->v; }
+static bool pso_ask(X12 *x, const X12PsoKey *k, const X12Recipe *r,
+                    X12Shader *vs, X12Shader *gs, X12Shader *ps)
+{ (void)x; (void)k; (void)r; (void)vs; (void)gs; (void)ps; asked++;
+  return false; }
+static int pso_seeded(X12 *x, const X12PsoKey *k, const X12Recipe *r)
+{ (void)x; (void)k; (void)r; return 0; }
+static bool shader_compiled(const X12Shader *s) { (void)s; return true; }
+static void shaders_compiled(X12Shader *a, X12Shader *b, X12Shader *c)
+{ (void)a; (void)b; (void)c; }
+static int64_t cost_now(void) { return 0; }
+static void pgraph_d3d11_cost(int what, int64_t from)
+{ (void)what; (void)from; }
+static ID3D12PipelineState *recipe_make(X12 *x, const X12Recipe *r,
+                                        X12Shader *a, X12Shader *b,
+                                        X12Shader *c)
+{ (void)x; (void)r; (void)a; (void)b; (void)c; return NULL; }
+static void recipe_note(X12 *x, const X12Recipe *r, ID3D12PipelineState *p)
+{ (void)x; (void)r; (void)p; }
+static void pso_insert(X12 *x, const X12PsoKey *k, ID3D12PipelineState *p)
+{ (void)x; (void)k; (void)p; }
+int x12_pso_ready(void *xv);
+/* PRODUCTION */
+/* as apply() has it */
+static ID3D12PipelineState *drawn(X12 *x)
+{
+    bool late = false;
+
+    if ((x->dirty & D_PSO) || !x->cur_pso) {
+        x->cur_pso = pso_get(x, &late);
+        if (x->cur_pso) {
+            x->dirty &= ~D_PSO;
+        }
+    }
+    return x->cur_pso;
+}
+int main(void)
+{
+    static char objects[3];
+    X12Shader vs = { 0 }, ps = { 0 };
+    X12 x = { .vs = &vs, .ps = &ps, .dirty = D_PSO };
+    unsigned i, seed = 7, changes = 0;
+
+    for (i = 0; i < 3; i++) { /* the fourth could not be made */
+        there[i].pso = (ID3D12PipelineState *)&objects[i];
+    }
+    for (i = 0; i < 10000; i++) {
+        seed = seed * 1103515245 + 12345;
+        if ((seed >> 16) % 3) {
+            unsigned to = (seed >> 20) % 3;
+
+            changes += to != x.bound || !i;
+            x.dirty |= to != x.bound ? D_PSO : 0;
+            x.bound = to;
+        }
+        CHECK(x12_pso_ready(&x), "a state there is was not ready");
+        CHECK(drawn(&x) == there[x.bound].pso, "drawn with another state");
+    }
+    CHECK(finds <= changes + 1, "%u searches for %u changes of state", finds,
+          changes);
+    x.bound = 3;
+    x.dirty |= D_PSO;
+    CHECK(x12_pso_ready(&x) && !drawn(&x),
+          "drawn with the last state where there is none");
+    x.bound = 4;
+    x.dirty |= D_PSO;
+    CHECK(!x12_pso_ready(&x) && asked == 1, "one not made was not asked for");
+    puts("PASS: a draw looks for its pipeline state once");
+    return 0;
+}
+'''.replace('/* PRODUCTION */', '\n'.join(
+    function(back, name) for name in (
+        'int x12_pso_ready(', 'static ID3D12PipelineState *pso_get(')))
+
+
 def run(source, work):
     c, exe = Path(work) / 't.c', Path(work) / 't'
     c.write_text(source)
@@ -393,5 +496,5 @@ print('PASS: a draw has a worker make its state' if late else
 
 with tempfile.TemporaryDirectory() as work:
     failed = [run(source, work) if source else 1
-              for source in (code, case, clear)]
+              for source in (code, case, clear, once)]
     sys.exit(any(failed) or not upload or not late)

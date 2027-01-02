@@ -3097,6 +3097,7 @@ int x12_pso_ready(void *xv)
     X12 *x = xv;
     X12PsoKey k;
     X12Recipe r;
+    X12Pso *p;
 
     if (x->near_pso) {
         x->near_pso = false; /* that was for the last draw */
@@ -3114,7 +3115,13 @@ int x12_pso_ready(void *xv)
         return 1;
     }
     pso_key(x, &k);
-    if (pso_find(x, &k)) {
+    p = pso_find(x, &k);
+    if (p) {
+        if (p->pso) {
+            /* the draw need not look for it again */
+            x->cur_pso = p->pso;
+            x->dirty &= ~D_PSO;
+        }
         return 1;
     }
     if (!pso_n_workers) {

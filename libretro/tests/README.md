@@ -1809,6 +1809,8 @@ release, interrupt acknowledgement, FIFO enable and scanout changes publish
 guest work before notifying the worker. PFIFO register writes and channel DMA
 PUT/GET/REF updates are covered too, including their register values. A consumed/coalesced wake does not
 retire unfinished work; acknowledging an older kick cannot retire a newer one.
+An interrupt routine that takes the FIFO's access away, acknowledges the
+interrupt and gives the access back wakes the worker once, at the last.
 Resumed GPU work must prevent idle clock skips; after completion, core-only
 redraw/reset kicks remain uncounted. No-op/IRQ-enable writes do
 not invent work. The dedicated GitHub Actions job needs no game assets or GPU;
@@ -2205,6 +2207,14 @@ accounting for negative, zero and positive method results. It checks one dispatc
 per zero-progress attempt, unchanged GET/method/count registers, successful later
 retry, and incrementing/non-incrementing batches from one through 64 words.
 This defines the no-progress contract; it does not enable class 0x39 transfers.
+
+`python3 libretro/tests/test-pfifo-pusher.py . [CC]` has the production pusher
+and puller read 4,000 command buffers made at random, with jumps, calls and
+methods that take several words, one or none for now, and compares the methods
+and the registers with a plain reading. Each is also read up to a PUT anywhere
+in it, between a method and its parameters too. A command's first parameter is
+taken in the pass that read the command, with DMA_GET at it as before; faults
+put into that are noticed.
 
 `test-gpl-lookup-cache.py CHECKOUT [CC]` compares production GPL lookups to a first-match scan across 122,120 cases: zero/large hashes, cache-slot collisions, duplicate hashes, misses followed by insertion, independently moving pre/fragment arrays, and renderer reinitialization. Warm hits require one library-entry probe and allocate nothing. `GPL_LOOKUP_CFLAGS` enables sanitizers.
 

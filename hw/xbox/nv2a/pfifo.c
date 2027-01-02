@@ -190,15 +190,17 @@ static bool pfifo_go_ahead(NV2AState *d, unsigned subchannel,
                            unsigned method, uint32_t *word)
 {
     uint32_t parameter = ldl_le_p(word);
+    unsigned grclass = GET_MASK(pgraph_reg_r(&d->pgraph,
+                                             NV_PGRAPH_CTX_CACHE1 +
+                                                 subchannel * 4),
+                                NV_PGRAPH_CTX_SWITCH1_GRCLASS);
     bool spare = false;
 
     if (method < 0x100 || (!d->pfifo.ahead.on && !pfifo_ahead_may_start(d)) ||
         d->pfifo.ahead.n == ARRAY_SIZE(d->pfifo.ahead.events)) {
         return false;
     }
-    switch (GET_MASK(pgraph_reg_r(&d->pgraph,
-                                  NV_PGRAPH_CTX_CACHE1 + subchannel * 4),
-                     NV_PGRAPH_CTX_SWITCH1_GRCLASS)) {
+    switch (grclass) {
     case NV_KELVIN_PRIMITIVE:
         /* D3D leaves a method of no effect after each fence. To wait for the
          * fence it looks at DMA_GET, and if the GPU is not there yet makes
@@ -231,9 +233,7 @@ static bool pfifo_go_ahead(NV2AState *d, unsigned subchannel,
     /* (looked at again in pfifo_ahead_tell, whichever it is by now) */
     if ((spare && d->pfifo.ahead.get >= 4 &&
          ldl_le_p(word - 1) == (method | METHOD_HEADER_ONE)) ||
-        (GET_MASK(pgraph_reg_r(&d->pgraph,
-                               NV_PGRAPH_CTX_CACHE1 + subchannel * 4),
-                  NV_PGRAPH_CTX_SWITCH1_GRCLASS) == NV_KELVIN_PRIMITIVE &&
+        (grclass == NV_KELVIN_PRIMITIVE &&
          pfifo_made_interrupt(method, word, d->pfifo.ahead.get))) {
         ahead_event(d, AHEAD_SPARE, (uint8_t *)word, 0);
     }
@@ -560,6 +560,17 @@ static bool pfifo_pusher_should_stall(NV2AState *d)
            pgraph_pending_bit(&d->pgraph, NV_PGRAPH_INTR_ERROR);
 }
 
+/* the next word to read: the guest's to see, which has no lock, unless the
+ * thread is ahead of it */
+static void pfifo_pusher_at(NV2AState *d, uint32_t get)
+{
+    if (d->pfifo.ahead.on) {
+        d->pfifo.ahead.get = get;
+    } else {
+        pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_GET, get);
+    }
+}
+
 static void pfifo_run_pusher(NV2AState *d)
 {
 
@@ -645,7 +656,7 @@ static void pfifo_run_pusher(NV2AState *d)
         uint32_t word = ldl_le_p(word_ptr);
         dma_get_v += 4;
 
-        /* read once and written once a word: this is every word's way */
+        /* read once and written once a command */
         uint32_t dma_state = pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE);
         uint32_t method_type =
             GET_MASK(dma_state, NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE);
@@ -659,6 +670,7 @@ static void pfifo_run_pusher(NV2AState *d)
         uint32_t subroutine_state =
             GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_SUBROUTINE), NV_PFIFO_CACHE1_DMA_SUBROUTINE_STATE);
 
+    parameter:
         if (method_count) {
             /* data word of methods command */
             pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_DATA_SHADOW, word);
@@ -754,6 +766,22 @@ static void pfifo_run_pusher(NV2AState *d)
                                     : NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_INC);
                 pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_STATE, dma_state);
                 pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_DCOUNT, 0);
+                method_count = (word >> 18) & 0x7ff;
+                if (method_count && num_words_available > 1) {
+                    /* Nearly all: its parameters are there too. What is
+                     * looked at before a word was, for this one, and what
+                     * stops a method is in the puller. */
+                    pfifo_pusher_at(d, dma_get_v);
+                    method_type = word >> 30
+                        ? NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_NON_INC
+                        : NV_PFIFO_CACHE1_DMA_STATE_METHOD_TYPE_INC;
+                    method_subchannel = (word >> 13) & 7;
+                    method = word & 0x1ffc;
+                    num_words_available--;
+                    word = ldl_le_p(++word_ptr);
+                    dma_get_v += 4;
+                    goto parameter;
+                }
             } else {
                 NV2A_DPRINTF("pb reserved cmd 0x%x - 0x%x\n",
                              dma_get_v, word);
@@ -764,12 +792,7 @@ static void pfifo_run_pusher(NV2AState *d)
             }
         }
 
-        if (d->pfifo.ahead.on) {
-            d->pfifo.ahead.get = dma_get_v;
-        } else {
-            /* read by the guest, no lock */
-            pfifo_reg_w(d, NV_PFIFO_CACHE1_DMA_GET, dma_get_v);
-        }
+        pfifo_pusher_at(d, dma_get_v);
 
         if (GET_MASK(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_STATE), NV_PFIFO_CACHE1_DMA_STATE_ERROR)) {
             break;

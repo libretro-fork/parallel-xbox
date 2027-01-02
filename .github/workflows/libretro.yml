@@ -620,6 +620,8 @@ jobs:
       # Production MMIO handlers and wake accounting; no game, BIOS or GPU.
       - name: Guest flip releases must prevent premature idle time skips
         run: python3 libretro/tests/test-nv2a-guest-wakes.py . cc
+      - name: The pusher reads a command buffer as written, a command in a pass
+        run: python3 libretro/tests/test-pfifo-pusher.py . cc
       - name: NGB RAM-counter waits must yield without skipping useful computation
         run: python3 libretro/tests/test-memory-poll.py . cc
       - name: TCG owners, temp headroom and allocator boundaries

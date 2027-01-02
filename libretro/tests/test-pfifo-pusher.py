@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The pusher and the puller (pfifo.c) against a plain reading of a command
 buffer: jumps, calls, returns, methods increasing or not, methods that take
-several words, one or, for now, none. The same methods with the same words
-reach PGRAPH, and the registers a guest can read end up the same.
+several words, one or, for now, none; a PUT anywhere in it, between a method
+and its parameters too. The same methods with the same words reach PGRAPH, and
+the registers a guest can read end up the same. A command's parameters are
+taken in the pass that read it: of one that is there whole, one look at what
+may want the lock or the surfaces.
 
   test-pfifo-pusher.py [CHECKOUT] [CC]
 """
@@ -66,7 +69,10 @@ static void pfifo_reg_w(NV2AState *d, unsigned r, uint32_t v)
     uint32_t v_ = pfifo_reg_r(d, r); SET_MASK(v_, mask, v); \
     pfifo_reg_w(d, r, v_); } while (0)
 static int retro_atomic_load_relaxed_int(int *p) { return *p; }
-static int retro_atomic_load_acquire_int(int *p) { return *p; }
+static int *waiting;
+static unsigned looks;
+static int retro_atomic_load_acquire_int(int *p)
+{ looks += p == waiting; return *p; }
 static void qemu_mutex_lock(QemuMutex *m) { assert(!*m); *m = 1; }
 static void qemu_mutex_unlock(QemuMutex *m) { assert(*m); *m = 0; }
 static uint32_t ldl_le_p(const void *p)
@@ -117,6 +123,8 @@ static ssize_t pgraph_method(NV2AState *d, unsigned sub, unsigned method,
     int got = take(at, n);
 
     assert(d->pfifo.lock && ahead >= n);
+    /* where the guest sees the pusher while this runs */
+    assert(pfifo_reg_r(d, NV_PFIFO_CACHE1_DMA_GET) == at * 4);
     if (got > 0) {
         note(0, (Call){ sub, method, value, (uint32_t)n, inc,
                         pfifo_reg_r(d, NV_PFIFO_CACHE1_STATUS) &
@@ -127,13 +135,19 @@ static ssize_t pgraph_method(NV2AState *d, unsigned sub, unsigned method,
 ''' + '\n'.join(function(pfifo, h) for h in (
     'static ssize_t pfifo_run_puller(',
     'static bool pfifo_pusher_should_stall(',
+    'static void pfifo_pusher_at(',
     'static void pfifo_run_pusher(NV2AState *d)\n{')) + r'''
 /* the plain reading */
 static struct { uint32_t get, method, sub, count, type, dcount, ret, jmp,
                 command, data, engine; bool in; } p;
+static uint32_t been[20000];
+static unsigned n_been;
 static void model(uint32_t put)
 {
     while (p.get != put) {
+        if (n_been < 20000) {
+            been[n_been++] = p.get;
+        }
         uint32_t at = p.get / 4, w = ring[at];
         size_t words = (put >= p.get ? put : sizeof(ring)) / 4 - at;
 
@@ -206,7 +220,7 @@ static void same(void)
 }
 int main(void)
 {
-    unsigned round, total = 0, stalls = 0;
+    unsigned round, total = 0, stalls = 0, halves = 0, plain = 0;
 
     for (round = 0; round < 4000; round++) {
         /* straight code, now and then a jump on, a call to the end */
@@ -252,8 +266,21 @@ int main(void)
                     NV_PFIFO_CACHE1_DMA_PUSH_ACCESS);
         pfifo_reg_w(&d, NV_PFIFO_CACHE1_PUSH1, NV_PFIFO_CACHE1_PUSH1_MODE);
         pfifo_reg_w(&d, NV_PFIFO_MODE, 1);
-        pfifo_reg_w(&d, NV_PFIFO_CACHE1_DMA_PUT, end * 4);
+        waiting = &d.pfifo.guest_waiting;
         d.pfifo.lock = 1;
+        /* the guest is not done writing: up to some word of it */
+        deaf = false;
+        n_been = 0;
+        model(end * 4);
+        i = been[any(n_been)];
+        memset(&p, 0, sizeof(p));
+        n_calls[1] = 0;
+        pfifo_reg_w(&d, NV_PFIFO_CACHE1_DMA_PUT, i);
+        pfifo_run_pusher(&d);
+        model(i);
+        same();
+        halves += p.count != 0;
+        pfifo_reg_w(&d, NV_PFIFO_CACHE1_DMA_PUT, end * 4);
         /* stopped at the methods that take nothing yet, then on */
         deaf = true;
         pfifo_run_pusher(&d);
@@ -273,9 +300,31 @@ int main(void)
                NV_PFIFO_CACHE1_STATUS_LOW_MARK);
         total += n_calls[0];
     }
-    assert(stalls > 100);
+    assert(stalls > 100 && halves > 100);
+    /* a thousand methods of one parameter each */
+    memset(&d, 0, sizeof(d));
+    memset(&p, 0, sizeof(p));
+    n_calls[0] = n_calls[1] = 0;
+    for (plain = 0; plain < 1000; plain++) {
+        ring[plain * 2] = 1 << 18 | (plain ? 0x300 : 0);
+    }
+    pfifo_reg_w(&d, NV_PFIFO_CACHE1_PUSH0, NV_PFIFO_CACHE1_PUSH0_ACCESS);
+    pfifo_reg_w(&d, NV_PFIFO_CACHE1_PULL0, NV_PFIFO_CACHE1_PULL0_ACCESS);
+    pfifo_reg_w(&d, NV_PFIFO_CACHE1_DMA_PUSH,
+                NV_PFIFO_CACHE1_DMA_PUSH_ACCESS);
+    pfifo_reg_w(&d, NV_PFIFO_CACHE1_PUSH1, NV_PFIFO_CACHE1_PUSH1_MODE);
+    pfifo_reg_w(&d, NV_PFIFO_MODE, 1);
+    pfifo_reg_w(&d, NV_PFIFO_CACHE1_DMA_PUT, plain * 8);
+    d.pfifo.lock = 1;
+    looks = 0;
+    pfifo_run_pusher(&d);
+    model(plain * 8);
+    same();
+    /* (one more finds the buffer empty) */
+    assert(n_calls[0] == plain && looks <= plain + 1);
     printf("PASS %u methods of %u command buffers as a plain reading has "
-           "them, %u stopped halfway\n", total, round, stalls);
+           "them, %u stopped halfway, %u cut in a command\n", total, round,
+           stalls, halves);
     return 0;
 }
 '''
@@ -299,7 +348,14 @@ with tempfile.TemporaryDirectory(prefix='pfifo-pusher-') as tmp:
             ('increasing taken for not', 'word >> 30 ?', '!(word >> 30) ?'),
             ('the count left as it was',
              'method_count - MIN(method_count, num_words_processed)',
-             'method_count - 1')):
+             'method_count - 1'),
+            ('a parameter not written yet taken', 'num_words_available > 1',
+             'num_words_available'),
+            ('the guest not told of the command', """parameters are there too.""",
+             """parameters are there too. */ if (0) /*"""),
+            ('a pass for each word', 'goto parameter;',
+             'pfifo_pusher_at(d, dma_get_v - 4);\n'
+             'if (d) { continue; } goto parameter;')):
         assert code.count(old) == 1, name
         assert run(code.replace(old, new)).returncode, name
         print('Rejected:', name)

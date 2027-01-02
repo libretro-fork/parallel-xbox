@@ -107,9 +107,14 @@ void pgraph_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size)
     case NV_PGRAPH_INTR:
         /* The ack of ERROR or CONTEXT_SWITCH is what the pfifo thread
          * waits for (pgraph_pending_bit). This resumes guest work, so the
-         * idle CPU must wait for it rather than skip to another deadline. */
+         * idle CPU must wait for it rather than skip to another deadline.
+         * With the FIFO's access taken away, as the kernel's interrupt
+         * routine has it meanwhile, nothing goes on before that is given
+         * back, which wakes the thread below. */
         retro_atomic_fetch_and_int(&pg->pending_interrupts, (int)~(uint32_t)val);
-        pfifo_kick_guest(d);
+        if (pgraph_reg_r(pg, NV_PGRAPH_FIFO) & NV_PGRAPH_FIFO_ACCESS) {
+            pfifo_kick_guest(d);
+        }
         break;
     case NV_PGRAPH_INTR_EN:
         retro_atomic_store_relaxed_int(&pg->enabled_interrupts, (int)(uint32_t)val);
@@ -177,7 +182,9 @@ void pgraph_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size)
     // events
     switch (addr) {
     case NV_PGRAPH_FIFO:
-        pfifo_kick_guest(d);
+        if (val & NV_PGRAPH_FIFO_ACCESS) { /* taken away: no work */
+            pfifo_kick_guest(d);
+        }
         break;
     }
 }
