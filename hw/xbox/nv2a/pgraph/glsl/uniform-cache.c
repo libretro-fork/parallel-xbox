@@ -38,6 +38,46 @@ const int8_t pgraph_vsh_uniform_section[VshUniform__COUNT] = {
     [VshUniform_specularParamsBack] = UNISEC_MATERIAL,
 };
 
+/* (and how a light lies in each: its first row, the rows a light has) */
+const uint8_t pgraph_vsh_light_tables[VSH_LIGHT_TABLES] = {
+    VshUniform_ltctxa, VshUniform_ltctxb, VshUniform_ltc1,
+    VshUniform_lightInfiniteDirection, VshUniform_lightInfiniteHalfVector,
+    VshUniform_lightLocalAttenuation, VshUniform_lightLocalPosition,
+};
+static const struct {
+    uint8_t first, each;
+} light_rows[VSH_LIGHT_TABLES] = {
+    { NV_IGRAPH_XF_LTCTXA_L0_K, 2 }, { NV_IGRAPH_XF_LTCTXB_L0_AMB, 6 },
+    { NV_IGRAPH_XF_LTC1_r0, 1 }, { 0, 1 }, { 0, 1 }, { 0, 1 }, { 0, 1 },
+};
+
+const SpvReads *pgraph_vsh_reads_lit(VshLitReads *lit, const SpvReads *all,
+                                     const void *block)
+{
+    uint32_t mode;
+    unsigned lights, i;
+
+    if (lit->mode == VSH_LIT_NONE) {
+        return all;
+    }
+    memcpy(&mode, (const uint8_t *)block + lit->mode, sizeof(mode));
+    lights = MIN((mode >> 16) & 15, NV2A_MAX_LIGHTS); /* as vsh-ff.c has it */
+    if (lit->lights != lights + 1) {
+        lit->reads = *all;
+        for (i = 0; i < VSH_LIGHT_TABLES; i++) {
+            if (lit->at[i] != VSH_LIT_NONE) {
+                unsigned first = light_rows[i].first, each = light_rows[i].each;
+
+                spv_reads_without(&lit->reads,
+                                  lit->at[i] + (first + lights * each) * 16,
+                                  (NV2A_MAX_LIGHTS - lights) * each * 16);
+            }
+        }
+        lit->lights = lights + 1;
+    }
+    return &lit->reads;
+}
+
 /* Whether any of these flags is set. (Each a byte that is 0 or 1. The C
  * library's memchr() looks at one at a time on Windows, hundreds a draw.) */
 static inline bool any_set(const bool *flags, size_t count)

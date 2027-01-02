@@ -622,6 +622,10 @@ jobs:
         run: python3 libretro/tests/test-nv2a-guest-wakes.py . cc
       - name: The pusher reads a command buffer as written, a command in a pass
         run: python3 libretro/tests/test-pfifo-pusher.py . cc
+      - name: Matrices and lights are marked as written when they change
+        run: python3 libretro/tests/test-marked-writes.py . cc
+      - name: Lights that are off do not go to the GPU
+        run: python3 libretro/tests/test-vsh-lit-reads.py . cc
       - name: NGB RAM-counter waits must yield without skipping useful computation
         run: python3 libretro/tests/test-memory-poll.py . cc
       - name: TCG owners, temp headroom and allocator boundaries

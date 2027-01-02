@@ -68,6 +68,8 @@ static void pgraph_vk_finish(PGRAPHState*p,unsigned reason){PGRAPHVkState*r=p->v
 /* as production: a finish leaves the sets as they are, the next recording's
  * begin starts them over */
 static void pgraph_vk_ensure_command_buffer(PGRAPHState*p){PGRAPHVkState*r=p->vk_renderer_state;if(r->in_command_buffer)return;r->in_command_buffer=true;r->descriptor_set_index=r->descriptor_set_base=0;memset(r->descriptor_last,0,sizeof(r->descriptor_last));}
+/* (with every light: test-vsh-lit-reads has the rest) */
+static const SpvReads*vsh_reads(const ShaderBinding*b){return&b->vsh.module_info->reads;}
 static void counted_copy(PGRAPHVkState*r,const SpvReads*reads,void*to,const void*from){spv_reads_copy(reads,to,from);unsigned stage=from==r->shader_binding->vsh.module_info->uniforms.allocation?0:from==r->shader_binding->psh.module_info->uniforms.allocation?1:2;r->copies[stage]++;}
 #define spv_reads_copy(reads,to,from) counted_copy(r,reads,to,from)
 static VkDeviceSize pgraph_vk_reserve_buffer(PGRAPHState*p,int i,VkDeviceSize n,size_t align,void**d){PGRAPHVkState*r=p->vk_renderer_state;StorageBuffer*b=&r->storage_buffers[i];VkDeviceSize at=ROUND_UP(b->buffer_offset,align);assert(at+n<=b->buffer_size);b->buffer_offset=at+n;*d=r->gpu+at;return at;}

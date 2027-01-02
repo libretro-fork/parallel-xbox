@@ -931,6 +931,17 @@ static void pgraph_method_inc(MethodFunc handler, uint32_t end,
     *num_words_consumed = count;
 }
 
+/* A word of what the shaders are given, marked as written when it is another
+ * than before: games set a model's lights and matrices again with the next
+ * one's, the same for the most part. */
+static inline void set_marked(uint32_t *word, bool *dirty, uint32_t value)
+{
+    if (*word != value) {
+        *word = value;
+        *dirty = true;
+    }
+}
+
 #define METHOD_FUNC_NAME_INT(gclass, name) METHOD_FUNC_NAME(gclass, name##_int)
 #define DEF_METHOD_INT(gclass, name) DEF_METHOD(gclass, name##_int)
 #define DEF_METHOD(gclass, name) DEF_METHOD_PROTO(gclass, name)
@@ -1051,6 +1062,7 @@ int pgraph_method(NV2AState *d, unsigned int subchannel,
         retro_atomic_exchange_int(&pg->guest_wrote_regs, 0)) {
         pg->ctx_switch_subchannel = -1;
         bitmap_fill(pg->regs_dirty, 0x2000 / sizeof(uint32_t));
+        pg->fog_params_dirty = true;
     }
 
     // is this right?
@@ -2094,10 +2106,8 @@ DEF_METHOD_INC(NV097, SET_MATERIAL_EMISSION)
 {
     int slot = (method - NV097_SET_MATERIAL_EMISSION) / 4;
     // FIXME: Verify NV_IGRAPH_XF_LTCTXA_CM_COL is correct
-    if (pg->ltctxa[NV_IGRAPH_XF_LTCTXA_CM_COL][slot] != parameter) {
-        pg->ltctxa[NV_IGRAPH_XF_LTCTXA_CM_COL][slot] = parameter;
-        pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_CM_COL] = true;
-    }
+    set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_CM_COL][slot],
+               &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_CM_COL], parameter);
 }
 
 DEF_METHOD(NV097, SET_MATERIAL_ALPHA)
@@ -2202,8 +2212,8 @@ DEF_METHOD_INC(NV097, SET_PROJECTION_MATRIX)
     int slot = (method - NV097_SET_PROJECTION_MATRIX) / 4;
     // pg->projection_matrix[slot] = *(float*)&parameter;
     unsigned int row = NV_IGRAPH_XF_XFCTX_PMAT0 + slot/4;
-    pg->vsh_constants[row][slot%4] = parameter;
-    pg->vsh_constants_dirty[row] = true;
+    set_marked(&pg->vsh_constants[row][slot%4], &pg->vsh_constants_dirty[row],
+               parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_MODEL_VIEW_MATRIX)
@@ -2212,8 +2222,8 @@ DEF_METHOD_INC(NV097, SET_MODEL_VIEW_MATRIX)
     unsigned int matnum = slot / 16;
     unsigned int entry = slot % 16;
     unsigned int row = NV_IGRAPH_XF_XFCTX_MMAT0 + matnum*8 + entry/4;
-    pg->vsh_constants[row][entry % 4] = parameter;
-    pg->vsh_constants_dirty[row] = true;
+    set_marked(&pg->vsh_constants[row][entry % 4],
+               &pg->vsh_constants_dirty[row], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_INVERSE_MODEL_VIEW_MATRIX)
@@ -2222,16 +2232,16 @@ DEF_METHOD_INC(NV097, SET_INVERSE_MODEL_VIEW_MATRIX)
     unsigned int matnum = slot / 16;
     unsigned int entry = slot % 16;
     unsigned int row = NV_IGRAPH_XF_XFCTX_IMMAT0 + matnum*8 + entry/4;
-    pg->vsh_constants[row][entry % 4] = parameter;
-    pg->vsh_constants_dirty[row] = true;
+    set_marked(&pg->vsh_constants[row][entry % 4],
+               &pg->vsh_constants_dirty[row], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_COMPOSITE_MATRIX)
 {
     int slot = (method - NV097_SET_COMPOSITE_MATRIX) / 4;
     unsigned int row = NV_IGRAPH_XF_XFCTX_CMAT0 + slot/4;
-    pg->vsh_constants[row][slot%4] = parameter;
-    pg->vsh_constants_dirty[row] = true;
+    set_marked(&pg->vsh_constants[row][slot%4], &pg->vsh_constants_dirty[row],
+               parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_TEXTURE_MATRIX)
@@ -2240,22 +2250,23 @@ DEF_METHOD_INC(NV097, SET_TEXTURE_MATRIX)
     unsigned int tex = slot / 16;
     unsigned int entry = slot % 16;
     unsigned int row = NV_IGRAPH_XF_XFCTX_T0MAT + tex*8 + entry/4;
-    pg->vsh_constants[row][entry%4] = parameter;
-    pg->vsh_constants_dirty[row] = true;
+    set_marked(&pg->vsh_constants[row][entry%4], &pg->vsh_constants_dirty[row],
+               parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_FOG_PARAMS)
 {
     int slot = (method - NV097_SET_FOG_PARAMS) / 4;
     if (slot < 2) {
+        pg->fog_params_dirty |=
+            pgraph_reg_r(pg, NV_PGRAPH_FOGPARAM0 + slot*4) != parameter;
         pgraph_reg_w(pg, NV_PGRAPH_FOGPARAM0 + slot*4, parameter);
-        pg->fog_params_dirty = true;
     } else {
         /* FIXME: No idea where slot = 2 is */
     }
 
-    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_FOG_K][slot] = parameter;
-    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_FOG_K] = true;
+    set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_FOG_K][slot],
+               &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_FOG_K], parameter);
 }
 
 /* Handles NV097_SET_TEXGEN_PLANE_S,T,R,Q */
@@ -2265,8 +2276,8 @@ DEF_METHOD_INC(NV097, SET_TEXGEN_PLANE_S)
     unsigned int tex = slot / 16;
     unsigned int entry = slot % 16;
     unsigned int row = NV_IGRAPH_XF_XFCTX_TG0MAT + tex*8 + entry/4;
-    pg->vsh_constants[row][entry%4] = parameter;
-    pg->vsh_constants_dirty[row] = true;
+    set_marked(&pg->vsh_constants[row][entry%4], &pg->vsh_constants_dirty[row],
+               parameter);
 }
 
 DEF_METHOD(NV097, SET_TEXGEN_VIEW_MODEL)
@@ -2278,8 +2289,8 @@ DEF_METHOD(NV097, SET_TEXGEN_VIEW_MODEL)
 DEF_METHOD_INC(NV097, SET_FOG_PLANE)
 {
     int slot = (method - NV097_SET_FOG_PLANE) / 4;
-    pg->vsh_constants[NV_IGRAPH_XF_XFCTX_FOG][slot] = parameter;
-    pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_FOG] = true;
+    set_marked(&pg->vsh_constants[NV_IGRAPH_XF_XFCTX_FOG][slot],
+               &pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_FOG], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_SPECULAR_PARAMS)
@@ -2292,8 +2303,8 @@ DEF_METHOD_INC(NV097, SET_SCENE_AMBIENT_COLOR)
 {
     int slot = (method - NV097_SET_SCENE_AMBIENT_COLOR) / 4;
     // ??
-    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_FR_AMB][slot] = parameter;
-    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_FR_AMB] = true;
+    set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_FR_AMB][slot],
+               &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_FR_AMB], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_BACK_SCENE_AMBIENT_COLOR)
@@ -2301,8 +2312,8 @@ DEF_METHOD_INC(NV097, SET_BACK_SCENE_AMBIENT_COLOR)
     int slot = (method - NV097_SET_BACK_SCENE_AMBIENT_COLOR) / 4;
     /* Back-side twin of SET_SCENE_AMBIENT_COLOR (the ambient and emission
      * product), read by the FF shader as sceneBackAmbientColor. */
-    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BR_AMB][slot] = parameter;
-    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_BR_AMB] = true;
+    set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BR_AMB][slot],
+               &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_BR_AMB], parameter);
 }
 
 DEF_METHOD(NV097, SET_BACK_MATERIAL_ALPHA)
@@ -2313,31 +2324,30 @@ DEF_METHOD(NV097, SET_BACK_MATERIAL_ALPHA)
 DEF_METHOD_INC(NV097, SET_BACK_MATERIAL_EMISSION)
 {
     int slot = (method - NV097_SET_BACK_MATERIAL_EMISSION) / 4;
-    if (pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BCM_COL][slot] != parameter) {
-        pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BCM_COL][slot] = parameter;
-        pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_BCM_COL] = true;
-    }
+    set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_BCM_COL][slot],
+               &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_BCM_COL], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_VIEWPORT_OFFSET)
 {
     int slot = (method - NV097_SET_VIEWPORT_OFFSET) / 4;
-    pg->vsh_constants[NV_IGRAPH_XF_XFCTX_VPOFF][slot] = parameter;
-    pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_VPOFF] = true;
+    set_marked(&pg->vsh_constants[NV_IGRAPH_XF_XFCTX_VPOFF][slot],
+               &pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_VPOFF], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_POINT_PARAMS)
 {
     int slot = (method - NV097_SET_POINT_PARAMS) / 4;
-    pg->point_params[slot] = *(float *)&parameter; /* FIXME: Where? */
-    pg->point_params_dirty = true;
+    /* FIXME: Where? */
+    set_marked((uint32_t *)&pg->point_params[slot], &pg->point_params_dirty,
+               parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_EYE_POSITION)
 {
     int slot = (method - NV097_SET_EYE_POSITION) / 4;
-    pg->vsh_constants[NV_IGRAPH_XF_XFCTX_EYEP][slot] = parameter;
-    pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_EYEP] = true;
+    set_marked(&pg->vsh_constants[NV_IGRAPH_XF_XFCTX_EYEP][slot],
+               &pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_EYEP], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_COMBINER_FACTOR0)
@@ -2373,8 +2383,8 @@ DEF_METHOD_INC(NV097, SET_COLOR_KEY_COLOR)
 DEF_METHOD_INC(NV097, SET_VIEWPORT_SCALE)
 {
     int slot = (method - NV097_SET_VIEWPORT_SCALE) / 4;
-    pg->vsh_constants[NV_IGRAPH_XF_XFCTX_VPSCL][slot] = parameter;
-    pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_VPSCL] = true;
+    set_marked(&pg->vsh_constants[NV_IGRAPH_XF_XFCTX_VPSCL][slot],
+               &pg->vsh_constants_dirty[NV_IGRAPH_XF_XFCTX_VPSCL], parameter);
 }
 
 DEF_METHOD_INC(NV097, SET_TRANSFORM_PROGRAM)
@@ -2484,20 +2494,23 @@ DEF_METHOD_INC(NV097, SET_BACK_LIGHT_AMBIENT_COLOR)
     case NV097_SET_BACK_LIGHT_AMBIENT_COLOR ...
             NV097_SET_BACK_LIGHT_AMBIENT_COLOR + 8:
         part -= NV097_SET_BACK_LIGHT_AMBIENT_COLOR / 4;
-        pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_BAMB + slot*6][part] = parameter;
-        pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_BAMB + slot*6] = true;
+        set_marked(&pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_BAMB + slot*6][part],
+                   &pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_BAMB + slot*6],
+                   parameter);
         break;
     case NV097_SET_BACK_LIGHT_DIFFUSE_COLOR ...
             NV097_SET_BACK_LIGHT_DIFFUSE_COLOR + 8:
         part -= NV097_SET_BACK_LIGHT_DIFFUSE_COLOR / 4;
-        pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_BDIF + slot*6][part] = parameter;
-        pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_BDIF + slot*6] = true;
+        set_marked(&pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_BDIF + slot*6][part],
+                   &pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_BDIF + slot*6],
+                   parameter);
         break;
     case NV097_SET_BACK_LIGHT_SPECULAR_COLOR ...
             NV097_SET_BACK_LIGHT_SPECULAR_COLOR + 8:
         part -= NV097_SET_BACK_LIGHT_SPECULAR_COLOR / 4;
-        pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_BSPC + slot*6][part] = parameter;
-        pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_BSPC + slot*6] = true;
+        set_marked(&pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_BSPC + slot*6][part],
+                   &pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_BSPC + slot*6],
+                   parameter);
         break;
     default:
         assert(!"Invalid back light type");
@@ -2516,60 +2529,65 @@ DEF_METHOD_INC(NV097, SET_LIGHT_AMBIENT_COLOR)
     case NV097_SET_LIGHT_AMBIENT_COLOR ...
             NV097_SET_LIGHT_AMBIENT_COLOR + 8:
         part -= NV097_SET_LIGHT_AMBIENT_COLOR / 4;
-        pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_AMB + slot*6][part] = parameter;
-        pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_AMB + slot*6] = true;
+        set_marked(&pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_AMB + slot*6][part],
+                   &pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_AMB + slot*6],
+                   parameter);
         break;
     case NV097_SET_LIGHT_DIFFUSE_COLOR ...
            NV097_SET_LIGHT_DIFFUSE_COLOR + 8:
         part -= NV097_SET_LIGHT_DIFFUSE_COLOR / 4;
-        pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_DIF + slot*6][part] = parameter;
-        pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_DIF + slot*6] = true;
+        set_marked(&pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_DIF + slot*6][part],
+                   &pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_DIF + slot*6],
+                   parameter);
         break;
     case NV097_SET_LIGHT_SPECULAR_COLOR ...
             NV097_SET_LIGHT_SPECULAR_COLOR + 8:
         part -= NV097_SET_LIGHT_SPECULAR_COLOR / 4;
-        pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_SPC + slot*6][part] = parameter;
-        pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_SPC + slot*6] = true;
+        set_marked(&pg->ltctxb[NV_IGRAPH_XF_LTCTXB_L0_SPC + slot*6][part],
+                   &pg->ltctxb_dirty[NV_IGRAPH_XF_LTCTXB_L0_SPC + slot*6],
+                   parameter);
         break;
     case NV097_SET_LIGHT_LOCAL_RANGE:
-        pg->ltc1[NV_IGRAPH_XF_LTC1_r0 + slot][0] = parameter;
-        pg->ltc1_dirty[NV_IGRAPH_XF_LTC1_r0 + slot] = true;
+        set_marked(&pg->ltc1[NV_IGRAPH_XF_LTC1_r0 + slot][0],
+                   &pg->ltc1_dirty[NV_IGRAPH_XF_LTC1_r0 + slot], parameter);
         break;
     case NV097_SET_LIGHT_INFINITE_HALF_VECTOR ...
             NV097_SET_LIGHT_INFINITE_HALF_VECTOR + 8:
         part -= NV097_SET_LIGHT_INFINITE_HALF_VECTOR / 4;
-        pg->light_infinite_half_vector[slot][part] = *(float*)&parameter;
-        pg->light_dirty = true;
+        set_marked((uint32_t *)&pg->light_infinite_half_vector[slot][part],
+                   &pg->light_dirty, parameter);
         break;
     case NV097_SET_LIGHT_INFINITE_DIRECTION ...
             NV097_SET_LIGHT_INFINITE_DIRECTION + 8:
         part -= NV097_SET_LIGHT_INFINITE_DIRECTION / 4;
-        pg->light_infinite_direction[slot][part] = *(float*)&parameter;
-        pg->light_dirty = true;
+        set_marked((uint32_t *)&pg->light_infinite_direction[slot][part],
+                   &pg->light_dirty, parameter);
         break;
     case NV097_SET_LIGHT_SPOT_FALLOFF ...
             NV097_SET_LIGHT_SPOT_FALLOFF + 8:
         part -= NV097_SET_LIGHT_SPOT_FALLOFF / 4;
-        pg->ltctxa[NV_IGRAPH_XF_LTCTXA_L0_K + slot*2][part] = parameter;
-        pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_L0_K + slot*2] = true;
+        set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_L0_K + slot*2][part],
+                   &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_L0_K + slot*2],
+                   parameter);
         break;
     case NV097_SET_LIGHT_SPOT_DIRECTION ...
             NV097_SET_LIGHT_SPOT_DIRECTION + 12:
         part -= NV097_SET_LIGHT_SPOT_DIRECTION / 4;
-        pg->ltctxa[NV_IGRAPH_XF_LTCTXA_L0_SPT + slot*2][part] = parameter;
-        pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_L0_SPT + slot*2] = true;
+        set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_L0_SPT + slot*2][part],
+                   &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_L0_SPT + slot*2],
+                   parameter);
         break;
     case NV097_SET_LIGHT_LOCAL_POSITION ...
             NV097_SET_LIGHT_LOCAL_POSITION + 8:
         part -= NV097_SET_LIGHT_LOCAL_POSITION / 4;
-        pg->light_local_position[slot][part] = *(float*)&parameter;
-        pg->light_dirty = true;
+        set_marked((uint32_t *)&pg->light_local_position[slot][part],
+                   &pg->light_dirty, parameter);
         break;
     case NV097_SET_LIGHT_LOCAL_ATTENUATION ...
             NV097_SET_LIGHT_LOCAL_ATTENUATION + 8:
         part -= NV097_SET_LIGHT_LOCAL_ATTENUATION / 4;
-        pg->light_local_attenuation[slot][part] = *(float*)&parameter;
-        pg->light_dirty = true;
+        set_marked((uint32_t *)&pg->light_local_attenuation[slot][part],
+                   &pg->light_dirty, parameter);
         break;
     default:
         assert(!"Invalid light source prop or unhandled back light prop");
@@ -2941,8 +2959,8 @@ DEF_METHOD(NV097, GET_REPORT)
 DEF_METHOD_INC(NV097, SET_EYE_DIRECTION)
 {
     int slot = (method - NV097_SET_EYE_DIRECTION) / 4;
-    pg->ltctxa[NV_IGRAPH_XF_LTCTXA_EYED][slot] = parameter;
-    pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_EYED] = true;
+    set_marked(&pg->ltctxa[NV_IGRAPH_XF_LTCTXA_EYED][slot],
+               &pg->ltctxa_dirty[NV_IGRAPH_XF_LTCTXA_EYED], parameter);
 }
 
 /* The renderer thread's alone */

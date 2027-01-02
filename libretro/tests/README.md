@@ -2216,6 +2216,14 @@ in it, between a method and its parameters too. A command's first parameter is
 taken in the pass that read the command, with DMA_GET at it as before; faults
 put into that are noticed.
 
+`python3 libretro/tests/test-marked-writes.py . [CC]` writes each word of the
+methods that set matrices, lights and fog at random, half the time as it was: a
+row is marked as written if and only if it changed.
+
+`python3 libretro/tests/test-vsh-lit-reads.py . [CC]` has blocks of constants
+with the lights' tables anywhere in them and compares what goes to the GPU with
+what a stage reads that goes through its lights up to the last that is on.
+
 `test-gpl-lookup-cache.py CHECKOUT [CC]` compares production GPL lookups to a first-match scan across 122,120 cases: zero/large hashes, cache-slot collisions, duplicate hashes, misses followed by insertion, independently moving pre/fragment arrays, and renderer reinitialization. Warm hits require one library-entry probe and allocate nothing. `GPL_LOOKUP_CFLAGS` enables sanitizers.
 
 Worker-module lifetime tests follow the combined module/parameter allocation path and verify that shared metadata outlives the shader words and either module. `VK_WORKER_MODULE_CFLAGS` enables extra sanitizer flags; assertion failures exit normally without opening a Windows crash dialog.

@@ -27,6 +27,11 @@ typedef struct SpvReads {
 void spv_block_reads(const uint32_t *words, size_t num_words, size_t size,
                      SpvReads *out);
 
+/* Without these bytes, which a shader that can read them does not for now:
+ * whole units of 16 of them. Stays as it is where that takes more ranges than
+ * there is room for. */
+void spv_reads_without(SpvReads *reads, size_t at, size_t bytes);
+
 /* Most ranges are a matrix or two: no calls for those, 16 bytes at a time */
 #define SPV_READS_SHORT 256
 

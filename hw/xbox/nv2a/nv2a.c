@@ -523,6 +523,7 @@ static void nv2a_reset(NV2AState *d)
     nv2a_pramin_set_mode(d, memory_region_size(d->vram) == 64 * MiB);
     memset(d->pfifo.regs, 0, sizeof(d->pfifo.regs));
     memset(d->pgraph.regs_, 0, sizeof(d->pgraph.regs_));
+    d->pgraph.fog_params_dirty = true;
     d->pgraph.back_material_alpha = 0.0f;
     d->pgraph.specular_power_back = 0.0f;
     memset(d->pgraph.specular_params_back, 0,

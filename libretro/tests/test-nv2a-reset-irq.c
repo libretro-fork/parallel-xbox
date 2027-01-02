@@ -17,7 +17,7 @@ typedef struct {
     Intr pmc,ptimer;
     struct { uint32_t pending_interrupts,enabled_interrupts,regs[16]; int thread_running,halt; } pfifo;
     struct { int pending_interrupts,enabled_interrupts,flush_pending,flush_complete;
-             int waiting_for_flip,guest_wrote_regs; uint32_t regs_[16];
+             int waiting_for_flip,guest_wrote_regs; bool fog_params_dirty; uint32_t regs_[16];
              float back_material_alpha,specular_power_back,specular_params_back[6]; } pgraph;
     struct { uint32_t regs[16]; } pvideo;
     struct { uint32_t pending_interrupts,enabled_interrupts,start; } pcrtc;

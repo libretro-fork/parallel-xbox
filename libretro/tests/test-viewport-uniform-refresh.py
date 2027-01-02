@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Offline viewport candidate through production refresh/cache; no renderer edits.
+"""The viewport's handlers, which mark a constant as written when it changes,
+through production refresh/cache, beside ones that always do.
 Only the vertex-constant uniform is bound. Other uniform values are omitted.
 Usage: python test-viewport-uniform-refresh.py CHECKOUT [GCC]
 """
@@ -10,13 +11,14 @@ def block(s,marker,decl=False):
  a=s.index(marker);b=s.index('{',a);e=b+1;depth=1
  while depth:depth+=(s[e]=='{')-(s[e]=='}');e+=1
  return s[a if decl else b:e]
-s=(repo/'hw/xbox/nv2a/pgraph/pgraph.c').read_text();methods=''
-for name,row in [('OFFSET','VPOFF'),('SCALE','VPSCL')]:
+s=(repo/'hw/xbox/nv2a/pgraph/pgraph.c').read_text();methods=block(s,'static inline void set_marked(',True)+'''
+static inline void mark_always(uint32_t *word,bool *dirty,uint32_t value) {*word=value;*dirty=true;}
+'''
+for name in ['OFFSET','SCALE']:
  body=block(s,'DEF_METHOD_INC(NV097, SET_VIEWPORT_'+name+')')
- row='NV_IGRAPH_XF_XFCTX_'+row
- assignment=f'    pg->vsh_constants[{row}][slot] = parameter;'
- candidate=body.replace(assignment,f'    pg->vsh_constants_dirty[{row}] |= pg->vsh_constants[{row}][slot] != parameter;\n'+assignment).replace(f'    pg->vsh_constants_dirty[{row}] = true;','')
- for variant,text in [('baseline',body),('candidate',candidate)]:
+ always=body.replace('set_marked(','mark_always(')
+ assert always!=body
+ for variant,text in [('baseline',always),('candidate',body)]:
   methods+=f'__attribute__((noinline)) static void {variant}_{name}(PGRAPHState *pg,int method,uint32_t parameter) {text}\n'
 s=(repo/'hw/xbox/nv2a/pgraph/glsl/uniform-cache.c').read_text()
 a=s.index('const int8_t pgraph_vsh_uniform_section');b=s.index('};',a)+2

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- All renderers: a light or matrix that a game sets again as it was is not new to the shaders. Dead or Alive 3 sets a model's lights with each model, mostly the same, and every such write had all tables of lights copied and compared for the next draw: for 33 to 42 of 100 draws in two fights, now for one or two, and the constants around them for 12 where it was 37 to 46. Working out a draw's shader values takes the GPU thread about a third less time with Direct3D 12 in the heavier fight.
+- Vulkan, Direct3D 11 and 12: the lights that are off no longer go to the GPU. There is room for eight, 1.6 KB, and that was copied for each draw whose constants had changed; one fight has one to three lights on. Copying a draw's vertex constants takes a little over half the time there.
+- Together these make a whole draw some 6 to 7% cheaper for the GPU thread with Vulkan in the two fights.
+- Tests: `test-marked-writes` writes every word of the methods that set matrices, lights and fog, and `test-vsh-lit-reads` compares what is copied with what a stage with so many lights reads.
 - All renderers: the GPU thread reads the game's commands faster. A Dead or Alive 3 fight has up to 37,000 in a picture, and reading them and keeping the state they set is about a third of what that thread does there. Each was read in two passes, one for the command and one for its parameters, with all that may interrupt the thread looked at in both. One pass does now when the parameters are there, as they nearly always are. Commands other than draws take 11 and 15% less time in two fights.
 - All renderers: a game's interrupt routine wakes the GPU thread once and not three times. The kernel keeps the GPU from going on while it sees to an interrupt, and the thread was woken to find that out twice before it was let go on. More than half of its wakes in the two fights were these. Each costs the emulated CPU's thread a call to the system.
 - Direct3D 12: a draw looks for its pipeline state once. It did twice when its state had changed.

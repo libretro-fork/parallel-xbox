@@ -76,11 +76,6 @@ static void module_blocks(ID3D11Device *device, D3D11Module *mod)
         mod->ubo = g_malloc0(mod->ubo_size + 16);
         mod->cb = make_cb(device, mod->ubo_size);
         mod->ubo_dirty = true;
-#ifdef PGRAPH_D3D12
-        if (mod->cb) {
-            x12_constants_read(mod->cb, &mod->reads);
-        }
-#endif
     }
     if (mod->push_size) {
         mod->push_data = g_malloc0(mod->push_size + 16);
@@ -405,7 +400,11 @@ static void flush_cb(PGRAPHD3D11State *r, ID3D11Buffer *cb,
     }
 #ifdef PGRAPH_KEEPS_DRAWS
     /* a draw takes them from here to the page the GPU reads */
+#ifdef PGRAPH_D3D12
+    x12_constants_read(cb, reads);
+#else
     (void)reads;
+#endif
     x12_constants(r->ctx, cb, data);
     *dirty = false;
 #else
@@ -1315,6 +1314,35 @@ static bool uniforms_held(PGRAPHD3D11State *r, D3D11Module *mod,
     return same;
 }
 
+/* What of its block the vertex stage reads for this draw. (Direct3D 9's may
+ * have a loop's turns one after the other, whatever number there is.) */
+static const SpvReads *vsh_reads(D3D11ShaderBinding *b)
+{
+    D3D11Module *mod = &b->vsh;
+    VshLitReads *lit = &mod->lit;
+    unsigned i;
+
+    if (!lit->known) {
+        int loc = b->vsh_locs[VshUniform_lightMode];
+
+#ifdef PGRAPH_D3D9
+        loc = -1;
+#endif
+        lit->mode = loc > 0 ? mod->uniforms.members[loc - 1].offset
+                            : VSH_LIT_NONE;
+        if (loc > 0 && !spv_reads_any(&mod->reads, lit->mode, 4)) {
+            lit->mode = VSH_LIT_NONE;
+        }
+        for (i = 0; i < VSH_LIGHT_TABLES; i++) {
+            loc = b->vsh_locs[pgraph_vsh_light_tables[i]];
+            lit->at[i] = loc > 0 ? mod->uniforms.members[loc - 1].offset
+                                 : VSH_LIT_NONE;
+        }
+        lit->known = true;
+    }
+    return pgraph_vsh_reads_lit(lit, &mod->reads, mod->ubo);
+}
+
 static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
 {
     PGRAPHD3D11State *r = pg->d3d11_renderer_state;
@@ -1383,7 +1411,9 @@ static void update_uniforms(PGRAPHState *pg, D3D11ShaderBinding *b)
                       sizeof(r->texture_size));
     }
 #endif
-    flush_cb(r, b->vsh.cb, b->vsh.ubo, &b->vsh.reads, &b->vsh.ubo_dirty);
+    if (b->vsh.ubo_dirty) {
+        flush_cb(r, b->vsh.cb, b->vsh.ubo, vsh_reads(b), &b->vsh.ubo_dirty);
+    }
     flush_cb(r, b->psh.cb, b->psh.ubo, &b->psh.reads, &b->psh.ubo_dirty);
 }
 

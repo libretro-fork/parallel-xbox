@@ -133,6 +133,7 @@ typedef struct D3D11Module {
     uint8_t *ubo, *push_data;     /* the blocks as the shader reads them */
     size_t ubo_size, push_size;
     SpvReads reads;               /* what the stage reads of ubo */
+    VshLitReads lit;              /* ... with the lights that are on */
     ID3D11Buffer *cb, *push_cb;
     bool ubo_dirty, push_dirty;
     /* what of the draw thread's sources the block holds (apply_uniforms) */

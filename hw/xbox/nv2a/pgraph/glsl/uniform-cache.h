@@ -125,6 +125,28 @@ static inline bool vsh_rows_write(const VshUniformSource *src,
 }
 
 /*
+ * A fixed-function stage goes through its lights up to the last that is on,
+ * as lightMode says, which the block has with them. The tables have room for
+ * eight and are most of what such a stage can read; what they have of the
+ * others need not go to the GPU.
+ */
+#define VSH_LIGHT_TABLES 7
+typedef struct VshLitReads {
+    SpvReads reads;                /* for this many lights */
+    uint8_t lights;                /* + 1, 0: none worked out */
+    bool known;                    /* where these are in the block: */
+    uint32_t at[VSH_LIGHT_TABLES], mode;
+} VshLitReads;
+#define VSH_LIT_NONE UINT32_MAX    /* it has none, or does not read it */
+
+/* The uniform each of the tables is, for a renderer to say where it is */
+extern const uint8_t pgraph_vsh_light_tables[VSH_LIGHT_TABLES];
+
+/* What the stage reads of its block as that is now, of all that it can. */
+const SpvReads *pgraph_vsh_reads_lit(VshLitReads *lit, const SpvReads *all,
+                                     const void *block);
+
+/*
  * The live fields, and all of the pixel shader's, seldom change from one draw
  * with a shader to its next, and working them out and comparing them took
  * longer than all else about uniforms. Here are the words of the console's

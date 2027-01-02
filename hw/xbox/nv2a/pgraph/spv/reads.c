@@ -290,3 +290,39 @@ void spv_block_reads(const uint32_t *words, size_t num_words, size_t size,
     }
     free(id);
 }
+
+void spv_reads_without(SpvReads *reads, size_t at, size_t bytes)
+{
+    uint32_t from = (uint32_t)((at + UNIT - 1) / UNIT * UNIT);
+    uint32_t to = (uint32_t)((at + bytes) / UNIT * UNIT);
+    SpvReads out;
+    unsigned i;
+
+    if (from >= to) {
+        return;
+    }
+    out.n = 0;
+    for (i = 0; i < reads->n; i++) {
+        uint32_t a = reads->r[i].at, z = a + reads->r[i].bytes, k;
+
+        /* before what goes, and after it */
+        for (k = 0; k < 2; k++) {
+            uint32_t start = k && a < to ? to : a, end = z;
+
+            if (!k) {
+                end = z < from ? z : from;
+            } else if (a >= to) {
+                start = a;
+            }
+            if (start >= end) {
+                continue;
+            }
+            if (out.n == SPV_READS) {
+                return;
+            }
+            out.r[out.n].at = start;
+            out.r[out.n++].bytes = end - start;
+        }
+    }
+    *reads = out;
+}

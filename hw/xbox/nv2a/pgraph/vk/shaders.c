@@ -253,6 +253,32 @@ static int descriptor_set_find(const PGRAPHVkState *r,
     return -1;
 }
 
+/* What of its block the vertex stage reads for this draw */
+static const SpvReads *vsh_reads(const ShaderBinding *binding)
+{
+    ShaderModuleInfo *mod = binding->vsh.module_info;
+    const int *locs = binding->vsh.uniform_locs;
+    VshLitReads *lit = &mod->lit;
+    unsigned i;
+
+    if (!lit->known) {
+        int loc = locs[VshUniform_lightMode];
+
+        lit->mode = loc > 0 ? mod->uniforms.uniforms[loc - 1].offset
+                            : VSH_LIT_NONE;
+        if (loc > 0 && !spv_reads_any(&mod->reads, lit->mode, 4)) {
+            lit->mode = VSH_LIT_NONE;
+        }
+        for (i = 0; i < VSH_LIGHT_TABLES; i++) {
+            loc = locs[pgraph_vsh_light_tables[i]];
+            lit->at[i] = loc > 0 ? mod->uniforms.uniforms[loc - 1].offset
+                                 : VSH_LIT_NONE;
+        }
+        lit->known = true;
+    }
+    return pgraph_vsh_reads_lit(lit, &mod->reads, mod->uniforms.allocation);
+}
+
 void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -373,8 +399,8 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
                 r->uniform_buffer_offsets[i] = pgraph_vk_reserve_buffer(
                     pg, BUFFER_UNIFORM_STAGING, size,
                     r->device_props.limits.minUniformBufferOffsetAlignment, &destination);
-                spv_reads_copy(&modules[i]->reads, destination,
-                               layouts[i]->allocation);
+                spv_reads_copy(i ? &modules[i]->reads : vsh_reads(binding),
+                               destination, layouts[i]->allocation);
             }
             modules[i]->uniform_staged_offset = r->uniform_buffer_offsets[i];
             modules[i]->uniform_staged_epoch = r->uniform_upload_epoch;

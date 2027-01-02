@@ -46,6 +46,8 @@ static void descriptor_set_key(const PGRAPHVkState*r,ShaderUniformLayout*const l
 {memset(k,0,sizeof(*k));k->buffer=r->storage_buffers[0].buffer;for(unsigned i=0;i<n;i++)k->sizes[i]=l[i]->total_size;}
 static unsigned descriptor_set_hash(const DescriptorSetKey*k){return 0;}
 static int descriptor_set_find(const PGRAPHVkState*r,const DescriptorSetKey*k,unsigned h){return -1;}
+/* (with every light: test-vsh-lit-reads has the rest) */
+static const SpvReads*vsh_reads(const ShaderBinding*b){return&b->vsh.module_info->reads;}
 /* A stage's block is copied by what the stage reads of it: all, here
  * (test-spv-reads has the rest) */
 static void counted_copy(PGRAPHVkState*r,const SpvReads*reads,void*to,const void*from)

@@ -230,6 +230,7 @@ typedef struct ShaderModuleInfo {
     ShaderUniformLayout uniforms;
     ShaderUniformLayout push_constants;
     SpvReads reads; /* what the stage reads of uniforms */
+    VshLitReads lit; /* ... of a vertex stage's, with the lights that are on */
     /* Packed uniforms are the comparison cache; only generations remain. */
     uint64_t uniform_epoch;
     unsigned uniform_sec_gen[UNISEC__COUNT];

@@ -11,6 +11,7 @@
 #include "hw/xbox/nv2a/pgraph/vk/glsl.h"
 #define UNISEC__COUNT 1 /* Unused generation fields, not an upload ABI fixture. */
 typedef struct VshRows {uint64_t m[3];} VshRows; /* (same) */
+typedef struct VshLitReads {bool known;} VshLitReads; /* (same) */
 #define NV2A_VERTEXSHADER_ATTRIBUTES 16
 #define PGRAPH_VK_SLOTS 3
 #define container_of(p,t,m) ((t *)((char *)(p)-offsetof(t,m)))
